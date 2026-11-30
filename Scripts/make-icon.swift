@@ -1,5 +1,5 @@
-// Builds Velm's app icon: one large, soft letter V, bigger than the tile and cropped by it, in
-// pale grey on black. The left stroke is heavy and the right one light, the way a pen draws a V.
+// Builds Velm's app icon: a white spark, two zigzag strokes and two short rays turning round a
+// centre, on a soft grey tile that is darker at the top and has a pale glow at the bottom.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -19,42 +19,49 @@ let resources = root.appendingPathComponent("Resources")
 let document = resources.appendingPathComponent("AppIcon.icon")
 let assets = document.appendingPathComponent("Assets")
 
-// The V, on the 1024-point icon canvas. It runs past the top and right edges on purpose and is
-// cropped there.
-// Outer edge of the heavy stroke, round the foot, up the light stroke, then back down and up
-// around the counter, which ends in a soft round bottom instead of a point.
-let letter = """
-M -40 -80 \
-C -20 240 150 560 300 760 \
-C 370 852 440 935 500 985 \
-C 548 1024 606 1018 640 968 \
-C 740 820 800 600 868 410 \
-C 920 265 990 150 1100 70 \
-L 1100 -80 L 790 -80 \
-C 800 180 730 430 668 610 \
-C 646 676 566 684 532 622 \
-C 440 455 345 200 350 -80 Z
-"""
-// The letter stops short of the tile's edge, leaving a black rim all the way round.
-let rim = "<clipPath id=\"rim\"><rect x=\"52\" y=\"52\" width=\"920\" height=\"920\" rx=\"196\"/></clipPath>"
-
 let header = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
-// Monochrome: the letter goes from white at the top to a pale grey at the foot, so it looks lit
-// from above like the tile it sits on.
+
+// The spark, on the 1024-point icon canvas. Each zigzag is an arm, a fold back and a second arm;
+// the second zigzag is the first turned half way round the centre, and so is the second ray.
+let strokes = [
+    "M 224 512 L 422 512 L 314 317 L 512 416 L 512 227",
+    "M 800 512 L 602 512 L 710 707 L 512 608 L 512 797",
+    "M 578 446 L 710 314",
+    "M 446 578 L 314 710",
+]
 let mark = header
-    + "<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">"
-    + "<stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#b9b9b9\"/></linearGradient>\(rim)</defs>"
-    + "<path d=\"\(letter)\" fill=\"url(#g)\" clip-path=\"url(#rim)\"/>"
+    + "<g fill=\"none\" stroke=\"#ffffff\" stroke-width=\"36\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    + strokes.map { "<path d=\"\($0)\"/>" }.joined()
+    + "</g></svg>\n"
+
+// Monochrome: soft patches of grey instead of colour. A pale glow rises from the bottom, a darker
+// patch sits behind the upper left, and the tile's own gradient shows through between them.
+let backdrop = header
+    + "<defs>"
+    + "<radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.95\" r=\"0.62\"><stop offset=\"0\" stop-color=\"#d2d2d2\" stop-opacity=\"0.85\"/>"
+    + "<stop offset=\"0.5\" stop-color=\"#8c8c8c\" stop-opacity=\"0.45\"/><stop offset=\"1\" stop-color=\"#8c8c8c\" stop-opacity=\"0\"/></radialGradient>"
+    + "<radialGradient id=\"shade\" cx=\"0.18\" cy=\"0.3\" r=\"0.6\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/>"
+    + "<stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></radialGradient>"
+    + "<radialGradient id=\"lift\" cx=\"0.85\" cy=\"0.12\" r=\"0.55\"><stop offset=\"0\" stop-color=\"#ffffff\" stop-opacity=\"0.18\"/>"
+    + "<stop offset=\"1\" stop-color=\"#ffffff\" stop-opacity=\"0\"/></radialGradient>"
+    + "</defs>"
+    + ["shade", "lift", "glow"].map { "<rect width=\"1024\" height=\"1024\" fill=\"url(#\($0))\"/>" }.joined()
     + "</svg>\n"
 
 let icon: [String: Any] = [
-    // Shades of black, lit slightly from above.
-    "fill": ["linear-gradient": ["srgb:0.16,0.16,0.16,1.0", "srgb:0.02,0.02,0.02,1.0"]],
+    // Charcoal, lighter at the top; the backdrop layer adds the soft patches.
+    "fill": ["linear-gradient": ["srgb:0.34,0.34,0.34,1.0", "srgb:0.13,0.13,0.13,1.0"]],
     "groups": [
         [
             "name": "Mark",
-            "layers": [["image-name": "mark.svg", "name": "mark", "glass": true] as [String: Any]],
-            "shadow": ["kind": "neutral", "opacity": 0.3] as [String: Any],
+            "layers": [["image-name": "mark.svg", "name": "mark", "glass": false] as [String: Any]],
+            "shadow": ["kind": "neutral", "opacity": 0.25] as [String: Any],
+            "translucency": ["enabled": false, "value": 0.5] as [String: Any],
+        ] as [String: Any],
+        [
+            "name": "Backdrop",
+            "layers": [["image-name": "backdrop.svg", "name": "backdrop", "glass": false] as [String: Any]],
+            "shadow": ["kind": "none", "opacity": 0] as [String: Any],
             "translucency": ["enabled": false, "value": 0.5] as [String: Any],
         ] as [String: Any],
     ],
@@ -65,6 +72,7 @@ do {
     try? FileManager.default.removeItem(at: document)
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     try mark.write(to: assets.appendingPathComponent("mark.svg"), atomically: true, encoding: .utf8)
+    try backdrop.write(to: assets.appendingPathComponent("backdrop.svg"), atomically: true, encoding: .utf8)
     let json = try JSONSerialization.data(withJSONObject: icon, options: [.prettyPrinted, .sortedKeys])
     try json.write(to: document.appendingPathComponent("icon.json"))
 } catch {
