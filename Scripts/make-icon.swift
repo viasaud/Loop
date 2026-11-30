@@ -1,5 +1,5 @@
-// Builds Velm's app icon: a spark, two white zigzag strokes and two grey rays turning round a
-// centre, on a pure black tile.
+// Builds Velm's app icon: a white spark, two zigzag strokes and two rays turning round a centre
+// and set at 45 degrees, on a pure black tile.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -27,12 +27,11 @@ let zigzags = [
     "M 224 512 L 422 512 L 314 317 L 512 416 L 512 227",
     "M 800 512 L 602 512 L 710 707 L 512 608 L 512 797",
 ]
-// The two loose rays are drawn in grey, the way the app sets a secondary figure beside the main one.
 let rays = ["M 578 446 L 710 314", "M 446 578 L 314 710"]
 let mark = header
-    + "<g fill=\"none\" stroke-width=\"38\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
-    + rays.map { "<path d=\"\($0)\" stroke=\"#8a8a8a\"/>" }.joined()
-    + zigzags.map { "<path d=\"\($0)\" stroke=\"#ffffff\"/>" }.joined()
+    + "<g transform=\"rotate(45 512 512)\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"38\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    + rays.map { "<path d=\"\($0)\"/>" }.joined()
+    + zigzags.map { "<path d=\"\($0)\"/>" }.joined()
     + "</g></svg>\n"
 
 let icon: [String: Any] = [
