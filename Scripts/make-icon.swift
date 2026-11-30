@@ -1,5 +1,5 @@
-// Builds Velm's app icon: a white spark whose two upper rays join into a V, on a near-black tile
-// with a faint pale glow at the bottom.
+// Builds Velm's app icon: a spark, two white zigzag strokes and two grey rays turning round a
+// centre, on a near-black tile with a faint pale glow at the bottom.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -21,19 +21,18 @@ let assets = document.appendingPathComponent("Assets")
 
 let header = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
 
-// The spark, on the 1024-point icon canvas. Its two upper rays are longer and meet at the centre,
-// so they draw the V of Velm; five short rays below finish the burst.
-let strokes = [
-    "M 292 250 L 512 560 L 732 250",
-    "M 402 560 L 262 560",
-    "M 622 560 L 762 560",
-    "M 434 638 L 371 701",
-    "M 590 638 L 653 701",
-    "M 512 670 L 512 790",
+// The spark, on the 1024-point icon canvas. Each zigzag is an arm, a fold back and a second arm;
+// the second zigzag is the first turned half way round the centre.
+let zigzags = [
+    "M 224 512 L 422 512 L 314 317 L 512 416 L 512 227",
+    "M 800 512 L 602 512 L 710 707 L 512 608 L 512 797",
 ]
+// The two loose rays are drawn in grey, the way the app sets a secondary figure beside the main one.
+let rays = ["M 578 446 L 710 314", "M 446 578 L 314 710"]
 let mark = header
-    + "<g fill=\"none\" stroke=\"#ffffff\" stroke-width=\"40\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
-    + strokes.map { "<path d=\"\($0)\"/>" }.joined()
+    + "<g fill=\"none\" stroke-width=\"38\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    + rays.map { "<path d=\"\($0)\" stroke=\"#8a8a8a\"/>" }.joined()
+    + zigzags.map { "<path d=\"\($0)\" stroke=\"#ffffff\"/>" }.joined()
     + "</g></svg>\n"
 
 // Monochrome: soft patches of grey instead of colour. A pale glow rises from the bottom, a darker
