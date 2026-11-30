@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lumen",
+    name: "Basalt",
     platforms: [.macOS(.v26)],
     targets: [
         .target(
-            name: "LumenCore",
-            path: "Sources/LumenCore",
+            name: "BasaltCore",
+            path: "Sources/BasaltCore",
             linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("Security"), .linkedFramework("SystemConfiguration")]
         ),
         .executableTarget(
-            name: "Lumen",
-            dependencies: ["LumenCore"],
-            path: "Sources/Lumen"
+            name: "Basalt",
+            dependencies: ["BasaltCore"],
+            path: "Sources/Basalt"
         ),
         .testTarget(
-            name: "LumenCoreTests",
-            dependencies: ["LumenCore"],
-            path: "Tests/LumenCoreTests"
+            name: "BasaltCoreTests",
+            dependencies: ["BasaltCore"],
+            path: "Tests/BasaltCoreTests"
         ),
     ]
 )

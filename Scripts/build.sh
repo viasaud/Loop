@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Lumen.app into ./build. Usage: Scripts/build.sh [debug|release]
+# Builds Basalt.app into ./build. Usage: Scripts/build.sh [debug|release]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,14 +8,14 @@ case "$CONFIG" in
   debug|release) ;;
   *) echo "usage: Scripts/build.sh [debug|release]" >&2; exit 64 ;;
 esac
-APP="build/Lumen.app"
+APP="build/Basalt.app"
 
-swift build -c "$CONFIG" --product Lumen
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Lumen"
+swift build -c "$CONFIG" --product Basalt
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/Basalt"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Lumen"
+cp "$BIN" "$APP/Contents/MacOS/Basalt"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
 # One version number, the one the program itself reports, stamped into the bundle.
@@ -29,5 +29,5 @@ VERSION="$("$BIN" version | awk '{ print $2 }')"
 cp Resources/Assets.car Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 # Ad-hoc signature with the hardened runtime, so macOS treats the bundle as one consistent app.
-codesign --force --sign - --options runtime --identifier app.lumen.monitor "$APP"
+codesign --force --sign - --options runtime --identifier app.basalt.monitor "$APP"
 echo "Built $APP ($VERSION, $CONFIG)"
