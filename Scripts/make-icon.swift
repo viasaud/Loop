@@ -1,5 +1,5 @@
-// Builds Velm's app icon: a white spark, two zigzag strokes and two short rays turning round a
-// centre, on a soft grey tile that is darker at the top and has a pale glow at the bottom.
+// Builds Velm's app icon: a white spark whose two upper rays join into a V, on a near-black tile
+// with a faint pale glow at the bottom.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -21,16 +21,18 @@ let assets = document.appendingPathComponent("Assets")
 
 let header = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
 
-// The spark, on the 1024-point icon canvas. Each zigzag is an arm, a fold back and a second arm;
-// the second zigzag is the first turned half way round the centre, and so is the second ray.
+// The spark, on the 1024-point icon canvas. Its two upper rays are longer and meet at the centre,
+// so they draw the V of Velm; five short rays below finish the burst.
 let strokes = [
-    "M 224 512 L 422 512 L 314 317 L 512 416 L 512 227",
-    "M 800 512 L 602 512 L 710 707 L 512 608 L 512 797",
-    "M 578 446 L 710 314",
-    "M 446 578 L 314 710",
+    "M 292 250 L 512 560 L 732 250",
+    "M 402 560 L 262 560",
+    "M 622 560 L 762 560",
+    "M 434 638 L 371 701",
+    "M 590 638 L 653 701",
+    "M 512 670 L 512 790",
 ]
 let mark = header
-    + "<g fill=\"none\" stroke=\"#ffffff\" stroke-width=\"36\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
+    + "<g fill=\"none\" stroke=\"#ffffff\" stroke-width=\"40\" stroke-linecap=\"round\" stroke-linejoin=\"round\">"
     + strokes.map { "<path d=\"\($0)\"/>" }.joined()
     + "</g></svg>\n"
 
@@ -38,19 +40,19 @@ let mark = header
 // patch sits behind the upper left, and the tile's own gradient shows through between them.
 let backdrop = header
     + "<defs>"
-    + "<radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.95\" r=\"0.62\"><stop offset=\"0\" stop-color=\"#d2d2d2\" stop-opacity=\"0.85\"/>"
-    + "<stop offset=\"0.5\" stop-color=\"#8c8c8c\" stop-opacity=\"0.45\"/><stop offset=\"1\" stop-color=\"#8c8c8c\" stop-opacity=\"0\"/></radialGradient>"
+    + "<radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.95\" r=\"0.62\"><stop offset=\"0\" stop-color=\"#bdbdbd\" stop-opacity=\"0.5\"/>"
+    + "<stop offset=\"0.5\" stop-color=\"#8c8c8c\" stop-opacity=\"0.2\"/><stop offset=\"1\" stop-color=\"#8c8c8c\" stop-opacity=\"0\"/></radialGradient>"
     + "<radialGradient id=\"shade\" cx=\"0.18\" cy=\"0.3\" r=\"0.6\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/>"
     + "<stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></radialGradient>"
-    + "<radialGradient id=\"lift\" cx=\"0.85\" cy=\"0.12\" r=\"0.55\"><stop offset=\"0\" stop-color=\"#ffffff\" stop-opacity=\"0.18\"/>"
+    + "<radialGradient id=\"lift\" cx=\"0.85\" cy=\"0.12\" r=\"0.55\"><stop offset=\"0\" stop-color=\"#ffffff\" stop-opacity=\"0.08\"/>"
     + "<stop offset=\"1\" stop-color=\"#ffffff\" stop-opacity=\"0\"/></radialGradient>"
     + "</defs>"
     + ["shade", "lift", "glow"].map { "<rect width=\"1024\" height=\"1024\" fill=\"url(#\($0))\"/>" }.joined()
     + "</svg>\n"
 
 let icon: [String: Any] = [
-    // Charcoal, lighter at the top; the backdrop layer adds the soft patches.
-    "fill": ["linear-gradient": ["srgb:0.34,0.34,0.34,1.0", "srgb:0.13,0.13,0.13,1.0"]],
+    // Shades of black, like the app; the backdrop layer adds the soft patches.
+    "fill": ["linear-gradient": ["srgb:0.17,0.17,0.17,1.0", "srgb:0.04,0.04,0.04,1.0"]],
     "groups": [
         [
             "name": "Mark",
