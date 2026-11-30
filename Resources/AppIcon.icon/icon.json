@@ -1,8 +1,8 @@
 {
   "fill" : {
     "linear-gradient" : [
-      "srgb:0.17,0.17,0.17,1.0",
-      "srgb:0.04,0.04,0.04,1.0"
+      "srgb:0,0,0,1.0",
+      "srgb:0,0,0,1.0"
     ]
   },
   "groups" : [
@@ -15,24 +15,6 @@
         }
       ],
       "name" : "Mark",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.25
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
-    },
-    {
-      "layers" : [
-        {
-          "glass" : false,
-          "image-name" : "backdrop.svg",
-          "name" : "backdrop"
-        }
-      ],
-      "name" : "Backdrop",
       "shadow" : {
         "kind" : "none",
         "opacity" : 0

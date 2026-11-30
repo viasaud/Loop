@@ -1,5 +1,5 @@
 // Builds Velm's app icon: a spark, two white zigzag strokes and two grey rays turning round a
-// centre, on a near-black tile with a faint pale glow at the bottom.
+// centre, on a pure black tile.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -35,33 +35,13 @@ let mark = header
     + zigzags.map { "<path d=\"\($0)\" stroke=\"#ffffff\"/>" }.joined()
     + "</g></svg>\n"
 
-// Monochrome: soft patches of grey instead of colour. A pale glow rises from the bottom, a darker
-// patch sits behind the upper left, and the tile's own gradient shows through between them.
-let backdrop = header
-    + "<defs>"
-    + "<radialGradient id=\"glow\" cx=\"0.5\" cy=\"0.95\" r=\"0.62\"><stop offset=\"0\" stop-color=\"#bdbdbd\" stop-opacity=\"0.5\"/>"
-    + "<stop offset=\"0.5\" stop-color=\"#8c8c8c\" stop-opacity=\"0.2\"/><stop offset=\"1\" stop-color=\"#8c8c8c\" stop-opacity=\"0\"/></radialGradient>"
-    + "<radialGradient id=\"shade\" cx=\"0.18\" cy=\"0.3\" r=\"0.6\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0.4\"/>"
-    + "<stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"0\"/></radialGradient>"
-    + "<radialGradient id=\"lift\" cx=\"0.85\" cy=\"0.12\" r=\"0.55\"><stop offset=\"0\" stop-color=\"#ffffff\" stop-opacity=\"0.08\"/>"
-    + "<stop offset=\"1\" stop-color=\"#ffffff\" stop-opacity=\"0\"/></radialGradient>"
-    + "</defs>"
-    + ["shade", "lift", "glow"].map { "<rect width=\"1024\" height=\"1024\" fill=\"url(#\($0))\"/>" }.joined()
-    + "</svg>\n"
-
 let icon: [String: Any] = [
-    // Shades of black, like the app; the backdrop layer adds the soft patches.
-    "fill": ["linear-gradient": ["srgb:0.17,0.17,0.17,1.0", "srgb:0.04,0.04,0.04,1.0"]],
+    // Pure black, with no gradient and no glow.
+    "fill": ["linear-gradient": ["srgb:0,0,0,1.0", "srgb:0,0,0,1.0"]],
     "groups": [
         [
             "name": "Mark",
             "layers": [["image-name": "mark.svg", "name": "mark", "glass": false] as [String: Any]],
-            "shadow": ["kind": "neutral", "opacity": 0.25] as [String: Any],
-            "translucency": ["enabled": false, "value": 0.5] as [String: Any],
-        ] as [String: Any],
-        [
-            "name": "Backdrop",
-            "layers": [["image-name": "backdrop.svg", "name": "backdrop", "glass": false] as [String: Any]],
             "shadow": ["kind": "none", "opacity": 0] as [String: Any],
             "translucency": ["enabled": false, "value": 0.5] as [String: Any],
         ] as [String: Any],
@@ -73,7 +53,6 @@ do {
     try? FileManager.default.removeItem(at: document)
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     try mark.write(to: assets.appendingPathComponent("mark.svg"), atomically: true, encoding: .utf8)
-    try backdrop.write(to: assets.appendingPathComponent("backdrop.svg"), atomically: true, encoding: .utf8)
     let json = try JSONSerialization.data(withJSONObject: icon, options: [.prettyPrinted, .sortedKeys])
     try json.write(to: document.appendingPathComponent("icon.json"))
 } catch {
