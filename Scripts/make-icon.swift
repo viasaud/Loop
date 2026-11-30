@@ -1,4 +1,4 @@
-// Builds Basalt's app icon: a tall bar lit in white standing over a low one. It is an L, and it
+// Builds Velm's app icon: a tall bar lit in white standing over a low one. It is an L, and it
 // is the simplest chart there is: one reading that stands out above the level.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
@@ -33,7 +33,7 @@ func rect(x: Double, y: Double, width: Double, height: Double, fill: String) -> 
 }
 
 let header = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
-// The stem is lit in white: the basalt, the reading that stands out. The foot is the level it
+// The stem is lit in white: the velm, the reading that stands out. The foot is the level it
 // stands above. Their order comes from brightness, not hue, so the mark holds at 16 points and
 // in the tinted and clear appearances.
 let mark = header
@@ -65,7 +65,7 @@ do {
     fail("could not write \(document.path): \(error.localizedDescription)")
 }
 
-let output = FileManager.default.temporaryDirectory.appendingPathComponent("basalt-icon-\(UUID().uuidString)")
+let output = FileManager.default.temporaryDirectory.appendingPathComponent("velm-icon-\(UUID().uuidString)")
 defer { try? FileManager.default.removeItem(at: output) }
 do {
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
