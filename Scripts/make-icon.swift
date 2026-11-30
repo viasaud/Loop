@@ -1,5 +1,5 @@
-// Builds Velm's app icon: a tall bar lit in white standing over a low one. It is an L, and it
-// is the simplest chart there is: one reading that stands out above the level.
+// Builds Velm's app icon: one large, soft letter V, bigger than the tile and cropped by it, in
+// pale grey on black. The left stroke is heavy and the right one light, the way a pen draws a V.
 //
 // It writes the layered icon document (Resources/AppIcon.icon), then compiles it with Xcode's
 // `actool` into Resources/Assets.car (the icon macOS 26 and later draw, in every appearance:
@@ -19,35 +19,41 @@ let resources = root.appendingPathComponent("Resources")
 let document = resources.appendingPathComponent("AppIcon.icon")
 let assets = document.appendingPathComponent("Assets")
 
-// Geometry, on the 1024-point icon canvas: a tall stem and a foot, which together are an L.
-let thickness = 160.0, height = 560.0, width = 520.0, gap = 32.0
-// An L is heavy at its lower left, so its box is set a little right of and above the centre
-// for the mark to look centred.
-let left = (1024 - width) / 2 + 24
-let top = (1024 - height) / 2 - 20
-
-func number(_ value: Double) -> String { String(format: "%g", value) }
-
-func rect(x: Double, y: Double, width: Double, height: Double, fill: String) -> String {
-    "<rect x=\"\(number(x))\" y=\"\(number(y))\" width=\"\(number(width))\" height=\"\(number(height))\" rx=\"\(number(thickness / 2))\" fill=\"\(fill)\"/>"
-}
+// The V, on the 1024-point icon canvas. It runs past the top and right edges on purpose and is
+// cropped there.
+// Outer edge of the heavy stroke, round the foot, up the light stroke, then back down and up
+// around the counter, which ends in a soft round bottom instead of a point.
+let letter = """
+M -40 -80 \
+C -20 240 150 560 300 760 \
+C 370 852 440 935 500 985 \
+C 548 1024 606 1018 640 968 \
+C 740 820 800 600 868 410 \
+C 920 265 990 150 1100 70 \
+L 1100 -80 L 790 -80 \
+C 800 180 730 430 668 610 \
+C 646 676 566 684 532 622 \
+C 440 455 345 200 350 -80 Z
+"""
+// The letter stops short of the tile's edge, leaving a black rim all the way round.
+let rim = "<clipPath id=\"rim\"><rect x=\"52\" y=\"52\" width=\"920\" height=\"920\" rx=\"196\"/></clipPath>"
 
 let header = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" viewBox=\"0 0 1024 1024\">"
-// The stem is lit in white: the velm, the reading that stands out. The foot is the level it
-// stands above. Their order comes from brightness, not hue, so the mark holds at 16 points and
-// in the tinted and clear appearances.
+// Monochrome: the letter goes from white at the top to a pale grey at the foot, so it looks lit
+// from above like the tile it sits on.
 let mark = header
-    + rect(x: left, y: top, width: thickness, height: height, fill: "#ffffff")
-    + rect(x: left + thickness + gap, y: top + height - thickness, width: width - thickness - gap, height: thickness, fill: "#6ea8ff")
+    + "<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">"
+    + "<stop offset=\"0\" stop-color=\"#ffffff\"/><stop offset=\"1\" stop-color=\"#b9b9b9\"/></linearGradient>\(rim)</defs>"
+    + "<path d=\"\(letter)\" fill=\"url(#g)\" clip-path=\"url(#rim)\"/>"
     + "</svg>\n"
 
 let icon: [String: Any] = [
     // Shades of black, lit slightly from above.
-    "fill": ["linear-gradient": ["srgb:0.20,0.20,0.20,1.0", "srgb:0.06,0.06,0.06,1.0"]],
+    "fill": ["linear-gradient": ["srgb:0.16,0.16,0.16,1.0", "srgb:0.02,0.02,0.02,1.0"]],
     "groups": [
         [
             "name": "Mark",
-            "layers": [["image-name": "mark.svg", "name": "mark", "glass": false] as [String: Any]],
+            "layers": [["image-name": "mark.svg", "name": "mark", "glass": true] as [String: Any]],
             "shadow": ["kind": "neutral", "opacity": 0.3] as [String: Any],
             "translucency": ["enabled": false, "value": 0.5] as [String: Any],
         ] as [String: Any],
