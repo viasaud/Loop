@@ -84,3 +84,19 @@ pub fn record(surface: Surface, page: Page, dry: bool, time: Duration, height: f
         }
     });
 }
+
+/// Notes how many pixel buffers a surface holds after a paint, when the count changes.
+pub fn buffers(surface: Surface, count: usize, bytes: usize) {
+    thread_local! {
+        static LAST: RefCell<BTreeMap<&'static str, usize>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    let name = match surface {
+        Surface::Sidebar => "sidebar",
+        Surface::Page => "page",
+    };
+    LAST.with(|last| {
+        if last.borrow_mut().insert(name, count) != Some(count) {
+            eprintln!("velm perf: {name} holds {count} buffers, {:.1} MB", bytes as f64 / 1_048_576.0);
+        }
+    });
+}

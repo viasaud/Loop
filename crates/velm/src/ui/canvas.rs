@@ -252,6 +252,10 @@ impl CanvasView {
             let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
         }
         self.ivars().shown.set(Some(index));
+        if crate::perf::enabled() {
+            let bytes: usize = buffers.iter().map(|b| b.width * b.height * 4).sum();
+            crate::perf::buffers(self.ivars().surface.get(), buffers.len(), bytes);
+        }
         drop(buffers);
         self.settle();
     }
