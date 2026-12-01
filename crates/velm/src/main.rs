@@ -10,6 +10,7 @@ mod mark;
 mod notify;
 mod pages;
 mod settings;
+mod shell;
 mod status;
 mod store;
 mod ui;

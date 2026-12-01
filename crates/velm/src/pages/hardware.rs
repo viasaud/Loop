@@ -1,6 +1,6 @@
 //! The hardware pages: CPU, memory, GPU, disk, network and sensors.
 
-use super::common::{app_list, core_list, core_list_width, figure_cell, glow_dot, percent_text, range_tabs, side_stat, side_stat_height, table_head, Figure, COLUMN_GAP, COLUMN_W};
+use super::common::{app_list, core_list, core_list_width, fact_rows, figure_cell, percent_text, range_tabs, rows, rows_level_with, side_stat, side_stat_height, table_head, Figure, COLUMN_GAP, COLUMN_W, TABLE_HEAD_H};
 use super::past;
 use super::text::{self, flow_parts, flow_total};
 use crate::app::App;
@@ -10,29 +10,13 @@ use crate::ui::chart::{load_color, load_zones, temperature_bounds, time_label, t
 use crate::ui::ctx::Ui;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{ascender, line_height, Align, Truncate};
+use crate::ui::theme::metrics::{self, LIST_PITCH, LIST_ROW};
 use crate::ui::theme::{memory_hue, pressure_severity, series, severity_color, shade, status, Color, Typo};
+use crate::ui::widgets::{beside, glow_dot, page_header, quiet_row, stack, two_columns};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::history::{MetricKey, TimedValue};
 use velm_core::models::{NetworkSnapshot, SensorGroup, SensorSnapshot, ThermalLevel};
-
-fn peak_text(app: &App, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> String {
-    app.store.peak(key, range).map_or("—".into(), |p| f(p.value))
-}
-
-/// When the peak was reached.
-fn peak_tip(app: &App, key: MetricKey, range: ChartRange) -> String {
-    let st = &app.store;
-    match st.peak(key, range) {
-        Some(p) => format!("Highest sample {}, at {}", st.span_label(range), fmt::when(p.date, st.snapshot.date)),
-        None => format!("Highest sample {}", st.span_label(range)),
-    }
-}
-
-/// A reading's average over the range, by how long each value held.
-fn average_text(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> String {
-    time_weighted(&st.series(key, range, usize::MAX)).map_or("—".into(), |t| f(t.0))
-}
 
 /// A supporting figure beside the headline: its name, the figure, and what it means on hover.
 pub(super) struct Stat {
@@ -41,29 +25,45 @@ pub(super) struct Stat {
     pub tip: Option<String>,
 }
 
+impl Stat {
+    pub fn new(label: &'static str, value: String, tip: impl Into<String>) -> Stat {
+        Stat { label, value, tip: Some(tip.into()) }
+    }
+
+    /// A reading's highest over the range, and when it was reached.
+    pub fn peak(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
+        let peak = st.peak(key, range);
+        let when = peak.as_ref().map(|p| format!(", at {}", fmt::when(p.date, st.snapshot.date))).unwrap_or_default();
+        Stat::new("Peak", peak.map_or("—".into(), |p| f(p.value)), format!("Highest sample {}{when}", st.span_label(range)))
+    }
+
+    /// A reading's average over the range, by how long each value held.
+    pub fn average(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
+        let value = time_weighted(&st.series(key, range, usize::MAX)).map_or("—".into(), |t| f(t.0));
+        Stat::new("Average", value, format!("Time-weighted average, {}", st.span_label(range)))
+    }
+}
+
 /// The top of a hardware page, the Overview's way: the page's name and the range tabs, then a
 /// lit dot and one big figure over a caption, a few supporting figures on the right, and the
 /// figure's stepped line over the range. `read` turns the reading under the pointer (its time
 /// and each series' value), or the latest when nothing is pointed at, into the figure, the dot's colour and
 /// the caption. Its ranges run from the last minute to as far back as the history is kept.
-/// Returns the height, and the moment under the pointer when the line is pointed at.
-#[allow(clippy::too_many_arguments)]
+/// Returns the height, with the gap under it, and the moment under the pointer when the line is
+/// pointed at.
 fn lead(ui: &mut Ui, st: &Store, page: Page, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     chart.stepped = true;
-    lead_over(ui, st, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w)
+    let (h, moment) = lead_over(ui, st, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w);
+    (h + metrics::LEAD_GAP, moment)
 }
 
 /// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRange], range: ChartRange, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
-    let mut cy = y;
-    let tabs_h = 24.0;
-    let th = line_height(Typo::TITLE);
-    ui.p.text(st.title(page), Typo::TITLE, shade::TEXT, x, cy + (tabs_h - th) / 2.0);
-    if ranges.len() > 1 {
-        range_tabs(ui, page, ranges, x + w, cy, range);
-    }
-    cy += tabs_h + 16.0;
+    let mut cy = y + page_header(ui, st.title(page), x, y, w, |ui, right, ty| {
+        if ranges.len() > 1 {
+            range_tabs(ui, page, ranges, right, ty, range);
+        }
+    });
 
     // The headline's height is fixed, so the chart under it is drawn first and the headline can
     // then show the reading under the pointer.
@@ -108,15 +108,12 @@ pub(super) fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRang
 /// by side, the app list runs as long as the table so both columns end level. `left` draws the
 /// table at (x, y) across a width and returns its height (none, for no table). Over a range of
 /// hours or days the apps are those that used the most over it, or in the minute at `moment`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn beside_top_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, column: &str, min_col: f64, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let gap = 56.0;
-    let side_by_side = w >= min_col * 2.0 + gap;
-    let cw = if side_by_side { (w - gap) / 2.0 } else { w };
+pub(super) fn beside_top_apps(app: &App, ui: &mut Ui, metric: AppMetric, column: &str, min_col: f64, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+    let key = &format!("top.{metric:?}");
+    let (cw, side_by_side) = two_columns(w, min_col);
     let left_h = left(ui, x, y, cw);
-    let (rx, ry) = if side_by_side { (x + cw + gap, y) } else if left_h > 0.0 { (x, y + left_h + 40.0) } else { (x, y) };
-    let (pitch, row_h, head_h) = (38.0, 36.0, 31.0);
-    let count = if side_by_side { (((left_h - head_h + pitch - row_h) / pitch).round() as usize).max(5) } else { 5 };
+    let (rx, ry) = if side_by_side { (x + cw + metrics::COLUMN_SPACE, y) } else if left_h > 0.0 { (x, y + left_h + metrics::SECTION_GAP) } else { (x, y) };
+    let count = if side_by_side { rows_level_with(left_h - TABLE_HEAD_H).max(5) } else { 5 };
     let right_h = if !range.is_live() && past::has_usage(metric) {
         past::range_apps(app, ui, key, metric, range, moment, count, rx, ry, cw)
     } else {
@@ -139,31 +136,23 @@ pub fn cpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut chart = TimeChart::new("cpu.chart", vec![Series::new("CPU", load_color(now), points)], range.seconds(), st.snapshot.date);
     chart.zones = load_zones(1.0);
     let mut stats = vec![
-        Stat { label: "Peak", value: peak_text(app, MetricKey::Cpu, range, share), tip: Some(peak_tip(app, MetricKey::Cpu, range)) },
-        Stat { label: "Average", value: average_text(st, MetricKey::Cpu, range, share), tip: Some(format!("Time-weighted average, {}", st.span_label(range))) },
-        Stat {
-            label: "Load avg",
-            value: format!("{:.2}", cpu.load1),
-            tip: Some(format!("getloadavg(): {:.2} (1m), {:.2} (5m), {:.2} (15m), over {} logical CPUs", cpu.load1, cpu.load5, cpu.load15, cpu.cores.len())),
-        },
+        Stat::peak(st, MetricKey::Cpu, range, share),
+        Stat::average(st, MetricKey::Cpu, range, share),
+        Stat::new("Load avg", format!("{:.2}", cpu.load1), format!("getloadavg(): {:.2} (1m), {:.2} (5m), {:.2} (15m), over {} logical CPUs", cpu.load1, cpu.load5, cpu.load15, cpu.cores.len())),
     ];
     if let Some(p) = cpu.power {
-        stats.push(Stat { label: "Power", value: fmt::power(p), tip: Some("CPU Energy over the last sample · IOReport Energy Model".into()) });
+        stats.push(Stat::new("Power", fmt::power(p), "CPU Energy over the last sample · IOReport Energy Model"));
     }
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => (share(v[0]), load_color(v[0]), time_label(date, range.seconds())),
         None => (share(now), load_color(now), format!("user {} · system {} · idle {}", share(cpu.user), share(cpu.system), share(cpu.idle))),
     };
-    let mut cy = y;
-    let (lead_h, moment) = lead(ui, st, Page::Cpu, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
+    let (lead_h, moment) = lead(ui, st, Page::Cpu, chart, &stats, read, x, y, w);
     // Side by side only when each half still has room for the cores in two columns.
     let min_col = if cpu.cores.is_empty() { f64::INFINITY } else { core_list_width(2) };
-    cy += beside_top_apps(app, ui, "cpu.top", AppMetric::Cpu, "CPU", min_col, range, moment, x, cy, w, |ui, x, y, w| {
+    lead_h + beside_top_apps(app, ui, AppMetric::Cpu, "CPU", min_col, range, moment, x, y + lead_h, w, |ui, x, y, w| {
         if cpu.cores.is_empty() { 0.0 } else { core_list(ui, &cpu.cores, &cpu.clocks, x, y, w) }
-    });
-    cy - y
+    })
 }
 
 /// The memory page: how much is in use now and over the range, then where it has gone beside
@@ -181,14 +170,10 @@ pub fn memory(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Against the whole of memory: use barely moves, and a scale fitted to it would make a
     // still line look like a wall.
     chart.scale = Scale::Fixed(1.0);
-    let swap = Stat {
-        label: "Swap",
-        value: fmt::bytes(m.swap_used),
-        tip: Some(format!("vm.swapusage: {} used of {} allocated", fmt::bytes(m.swap_used), fmt::bytes(m.swap_total))),
-    };
+    let swap = Stat::new("Swap", fmt::bytes(m.swap_used), format!("vm.swapusage: {} used of {} allocated", fmt::bytes(m.swap_used), fmt::bytes(m.swap_total)));
     let stats = [
-        Stat { label: "Peak", value: peak_text(app, MetricKey::Memory, range, share), tip: Some(peak_tip(app, MetricKey::Memory, range)) },
-        Stat { label: "Average", value: average_text(st, MetricKey::Memory, range, share), tip: Some(format!("Time-weighted average, {}", st.span_label(range))) },
+        Stat::peak(st, MetricKey::Memory, range, share),
+        Stat::average(st, MetricKey::Memory, range, share),
         swap,
     ];
     let read = |reading: Option<(f64, &[f64])>| match reading {
@@ -199,12 +184,8 @@ pub fn memory(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             format!("{} used of {} · pressure {} · {}% available (kern.memorystatus_level)", fmt::bytes(m.used()), fmt::capacity(m.total), m.pressure.label().to_lowercase(), m.available_percent),
         ),
     };
-    let mut cy = y;
-    let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
-    cy += beside_top_apps(app, ui, "memory.top", AppMetric::Memory, "Memory", 380.0, range, moment, x, cy, w, |ui, x, y, w| memory_breakdown(ui, m, x, y, w));
-    cy - y
+    let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, y, w);
+    lead_h + beside_top_apps(app, ui, AppMetric::Memory, "Memory", metrics::MIN_COLUMN, range, moment, x, y + lead_h, w, |ui, x, y, w| memory_breakdown(ui, m, x, y, w))
 }
 
 /// The GPU page: how busy the graphics processor is now and over the range, then its memory
@@ -219,29 +200,24 @@ pub fn gpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let points = st.series_steps(MetricKey::Gpu, range, 360);
     let mut chart = TimeChart::new("gpu.chart", vec![Series::new("GPU", load_color(now), points)], range.seconds(), st.snapshot.date);
     chart.zones = load_zones(1.0);
-    let all = st.series(MetricKey::Gpu, range, usize::MAX);
     let mut stats = vec![
-        Stat { label: "Peak", value: peak_text(app, MetricKey::Gpu, range, share), tip: Some(peak_tip(app, MetricKey::Gpu, range)) },
-        Stat { label: "Average", value: time_weighted(&all).map_or("—".into(), |t| share(t.0)), tip: Some(format!("Time-weighted average, {}", st.span_label(range))) },
+        Stat::peak(st, MetricKey::Gpu, range, share),
+        Stat::average(st, MetricKey::Gpu, range, share),
     ];
     if let Some(mhz) = g.clock_mhz {
         let top = g.max_mhz.map(|m| format!(", of {} at most", fmt::clock(m))).unwrap_or_default();
-        stats.push(Stat { label: "Clock", value: fmt::clock(mhz), tip: Some(format!("Average while the GPU was on{top} · IOReport GPU Performance States")) });
+        stats.push(Stat::new("Clock", fmt::clock(mhz), format!("Average while the GPU was on{top} · IOReport GPU Performance States")));
     }
     if let Some(p) = g.power {
-        stats.push(Stat { label: "Power", value: fmt::power(p), tip: Some("GPU Energy over the last sample · IOReport Energy Model".into()) });
+        stats.push(Stat::new("Power", fmt::power(p), "GPU Energy over the last sample · IOReport Energy Model"));
     }
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => (share(v[0]), load_color(v[0]), time_label(date, range.seconds())),
         None => (share(now), load_color(now), "Device Utilization % (IOAccelerator)".to_string()),
     };
-    let mut cy = y;
-    let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
+    let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, y, w);
     let mac_total = st.snapshot.memory.total;
-    cy += beside_top_apps(app, ui, "gpu.top", AppMetric::Gpu, "GPU", 380.0, range, moment, x, cy, w, |ui, x, y, w| gpu_memory(ui, g, mac_total, x, y, w));
-    cy - y
+    lead_h + beside_top_apps(app, ui, AppMetric::Gpu, "GPU", metrics::MIN_COLUMN, range, moment, x, y + lead_h, w, |ui, x, y, w| gpu_memory(ui, g, mac_total, x, y, w))
 }
 
 /// The graphics processor's memory, as the memory page lists its kinds: what it is using and
@@ -252,28 +228,62 @@ fn gpu_memory(ui: &mut Ui, g: &velm_core::models::GpuSnapshot, mac_total: u64, x
         ("In use", g.memory_in_use, series::ONE, "IOAccelerator \"In use system memory\": unified memory the GPU is using now"),
         ("Allocated", g.memory_allocated, memory_hue::CACHED, "IOAccelerator \"Alloc system memory\": unified memory allocated to the GPU, shared with the CPU"),
     ];
-    let mut cy = y;
-    cy += table_head(ui, "GPU memory", Some("Of RAM"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    let col_x = x + w - COLUMN_W;
-    for (name, bytes, color, tip) in &kinds {
-        let fraction = (*bytes as f64 / total).min(1.0);
-        let f = Figure { text: percent_text(fraction * 100.0), fraction, active: *bytes > 0, color: *color };
-        kind_row(ui, &format!("gpu.kind.{name}"), name, &fmt::bytes(*bytes), tip, Some(*color), &f, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
+    let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total)).collect();
+    kind_table(ui, "gpu.kind", "GPU memory", Some("Of RAM"), "", &kinds, None, x, y, w)
 }
 
-/// One row of a breakdown, on the app list's grid: a dot (hollow when `dot` is None) flush with
+/// One row of a breakdown: what it is, how much, what that means on hover, its dot (hollow
+/// when None), and its share as a figure column shows it.
+pub(super) struct Kind {
+    pub name: String,
+    pub amount: String,
+    pub tip: String,
+    pub dot: Option<Color>,
+    pub figure: Figure,
+}
+
+impl Kind {
+    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, dot: Option<Color>, figure: Figure) -> Kind {
+        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), dot, figure }
+    }
+
+    /// A kind that is a share of a whole: its figure the share, lit in the kind's colour.
+    pub fn share(name: &str, amount: String, tip: impl Into<String>, color: Color, part: f64, whole: f64) -> Kind {
+        let fraction = (part / whole).min(1.0);
+        Kind::new(name, amount, tip, Some(color), Figure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
+    }
+}
+
+/// A breakdown as a table: its head, then each kind as a row (see `kind_row`), or `empty`
+/// quietly when there are none. Given `whole`, the parts follow as one long tick meter in a row
+/// of their own (see `tick_strip`). Returns the height.
+pub(super) fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empty: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
+    let head = table_head(ui, title, right, x, y, w);
+    head + if kinds.is_empty() && !empty.is_empty() { quiet_row(ui, empty, x, y + head, w) } else { kind_rows(ui, key, kinds, whole, x, y + head, w) }
+}
+
+/// `kind_table` without its head.
+pub(super) fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
+    let col_x = x + w - COLUMN_W;
+    let mut h = rows(ui, kinds, y, |ui, k, ry| kind_row(ui, &format!("{key}.{}", k.name), k, col_x, x, ry, w));
+    if let Some(parts) = whole {
+        // Level with the next row of the app list beside it.
+        let top = y + h + if kinds.is_empty() { 0.0 } else { LIST_PITCH - LIST_ROW };
+        tick_strip(ui, parts, x, top + LIST_ROW / 2.0, w);
+        h = top + LIST_ROW - y;
+    }
+    h
+}
+
+/// One row of a breakdown, on the app list's grid: a dot (hollow when it has none) flush with
 /// the column's edge, the name, the amount, then the share as a tick meter and a figure.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn kind_row(ui: &mut Ui, key: &str, name: &str, amount: &str, tip: &str, dot: Option<Color>, f: &Figure, col_x: f64, x: f64, y: f64, w: f64, rh: f64) {
+pub(super) fn kind_row(ui: &mut Ui, key: &str, k: &Kind, col_x: f64, x: f64, y: f64, w: f64) {
+    let rh = LIST_ROW;
     let mid = y + rh / 2.0;
     ui.hit(crate::ui::ctx::id(key), Rect::new(x, y, w, rh), None);
-    ui.tip(tip);
+    ui.tip(&k.tip);
     let at = Point::new(x + 4.0, mid);
-    match dot {
+    match k.dot {
         Some(c) => ui.p.circle(at, 4.0, c),
         None => {
             ui.p.circle(at, 4.0, shade::TEXT3);
@@ -282,9 +292,9 @@ pub(super) fn kind_row(ui: &mut Ui, key: &str, name: &str, amount: &str, tip: &s
     }
     let amount_w = 110.0;
     let amount_x = col_x - COLUMN_GAP - amount_w;
-    ui.p.text_in(name, Typo::ROW, shade::TEXT, Rect::new(x + 20.0, y, (amount_x - 12.0 - x - 20.0).max(0.0), rh), Align::Left, Truncate::Middle);
-    ui.p.text_in(amount, Typo::BODY, shade::TEXT3, Rect::new(amount_x, y, amount_w, rh), Align::Right, Truncate::Tail);
-    figure_cell(ui, f, col_x, mid, Typo::BODY);
+    ui.p.text_in(&k.name, Typo::ROW, shade::TEXT, Rect::new(x + 20.0, y, (amount_x - 12.0 - x - 20.0).max(0.0), rh), Align::Left, Truncate::Middle);
+    ui.p.text_in(&k.amount, Typo::BODY, shade::TEXT3, Rect::new(amount_x, y, amount_w, rh), Align::Right, Truncate::Tail);
+    figure_cell(ui, &k.figure, col_x, mid, Typo::BODY);
 }
 
 /// Where the memory has gone: one bar of the kinds in proportion, then each kind as the Apps
@@ -298,28 +308,11 @@ fn memory_breakdown(ui: &mut Ui, m: &velm_core::models::MemorySnapshot, x: f64, 
         ("Cached files", m.cached, memory_hue::CACHED, "File-backed pages: external + purgeable; reclaimable on demand"),
         ("Free", m.free, memory_hue::FREE, "Total − (app + wired + compressed + cached)"),
     ];
-    let mut cy = y;
-    cy += table_head(ui, "Breakdown", Some("Of RAM"), x, cy, w);
-
-    // The kinds, on the same row grid as the apps beside them: a dot flush with the column's
-    // edge, the name, then the amount and the share as a tick meter.
-    let (rh, pitch) = (36.0, 38.0);
-    let col_x = x + w - COLUMN_W;
-    for (name, bytes, color, tip) in &kinds {
-        let fraction = *bytes as f64 / total;
-        let f = Figure { text: percent_text(fraction * 100.0), fraction, active: *bytes > 0, color: *color };
-        let dot = if *name == "Free" { None } else { Some(*color) };
-        kind_row(ui, &format!("memory.kind.{name}"), name, &fmt::bytes(*bytes), tip, dot, &f, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-
-    // Under them, in a sixth row, the whole of memory as one long tick meter across the column:
-    // each tick in the colour of the kind it falls in, free memory left unlit. It sits on that
-    // row's middle, level with the sixth app beside it.
+    // Under the kinds, in a sixth row, the whole of memory as one long tick meter across the
+    // column: each tick in the colour of the kind it falls in, free memory left unlit.
     let parts: Vec<(f64, Color)> = kinds[..4].iter().map(|k| (k.1 as f64 / total, k.2)).collect();
-    tick_strip(ui, &parts, x, cy + rh / 2.0, w);
-    cy += rh;
-    cy - y
+    let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind { dot: (*name != "Free").then_some(*color), ..Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total) }).collect();
+    kind_table(ui, "memory.kind", "Breakdown", Some("Of RAM"), "", &kinds, Some(&parts), x, y, w)
 }
 
 /// A whole as one long tick meter across a column, centred on `mid`: each tick in the colour
@@ -385,9 +378,9 @@ pub fn disk(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     chart.quiet_text = "No disk I/O";
     let since = fmt::when(st.started, st.snapshot.date);
     let stats = [
-        Stat { label: "Peak", value: peak.map_or("—".into(), fmt::rate), tip: Some(format!("Highest read + write sample, {}", st.span_label(range))) },
-        Stat { label: "Read", value: fmt::bytes(d.total_read), tip: Some(format!("Bytes read, all IOBlockStorageDriver disks, since {since}")) },
-        Stat { label: "Written", value: fmt::bytes(d.total_written), tip: Some(format!("Bytes written, all IOBlockStorageDriver disks, since {since}")) },
+        Stat::new("Peak", peak.map_or("—".into(), fmt::rate), format!("Highest read + write sample, {}", st.span_label(range))),
+        Stat::new("Read", fmt::bytes(d.total_read), format!("Bytes read, all IOBlockStorageDriver disks, since {since}")),
+        Stat::new("Written", fmt::bytes(d.total_written), format!("Bytes written, all IOBlockStorageDriver disks, since {since}")),
     ];
     let busy = |r: f64, w: f64| if text::flow_idle(r, w) { shade::TEXT3 } else { status::GOOD };
     let read = |reading: Option<(f64, &[f64])>| match reading {
@@ -401,12 +394,8 @@ pub fn disk(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             (flow_total(d.read_rate, d.write_rate), busy(d.read_rate, d.write_rate), format!("Read {r} · write {w}"))
         }
     };
-    let mut cy = y;
-    let (lead_h, moment) = lead(ui, st, Page::Disk, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
-    cy += beside_top_apps(app, ui, "disk.top", AppMetric::Disk, "Disk", 380.0, range, moment, x, cy, w, |ui, x, y, w| storage(ui, d, x, y, w));
-    cy - y
+    let (lead_h, moment) = lead(ui, st, Page::Disk, chart, &stats, read, x, y, w);
+    lead_h + beside_top_apps(app, ui, AppMetric::Disk, "Disk", metrics::MIN_COLUMN, range, moment, x, y + lead_h, w, |ui, x, y, w| storage(ui, d, x, y, w))
 }
 
 /// Below the disk page's line: where the startup disk's space has gone, as the memory page
@@ -414,15 +403,13 @@ pub fn disk(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn storage(ui: &mut Ui, d: &velm_core::models::DiskSnapshot, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     let Some(boot) = d.boot() else {
-        cy += table_head(ui, "Storage", None, x, cy, w);
-        ui.p.text_in("No browsable volumes mounted", Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, 36.0), Align::Left, Truncate::Tail);
-        return cy + 36.0 - y;
+        return kind_table(ui, "disk.kind", "Storage", None, "No browsable volumes mounted", &[], None, x, y, w);
     };
     cy += storage_breakdown(ui, boot, d.startup.as_ref(), x, cy, w);
 
     let others: Vec<_> = d.volumes.iter().filter(|v| !std::ptr::eq(*v, boot)).collect();
     if !others.is_empty() {
-        cy += 40.0;
+        cy += metrics::SECTION_GAP;
         cy += other_volumes(ui, &others, x, cy, w);
     }
     cy - y
@@ -457,32 +444,16 @@ fn storage_breakdown(ui: &mut Ui, v: &velm_core::models::VolumeInfo, layout: Opt
     }
     kinds.push(("Free", free, memory_hue::FREE, format!("kCFURLVolumeAvailableCapacityKey · {} available for important use, with purgeable", fmt::storage(v.available))));
 
-    let mut cy = y;
-    cy += table_head(ui, &v.name, Some("Of disk"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    let col_x = x + w - COLUMN_W;
-    for (name, bytes, color, tip) in &kinds {
-        let fraction = (*bytes as f64 / total).min(1.0);
-        let f = Figure { text: percent_text(fraction * 100.0), fraction, active: *bytes > 0, color: *color };
-        let dot = if *name == "Free" { None } else { Some(*color) };
-        kind_row(ui, &format!("disk.kind.{name}"), name, &fmt::storage(*bytes), tip, dot, &f, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
     // The whole disk in a row of its own: each tick in its kind's colour, free space unlit.
     let parts: Vec<(f64, Color)> = kinds.iter().filter(|k| k.0 != "Free").map(|k| (k.1 as f64 / total, k.2)).collect();
-    tick_strip(ui, &parts, x, cy + rh / 2.0, w);
-    cy += rh;
-    cy - y
+    let kinds: Vec<Kind> = kinds.into_iter().map(|(name, bytes, color, tip)| Kind { dot: (name != "Free").then_some(color), ..Kind::share(name, fmt::storage(bytes), tip, color, bytes as f64, total) }).collect();
+    kind_table(ui, "disk.kind", &v.name, Some("Of disk"), "", &kinds, Some(&parts), x, y, w)
 }
 
 /// Volumes besides the startup disk, as the memory page lists its kinds: each a dot and name,
 /// its free space, and how full it is as a tick meter that turns amber, orange and red as it fills.
 fn other_volumes(ui: &mut Ui, volumes: &[&velm_core::models::VolumeInfo], x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
-    cy += table_head(ui, "Other volumes", Some("Used"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    let col_x = x + w - COLUMN_W;
-    for v in volumes {
+    let kinds: Vec<Kind> = volumes.iter().map(|v| {
         let used = v.used_fraction();
         let color = load_color(used);
         let f = Figure { text: percent_text(used * 100.0), fraction: used, active: true, color };
@@ -494,11 +465,9 @@ fn other_volumes(ui: &mut Ui, volumes: &[&velm_core::models::VolumeInfo], x: f64
             traits.push("read-only");
         }
         let tip = format!("{} used of {} · {} free · {} · {}", fmt::storage(v.used()), fmt::storage(v.total), fmt::storage(v.available), v.file_system, traits.join(", "));
-        let free = format!("{} free", fmt::storage(v.available));
-        kind_row(ui, &format!("disk.volume.{}", v.name), &v.name, &free, &tip, Some(color), &f, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
+        Kind::new(&v.name, format!("{} free", fmt::storage(v.available)), tip, Some(color), f)
+    }).collect();
+    kind_table(ui, "disk.volume", "Other volumes", Some("Used"), "", &kinds, None, x, y, w)
 }
 
 fn connection_facts(n: &NetworkSnapshot) -> Vec<(String, String)> {
@@ -549,9 +518,9 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     chart.quiet_text = "No traffic";
     let since = fmt::when(st.started, st.snapshot.date);
     let stats = [
-        Stat { label: "Peak", value: peak.map_or("—".into(), fmt::net_rate), tip: Some(format!("Highest down + up sample, {}", st.span_label(range))) },
-        Stat { label: "Received", value: fmt::bytes(n.session_in), tip: Some(format!("Bytes received on all interfaces since {since}")) },
-        Stat { label: "Sent", value: fmt::bytes(n.session_out), tip: Some(format!("Bytes sent on all interfaces since {since}")) },
+        Stat::new("Peak", peak.map_or("—".into(), fmt::net_rate), format!("Highest down + up sample, {}", st.span_label(range))),
+        Stat::new("Received", fmt::bytes(n.session_in), format!("Bytes received on all interfaces since {since}")),
+        Stat::new("Sent", fmt::bytes(n.session_out), format!("Bytes sent on all interfaces since {since}")),
     ];
     let busy = |d: f64, u: f64| if text::flow_idle(d, u) { shade::TEXT3 } else { status::GOOD };
     let read = |reading: Option<(f64, &[f64])>| match reading {
@@ -567,29 +536,11 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             (text::net_flow_total(n.down_rate, n.up_rate), busy(n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
         }
     };
-    let mut cy = y;
-    let (lead_h, moment) = lead(ui, st, Page::Network, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
+    let (lead_h, moment) = lead(ui, st, Page::Network, chart, &stats, read, x, y, w);
     let facts = if offline { vec![("Primary interface".to_string(), "None".to_string())] } else { connection_facts(n) };
-    cy += beside_top_apps(app, ui, "network.top", AppMetric::Network, "Traffic", 380.0, range, moment, x, cy, w, |ui, x, y, w| fact_rows(ui, "Connection", &facts, x, y, w));
-    cy - y
+    lead_h + beside_top_apps(app, ui, AppMetric::Network, "Traffic", metrics::MIN_COLUMN, range, moment, x, y + lead_h, w, |ui, x, y, w| fact_rows(ui, "Connection", &facts, x, y, w))
 }
 
-/// Facts as a table on the app list's grid: each name quiet on the left, its value on the right.
-pub(super) fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
-    cy += table_head(ui, title, None, x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    for (name, value) in facts {
-        let nw = ui.p.text_width(name, Typo::ROW).min(w * 0.4);
-        ui.p.text_in(name, Typo::ROW, shade::TEXT2, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
-        let vx = x + nw + 16.0;
-        ui.p.text_in(value, Typo::ROW, shade::TEXT, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
-}
 
 
 /// Temperature colours from the bottom up, in °C: mint while the chip is comfortable, warming
@@ -656,8 +607,8 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     chart.empty_text = "No temperature sensors read";
 
     let stats = [
-        Stat { label: "Peak", value: peak_text(app, MetricKey::Temperature, range, t), tip: Some(peak_tip(app, MetricKey::Temperature, range)) },
-        Stat { label: "Average", value: time_weighted(&all).map_or("—".into(), |a| t(a.0)), tip: Some(format!("Time-weighted average of the hottest sensor, {}", st.span_label(range))) },
+        Stat::peak(st, MetricKey::Temperature, range, t),
+        Stat { tip: Some(format!("Time-weighted average of the hottest sensor, {}", st.span_label(range))), ..Stat::average(st, MetricKey::Temperature, range, t) },
     ];
     let dot = sensors_dot(now, thermal);
     let count = s.chip_count();
@@ -667,40 +618,21 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         None if hottest.is_none() => (thermal.label().into(), dot, "No temperature sensors read · thermal state from ProcessInfo".into()),
         None => (t(now), dot, format!("{} · hottest of {} {of} · {state}", s.hottest().map_or("", |h| h.name.as_str()), fmt::count(count as i64))),
     };
-    let mut cy = y;
-    let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, cy, w);
-    cy += lead_h;
-    cy += 44.0;
-
-    let gap = 56.0;
-    let side_by_side = w >= 380.0 * 2.0 + gap;
-    let cw = if side_by_side { (w - gap) / 2.0 } else { w };
+    let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
     // On the left the temperatures, then the lid and the light; on the right the fans, then
     // the USB-C ports.
-    let mut left_h = temperature_table(ui, s, f, x, cy, cw);
     let facts = surroundings(s);
-    if !facts.is_empty() {
-        left_h += 40.0;
-        left_h += fact_rows(ui, "Lid and light", &facts, x, cy + left_h, cw);
-    }
-    let (rx, ry) = if side_by_side { (x + cw + gap, cy) } else { (x, cy + left_h + 40.0) };
-    let mut right_h = fan_table(ui, s, rx, ry, cw);
-    if !s.ports.is_empty() {
-        right_h += 40.0;
-        right_h += port_table(ui, s, rx, ry + right_h, cw);
-    }
-    let bottom = if side_by_side { cy + left_h.max(right_h) } else { ry + right_h };
-    bottom - y
+    let temperatures = |ui: &mut Ui, x, y, w| temperature_table(ui, s, f, x, y, w);
+    let surroundings = |ui: &mut Ui, x, y, w| if facts.is_empty() { 0.0 } else { fact_rows(ui, "Lid and light", &facts, x, y, w) };
+    let fans = |ui: &mut Ui, x, y, w| fan_table(ui, s, x, y, w);
+    let ports = |ui: &mut Ui, x, y, w| if s.ports.is_empty() { 0.0 } else { port_table(ui, s, x, y, w) };
+    lead_h + beside(ui, x, y + lead_h, w, metrics::MIN_COLUMN, |ui, x, y, w| stack(ui, x, y, w, &[&temperatures, &surroundings]), |ui, x, y, w| stack(ui, x, y, w, &[&fans, &ports]))
 }
 
 /// Each USB-C port: what its power-delivery controller calls the partner, the bus voltage, and
 /// the power on it, whichever way it flows.
 fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
-    cy += table_head(ui, "USB-C ports", Some("Power"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    let col_x = x + w - COLUMN_W;
-    for port in &s.ports {
+    let kinds: Vec<Kind> = s.ports.iter().map(|port| {
         let live = port.is_live();
         let watts = port.watts();
         let name = match (&port.partner, live) {
@@ -718,10 +650,9 @@ fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
         };
         // Against 100 W, the most a USB-C cable carries without the extended power range.
         let fig = Figure { text: figure, fraction: if live { (watts / 100.0).clamp(0.01, 1.0) } else { 0.0 }, active: live, color: series::ONE };
-        kind_row(ui, &format!("sensors.port.{}", port.id), &name, &amount, &tip, live.then_some(series::ONE), &fig, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
+        Kind::new(name, amount, tip, live.then_some(series::ONE), fig)
+    }).collect();
+    kind_table(ui, "sensors.port", "USB-C ports", Some("Power"), "", &kinds, None, x, y, w)
 }
 
 /// The lid's angle and the light around the Mac, as facts.
@@ -744,16 +675,7 @@ fn surroundings(s: &SensorSnapshot) -> Vec<(String, String)> {
 /// hottest reading as a tick meter and a figure, in the colour of its heat.
 fn temperature_table(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64) -> f64 {
     let t = |c: f64| fmt::temperature(c, f);
-    let mut cy = y;
-    cy += table_head(ui, "Temperatures", Some("Hottest"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    let groups = sensor_groups(s);
-    if groups.is_empty() {
-        ui.p.text_in("No temperature sensors read", Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, rh), Align::Left, Truncate::Tail);
-        return cy + rh - y;
-    }
-    let col_x = x + w - COLUMN_W;
-    for (name, readings) in &groups {
+    let kinds: Vec<Kind> = sensor_groups(s).iter().map(|(name, readings)| {
         let high = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let low = readings.iter().copied().fold(f64::INFINITY, f64::min);
         let avg = readings.iter().sum::<f64>() / readings.len() as f64;
@@ -764,23 +686,14 @@ fn temperature_table(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w
         } else {
             (format!("{} sensors", readings.len()), format!("{name}, {} sensors · min {}, mean {}, max {}", readings.len(), t(low), t(avg), t(high)))
         };
-        kind_row(ui, &format!("sensors.group.{name}"), name, &amount, &tip, Some(color), &fig, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
+        Kind::new(*name, amount, tip, Some(color), fig)
+    }).collect();
+    kind_table(ui, "sensors.group", "Temperatures", Some("Hottest"), "No temperature sensors read", &kinds, None, x, y, w)
 }
 
 /// The fans, each at its speed and what share of its top speed that is.
 fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
-    cy += table_head(ui, "Fans", Some("Of max rpm"), x, cy, w);
-    let (rh, pitch) = (36.0, 38.0);
-    if s.fans.is_empty() {
-        ui.p.text_in("No fans reported by the SMC", Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, rh), Align::Left, Truncate::Tail);
-        return cy + rh - y;
-    }
-    let col_x = x + w - COLUMN_W;
-    for fan in &s.fans {
+    let kinds: Vec<Kind> = s.fans.iter().map(|fan| {
         let on = fan.rpm >= 1.0;
         let fraction = if on && fan.max_rpm > 0.0 { (fan.rpm / fan.max_rpm).clamp(0.01, 1.0) } else { 0.0 };
         let color = load_color(fraction);
@@ -801,9 +714,7 @@ fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
             tip += " · under manual control";
         }
         // The SMC's own fan number (F0Ac, F1Ac), from 0.
-        let name = format!("Fan {}", fan.id);
-        kind_row(ui, &format!("sensors.fan.{}", fan.id), &name, &amount, &tip, on.then_some(color), &fig, col_x, x, cy, w, rh);
-        cy += pitch;
-    }
-    cy - pitch + rh - y
+        Kind::new(format!("Fan {}", fan.id), amount, tip, on.then_some(color), fig)
+    }).collect();
+    kind_table(ui, "sensors.fan", "Fans", Some("Of max rpm"), "No fans reported by the SMC", &kinds, None, x, y, w)
 }

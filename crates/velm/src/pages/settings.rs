@@ -2,13 +2,13 @@
 
 use super::common::table_head;
 use crate::app::App;
-use crate::settings::{MenuBarReading, ALERT_KINDS};
+use crate::settings::{MenuBarReading, Settings, ALERT_KINDS};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::font::Zero;
 use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
-use crate::ui::widgets::{fit_text, multi_segments, page_header, pill, pill_width, segments, segments_width, toggle};
+use crate::ui::widgets::{fit_text, flow_columns, multi_segments, page_title, pill, pill_width, segments, segments_width, toggle};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 
@@ -78,8 +78,6 @@ fn row(ui: &mut Ui, title: &str, tip: Option<&str>, note: Option<(&str, Color)>,
 }
 
 const ROW_H: f64 = 42.0;
-/// Between one section's last row and the next section's heading.
-const SECTION_GAP: f64 = 30.0;
 
 fn strings(labels: &[&str]) -> Vec<String> {
     labels.iter().map(|s| s.to_string()).collect()
@@ -96,6 +94,25 @@ fn switch(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, enabled: bool,
     toggle(ui, key, right - 32.0, mid - 9.5, on, enabled, click)
 }
 
+/// A setting that is on or off; `flip` turns it the other way.
+fn switch_row(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, on: bool, flip: fn(&mut Settings), x: f64, y: f64, w: f64) -> f64 {
+    row(ui, title, tip, None, x, y, w, |ui, r, m| {
+        switch(ui, key, r, m, on, true, change(flip));
+    })
+}
+
+/// A setting that is one of a few values, each under its label; `set` chooses one. A value
+/// that is none of them shows as the one at `fallback`.
+fn choice_row<T: PartialEq + Copy + 'static>(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, labels: &[&str], values: &[T], current: T, fallback: usize, set: fn(&mut Settings, T), x: f64, y: f64, w: f64) -> f64 {
+    let selected = values.iter().position(|v| *v == current).unwrap_or(fallback);
+    row(ui, title, tip, None, x, y, w, |ui, r, m| {
+        seg_right(ui, key, r, m, labels, selected, true, |i| {
+            let v = values[i];
+            change(move |s| set(s, v))
+        });
+    })
+}
+
 /// A quiet text button left of a control, for the one step only System Settings can take.
 fn allow_link(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     let label = "Allow in System Settings";
@@ -107,7 +124,7 @@ fn allow_link(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     ui.p.text(label, typo, if hover { shade::TEXT } else { status::WARNING }, r.x, r.y);
 }
 
-fn change(f: impl Fn(&mut crate::settings::Settings) + 'static) -> Action {
+fn change(f: impl Fn(&mut Settings) + 'static) -> Action {
     action(move |app: &mut App| {
         f(&mut app.store.settings);
         app.settings_changed();
@@ -127,20 +144,11 @@ fn available(app: &App, r: MenuBarReading) -> bool {
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
-    let top = y + page_header(ui, "Settings", x, y, w, |_, _, _| {}) + 18.0;
-    // Two columns when each has room, as Specs lays out, each section going under the shorter
-    // one; else one column, in order.
-    let gap = 56.0;
-    let side_by_side = w >= 420.0 * 2.0 + gap;
-    let cw = if side_by_side { ((w - gap) / 2.0).min(620.0) } else { w.min(620.0) };
+    let top = y + page_title(ui, "Settings", x, y, w);
+    // Two columns when each has room, as Specs lays out.
     let sections: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 5] = [general, menu_bar, alerts, typeface, history];
-    let mut bottoms = [top, top];
-    for section in sections {
-        let col = if side_by_side && bottoms[1] < bottoms[0] { 1 } else { 0 };
-        let sy = bottoms[col] + if bottoms[col] > top { SECTION_GAP } else { 0.0 };
-        bottoms[col] = sy + section(app, ui, x + col as f64 * (cw + gap), sy, cw);
-    }
-    let mut cy = bottoms[0].max(bottoms[1]) + SECTION_GAP;
+    let blocks = sections.map(|section| move |ui: &mut Ui, x, y, w| section(app, ui, x, y, w));
+    let mut cy = top + flow_columns(ui, x, top, w, 420.0, 620.0, blocks) + metrics::SECTION_GAP;
     let version = format!("Velm {}", velm_core::VERSION);
     ui.p.text(&version, Typo::CAPTION, shade::TEXT3, x, cy);
     cy += line_height(Typo::CAPTION);
@@ -167,36 +175,19 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             allow_link(ui, "set.login.allow", t.x - 14.0, m, action(|_| open_login_settings()));
         }
     });
-    cy += row(ui, "Open the window on launch", None, None, x, cy, w, |ui, r, m| {
-        switch(ui, "set.window", r, m, s.open_window_at_launch, true, change(|s| s.open_window_at_launch = !s.open_window_at_launch));
-    });
-    cy += row(ui, "Start on", None, None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.start", r, m, &["Overview", "Last page"], usize::from(s.open_last_page), true, |i| change(move |s| s.open_last_page = i == 1));
-    });
-    cy += row(ui, "Hide the Dock icon when closed", None, None, x, cy, w, |ui, r, m| {
-        switch(ui, "set.dock", r, m, s.hide_dock_icon, true, change(|s| s.hide_dock_icon = !s.hide_dock_icon));
-    });
-    let intervals = [1.0, 2.0, 3.0, 5.0];
-    let isel = intervals.iter().position(|v| *v == s.update_interval).unwrap_or(1);
-    cy += row(ui, "Update every", Some("How often Velm takes a reading. Longer is lighter on the Mac"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.interval", r, m, &["1s", "2s", "3s", "5s"], isel, true, |i| change(move |s| s.update_interval = intervals[i]));
-    });
+    cy += switch_row(ui, "Open the window on launch", None, "set.window", s.open_window_at_launch, |s| s.open_window_at_launch = !s.open_window_at_launch, x, cy, w);
+    cy += choice_row(ui, "Start on", None, "set.start", &["Overview", "Last page"], &[false, true], s.open_last_page, 0, |s, v| s.open_last_page = v, x, cy, w);
+    cy += switch_row(ui, "Hide the Dock icon when closed", None, "set.dock", s.hide_dock_icon, |s| s.hide_dock_icon = !s.hide_dock_icon, x, cy, w);
+    let tip = Some("How often Velm takes a reading. Longer is lighter on the Mac");
+    cy += choice_row(ui, "Update every", tip, "set.interval", &["1s", "2s", "3s", "5s"], &[1.0, 2.0, 3.0, 5.0], s.update_interval, 1, |s, v| s.update_interval = v, x, cy, w);
     if app.store.snapshot.battery.present {
-        cy += row(ui, "Slower on battery", Some("On battery power, a reading every 5 seconds at most"), None, x, cy, w, |ui, r, m| {
-            switch(ui, "set.battery", r, m, s.slow_on_battery, true, change(|s| s.slow_on_battery = !s.slow_on_battery));
-        });
+        cy += switch_row(ui, "Slower on battery", Some("On battery power, a reading every 5 seconds at most"), "set.battery", s.slow_on_battery, |s| s.slow_on_battery = !s.slow_on_battery, x, cy, w);
     }
-    cy += row(ui, "Temperature", None, None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.unit", r, m, &["°C", "°F"], usize::from(s.fahrenheit), true, |i| change(move |s| s.fahrenheit = i == 1));
-    });
-    cy += row(ui, "Network speed", Some("Bits a second is how internet plans are sold"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.bits", r, m, &["MB/s", "Mbps"], usize::from(s.network_bits), true, |i| change(move |s| s.network_bits = i == 1));
-    });
+    cy += choice_row(ui, "Temperature", None, "set.unit", &["°C", "°F"], &[false, true], s.fahrenheit, 0, |s, v| s.fahrenheit = v, x, cy, w);
+    cy += choice_row(ui, "Network speed", Some("Bits a second is how internet plans are sold"), "set.bits", &["MB/s", "Mbps"], &[false, true], s.network_bits, 0, |s, v| s.network_bits = v, x, cy, w);
     let keys: Vec<&str> = crate::hotkey::CHOICES.iter().map(|c| c.0).collect();
-    let ksel = (s.hotkey.max(0) as usize).min(keys.len() - 1);
-    cy += row(ui, "Shortcut", Some("Brings the window forward from any app"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.hotkey", r, m, &keys, ksel, true, |i| change(move |s| s.hotkey = i as i64));
-    });
+    let values: Vec<i64> = (0..keys.len() as i64).collect();
+    cy += choice_row(ui, "Shortcut", Some("Brings the window forward from any app"), "set.hotkey", &keys, &values, s.hotkey, 0, |s, v| s.hotkey = v, x, cy, w);
     cy - y
 }
 
@@ -232,9 +223,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += 8.0;
     multi_segments(ui, "set.show", x, cy, Some(w), &labels, &on, true, pick);
     cy += metrics::CONTROL_HEIGHT + 6.0;
-    cy += row(ui, "Click opens", Some("Right-click always shows the menu"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.click", r, m, &["Panel", "Window"], usize::from(s.click_opens_window), true, |i| change(move |s| s.click_opens_window = i == 1));
-    });
+    cy += choice_row(ui, "Click opens", Some("Right-click always shows the menu"), "set.click", &["Panel", "Window"], &[false, true], s.click_opens_window, 0, |s, v| s.click_opens_window = v, x, cy, w);
     cy - y
 }
 
@@ -269,39 +258,21 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             change(move |s| s.toggle_muted(kind))
         });
     });
-    let cpus = [5.0, 10.0, 25.0, 50.0];
-    let csel = cpus.iter().position(|v| *v == s.cpu_alert_percent).unwrap_or(1);
-    cy += row(ui, "App CPU above", Some("An app's share of the whole Mac's CPU, as the Apps page shows it"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.cpualert", r, m, &["5%", "10%", "25%", "50%"], csel, true, |i| change(move |s| s.cpu_alert_percent = cpus[i]));
-    });
-    let holds = [30.0, 120.0, 300.0, 600.0];
-    let hsel = holds.iter().position(|v| *v == s.cpu_alert_seconds).unwrap_or(1);
-    cy += row(ui, "For at least", Some("How long the app stays above that before the alert"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.cpuhold", r, m, &["30s", "2m", "5m", "10m"], hsel, true, |i| change(move |s| s.cpu_alert_seconds = holds[i]));
-    });
-    let growths = [512.0, 1024.0, 2048.0, 4096.0];
-    let gsel = growths.iter().position(|v| *v == s.growth_alert_mb).unwrap_or(1);
-    cy += row(ui, "App memory grows by", Some("Within 15 minutes"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.growth", r, m, &["512 MB", "1 GB", "2 GB", "4 GB"], gsel, true, |i| change(move |s| s.growth_alert_mb = growths[i]));
-    });
-    let disks = [5.0, 10.0, 15.0, 20.0];
-    let dsel = disks.iter().position(|v| *v == s.low_disk_percent).unwrap_or(1);
-    cy += row(ui, "Disk free below", Some("Of the startup disk"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.disk", r, m, &["5%", "10%", "15%", "20%"], dsel, true, |i| change(move |s| s.low_disk_percent = disks[i]));
-    });
+    let tip = Some("An app's share of the whole Mac's CPU, as the Apps page shows it");
+    cy += choice_row(ui, "App CPU above", tip, "set.cpualert", &["5%", "10%", "25%", "50%"], &[5.0, 10.0, 25.0, 50.0], s.cpu_alert_percent, 1, |s, v| s.cpu_alert_percent = v, x, cy, w);
+    let tip = Some("How long the app stays above that before the alert");
+    cy += choice_row(ui, "For at least", tip, "set.cpuhold", &["30s", "2m", "5m", "10m"], &[30.0, 120.0, 300.0, 600.0], s.cpu_alert_seconds, 1, |s, v| s.cpu_alert_seconds = v, x, cy, w);
+    let sizes = [512.0, 1024.0, 2048.0, 4096.0];
+    cy += choice_row(ui, "App memory grows by", Some("Within 15 minutes"), "set.growth", &["512 MB", "1 GB", "2 GB", "4 GB"], &sizes, s.growth_alert_mb, 1, |s, v| s.growth_alert_mb = v, x, cy, w);
+    cy += choice_row(ui, "Disk free below", Some("Of the startup disk"), "set.disk", &["5%", "10%", "15%", "20%"], &[5.0, 10.0, 15.0, 20.0], s.low_disk_percent, 1, |s, v| s.low_disk_percent = v, x, cy, w);
     let temps = [85.0, 95.0, 105.0];
-    let tsel = temps.iter().position(|v| *v == s.hot_alert_celsius).unwrap_or(1);
-    let tl: Vec<String> = temps.iter().map(|t| fmt::temperature(*t, s.fahrenheit)).collect();
-    let tlr: Vec<&str> = tl.iter().map(String::as_str).collect();
-    cy += row(ui, "Temperature above", Some("The hottest sensor holding this for 30 seconds"), None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.hotalert", r, m, &tlr, tsel, true, |i| change(move |s| s.hot_alert_celsius = temps[i]));
-    });
+    let labels: Vec<String> = temps.iter().map(|t| fmt::temperature(*t, s.fahrenheit)).collect();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let tip = Some("The hottest sensor holding this for 30 seconds");
+    cy += choice_row(ui, "Temperature above", tip, "set.hotalert", &labels, &temps, s.hot_alert_celsius, 1, |s, v| s.hot_alert_celsius = v, x, cy, w);
     if app.store.snapshot.battery.present {
-        let charges = [0, 80, 90, 100];
-        let bsel = charges.iter().position(|v| *v == s.charge_alert).unwrap_or(0);
-        cy += row(ui, "Battery charged to", Some("A notification on power, to unplug and spare the battery"), None, x, cy, w, |ui, r, m| {
-            seg_right(ui, "set.charge", r, m, &["Off", "80%", "90%", "100%"], bsel, true, |i| change(move |s| s.charge_alert = charges[i]));
-        });
+        let tip = Some("A notification on power, to unplug and spare the battery");
+        cy += choice_row(ui, "Battery charged to", tip, "set.charge", &["Off", "80%", "90%", "100%"], &[0, 80, 90, 100], s.charge_alert, 0, |s, v| s.charge_alert = v, x, cy, w);
     }
     cy - y
 }
@@ -318,10 +289,7 @@ fn typeface(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     fit_text(ui, "Data 0.7 GB · 69% · 1,960 MB", sample, shade::TEXT, Rect::new(x, cy, w, sh));
     cy += sh + 8.0;
     let zeros: Vec<&str> = Zero::ALL.iter().map(|z| z.label()).collect();
-    let zsel = Zero::ALL.iter().position(|z| *z == s.typeface.zero).unwrap_or(0);
-    cy += row(ui, "Zero", None, None, x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.zero", r, m, &zeros, zsel, true, |i| change(move |s| s.typeface.zero = Zero::ALL[i]));
-    });
+    cy += choice_row(ui, "Zero", None, "set.zero", &zeros, &Zero::ALL, s.typeface.zero, 0, |s, v| s.typeface.zero = v, x, cy, w);
     let glyphs = strings(&["Round a", "Crossed 7", "Straight 6 9"]);
     let gon = [s.typeface.round_a, s.typeface.crossed_seven, s.typeface.straight_six_nine];
     let gw = segments_width(ui, &glyphs);
@@ -354,25 +322,16 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             action(move |app: &mut App| {
                 // Only asked when there are readings old enough to lose.
                 let loses = oldest.is_some_and(|o| o < velm_core::sys::now() - d as f64 * 86400.0);
-                if d < days && loses {
-                    crate::app::run_free(move || {
-                        if crate::app::confirm(
-                            &format!("Delete readings older than {d} days?"),
-                            "History and alerts from before then are removed now and can't be brought back.",
-                            "Delete",
-                            true,
-                        ) {
-                            crate::app::post(move |app| {
-                                app.store.settings.history_days = d;
-                                app.store.set_history_retention(d);
-                                app.settings_changed();
-                            });
-                        }
-                    });
-                } else {
+                let keep = move |app: &mut App| {
                     app.store.settings.history_days = d;
                     app.store.set_history_retention(d);
                     app.settings_changed();
+                };
+                if d < days && loses {
+                    let message = "History and alerts from before then are removed now and can't be brought back.";
+                    crate::app::confirm_then(&format!("Delete readings older than {d} days?"), message, "Delete", keep);
+                } else {
+                    keep(app);
                 }
             })
         });
@@ -381,13 +340,9 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let label = "Clear";
         let bw = pill_width(ui, label, true);
         let clear = action(|_| {
-            crate::app::run_free(|| {
-                if crate::app::confirm("Delete all history?", "Every saved reading and alert is removed now and can't be brought back.", "Delete", true) {
-                    crate::app::post(|app| {
-                        app.store.clear_history();
-                        app.refresh();
-                    });
-                }
+            crate::app::confirm_then("Delete all history?", "Every saved reading and alert is removed now and can't be brought back.", "Delete", |app| {
+                app.store.clear_history();
+                app.refresh();
             });
         });
         pill(ui, "set.clear", Rect::new(r - bw, m - 12.0, bw, 24.0), label, true, oldest.is_some(), Some(clear));

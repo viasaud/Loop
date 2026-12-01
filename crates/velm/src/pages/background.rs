@@ -3,15 +3,18 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{app_icon, cpu_capacity, glow_dot, percent_text, table_head};
-use super::tools::{icon_button, ICON, PITCH, ROW};
+use super::common::{app_icon, cpu_capacity, percent_text, table};
+use super::text::plural;
+use super::tools::{icon_button, name_and_aside_in, usage, ICON, USAGE_W};
 use crate::app::{ask, App, Pending};
+use crate::shell;
 use crate::store::ChartRange;
-use crate::ui::ctx::{action, id, Action, Ui};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::ctx::{action, Action, Ui};
+use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{metrics, shade, status, Color, Typo};
-use crate::ui::widgets::{fit_text, row_button, toggle};
+use crate::ui::theme::{metrics, shade, status, Typo};
+use crate::ui::theme::metrics::LIST_ROW;
+use crate::ui::widgets::{link, page_title, list_row, toggle, verdict};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use velm_core::apphistory::AppUsage;
@@ -218,23 +221,15 @@ impl Row {
     }
 }
 
-fn plural(n: usize, one: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
-}
-
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     app.store.refresh_background_items(false);
     let app = &*app;
     let st = &app.store;
 
-    let mut cy = y;
-    let title_h = 24.0;
-    let th = line_height(Typo::TITLE);
-    ui.p.text("Background", Typo::TITLE, shade::TEXT, x, cy + (title_h - th) / 2.0);
-    cy += title_h + 16.0;
+    let mut cy = y + page_title(ui, "Background", x, y, w);
 
     let Some(items) = st.background_items.clone() else {
-        cy += verdict(ui, "Reading the background task database", "", shade::TEXT3, shade::TEXT2, x, cy, w);
+        cy += verdict(ui, "Reading the background task database", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
         return cy - y;
     };
     let items = with_turned_off(items);
@@ -255,15 +250,10 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         if list.is_empty() {
             continue;
         }
-        cy += 30.0;
-        cy += table_head(ui, title, None, x, cy, w);
-        for r in list.iter() {
-            row(ui, r, now, cap, x, cy, w);
-            cy += PITCH;
-        }
-        cy -= PITCH - ROW;
+        cy += metrics::SECTION_GAP;
+        cy += table(ui, title, None, "", list.iter(), x, cy, w, |ui, r, ry| row(ui, r, now, cap, x, ry, w));
     }
-    cy += 30.0;
+    cy += metrics::SECTION_GAP;
     cy += footnote(ui, x, cy);
     cy - y
 }
@@ -272,7 +262,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Something nobody vouches for comes before anything else.
 fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f64, y: f64, w: f64) -> f64 {
     if rows.is_empty() {
-        return verdict(ui, "0 login items and 0 background items", "None registered with Background Task Management or in the LaunchAgents and LaunchDaemons folders", shade::TEXT3, shade::TEXT2, x, y, w);
+        return verdict(ui, "0 login items and 0 background items", "None registered with Background Task Management or in the LaunchAgents and LaunchDaemons folders", shade::TEXT3, shade::TEXT2, None, x, y, w);
     }
     let mut parts = Vec::new();
     if login > 0 {
@@ -286,7 +276,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
     let doubtful: Vec<&Row> = rows.iter().filter(|r| r.doubtful && r.on()).collect();
     if let [one] = doubtful.as_slice() {
         let why = if one.item.is_unsigned { "is unsigned" } else { "has no developer name or Team ID in its code signature" };
-        return verdict(ui, &headline, &format!("{} {why}, and is switched on", one.title), status::WARNING, status::WARNING, x, y, w);
+        return verdict(ui, &headline, &format!("{} {why}, and is switched on", one.title), status::WARNING, status::WARNING, None, x, y, w);
     }
     if doubtful.len() > 1 {
         let unsigned = doubtful.iter().filter(|r| r.item.is_unsigned).count();
@@ -296,6 +286,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
             &format!("{} switched-on items lack a developer name or Team ID ({unsigned} unsigned)", doubtful.len()),
             status::WARNING,
             status::WARNING,
+            None,
             x,
             y,
             w,
@@ -312,20 +303,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
         bits.push(format!("CPU {} · memory {}", percent_text(cpu / cap * 100.0), fmt::bytes(mem)));
     }
     bits.push(format!("{off} off"));
-    verdict(ui, &headline, &bits.join(" · "), status::GOOD, shade::TEXT2, x, y, w)
-}
-
-/// The page's sentence: a lit dot, the headline, and a quieter line under it.
-pub(super) fn verdict(ui: &mut Ui, headline: &str, detail: &str, dot: Color, ink: Color, x: f64, y: f64, w: f64) -> f64 {
-    let hh = line_height(Typo::HERO);
-    let dh = line_height(Typo::ROW);
-    glow_dot(ui, Point::new(x + 5.0, y + hh / 2.0), dot);
-    fit_text(ui, headline, Typo::HERO, shade::TEXT, Rect::new(x + 22.0, y, w - 22.0, hh));
-    if detail.is_empty() {
-        return hh;
-    }
-    ui.p.text_in(detail, Typo::ROW, ink, Rect::new(x + 22.0, y + hh + 6.0, w - 22.0, dh), Align::Left, Truncate::Tail);
-    hh + 6.0 + dh
+    verdict(ui, &headline, &bits.join(" · "), status::GOOD, shade::TEXT2, None, x, y, w)
 }
 
 /// The switch: 32 wide, and the gap before the remove slot.
@@ -336,38 +314,29 @@ const SWITCH_GAP: f64 = 12.0;
 /// running), a switch, and a way to remove it. The row opens its process in Apps while it runs.
 fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     let item = &r.item;
-    let mid = y + ROW / 2.0;
+    let mid = y + LIST_ROW / 2.0;
     let first_pid = r.procs.first().map(|p| p.pid);
     let click: Option<Action> = first_pid.map(|pid| action(move |app: &mut App| app.store.reveal_process(pid)));
-    row_button(ui, &format!("bg.{}", item.id), Rect::new(x - 8.0, y, w + 16.0, ROW), metrics::CONTROL_RADIUS, shade::SELECTED, click);
+    list_row(ui, &format!("bg.{}", item.id), x, y, w, click);
     ui.tip(&tooltip(r, now));
     ui.menu(row_menu(r));
 
     let icon = if item.kind == ItemKind::LoginItem { item.url.clone() } else { item.parent_path.clone().or_else(|| item.executable_path.as_deref().and_then(velm_core::processes::bundle_path)) };
     app_icon(ui, icon.as_deref(), x, mid, 20.0);
 
-    let (cpu_w, mem_w) = (56.0, 80.0);
     let remove_x = x + w - ICON + 4.0;
     let switch_x = remove_x - SWITCH_GAP - SWITCH_W;
-    let figures_x = switch_x - 20.0 - cpu_w - mem_w;
-    let name_x = x + 30.0;
-    let name_room = figures_x - name_x - 16.0;
+    let figures_x = switch_x - 20.0 - USAGE_W;
+    // Which part of its app it is, when the title is its app's, then who made it.
+    let aside = match &r.helper {
+        Some(h) => format!("{h} · {}", r.maker),
+        None => r.maker.clone(),
+    };
     let name_ink = if r.on() { shade::TEXT } else { shade::TEXT2 };
-    let nw = ui.p.text_in(&r.title, Typo::ROW, name_ink, Rect::new(name_x, y, (name_room * 0.6).max(name_room - 140.0), ROW), Align::Left, Truncate::Tail);
-    let ax = name_x + nw + 10.0;
-    if name_x + name_room - ax > 30.0 {
-        // Which part of its app it is, when the title is its app's, then who made it.
-        let aside = match &r.helper {
-            Some(h) => format!("{h} · {}", r.maker),
-            None => r.maker.clone(),
-        };
-        ui.p.text_in(&aside, Typo::BODY, if r.doubtful { status::WARNING } else { shade::TEXT3 }, Rect::new(ax, y, name_x + name_room - ax, ROW), Align::Left, Truncate::Tail);
-    }
+    name_and_aside_in(ui, &r.title, name_ink, &aside, if r.doubtful { status::WARNING } else { shade::TEXT3 }, x + 30.0, y, figures_x - x - 30.0 - 16.0);
 
     if r.running() {
-        // A share of the whole processor, as the Apps page shows it.
-        ui.p.text_in(&percent_text(r.cpu() / cap * 100.0), Typo::BODY, shade::TEXT, Rect::new(figures_x, y, cpu_w, ROW), Align::Right, Truncate::Tail);
-        ui.p.text_in(&fmt::bytes(r.memory()), Typo::BODY, shade::TEXT, Rect::new(figures_x + cpu_w, y, mem_w, ROW), Align::Right, Truncate::Tail);
+        usage(ui, r.cpu() / cap, r.memory(), shade::TEXT, figures_x, y);
     } else {
         let state = if r.busy.is_some() {
             if r.on() { "Turning on" } else { "Turning off" }
@@ -376,7 +345,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        ui.p.text_in(state, Typo::BODY, shade::TEXT3, Rect::new(figures_x, y, cpu_w + mem_w, ROW), Align::Right, Truncate::Tail);
+        ui.p.text_in(state, Typo::BODY, shade::TEXT3, Rect::new(figures_x, y, USAGE_W, LIST_ROW), Align::Right, Truncate::Tail);
     }
 
     // The switch, drawn after the row so it takes the click.
@@ -481,62 +450,24 @@ fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
     let h = line_height(typo);
     let lead = "Showing the last complete list: reading /private/var/db/com.apple.backgroundtaskmanagement needs Full Disk Access.";
     let lw = ui.p.text(lead, typo, status::WARNING, x, y);
-    let label = "Allow";
-    let ax = x + lw + 10.0;
-    let aw = ui.p.text_width(label, Typo::BODY_STRONG);
-    let (hover, _) = ui.hit(id("bg.access"), Rect::new(ax, y - 2.0, aw, h + 4.0), Some(action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))));
-    ui.tip("Open Privacy & Security › Full Disk Access, then switch Velm on. Already on? Remove Velm with − and add it again: the switch belongs to an older build");
-    ui.p.text(label, Typo::BODY_STRONG, if hover { shade::TEXT } else { shade::TEXT2 }, ax, y);
+    let tip = "Open Privacy & Security › Full Disk Access, then switch Velm on. Already on? Remove Velm with − and add it again: the switch belongs to an older build";
+    link(ui, "bg.access", "Allow", Typo::BODY_STRONG, x + lw + 10.0, y, Some(tip), Some(action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))));
     h
 }
 
 /// One quiet line at the end: where macOS keeps its own switches.
 fn footnote(ui: &mut Ui, x: f64, y: f64) -> f64 {
-    let typo = Typo::CAPTION;
-    let label = "Login Items Settings";
-    let lw = ui.p.text_width(label, typo);
-    let h = line_height(typo);
-    let (hover, _) = ui.hit(id("bg.settings"), Rect::new(x, y - 2.0, lw, h + 4.0), Some(action(|_| open_settings())));
-    ui.tip("Open Login Items & Extensions in System Settings");
-    ui.p.text(label, typo, if hover { shade::TEXT } else { shade::TEXT2 }, x, y);
-    h
+    link(ui, "bg.settings", "Login Items Settings", Typo::CAPTION, x, y, Some("Open Login Items & Extensions in System Settings"), Some(action(|_| open_settings())));
+    line_height(Typo::CAPTION)
 }
 
 // MARK: Changes
 
-/// Runs a command; true when it exited cleanly.
-fn run(command: &[String]) -> bool {
-    let Some((program, args)) = command.split_first() else { return false };
-    std::process::Command::new(program).args(args).output().is_ok_and(|o| o.status.success())
-}
-
-/// What osascript answered, or why it didn't: None when the person pressed Cancel.
-fn osascript(script: &str) -> Result<String, Option<String>> {
-    match std::process::Command::new("/usr/bin/osascript").args(["-e", script]).output() {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-        Ok(o) => {
-            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            // -128 is the person pressing Cancel.
-            Err((!err.contains("-128")).then_some(err))
-        }
-        Err(e) => Err(Some(e.to_string())),
-    }
-}
-
-/// Text inside an AppleScript string literal.
-fn applescript_text(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Commands run as root, behind macOS's password prompt; Velm never sees the password. The
-/// first command must succeed; the rest are tried after it.
+/// Commands run as root, behind macOS's password prompt. The first command must succeed; the
+/// rest are tried after it.
 fn as_admin(commands: &[Vec<String>]) -> Result<(), Option<String>> {
-    let line = |c: &Vec<String>| c.iter().map(|w| bg::shell_quote(w)).collect::<Vec<_>>().join(" ");
-    let mut shell = line(&commands[0]);
-    for c in &commands[1..] {
-        shell += &format!(" && ({} || true)", line(c));
-    }
-    osascript(&format!("do shell script \"{}\" with administrator privileges", applescript_text(&shell))).map(|_| ())
+    let rest: String = commands[1..].iter().map(|c| format!(" && ({} || true)", shell::line(c))).collect();
+    shell::as_root(&(shell::line(&commands[0]) + &rest))
 }
 
 /// After a change: macOS's list read afresh, and the row let go.
@@ -549,10 +480,10 @@ fn finish(id: String, failure: Option<String>) {
         app.store.background_complete = complete;
         app.store.background_busy.remove(&id);
         app.refresh();
-        if let Some(f) = failure {
-            crate::app::run_free(move || crate::app::notice("Couldn't do that", &f));
-        }
     });
+    if let Some(f) = failure {
+        shell::report_failure(f);
+    }
 }
 
 /// Turns an item off or on. A launchd job is switched with `launchctl` (a daemon's behind
@@ -579,9 +510,9 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
             match bg::switch_commands(&item, on, uid) {
                 Some(cmds) if bg::needs_admin(&item, false) => as_admin(&cmds).err().flatten(),
                 Some(cmds) => {
-                    let ok = run(&cmds[0]);
+                    let ok = shell::run(&cmds[0]);
                     for c in &cmds[1..] {
-                        run(c);
+                        shell::run(c);
                     }
                     (!ok).then(|| format!("launchctl couldn't turn {title} {}.", if on { "on" } else { "off" }))
                 }
@@ -594,14 +525,14 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
 
 /// Puts an app back in the login items.
 fn add_login_item(path: &str) -> Result<(), Option<String>> {
-    let p = applescript_text(path);
-    osascript(&format!("tell application \"System Events\" to make login item at end with properties {{path:\"{p}\", hidden:false}}")).map(|_| ())
+    let p = shell::applescript_text(path);
+    shell::osascript(&format!("tell application \"System Events\" to make login item at end with properties {{path:\"{p}\", hidden:false}}")).map(|_| ())
 }
 
 /// Takes an app out of the login items, found by where it is or, failing that, by name. Some
 /// apps keep their login item to themselves; for those, System Settings opens instead.
 fn remove_login_item(path: &str, name: &str) -> Result<(), Option<String>> {
-    let (p, n) = (applescript_text(path), applescript_text(name));
+    let (p, n) = (shell::applescript_text(path), shell::applescript_text(name));
     let script = format!(
         "tell application \"System Events\"
             if (count of (every login item whose path is \"{p}\" or path is \"{p}/\")) > 0 then
@@ -615,7 +546,7 @@ fn remove_login_item(path: &str, name: &str) -> Result<(), Option<String>> {
             return \"missing\"
         end tell"
     );
-    match osascript(&script) {
+    match shell::osascript(&script) {
         Ok(answer) if answer == "ok" => Ok(()),
         Ok(_) => {
             crate::app::post_send(|_| open_settings());
@@ -689,18 +620,13 @@ fn remove_plist(item: &BackgroundItem, admin: bool) -> Option<String> {
     let dest = trash_path(&name);
     let stop = bg::stop_command(item, uid);
     if admin {
-        let line = |c: &[String]| c.iter().map(|w| bg::shell_quote(w)).collect::<Vec<_>>().join(" ");
         // Stopping is tried first and fails harmlessly when it isn't running; the move is what
         // has to succeed, so its result is the script's.
-        let mv = line(&["/bin/mv".to_string(), plist.clone(), dest]);
-        let shell = match stop {
-            Some(s) => format!("{} ; {mv}", line(&s)),
-            None => mv,
-        };
-        return osascript(&format!("do shell script \"{}\" with administrator privileges", applescript_text(&shell))).err().flatten();
+        let mv = shell::line(&["/bin/mv".to_string(), plist.clone(), dest]);
+        return shell::as_root(&stop.map_or(mv.clone(), |s| format!("{} ; {mv}", shell::line(&s)))).err().flatten();
     }
     if let Some(s) = stop {
-        run(&s);
+        shell::run(&s);
     }
     std::fs::rename(&plist, &dest).err().map(|e| format!("Couldn't move {name} to the Trash: {e}"))
 }

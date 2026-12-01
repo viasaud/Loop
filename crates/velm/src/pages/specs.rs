@@ -1,11 +1,11 @@
 //! The Specs page: what the Mac is made of, every fixed fact in one place, so the other pages
 //! can keep to what changes.
 
-use super::hardware::fact_rows;
+use super::common::fact_rows;
 use crate::app::App;
 use crate::ui::ctx::Ui;
-use crate::ui::paint::line_height;
-use crate::ui::theme::{shade, Typo};
+use crate::ui::theme::metrics;
+use crate::ui::widgets::{flow_columns, page_title};
 use velm_core::format as fmt;
 use velm_core::models::{BatterySnapshot, DiskSnapshot};
 use velm_core::specs::MacSpecs;
@@ -31,10 +31,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let Some(specs) = &st.specs else { return 0.0 };
     let s = &st.snapshot;
 
-    let mut cy = y;
-    let tabs_h = 24.0;
-    ui.p.text("Specs", Typo::TITLE, shade::TEXT, x, cy + (tabs_h - line_height(Typo::TITLE)) / 2.0);
-    cy += tabs_h + 16.0;
+    let cy = y + page_title(ui, "Specs", x, y, w);
 
     let mut sections: Vec<(&str, Facts)> = vec![
         ("Mac", mac(specs)),
@@ -48,20 +45,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     sections.extend(app.page_state.displays.iter().map(|(name, facts)| (name.as_str(), facts.clone())));
     sections.retain(|(_, f)| !f.is_empty());
 
-    // Two columns when each has room, every table going under the shorter one so they end
-    // about level; else one under the other, in order.
-    let gap = 56.0;
-    let side_by_side = w >= 380.0 * 2.0 + gap;
-    let cw = if side_by_side { (w - gap) / 2.0 } else { w };
-    let between = 40.0;
-    let mut bottoms = [cy, cy];
-    for (title, facts) in &sections {
-        let col = if side_by_side && bottoms[1] < bottoms[0] { 1 } else { 0 };
-        let top = bottoms[col] + if bottoms[col] > cy { between } else { 0.0 };
-        let h = fact_rows(ui, title, facts, x + col as f64 * (cw + gap), top, cw);
-        bottoms[col] = top + h;
-    }
-    bottoms[0].max(bottoms[1]) - y
+    let tables = sections.iter().map(|(title, facts)| move |ui: &mut Ui, x, y, w| fact_rows(ui, title, facts, x, y, w));
+    cy - y + flow_columns(ui, x, cy, w, metrics::MIN_COLUMN, f64::INFINITY, tables)
 }
 
 fn fact(name: &str, value: impl Into<String>) -> (String, String) {

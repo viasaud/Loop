@@ -72,3 +72,21 @@ pub fn sensor_fans(s: &SensorSnapshot) -> String {
     let label = if s.fans.len() == 1 { "Fan" } else { "Fastest fan" };
     format!("{label} {} rpm", fmt::count(fmt::whole(fastest)))
 }
+
+/// "1 agent", "3 agents", "2 processes".
+pub fn plural(n: usize, one: &str) -> String {
+    match n {
+        1 => format!("1 {one}"),
+        _ if one.ends_with('s') => format!("{n} {one}es"),
+        _ => format!("{n} {one}s"),
+    }
+}
+
+/// "3000", "3000 and 8080", "3000, 5173 and 8080".
+pub fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}

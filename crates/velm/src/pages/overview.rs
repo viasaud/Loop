@@ -10,7 +10,7 @@ use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Path, Truncate};
 use crate::ui::theme::{metrics, severity_color, shade, status, Typo, Weight};
-use crate::ui::widgets::{card, card_surface, fit_text, row_button, rule};
+use crate::ui::widgets::{self, card, card_surface, row_button, rule};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
@@ -58,66 +58,18 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let health = &app.store.health;
     let warnings: Vec<_> = app.store.insights.iter().filter(|i| i.severity >= Severity::Warning).collect();
-    let worst = warnings.first().map(|i| (i.id.clone(), i.app_id.clone()));
-    let hh = line_height(Typo::HERO);
-    let dh = line_height(Typo::ROW);
-    // The detail says why, and often names the app to blame at its end: it gets a second line
-    // rather than losing that end, and the chevron follows its last word.
-    let chevron_room = if worst.is_some() { 22.0 } else { 0.0 };
-    let lines = wrap(ui, &health.detail, Typo::ROW, w - 22.0 - chevron_room, 2);
-    let lines_h = lines.len().max(1) as f64 * dh;
-    let block = Rect::new(x, y, w, hh + 6.0 + lines_h);
-    let hover = if let Some((wid, wapp)) = worst.clone() {
-        ui.hit(id("overview.verdict"), block, Some(action(move |app: &mut App| app.store.open_alert(&wid, wapp.as_deref())))).0
-    } else {
-        false
-    };
-    common::glow_dot(ui, Point::new(x + 5.0, y + hh / 2.0), severity_color(health.severity));
-    // A headline naming an app can be long: it shrinks a little before it is cut.
-    fit_text(ui, &health.headline, Typo::HERO, shade::TEXT, Rect::new(x + 22.0, y, w - 22.0, hh));
-    let ink = if worst.is_some() && hover { shade::TEXT } else { shade::TEXT2 };
-    let mut ly = y + hh + 6.0;
-    let mut dw = 0.0;
-    for line in &lines {
-        dw = ui.p.text_in(line, Typo::ROW, ink, Rect::new(x + 22.0, ly, w - 22.0 - chevron_room, dh), Align::Left, Truncate::Tail);
-        ly += dh;
-    }
-    if worst.is_some() {
-        ui.p.symbol("chevron.right", 9.0, Weight::Semibold, ink, Point::new(x + 22.0 + dw + 10.0 + if hover { 2.0 } else { 0.0 }, ly - dh / 2.0));
-    }
-    let mut h = hh + 6.0 + lines_h;
+    let link = warnings.first().map(|i| {
+        let (wid, wapp) = (i.id.clone(), i.app_id.clone());
+        ("overview.verdict", action(move |app: &mut App| app.store.open_alert(&wid, wapp.as_deref())))
+    });
+    let mut h = widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), shade::TEXT2, link, x, y, w);
     if warnings.len() > 1 {
         let text = if warnings.len() == 2 { "1 more active alert".to_string() } else { format!("{} more active alerts", warnings.len() - 1) };
-        let bh = line_height(Typo::BODY);
         // Listed under the busiest apps, in the alerts.
         ui.p.text(&text, Typo::BODY, shade::TEXT3, x + 22.0, y + h + 8.0);
-        h += 8.0 + bh;
+        h += 8.0 + line_height(Typo::BODY);
     }
     h
-}
-
-/// Breaks text into at most `max_lines` lines of `w` at word boundaries; whatever is left over
-/// joins the last line, which is cut with an ellipsis when drawn.
-fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut words = text.split_whitespace().peekable();
-    while words.peek().is_some() {
-        if lines.len() + 1 == max_lines {
-            lines.push(words.collect::<Vec<_>>().join(" "));
-            break;
-        }
-        let mut line = String::new();
-        while let Some(word) = words.peek() {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if !line.is_empty() && ui.p.text_width(&candidate, typo) > w {
-                break;
-            }
-            line = candidate;
-            words.next();
-        }
-        lines.push(line);
-    }
-    lines
 }
 
 struct Reading {
@@ -136,61 +88,24 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let store = &app.store;
     let s = &store.snapshot;
     let n = SLOTS + 2;
+    // A reading against a whole (`full`) is a share of it; the others scale to their own line.
+    let reading = |page, label, value, trend, min_span, alert, full| Reading { page, label, value, aside: None, trend, min_span, alert, full };
+    let recent = |k| store.recent(k, n);
     let mut items = vec![
+        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), Some(1.0)),
         Reading {
-            page: Page::Cpu,
-            label: "CPU",
-            value: common::percent_text(s.cpu.total() * 100.0),
-            aside: None,
-            trend: store.recent(MetricKey::Cpu, n),
-            min_span: 0.2,
-            alert: store.alert_on(&["cpu."]),
-            full: Some(1.0),
-        },
-        Reading {
-            page: Page::Memory,
-            label: "Memory",
-            value: common::percent_text(s.memory.used_fraction() * 100.0),
             aside: Some(fmt::bytes(s.memory.used())),
-            trend: store.recent(MetricKey::Memory, n),
-            min_span: 0.1,
-            alert: store.alert_on(&["memory.pressure", "growth."]),
-            full: Some(1.0),
+            ..reading(Page::Memory, "Memory", common::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), Some(1.0))
         },
     ];
     if s.gpu.available {
-        items.push(Reading {
-            page: Page::Gpu,
-            label: "GPU",
-            value: common::percent_text(s.gpu.utilization * 100.0),
-            aside: None,
-            trend: store.recent(MetricKey::Gpu, n),
-            min_span: 0.2,
-            alert: None,
-            full: Some(1.0),
-        });
+        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, Some(1.0)));
     } else if s.disk.boot().is_some() {
-        items.push(Reading {
-            page: Page::Disk,
-            label: "Disk",
-            value: flow_total(s.disk.read_rate, s.disk.write_rate),
-            aside: None,
-            trend: sum(store.recent(MetricKey::DiskRead, n), store.recent(MetricKey::DiskWrite, n)),
-            min_span: 1024.0 * 1024.0,
-            alert: store.alert_on(&["disk.low"]),
-            full: None,
-        });
+        let trend = sum(recent(MetricKey::DiskRead), recent(MetricKey::DiskWrite));
+        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), None));
     }
-    items.push(Reading {
-        page: Page::Network,
-        label: "Network",
-        value: flow_network(&s.network).0,
-        aside: None,
-        trend: sum(store.recent(MetricKey::NetDown, n), store.recent(MetricKey::NetUp, n)),
-        min_span: 8.0 * 1024.0,
-        alert: None,
-        full: None,
-    });
+    let trend = sum(recent(MetricKey::NetDown), recent(MetricKey::NetUp));
+    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, None));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
     let h = 16.0 + line_height(Typo::CAPTION) + 6.0 + line_height(Typo::TILE) + 14.0 + line_h;

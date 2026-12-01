@@ -1,20 +1,19 @@
 //! The Developer page: what you have running. One sentence on it, then the coding agents and
 //! the servers you started, a row each; macOS's own listeners get one quiet line at the end.
 
-use super::common::{cpu_capacity, glow_dot, percent_text, table_head};
+use super::common::{cpu_capacity, percent_text, table};
+use super::text::{and_list, plural};
 use crate::app::{ask, App, Pending};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
-use crate::ui::widgets::{fit_text, row_button};
+use crate::ui::theme::metrics::LIST_ROW;
+use crate::ui::widgets::{self, link, page_title, list_row};
 use velm_core::format as fmt;
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
 
-/// A row, and the step from one row to the next, as the hardware pages' lists have them.
-pub(super) const ROW: f64 = 36.0;
-pub(super) const PITCH: f64 = 38.0;
 /// A row's icon buttons, and the room they take at its trailing edge.
 pub(super) const ICON: f64 = 26.0;
 const ICONS_W: f64 = ICON * 2.0 + 2.0;
@@ -28,49 +27,22 @@ pub fn developer(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mine: Vec<&ListeningPort> = d.ports.iter().filter(|p| !p.is_system).collect();
     let system: Vec<&ListeningPort> = d.ports.iter().filter(|p| p.is_system).collect();
 
-    let mut cy = y;
-    let tabs_h = 24.0;
-    let th = line_height(Typo::TITLE);
-    ui.p.text("Developer", Typo::TITLE, shade::TEXT, x, cy + (tabs_h - th) / 2.0);
-    cy += tabs_h + 16.0;
+    let mut cy = y + page_title(ui, "Developer", x, y, w);
     cy += verdict(ui, &d, &mine, x, cy, w);
 
     if !d.agents.is_empty() {
-        cy += 30.0;
-        cy += table_head(ui, "Coding agents", None, x, cy, w);
-        for s in &d.agents {
-            agent_row(ui, s, now, cap, x, cy, w);
-            cy += PITCH;
-        }
-        cy -= PITCH - ROW;
+        cy += metrics::SECTION_GAP;
+        cy += table(ui, "Coding agents", None, "", &d.agents, x, cy, w, |ui, s, ry| agent_row(ui, s, now, cap, x, ry, w));
     }
     if !mine.is_empty() {
-        cy += 30.0;
-        cy += table_head(ui, "Listening TCP ports", None, x, cy, w);
-        for p in &mine {
-            server_row(app, ui, p, x, cy, w);
-            cy += PITCH;
-        }
-        cy -= PITCH - ROW;
+        cy += metrics::SECTION_GAP;
+        cy += table(ui, "Listening TCP ports", None, "", &mine, x, cy, w, |ui, p, ry| server_row(app, ui, p, x, ry, w));
     }
     if !system.is_empty() {
-        cy += 30.0;
+        cy += metrics::SECTION_GAP;
         cy += macos_line(ui, &system, x, cy, w);
     }
     cy - y
-}
-
-fn plural(n: usize, one: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
-}
-
-/// "3000", "3000 and 8080", "3000, 5173 and 8080".
-fn and_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
 }
 
 /// How things stand, in one sentence, and the one detail worth knowing: a server other devices
@@ -101,21 +73,15 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
         let mut bits = Vec::new();
         if agents > 0 {
             // Working: at least 1% of one core within the last 15 seconds.
-            bits.push(format!("{working} of {agents} agent{} working (≥ 1% of one core in the last 15s)", if agents == 1 { "" } else { "s" }));
+            bits.push(format!("{working} of {} working (≥ 1% of one core in the last 15s)", plural(agents, "agent")));
         }
         if !servers.is_empty() {
             bits.push(if servers.len() == 1 { "listener bound to loopback only".into() } else { "all listeners bound to loopback only".to_string() });
         }
         (bits.join(" · "), status::GOOD)
     };
-
-    let hh = line_height(Typo::HERO);
-    let dh = line_height(Typo::ROW);
-    glow_dot(ui, Point::new(x + 5.0, y + hh / 2.0), dot);
-    fit_text(ui, &headline, Typo::HERO, shade::TEXT, Rect::new(x + 22.0, y, w - 22.0, hh));
     let ink = if exposed.is_empty() { shade::TEXT2 } else { status::WARNING };
-    ui.p.text_in(&detail, Typo::ROW, ink, Rect::new(x + 22.0, y + hh + 6.0, w - 22.0, dh), Align::Left, Truncate::Tail);
-    hh + 6.0 + dh
+    widgets::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
 }
 
 /// An icon button with no frame: a quiet glyph that lights up, on a soft round, under the
@@ -140,19 +106,34 @@ fn icon_slots(x: f64, w: f64, mid: f64) -> (Rect, Rect) {
 
 /// A name, then something quieter after it: the row's left side.
 pub(super) fn name_and_aside(ui: &Ui, name: &str, aside: &str, x: f64, y: f64, w: f64) {
-    let nw = ui.p.text_in(name, Typo::ROW, shade::TEXT, Rect::new(x, y, (w * 0.6).max(w - 140.0).min(w), ROW), Align::Left, Truncate::Tail);
+    name_and_aside_in(ui, name, shade::TEXT, aside, shade::TEXT3, x, y, w);
+}
+
+/// `name_and_aside` in inks of the row's choosing.
+pub(super) fn name_and_aside_in(ui: &Ui, name: &str, name_ink: Color, aside: &str, aside_ink: Color, x: f64, y: f64, w: f64) {
+    let nw = ui.p.text_in(name, Typo::ROW, name_ink, Rect::new(x, y, (w * 0.6).max(w - 140.0).min(w), LIST_ROW), Align::Left, Truncate::Tail);
     let ax = x + nw + 10.0;
     if !aside.is_empty() && x + w - ax > 30.0 {
-        ui.p.text_in(aside, Typo::BODY, shade::TEXT3, Rect::new(ax, y, x + w - ax, ROW), Align::Left, Truncate::Middle);
+        ui.p.text_in(aside, Typo::BODY, aside_ink, Rect::new(ax, y, x + w - ax, LIST_ROW), Align::Left, Truncate::Middle);
     }
+}
+
+/// The width of `usage`'s two figures.
+pub(super) const USAGE_W: f64 = 56.0 + 80.0;
+
+/// What something running costs, as a row's figures: its share of the whole processor, then
+/// its memory.
+pub(super) fn usage(ui: &Ui, cpu_share: f64, memory: u64, ink: Color, x: f64, y: f64) {
+    ui.p.text_in(&percent_text(cpu_share * 100.0), Typo::BODY, ink, Rect::new(x, y, 56.0, LIST_ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&fmt::bytes(memory), Typo::BODY, ink, Rect::new(x + 56.0, y, 80.0, LIST_ROW), Align::Right, Truncate::Tail);
 }
 
 /// A coding agent: whether it is working, where, for how long, what it costs, and a way to its
 /// folder or to end it. The row itself opens it in Apps.
 fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, w: f64) {
-    let mid = y + ROW / 2.0;
+    let mid = y + LIST_ROW / 2.0;
     let pid = s.pid;
-    row_button(ui, &format!("agent.{pid}"), Rect::new(x - 8.0, y, w + 16.0, ROW), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
+    list_row(ui, &format!("agent.{pid}"), x, y, w, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
     let place = if s.project.is_empty() || s.project == "—" { fmt::abbreviate_home(&s.cwd) } else { s.project.clone() };
     ui.tip(&format!(
         "{} (CPU ≥ 1% of one core in the last 15s: {})\nPID {} · {} subprocesses · started {}\n{}",
@@ -165,14 +146,12 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
     ));
 
     ui.p.circle(Point::new(x + 5.0, mid), 3.5, if s.is_working { status::GOOD } else { shade::TEXT3 });
-    let (cpu_w, mem_w) = (56.0, 80.0);
-    let figures_x = x + w - ICONS_W - 16.0 - cpu_w - mem_w;
+    let figures_x = x + w - ICONS_W - 16.0 - USAGE_W;
     let aside = format!("{place} · {}", fmt::duration(now - s.start_time));
     name_and_aside(ui, &s.agent, &aside, x + 22.0, y, figures_x - x - 22.0 - 16.0);
     let ink = if s.is_working { shade::TEXT } else { shade::TEXT2 };
-    // The session and its subprocesses, as a share of the whole processor.
-    ui.p.text_in(&percent_text(s.cpu / cap * 100.0), Typo::BODY, ink, Rect::new(figures_x, y, cpu_w, ROW), Align::Right, Truncate::Tail);
-    ui.p.text_in(&fmt::bytes(s.memory), Typo::BODY, ink, Rect::new(figures_x + cpu_w, y, mem_w, ROW), Align::Right, Truncate::Tail);
+    // The session and its subprocesses.
+    usage(ui, s.cpu / cap, s.memory, ink, figures_x, y);
 
     let (first, last) = icon_slots(x, w, mid);
     let cwd = s.cwd.clone();
@@ -183,7 +162,7 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
     icon_button(ui, &format!("agent.end.{pid}"), last, "stop.circle", "End Session", action(move |_| {
         let mut message = format!("Sends SIGTERM to {agent} (PID {pid}) in {place}.");
         if children > 0 {
-            message += &format!(" Its {children} subprocess{} normally exit with it.", if children == 1 { "" } else { "es" });
+            message += &format!(" Its {} normally exit with it.", plural(children, "subprocess"));
         }
         ask(Pending {
             title: format!("End this {agent} session?"),
@@ -211,10 +190,10 @@ fn looks_like_web(p: &ListeningPort) -> bool {
 /// reach it), what runs it and from which folder, its address, and a way to open or stop it.
 /// The row itself opens the process in Apps.
 fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64) {
-    let mid = y + ROW / 2.0;
+    let mid = y + LIST_ROW / 2.0;
     let (pid, port) = (p.pid, p.port);
     let exposed = !p.is_local_only;
-    row_button(ui, &format!("port.{}", p.id()), Rect::new(x - 8.0, y, w + 16.0, ROW), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
+    list_row(ui, &format!("port.{}", p.id()), x, y, w, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
     let reach = if exposed { "Non-loopback bind: reachable from other hosts unless a firewall blocks it" } else { "Loopback bind: reachable from this Mac only" };
     let proto = if p.is_ipv6 { "TCP6" } else { "TCP" };
     ui.tip(&match p.cwd.as_deref().map(fmt::abbreviate_home) {
@@ -230,8 +209,8 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     name_and_aside(ui, &p.process_name, &aside, x + 22.0, y, addr_right - addr_w - x - 22.0 - 16.0);
     // The address: the port bright (peach, like the dot, when other devices can reach it), the
     // host quiet before it.
-    let pw = ui.p.text_in(&port.to_string(), Typo::BODY_STRONG, if exposed { status::WARNING } else { shade::TEXT }, Rect::new(addr_right - addr_w, y, addr_w, ROW), Align::Right, Truncate::Tail);
-    ui.p.text_in(&format!("{}:", p.address), Typo::BODY, shade::TEXT3, Rect::new(addr_right - addr_w, y, addr_w - pw, ROW), Align::Right, Truncate::Tail);
+    let pw = ui.p.text_in(&port.to_string(), Typo::BODY_STRONG, if exposed { status::WARNING } else { shade::TEXT }, Rect::new(addr_right - addr_w, y, addr_w, LIST_ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&format!("{}:", p.address), Typo::BODY, shade::TEXT3, Rect::new(addr_right - addr_w, y, addr_w - pw, LIST_ROW), Align::Right, Truncate::Tail);
 
     let (first, last) = icon_slots(x, w, mid);
     if looks_like_web(p) {
@@ -298,19 +277,13 @@ fn macos_line(ui: &mut Ui, ports: &[&ListeningPort], x: f64, y: f64, w: f64) -> 
             ui.p.text("·", typo, shade::TEXT3, cx + 10.0, y);
             cx += sep;
         }
-        let r = Rect::new(cx, y - 2.0, lw, h + 4.0);
-        let (hover, _) = if name.starts_with("AirPlay Receiver") {
-            let hv = ui.hit(id(&format!("macos.{name}")), r, Some(action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension"))));
-            ui.tip("AirPlay Receiver listens on all addresses. Click to turn it off in System Settings.");
-            hv
+        let (tip, click) = if name.starts_with("AirPlay Receiver") {
+            ("AirPlay Receiver listens on all addresses. Click to turn it off in System Settings.".to_string(), action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension")))
         } else {
             let pid = *pid;
-            let hv = ui.hit(id(&format!("macos.{name}")), r, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
-            ui.tip(&format!("macOS process, PID {pid}"));
-            hv
+            (format!("macOS process, PID {pid}"), action(move |app: &mut App| app.store.reveal_process(pid)))
         };
-        ui.p.text(&label, typo, if hover { shade::TEXT } else { shade::TEXT2 }, cx, y);
-        cx += lw;
+        cx += link(ui, &format!("macos.{name}"), &label, typo, cx, y, Some(&tip), Some(click));
     }
     h
 }

@@ -194,4 +194,16 @@ pub mod metrics {
     pub const CONTROL_HEIGHT: f64 = 28.0;
     /// The page's left and right margin, shared by titles and cards.
     pub const PAGE_MARGIN: f64 = 22.0;
+    /// From the top of a page to its first block: the title row and the space under it.
+    pub const HEADER_H: f64 = 40.0;
+    /// A row of a page's table, and the step from one row to the next.
+    pub const LIST_ROW: f64 = 36.0;
+    pub const LIST_PITCH: f64 = 38.0;
+    /// Between one block of a page (a sentence, a table) and the next.
+    pub const SECTION_GAP: f64 = 30.0;
+    /// Under a page's headline chart, before the tables.
+    pub const LEAD_GAP: f64 = 44.0;
+    /// Between two columns of tables, and the least width each needs to stand side by side.
+    pub const COLUMN_SPACE: f64 = 56.0;
+    pub const MIN_COLUMN: f64 = 380.0;
 }

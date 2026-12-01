@@ -3,15 +3,16 @@
 //! every figure is there without asking, and runs the jobs themselves inside its own window:
 //! Mole's questions are answered here, and a password, when one is needed, is asked for here.
 
-use super::background::verdict;
 use super::common::{app_icon, table_head};
-use super::tools::{icon_button, name_and_aside, ICON, ROW};
+use super::text::plural;
+use super::tools::{icon_button, name_and_aside, ICON};
 use crate::app::App;
-use crate::ui::ctx::{action, id, Action, Ui};
+use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Typo, Weight};
-use crate::ui::widgets::{pill, pill_width, row_button, rule};
+use crate::ui::theme::metrics::LIST_ROW;
+use crate::ui::widgets::{link, page_header, pill, pill_width, quiet_row, list_row, rule, verdict};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use velm_core::format as fmt;
@@ -296,7 +297,6 @@ fn run_job(app: &mut App, t: Task) {
     let report = app.store.mole.reports.get(&t);
     let found = report.map_or(0, |r| r.findings.len());
     let size = report.map(|r| r.bytes).filter(|b| *b > 0).map(fmt::storage);
-    let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
     let (title, message, button) = match t {
         Task::Clean => (
             match &size {
@@ -334,36 +334,27 @@ fn run_job(app: &mut App, t: Task) {
     if matches!(t, Task::Installer | Task::Slim) && found == 0 {
         return;
     }
-    crate::app::run_free(move || {
-        if crate::app::confirm(&title, &message, button, true) {
-            crate::app::post(move |app| start(app, Work::Task(t), Job::task(t, &p, found)));
-        }
-    });
+    crate::app::confirm_then(&title, &message, button, move |app| start(app, Work::Task(t), Job::task(t, &p, found)));
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let m = &app.store.mole;
-    let mut cy = y;
-    let title_h = 24.0;
-    let th = line_height(Typo::TITLE);
-    ui.p.text("Mole", Typo::TITLE, shade::TEXT, x, cy + (title_h - th) / 2.0);
-    update_button(app, ui, x + w, cy + (title_h - metrics::CONTROL_HEIGHT) / 2.0);
-    cy += title_h + 16.0;
+    let mut cy = y + page_header(ui, "Mole", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
 
     if !m.checked {
-        cy += verdict(ui, "Looking for Mole", "", shade::TEXT3, shade::TEXT2, x, cy, w);
+        cy += verdict(ui, "Looking for Mole", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
         return cy - y;
     }
     let Some(install) = m.install.clone() else {
         return cy - y + not_installed(app, ui, x, cy, w);
     };
     cy += summary(app, ui, x, cy, w);
-    cy += 30.0;
+    cy += metrics::SECTION_GAP;
     cy += jobs(app, ui, x, cy, w);
-    cy += 30.0;
+    cy += metrics::SECTION_GAP;
     cy += apps(app, ui, x, cy, w);
-    cy += 30.0;
+    cy += metrics::SECTION_GAP;
     cy += footer(ui, &install, x, cy, w);
     cy - y
 }
@@ -398,32 +389,12 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         bits.push("Nothing cleaned with Mole yet".into());
     } else {
         let sum: u64 = freed.iter().map(|s| s.bytes()).sum();
-        bits.push(format!("{} freed over {} run{}", fmt::storage(sum), freed.len(), if freed.len() == 1 { "" } else { "s" }));
+        bits.push(format!("{} freed over {}", fmt::storage(sum), plural(freed.len(), "run")));
     }
     if let Some(d) = m.history.first().and_then(Session::date) {
         bits.push(format!("last run {}", fmt::when_minute(d, app.store.snapshot.date)));
     }
-    verdict(ui, &headline, &bits.join(" · "), dot, shade::TEXT2, x, y, w)
-}
-
-/// A quiet link: grey, white under the pointer. Returns its width.
-fn link(ui: &mut Ui, key: &str, label: &str, typo: Typo, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
-    let lw = ui.p.text_width(label, typo);
-    let h = line_height(typo);
-    let enabled = click.is_some();
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y - 3.0, lw, h + 6.0), click);
-    if let Some(t) = tip {
-        ui.tip(t);
-    }
-    let ink = if !enabled {
-        shade::TEXT3
-    } else if hover {
-        shade::TEXT
-    } else {
-        shade::TEXT2
-    };
-    ui.p.text(label, typo, ink, x, y);
-    lw
+    verdict(ui, &headline, &bits.join(" · "), dot, shade::TEXT2, None, x, y, w)
 }
 
 /// What is running, under its row: Mole's current line.
@@ -470,7 +441,7 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// A job: what it is, what its dry run found (opening to the list), and a way to run it.
 fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
-    let mid = y + ROW / 2.0;
+    let mid = y + LIST_ROW / 2.0;
     let work = Work::Task(t);
     let report = m.reports.get(&t);
     let running = m.running.as_ref() == Some(&work);
@@ -485,7 +456,7 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
             }
         })
     });
-    row_button(ui, &format!("mole.job.{}", t.raw()), Rect::new(x - 8.0, y, w + 16.0, ROW), metrics::CONTROL_RADIUS, shade::SELECTED, click);
+    list_row(ui, &format!("mole.job.{}", t.raw()), x, y, w, click);
     ui.tip(&match report {
         Some(r) => format!("{}\nMole's dry run: {}", t.detail(), r.summary),
         None => t.detail().to_string(),
@@ -506,14 +477,14 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
         } else if r.changes > 0 {
             (format!("{} to apply", r.changes), shade::TEXT)
         } else if !r.findings.is_empty() {
-            (format!("{} item{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" }), shade::TEXT)
+            (plural(r.findings.len(), "item"), shade::TEXT)
         } else {
             ("Nothing".to_string(), shade::TEXT3)
         }
     } else {
         (String::new(), shade::TEXT3)
     };
-    ui.p.text_in(&figure, Typo::BODY, ink, Rect::new(figure_x, y, FIGURE_W, ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&figure, Typo::BODY, ink, Rect::new(figure_x, y, FIGURE_W, LIST_ROW), Align::Right, Truncate::Tail);
     if opens {
         ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 9.0, Weight::Semibold, shade::TEXT3, Point::new(figure_x + FIGURE_W + 11.0, mid));
     }
@@ -529,7 +500,7 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     }
 
     let (ix, iw) = (x + 28.0, figure_x + FIGURE_W - x - 28.0);
-    let mut h = ROW;
+    let mut h = LIST_ROW;
     if running {
         h += progress_note(m, ui, ix, y + h, iw);
     } else if let Some(r) = m.results.get(&work) {
@@ -599,17 +570,13 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if let Some((_, r)) = &m.removed {
         cy += result_note(ui, "removed", r, x + 30.0, cy, w - 30.0);
     }
-    let quiet = |ui: &mut Ui, text: &str, y: f64| {
-        ui.p.text_in(text, Typo::BODY, shade::TEXT2, Rect::new(x, y, w, ROW), Align::Left, Truncate::Tail);
-        ROW
-    };
     let Some(apps) = &m.apps else {
-        return cy - y + quiet(ui, if m.loading_apps { "Asking Mole for your apps" } else { "Mole didn't list your apps" }, cy);
+        return cy - y + quiet_row(ui, if m.loading_apps { "Asking Mole for your apps" } else { "Mole didn't list your apps" }, x, cy, w);
     };
     let f = m.filter.to_lowercase();
     let mut shown: Vec<&mole::App> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.bundle_id.as_deref().unwrap_or("").to_lowercase().contains(&f)).collect();
     if shown.is_empty() {
-        return cy - y + quiet(ui, if f.is_empty() { "No apps Mole can remove" } else { "No app matches" }, cy);
+        return cy - y + quiet_row(ui, if f.is_empty() { "No apps Mole can remove" } else { "No app matches" }, x, cy, w);
     }
     shown.sort_by_key(|a| std::cmp::Reverse(a.bytes()));
     let hidden = if f.is_empty() && !m.show_all { shown.len().saturating_sub(FIRST_APPS) } else { 0 };
@@ -622,9 +589,9 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if hidden > 0 || (m.show_all && f.is_empty() && shown.len() > FIRST_APPS) {
         cy += 8.0;
         let label = if hidden > 0 { format!("Show all {} apps", shown.len()) } else { "Show fewer".to_string() };
-        let ty = cy + (ROW - line_height(Typo::BODY)) / 2.0;
+        let ty = cy + (LIST_ROW - line_height(Typo::BODY)) / 2.0;
         link(ui, "mole.all", &label, Typo::BODY, x + 30.0, ty, None, Some(action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all)));
-        cy += ROW;
+        cy += LIST_ROW;
     }
     cy - y
 }
@@ -635,9 +602,9 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     let work = Work::Uninstall(a.path.clone());
     let open = m.chosen_app.as_deref() == Some(a.path.as_str());
     let busy = m.running.as_ref() == Some(&work);
-    let mid = y + ROW / 2.0;
+    let mid = y + LIST_ROW / 2.0;
     let ac = a.clone();
-    row_button(ui, &format!("mole.app.{}", a.path), Rect::new(x - 8.0, y, w + 16.0, ROW), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| choose(app, &ac))));
+    list_row(ui, &format!("mole.app.{}", a.path), x, y, w, Some(action(move |app: &mut App| choose(app, &ac))));
     ui.tip(&fmt::abbreviate_home(&a.path));
     app_icon(ui, Some(&a.path), x, mid, 20.0);
     let size_x = x + w - ICON + 4.0 - 22.0 - FIGURE_W;
@@ -649,11 +616,11 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     } else {
         a.size.clone().unwrap_or_default()
     };
-    ui.p.text_in(&size, Typo::BODY, if busy { shade::TEXT3 } else { shade::TEXT2 }, Rect::new(size_x, y, FIGURE_W, ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&size, Typo::BODY, if busy { shade::TEXT3 } else { shade::TEXT2 }, Rect::new(size_x, y, FIGURE_W, LIST_ROW), Align::Right, Truncate::Tail);
     ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 9.0, Weight::Semibold, shade::TEXT3, Point::new(size_x + FIGURE_W + 11.0, mid));
 
     let (ix, iw) = (x + 30.0, size_x + FIGURE_W - x - 30.0);
-    let mut cy = y + ROW;
+    let mut cy = y + LIST_ROW;
     if busy {
         cy += progress_note(m, ui, ix, cy, iw);
     } else if let Some(r) = m.results.get(&work) {
@@ -701,22 +668,16 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     cy += 8.0;
     let count = removed.len();
     let bytes = plan.bytes();
-    let items = if count == 1 { "1 item".to_string() } else { format!("{count} items") };
+    let items = plural(count, "item");
     let bw = pill_width(ui, "Uninstall", true);
     ui.p.text_in(&format!("{items}, {}, go to the Trash", fmt::storage(bytes)), Typo::CAPTION, shade::TEXT3, Rect::new(x, cy, w - bw - 16.0, 24.0), Align::Left, Truncate::Tail);
     let (ac, p) = (a.clone(), path(app).unwrap_or_default());
     pill(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, 24.0), "Uninstall", true, m.running.is_none(), Some(action(move |_| {
         let (ac, p) = (ac.clone(), p.clone());
         let message = format!("Mole moves {} and {items}, {}, to the Trash. If the app is open, it is quit first.", ac.name, fmt::storage(bytes));
-        let title = format!("Uninstall {}?", ac.name);
-        crate::app::run_free(move || {
-            if crate::app::confirm(&title, &message, "Move to Trash", true) {
-                crate::app::post(move |app| {
-                    app.store.mole.removed = None;
-                    let job = Job::uninstall(std::slice::from_ref(&ac), &p);
-                    start(app, Work::Uninstall(ac.path.clone()), job);
-                });
-            }
+        crate::app::confirm_then(&format!("Uninstall {}?", ac.name), &message, "Move to Trash", move |app| {
+            app.store.mole.removed = None;
+            start(app, Work::Uninstall(ac.path.clone()), Job::uninstall(std::slice::from_ref(&ac), &p));
         });
     })));
     cy += 24.0 + 14.0;
@@ -785,8 +746,8 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let installing = m.running == Some(Work::Install);
     let mut cy = y;
-    cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", shade::TEXT3, shade::TEXT2, x, cy, w);
-    cy += 30.0;
+    cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", shade::TEXT3, shade::TEXT2, None, x, cy, w);
+    cy += metrics::SECTION_GAP;
     let ix = x + 22.0;
     let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's own installer, from GitHub" };
     let label = if installing { "Installing" } else { "Install Mole" };

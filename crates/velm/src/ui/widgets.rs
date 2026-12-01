@@ -165,19 +165,160 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, pressed_fill: Co
     hover
 }
 
+/// A quiet link: grey, white under the pointer, greyer still when it does nothing. Returns its
+/// width.
+pub fn link(ui: &mut Ui, key: &str, label: &str, typo: Typo, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
+    let lw = ui.p.text_width(label, typo);
+    let enabled = click.is_some();
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y - 3.0, lw, line_height(typo) + 6.0), click);
+    if let Some(t) = tip {
+        ui.tip(t);
+    }
+    let ink = if !enabled { shade::TEXT3 } else if hover { shade::TEXT } else { shade::TEXT2 };
+    ui.p.text(label, typo, ink, x, y);
+    lw
+}
+
+// MARK: Page
+
+/// A row of a page's table: tints under the pointer, a little wider than the text it holds.
+/// Returns whether it is hovered.
+pub fn list_row(ui: &mut Ui, key: &str, x: f64, y: f64, w: f64, click: Option<Action>) -> bool {
+    row_button(ui, key, Rect::new(x - 8.0, y, w + 16.0, metrics::LIST_ROW), metrics::CONTROL_RADIUS, shade::SELECTED, click)
+}
+
 /// The title block at the top of every page: the page's name, and its controls on the
-/// trailing edge (drawn by `trailing`, which gets the right edge and the row's y).
+/// trailing edge, drawn by `trailing`, which gets the right edge and the row's y; a control
+/// `CONTROL_HEIGHT` tall drawn there sits level with the title. Returns `HEADER_H`.
 pub fn page_header(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64, trailing: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
     let h = metrics::CONTROL_HEIGHT;
     let th = line_height(Typo::TITLE);
     ui.p.text(title, Typo::TITLE, shade::TEXT, x, y + (h - th) / 2.0);
     trailing(ui, x + w, y);
-    h + 6.0
+    metrics::HEADER_H
 }
 
-/// The text for a "measuring" row.
+/// `page_header` with nothing on the trailing edge.
+pub fn page_title(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64) -> f64 {
+    page_header(ui, title, x, y, w, |_, _, _| {})
+}
+
+/// A state's colour as a dot, lit softly from behind, as a page's verdict shows it.
+pub fn glow_dot(ui: &Ui, center: Point, color: Color) {
+    for (r, a) in [(13.0, 0.06), (10.0, 0.1), (7.0, 0.16)] {
+        ui.p.circle(center, r, color.alpha(a));
+    }
+    ui.p.circle(center, 5.0, color);
+}
+
+/// The page's sentence: a lit dot, the headline, and under it up to two quieter lines in `ink`
+/// saying why. With `link`, the block is a way to what it is about: the detail lights up under
+/// the pointer and a chevron follows its last word. Returns the height.
+pub fn verdict(ui: &mut Ui, headline: &str, detail: &str, dot: Color, ink: Color, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
+    const INDENT: f64 = 22.0;
+    let hh = line_height(Typo::HERO);
+    let dh = line_height(Typo::ROW);
+    let linked = link.is_some();
+    let chevron_room = if linked { 22.0 } else { 0.0 };
+    // The detail often names the app to blame at its end: it gets a second line rather than
+    // losing that end.
+    let lines = if detail.is_empty() { Vec::new() } else { wrap(ui, detail, Typo::ROW, w - INDENT - chevron_room, 2) };
+    let h = if lines.is_empty() { hh } else { hh + 6.0 + lines.len() as f64 * dh };
+    let hover = link.is_some_and(|(key, click)| ui.hit(id(key), Rect::new(x, y, w, h), Some(click)).0);
+    glow_dot(ui, Point::new(x + 5.0, y + hh / 2.0), dot);
+    // A headline naming an app can be long: it shrinks a little before it is cut.
+    fit_text(ui, headline, Typo::HERO, shade::TEXT, Rect::new(x + INDENT, y, w - INDENT, hh));
+    let ink = if hover { shade::TEXT } else { ink };
+    let (mut ly, mut lw) = (y + hh + 6.0, 0.0);
+    for line in &lines {
+        lw = ui.p.text_in(line, Typo::ROW, ink, Rect::new(x + INDENT, ly, w - INDENT - chevron_room, dh), Align::Left, Truncate::Tail);
+        ly += dh;
+    }
+    if linked && !lines.is_empty() {
+        ui.p.symbol("chevron.right", 9.0, Weight::Semibold, ink, Point::new(x + INDENT + lw + 10.0 + if hover { 2.0 } else { 0.0 }, ly - dh / 2.0));
+    }
+    h
+}
+
+/// Breaks text into at most `max_lines` lines of `w` at word boundaries; whatever is left over
+/// joins the last line, which is cut with an ellipsis when drawn.
+pub fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut words = text.split_whitespace().peekable();
+    while words.peek().is_some() {
+        if lines.len() + 1 == max_lines {
+            lines.push(words.collect::<Vec<_>>().join(" "));
+            break;
+        }
+        let mut line = String::new();
+        while let Some(word) = words.peek() {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && ui.p.text_width(&candidate, typo) > w {
+                break;
+            }
+            line = candidate;
+            words.next();
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// A quiet line in place of a table's rows: what is being measured, or that there is nothing.
 pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    ui.p.text_in(text, Typo::BODY, shade::TEXT2, Rect::new(x, y, w, metrics::ROW_HEIGHT), Align::Left, Truncate::Tail);
-    metrics::ROW_HEIGHT
+    ui.p.text_in(text, Typo::BODY, shade::TEXT2, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
+    metrics::LIST_ROW
 }
 
+// MARK: Layout
+
+/// How a width splits into two columns of at least `min_col` each, `COLUMN_SPACE` apart: the
+/// column width, and whether there are two.
+pub fn two_columns(w: f64, min_col: f64) -> (f64, bool) {
+    let gap = metrics::COLUMN_SPACE;
+    if w >= min_col * 2.0 + gap { ((w - gap) / 2.0, true) } else { (w, false) }
+}
+
+/// Blocks laid into two columns when each has `min_col`, each going under the shorter column so
+/// the two end about level; else one under the other, in order. A column is at most `max_col`
+/// wide. Each block gets its x, y and width and returns its height. Returns the height.
+pub fn flow_columns<B: FnOnce(&mut Ui, f64, f64, f64) -> f64>(ui: &mut Ui, x: f64, y: f64, w: f64, min_col: f64, max_col: f64, blocks: impl IntoIterator<Item = B>) -> f64 {
+    let (cw, two) = two_columns(w, min_col);
+    let cw = cw.min(max_col);
+    let mut bottoms = [y, y];
+    for block in blocks {
+        let col = usize::from(two && bottoms[1] < bottoms[0]);
+        let top = bottoms[col] + if bottoms[col] > y { metrics::SECTION_GAP } else { 0.0 };
+        bottoms[col] = top + block(ui, x + col as f64 * (cw + metrics::COLUMN_SPACE), top, cw);
+    }
+    bottoms[0].max(bottoms[1]) - y
+}
+
+
+/// Two blocks side by side when each has `min_col`, else one under the other. Each gets its x,
+/// y and width and returns its height. Returns the height.
+pub fn beside(ui: &mut Ui, x: f64, y: f64, w: f64, min_col: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64, right: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+    let (cw, two) = two_columns(w, min_col);
+    let left_h = left(ui, x, y, cw);
+    if two {
+        return left_h.max(right(ui, x + cw + metrics::COLUMN_SPACE, y, cw));
+    }
+    let top = if left_h > 0.0 { left_h + metrics::SECTION_GAP } else { 0.0 };
+    top + right(ui, x, y + top, cw)
+}
+
+/// A block of a page: given its x, y and width, it draws itself and returns its height.
+pub type Block<'a> = &'a dyn Fn(&mut Ui, f64, f64, f64) -> f64;
+
+/// Blocks one under another, `SECTION_GAP` between those that drew anything. Returns the height.
+pub fn stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64 {
+    let mut cy = y;
+    for block in blocks {
+        let top = if cy > y { cy + metrics::SECTION_GAP } else { cy };
+        let h = block(ui, x, top, w);
+        if h > 0.0 {
+            cy = top + h;
+        }
+    }
+    cy - y
+}

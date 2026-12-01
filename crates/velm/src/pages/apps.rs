@@ -2,6 +2,7 @@
 //! app has been doing and what can be done about it.
 
 use super::common::{app_icon, column_title, cpu_share, figure, figure_cell, is_idle, percent_text, rank, tip_if_cut, COLUMNS, COLUMN_GAP, COLUMN_W};
+use super::text::plural;
 use crate::app::{ask, App, Pending};
 use crate::store::{AppMetric, AppSection, Selection};
 use crate::ui::chart::step_chart;
@@ -11,6 +12,7 @@ use crate::ui::paint::{ascender, line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
 use crate::ui::widgets::{chip, icon_pill, page_header, pill, pill_width, rule};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use velm_core::format as fmt;
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AppGroup, Pid, ProcessSample, Snapshot};
@@ -227,7 +229,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // The rows start under the title, the column names and their rule. The column names are not
     // part of the list: the order holds still only while the pointer is over the rows themselves,
     // so a click on a column name re-sorts at once.
-    let list_top = y + metrics::CONTROL_HEIGHT + 6.0 + (metrics::GAP - 6.0) + SORT_ROW_H + 6.0 + 1.0 + 4.0;
+    let list_top = y + metrics::HEADER_H + SORT_ROW_H + 6.0 + 1.0 + 4.0;
     let hovering = ui.mouse.is_some_and(|m| m.y >= list_top && m.x >= x - 10.0 && m.x <= x + w + 10.0);
     if !ui.dry() || !hovering {
         if hovering {
@@ -255,7 +257,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             ui.p.text(&text, Typo::CAPTION, status::WARNING, right - fw - 12.0 - tw, ty + (metrics::CONTROL_HEIGHT - line_height(Typo::CAPTION)) / 2.0);
         }
     });
-    cy += metrics::GAP - 6.0;
 
     // Every column's name, over the column. Clicking one sorts the list by it.
     let m = metric(app);
@@ -447,7 +448,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
         ("powermeter", "Power, from kernel energy accounting (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::power(a.power) }),
         ("internaldrive", "Disk read + write rate (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::rate(a.disk_rate) }),
         ("arrow.up.arrow.down", "Network in + out rate".to_string(), fmt::net_rate(a.net_rate())),
-        ("clock", format!("Started {} · PID {} · {} process{}", fmt::when(a.start_time, s.date), a.leader_pid, a.process_count(), if a.process_count() == 1 { "" } else { "es" }), fmt::duration(s.date - a.start_time)),
+        ("clock", format!("Started {} · PID {} · {}", fmt::when(a.start_time, s.date), a.leader_pid, plural(a.process_count(), "process")), fmt::duration(s.date - a.start_time)),
     ];
     let mut tx = x;
     for (icon, label, value) in tags.iter() {
@@ -823,7 +824,7 @@ fn suspend_app(suspended: bool, a: &AppGroup, members: &[ProcessSample]) -> Pend
     let mine = owned(members);
     let is_app = a.bundle_path.is_some();
     let freeze = if is_app {
-        format!("Sends SIGSTOP to its {} process{}: they stop running until SIGCONT. Its windows won't respond meanwhile.", mine.len(), if mine.len() == 1 { "" } else { "es" })
+        format!("Sends SIGSTOP to its {}: they stop running until SIGCONT. Its windows won't respond meanwhile.", plural(mine.len(), "process"))
     } else if mine.len() > 1 {
         format!("Sends SIGSTOP to its {} processes: they stop running until SIGCONT.", mine.len())
     } else {
@@ -832,7 +833,7 @@ fn suspend_app(suspended: bool, a: &AppGroup, members: &[ProcessSample]) -> Pend
     let message = if suspended {
         format!("{}{}{}{}", system_warning(&a.name, a.is_system), freeze, also_stops(a, members), left_alone(members))
     } else {
-        format!("Sends SIGCONT to {} process{}: they continue where they stopped.", mine.len(), if mine.len() == 1 { "" } else { "es" })
+        format!("Sends SIGCONT to {}: they continue where they stopped.", plural(mine.len(), "process"))
     };
     Pending {
         title: format!("{} {}?", if suspended { "Suspend" } else { "Resume" }, a.name),
@@ -900,21 +901,10 @@ fn quit_as_admin(name: &str, is_system: bool, members: Vec<ProcessSample>, force
             }
             // Numbers only, so nothing in the command comes from outside Velm.
             let command = format!("/bin/kill -s {} {} 2>/dev/null; exit 0", if force { "KILL" } else { "TERM" }, pids.join(" "));
-            let script = format!("do shell script \"{command}\" with administrator privileges");
             // The prompt belongs to another process, so Velm keeps drawing while it is open.
             crate::app::job(move || {
-                let out = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).output();
-                let failure = match out {
-                    Ok(o) if !o.status.success() => {
-                        let err = String::from_utf8_lossy(&o.stderr).to_string();
-                        // -128 is the person pressing Cancel.
-                        (!err.contains("-128")).then(|| format!("macOS didn't allow it. {}", err.trim()))
-                    }
-                    Err(e) => Some(format!("Velm couldn't ask macOS for permission: {e}")),
-                    _ => None,
-                };
-                if let Some(f) = failure {
-                    crate::app::post_send(move |_| crate::app::run_free(move || crate::app::notice("Couldn't do that", &f)));
+                if let Err(Some(e)) = crate::shell::as_root(&command) {
+                    crate::shell::report_failure(format!("macOS didn't allow it. {e}"));
                 }
             });
             true
@@ -922,59 +912,49 @@ fn quit_as_admin(name: &str, is_system: bool, members: Vec<ProcessSample>, force
     });
 }
 
-/// An app's actions. The open row's "" leaves out Quit, which has a button of its own.
+/// An app's actions. The open row's menu leaves out Quit, which has a button of its own.
 fn app_menu(app: &mut App, a: &AppGroup, with_quit: bool) {
     let members: Vec<ProcessSample> = app.store.processes_in(a).into_iter().cloned().collect();
-    let mut entries: Vec<(String, Option<Action>)> = Vec::new();
-    if a.is_restricted() {
-        let (n, s) = (a.name.clone(), a.is_system);
-        if with_quit {
-            let (n, m) = (n.clone(), members.clone());
-            entries.push((format!("Quit {}", a.name), Some(action(move |_| quit_as_admin(&n, s, m.clone(), false)))));
-        }
-        let m = members.clone();
-        entries.push(("Force Quit".into(), Some(action(move |_| quit_as_admin(&n, s, m.clone(), true)))));
-    } else {
-        if with_quit {
-            let (a1, m1) = (a.clone(), members.clone());
-            entries.push((format!("Quit {}", a.name), Some(action(move |_| ask(quit_app(&a1, &m1))))));
-        }
-        let (a2, m2) = (a.clone(), members.clone());
-        entries.push(("Force Quit".into(), Some(action(move |_| ask(force_quit_app(&a2, &m2))))));
-        entries.push((String::new(), None));
-        let (a3, m3) = (a.clone(), members.clone());
-        entries.push(((if a.is_suspended { "Resume" } else { "Suspend" }).into(), Some(action(move |_| ask(suspend_app(!a3.is_suspended, &a3, &m3))))));
-    }
-    entries.push((String::new(), None));
-    if let Some(b) = a.bundle_path.clone() {
-        entries.push(("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&b)))));
-    }
-    let name = a.name.clone();
-    entries.push(("Copy Name".into(), Some(action(move |_| crate::app::copy_to_clipboard(&name)))));
-    crate::app::popup_menu(entries);
+    let (a1, m1) = (a.clone(), members.clone());
+    let quit: Rc<dyn Fn(bool) -> Pending> = Rc::new(move |force| if force { force_quit_app(&a1, &m1) } else { quit_app(&a1, &m1) });
+    let (a2, m2) = (a.clone(), members.clone());
+    let suspend: Rc<dyn Fn() -> Pending> = Rc::new(move || suspend_app(!a2.is_suspended, &a2, &m2));
+    let quit_label = with_quit.then(|| format!("Quit {}", a.name));
+    control_menu(&a.name, a.is_system, members, a.is_restricted(), a.is_suspended, [quit_label, Some("Force Quit".into())], quit, suspend, a.bundle_path.clone(), ("Copy Name", a.name.clone()));
 }
 
 fn process_menu(p: &ProcessSample) {
-    let mut entries: Vec<(String, Option<Action>)> = Vec::new();
-    if p.is_restricted {
-        let (n, s, m) = (p.name.clone(), p.is_system, vec![p.clone()]);
-        entries.push(("Quit Process".into(), Some(action(move |_| quit_as_admin(&n, s, m.clone(), false)))));
-        let (n, s, m) = (p.name.clone(), p.is_system, vec![p.clone()]);
-        entries.push(("Force Quit Process".into(), Some(action(move |_| quit_as_admin(&n, s, m.clone(), true)))));
-    } else {
-        let p1 = p.clone();
-        entries.push(("Quit Process".into(), Some(action(move |_| ask(quit_process(&p1, false))))));
-        let p2 = p.clone();
-        entries.push(("Force Quit Process".into(), Some(action(move |_| ask(quit_process(&p2, true))))));
-        entries.push((String::new(), None));
-        let p3 = p.clone();
-        entries.push(((if p.is_suspended { "Resume" } else { "Suspend" }).into(), Some(action(move |_| ask(suspend_process(!p3.is_suspended, &p3))))));
-    }
-    entries.push((String::new(), None));
-    let path = p.path.clone();
-    entries.push(("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&path)))));
-    let pid = p.pid.to_string();
-    entries.push(("Copy PID".into(), Some(action(move |_| crate::app::copy_to_clipboard(&pid)))));
-    crate::app::popup_menu(entries);
+    let (p1, p2) = (p.clone(), p.clone());
+    let labels = [Some("Quit Process".into()), Some("Force Quit Process".into())];
+    let quit: Rc<dyn Fn(bool) -> Pending> = Rc::new(move |force| quit_process(&p1, force));
+    let suspend: Rc<dyn Fn() -> Pending> = Rc::new(move || suspend_process(!p2.is_suspended, &p2));
+    control_menu(&p.name, p.is_system, vec![p.clone()], p.is_restricted, p.is_suspended, labels, quit, suspend, Some(p.path.clone()), ("Copy PID", p.pid.to_string()));
 }
 
+/// The menu of an app or a process: quitting and force quitting it (behind macOS's password
+/// prompt when it isn't the person's), suspending it, showing it in Finder, copying what names it.
+fn control_menu(name: &str, is_system: bool, members: Vec<ProcessSample>, restricted: bool, suspended: bool, labels: [Option<String>; 2], quit: Rc<dyn Fn(bool) -> Pending>, suspend: Rc<dyn Fn() -> Pending>, finder: Option<String>, copy: (&str, String)) {
+    let mut entries: Vec<(String, Option<Action>)> = Vec::new();
+    for (label, force) in labels.into_iter().zip([false, true]) {
+        let Some(label) = label else { continue };
+        let act = if restricted {
+            let (n, m) = (name.to_string(), members.clone());
+            action(move |_| quit_as_admin(&n, is_system, m.clone(), force))
+        } else {
+            let q = quit.clone();
+            action(move |_| ask(q(force)))
+        };
+        entries.push((label, Some(act)));
+    }
+    if !restricted {
+        entries.push((String::new(), None));
+        entries.push(((if suspended { "Resume" } else { "Suspend" }).into(), Some(action(move |_| ask(suspend())))));
+    }
+    entries.push((String::new(), None));
+    if let Some(path) = finder {
+        entries.push(("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&path)))));
+    }
+    let (label, value) = copy;
+    entries.push((label.into(), Some(action(move |_| crate::app::copy_to_clipboard(&value)))));
+    crate::app::popup_menu(entries);
+}

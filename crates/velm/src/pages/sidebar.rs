@@ -33,7 +33,7 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     let fahrenheit = store.settings.fahrenheit;
     // Alerts live on the Overview now: what is still going on is counted beside it.
     let ongoing = store.events.iter().filter(|e| e.resolved.is_none()).count();
-    let alerts = if ongoing > 0 { format!("{ongoing} alert{}", if ongoing == 1 { "" } else { "s" }) } else { String::new() };
+    let alerts = if ongoing > 0 { super::text::plural(ongoing, "alert") } else { String::new() };
     let mut rows: Vec<(Option<&str>, Page, String, Option<&str>)> = vec![
         (Some("Monitor"), Page::Overview, alerts, None),
         (None, Page::Apps, String::new(), None),

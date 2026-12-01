@@ -1427,6 +1427,16 @@ pub fn confirm(message: &str, info: &str, confirm_title: &str, destructive: bool
     alert.runModal() == 1000
 }
 
+/// Asks before doing something that cannot be undone, once the app is free to, then does it.
+pub fn confirm_then(title: &str, message: &str, button: &'static str, then: impl FnOnce(&mut App) + 'static) {
+    let (title, message) = (title.to_string(), message.to_string());
+    run_free(move || {
+        if confirm(&title, &message, button, true) {
+            post(then);
+        }
+    });
+}
+
 /// Asks for the administrator password in Velm's own window, from any thread: a sheet-style
 /// alert with a secure field. None when the person cancels. The password is handed straight
 /// back and never kept.

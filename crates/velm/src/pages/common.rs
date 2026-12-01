@@ -8,7 +8,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::chart::load_color;
 use crate::ui::theme::{metrics, series, shade, Color, Typo, Weight};
-use crate::ui::widgets::{meter, rule, row_button};
+use crate::ui::widgets::{list_row, meter, quiet_row, rule, row_button};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -309,26 +309,31 @@ pub fn top_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, count: usi
 /// The apps using the most of one thing, as the Apps page lists them: icon, name, and the
 /// figure as a tick meter with its share of the Mac. A row opens the app on the Apps page.
 pub fn app_list(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, count: usize, x: f64, y: f64, w: f64) -> f64 {
-    let (rh, pitch) = (36.0, 38.0);
-    let shown = pick_top(app, ui, key, metric, count, Rect::new(x - 8.0, y, w + 16.0, count as f64 * pitch), true);
+    let shown = pick_top(app, ui, key, metric, count, Rect::new(x - 8.0, y, w + 16.0, count as f64 * metrics::LIST_PITCH), true);
     if shown.is_empty() {
-        ui.p.text_in(&empty_text(app, metric), Typo::BODY, shade::TEXT2, Rect::new(x, y, w, rh), Align::Left, Truncate::Tail);
-        return rh;
+        return quiet_row(ui, &empty_text(app, metric), x, y, w);
     }
     let s = &app.store.snapshot;
-    let col_x = x + w - COLUMN_W;
-    let mut cy = y;
-    for a in &shown {
-        let app_id = a.id.clone();
-        row_button(ui, &format!("{key}.{}", a.id), Rect::new(x - 8.0, cy, w + 16.0, rh), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| app.store.reveal_app(&app_id))));
-        tip_if_cut(ui, &a.name, Typo::ROW, col_x - x - 30.0 - COLUMN_GAP);
-        let mid = cy + rh / 2.0;
-        app_icon(ui, a.bundle_path.as_deref(), x, mid, 20.0);
-        ui.p.text_in(&a.name, Typo::ROW, shade::TEXT, Rect::new(x + 30.0, cy, col_x - x - 30.0 - COLUMN_GAP, rh), Align::Left, Truncate::Middle);
-        figure_cell(ui, &figure(a, metric, s), col_x, mid, Typo::BODY);
-        cy += pitch;
+    rows(ui, shown, y, |ui, a, cy| app_row(app, ui, key, &a.id, a.bundle_path.as_deref(), &a.name, &figure(a, metric, s), None, x, cy, w))
+}
+
+/// An app's row on the app lists' grid: its icon, its name, and its figure as a tick meter in
+/// the figure column. While the app runs, clicking the row opens it on the Apps page. `tip`
+/// says more on hover; without one, the name does when it is cut short.
+pub fn app_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, bundle: Option<&str>, name: &str, f: &Figure, tip: Option<&str>, x: f64, y: f64, w: f64) {
+    let (rh, col_x) = (metrics::LIST_ROW, x + w - COLUMN_W);
+    let name_w = col_x - x - 30.0 - COLUMN_GAP;
+    let aid = app_id.to_string();
+    let click = app.store.app(app_id).is_some().then(|| action(move |app: &mut App| app.store.reveal_app(&aid)));
+    list_row(ui, &format!("{key}.{app_id}"), x, y, w, click);
+    match tip {
+        Some(t) => ui.tip(t),
+        None => tip_if_cut(ui, name, Typo::ROW, name_w),
     }
-    cy - y - (pitch - rh)
+    let mid = y + rh / 2.0;
+    app_icon(ui, bundle, x, mid, 20.0);
+    ui.p.text_in(name, Typo::ROW, shade::TEXT, Rect::new(x + 30.0, y, name_w, rh), Align::Left, Truncate::Middle);
+    figure_cell(ui, f, col_x, mid, Typo::BODY);
 }
 
 const CORE_CELL_MIN: f64 = 64.0 + COLUMN_W;
@@ -362,22 +367,18 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
         let avg = group.iter().map(|(_, c)| c.total()).sum::<f64>() / group.len().max(1) as f64;
         // The group's name is the table's head, its average quietly after it, then its clock.
         let name = format!("{} cores ({})", kind.label(), group.len());
-        let typo = Typo::CAPTION_STRONG;
-        let nw = ui.p.text_width(&name, typo);
         let mut after = percent_text(avg * 100.0);
         let clock = clocks.iter().find(|c| c.kind == *kind);
         if let Some(c) = clock {
             after = format!("{after} · {}", velm_core::format::clock(c.mhz));
         }
-        let aw = ui.p.text_width(&after, typo);
-        let ay = cy + (20.0 - line_height(typo)) / 2.0;
-        ui.p.text(&after, typo, shade::TEXT2, x + nw + 8.0, ay);
+        let (head, head_w) = table_head_with(ui, &name, &after, None, x, cy, w);
         if let Some(c) = clock {
             let tip = format!("{} cores averaged {} while running, of {} at most · IOReport CPU Core Performance States", kind.label(), velm_core::format::clock(c.mhz), velm_core::format::clock(c.max_mhz));
-            ui.hit(crate::ui::ctx::id(&format!("cores.clock.{}", kind.label())), Rect::new(x, cy, nw + 8.0 + aw, 20.0), None);
+            ui.hit(id(&format!("cores.clock.{}", kind.label())), Rect::new(x, cy, head_w, 20.0), None);
             ui.tip(&tip);
         }
-        cy += table_head(ui, &name, None, x, cy, w);
+        cy += head;
         let rows = group.len().div_ceil(cols);
         for (i, (cpu, core)) in group.iter().enumerate() {
             // Down each column, then across, so the numbers read in order.
@@ -395,8 +396,18 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
     cy - y
 }
 
+// MARK: Tables
+
+/// The height of a `table_head`.
+pub const TABLE_HEAD_H: f64 = 20.0 + 6.0 + 1.0 + 4.0;
+
+/// How many rows run about as long as `h`, so a list beside a column ends level with it.
+pub fn rows_level_with(h: f64) -> usize {
+    ((h + metrics::LIST_PITCH - metrics::LIST_ROW) / metrics::LIST_PITCH).round().max(0.0) as usize
+}
+
 /// A table's head, as the Apps page and the Overview draw it: quiet column names over a
-/// hairline. `right` names the figure column of an `app_list`. Returns the height.
+/// hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
 pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> f64 {
     let h = 20.0;
     let typo = Typo::CAPTION_STRONG;
@@ -407,15 +418,46 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
         ui.p.text(r, typo, shade::TEXT3, x + w - COLUMN_W, y + (h - ch) / 2.0);
     }
     rule(ui, x, y + h + 6.0, w);
-    h + 6.0 + 1.0 + 4.0
+    TABLE_HEAD_H
 }
 
-/// A state's colour as a dot, lit softly from behind, as the Overview's verdict shows it.
-pub fn glow_dot(ui: &Ui, center: Point, color: Color) {
-    for (r, a) in [(13.0, 0.06), (10.0, 0.1), (7.0, 0.16)] {
-        ui.p.circle(center, r, color.alpha(a));
+/// `table_head` with a figure quietly after the table's name, as the CPU page heads each kind
+/// of core with its average. Returns the height, and the width of the name and figure.
+pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> (f64, f64) {
+    let typo = Typo::CAPTION_STRONG;
+    let nw = ui.p.text_width(name, typo);
+    let aw = ui.p.text(after, typo, shade::TEXT2, x + nw + 8.0, y + (20.0 - line_height(typo)) / 2.0);
+    (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
+}
+
+/// A table's rows, one per item, `LIST_ROW` tall and `LIST_PITCH` apart; `row` draws one at
+/// its y. Returns their height: none for no items.
+pub fn rows<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: impl FnMut(&mut Ui, T, f64)) -> f64 {
+    let mut cy = y;
+    for item in items {
+        row(ui, item, cy);
+        cy += metrics::LIST_PITCH;
     }
-    ui.p.circle(center, 5.0, color);
+    if cy > y { cy - y - (metrics::LIST_PITCH - metrics::LIST_ROW) } else { 0.0 }
+}
+
+/// A whole table: its head, then a row per item (see `rows`), or `empty` quietly in their
+/// place when there are none. Returns the height.
+pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, items: impl IntoIterator<Item = T>, x: f64, y: f64, w: f64, row: impl FnMut(&mut Ui, T, f64)) -> f64 {
+    let head = table_head(ui, title, right, x, y, w);
+    let body = rows(ui, items, y + head, row);
+    head + if body > 0.0 || empty.is_empty() { body } else { quiet_row(ui, empty, x, y + head, w) }
+}
+
+/// Facts as a table on the app list's grid: each name quiet on the left, its value on the right.
+pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
+    table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| {
+        let rh = metrics::LIST_ROW;
+        let nw = ui.p.text_width(name, Typo::ROW).min(w * 0.4);
+        ui.p.text_in(name, Typo::ROW, shade::TEXT2, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
+        let vx = x + nw + 16.0;
+        ui.p.text_in(value, Typo::ROW, shade::TEXT, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
+    })
 }
 
 /// A supporting figure for the headline row: its name small and quiet, the figure under it,

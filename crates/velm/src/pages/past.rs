@@ -2,7 +2,8 @@
 //! the line named under it, and the apps that used the most over the range or in the minute
 //! under the pointer. Also the alerts as the Overview lists them.
 
-use super::common::{app_icon, cpu_capacity, figure_cell, percent_text, table_head, Figure, COLUMN_W};
+use super::common::{app_icon, app_row, cpu_capacity, percent_text, table, Figure};
+use super::text::plural;
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::time_label;
@@ -10,17 +11,16 @@ use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{ascender, line_height, Align, Path, Truncate};
 use crate::store::InsightEvent;
-use crate::ui::theme::{metrics, severity_color, shade, status, Typo, Weight};
-use crate::ui::widgets::row_button;
+use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
+use crate::ui::theme::{severity_color, shade, status, Typo, Weight};
+use crate::ui::widgets::list_row;
 use velm_core::apphistory::AppUsage;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
 use velm_core::time;
 
-const ROW_H: f64 = 36.0;
 /// How far in from a card's content edge the Overview's app list ends its figures.
 const FIGURE_INSET: f64 = 8.0;
-const PITCH: f64 = 38.0;
 
 // MARK: Time axis
 
@@ -99,53 +99,28 @@ pub fn has_usage(metric: AppMetric) -> bool {
     usage_of(metric).is_some()
 }
 
-/// One app's row on the app lists' grid: icon, name, and its figure as a tick meter against
-/// the busiest app's. A row opens the app on the Apps page while it is running.
-#[allow(clippy::too_many_arguments)]
-fn app_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
-    let running = app.store.app(app_id).is_some();
-    let aid = app_id.to_string();
-    row_button(ui, &format!("{key}.{app_id}"), Rect::new(x - 8.0, y, w + 16.0, ROW_H), metrics::CONTROL_RADIUS, shade::SELECTED, running.then(|| action(move |app: &mut App| app.store.reveal_app(&aid))));
-    let col_x = x + w - COLUMN_W;
-    super::common::tip_if_cut(ui, name, Typo::ROW, col_x - x - 30.0 - 22.0);
-    let mid = y + ROW_H / 2.0;
-    app_icon(ui, app_id.ends_with(".app").then_some(app_id), x, mid, 20.0);
-    ui.p.text_in(name, Typo::ROW, shade::TEXT, Rect::new(x + 30.0, y, col_x - x - 30.0 - 22.0, ROW_H), Align::Left, Truncate::Middle);
-    figure_cell(ui, &Figure { text, fraction, active: fraction > 0.0, color: status::GOOD }, col_x, mid, Typo::BODY);
-}
-
-fn quiet(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    ui.p.text_in(text, Typo::BODY, shade::TEXT2, Rect::new(x, y, w, ROW_H), Align::Left, Truncate::Tail);
-    ROW_H
+/// An app as `app_row` draws it, its figure as a tick meter against the busiest app's.
+fn usage_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
+    let f = Figure { text, fraction, active: fraction > 0.0, color: status::GOOD };
+    app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &f, None, x, y, w);
 }
 
 /// The apps that used the most of a figure over a long range, as a table; while the pointer is
 /// on the line, the apps busiest in the minute under it. Returns the height.
-#[allow(clippy::too_many_arguments)]
 pub fn range_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, count: usize, x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
     if let Some(m) = moment {
-        cy += minute_apps(app, ui, key, metric, range, m, count, x, cy, w);
-        return cy - y;
+        return minute_apps(app, ui, key, metric, range, m, count, x, y, w);
     }
     let Some((title, value, text)) = usage_of(metric) else { return 0.0 };
-    cy += table_head(ui, "Top apps", Some(title), x, cy, w);
-    let Some(all) = app.store.app_usage(range) else { return cy + quiet(ui, &format!("Summing saved minutes, last {}", range.raw()), x, cy, w) - y };
-    let mut ranked: Vec<&AppUsage> = all.iter().filter(|a| value(a) > 0.0).collect();
+    let all = app.store.app_usage(range);
+    let mut ranked: Vec<&AppUsage> = all.iter().flatten().filter(|a| value(a) > 0.0).collect();
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
     ranked.truncate(count);
-    if ranked.is_empty() {
-        return cy + quiet(ui, &format!("No per-app samples saved in the last {}", range.raw()), x, cy, w) - y;
-    }
-    let top = value(ranked[0]).max(f64::MIN_POSITIVE);
-    for a in &ranked {
-        app_row(app, ui, key, &a.id, &a.name, text(a), value(a) / top, x, cy, w);
-        cy += PITCH;
-    }
-    cy - PITCH + ROW_H - y
+    let top = ranked.first().map_or(1.0, |a| value(a).max(f64::MIN_POSITIVE));
+    let empty = if all.is_some() { format!("No per-app samples saved in the last {}", range.raw()) } else { format!("Summing saved minutes, last {}", range.raw()) };
+    table(ui, "Top apps", Some(title), &empty, ranked, x, y, w, |ui, a, cy| usage_row(app, ui, key, &a.id, &a.name, text(a), value(a) / top, x, cy, w))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: f64, count: usize, x: f64, y: f64, w: f64) -> f64 {
     let capacity = cpu_capacity(&app.store.snapshot);
     let finite = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
@@ -176,17 +151,10 @@ fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Char
         .collect();
     apps.sort_by(|a, b| b.1.total_cmp(&a.1));
     apps.truncate(count);
-    let mut cy = y;
-    cy += table_head(ui, &format!("Busiest at {}", time_label(moment, range.seconds())), Some(title), x, cy, w);
-    if apps.is_empty() {
-        return cy + quiet(ui, &format!("No per-app samples saved for {}", time::format(moment, "%H:%M")), x, cy, w) - y;
-    }
-    let top = apps[0].1.max(f64::MIN_POSITIVE);
-    for (a, v, t) in &apps {
-        app_row(app, ui, key, &a.id, &a.name, t.clone(), v / top, x, cy, w);
-        cy += PITCH;
-    }
-    cy - PITCH + ROW_H - y
+    let top = apps.first().map_or(1.0, |a| a.1.max(f64::MIN_POSITIVE));
+    let head = format!("Busiest at {}", time_label(moment, range.seconds()));
+    let empty = format!("No per-app samples saved for {}", time::format(moment, "%H:%M"));
+    table(ui, &head, Some(title), &empty, apps, x, y, w, |ui, (a, v, t), cy| usage_row(app, ui, key, &a.id, &a.name, t, v / top, x, cy, w))
 }
 
 // MARK: Alerts
@@ -263,19 +231,19 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
     let mut cy = y;
     for (gi, g) in groups[..shown].iter().enumerate() {
         if gi > 0 {
-            cy += PITCH - ROW_H;
+            cy += LIST_PITCH - LIST_ROW;
         }
         let flag = format!("alerts.open.{}", g.key);
         let open = app.page_state.flags.contains(&flag);
         let toggle_flag = flag.clone();
-        row_button(ui, &format!("alertgroup.{}", g.key), Rect::new(x - 8.0, cy, w + 16.0, ROW_H), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| {
+        list_row(ui, &format!("alertgroup.{}", g.key), x, cy, w, Some(action(move |app: &mut App| {
             if !app.page_state.flags.remove(&toggle_flag) {
                 app.page_state.flags.insert(toggle_flag.clone());
             }
         })));
-        let mid = cy + ROW_H / 2.0;
+        let mid = cy + LIST_ROW / 2.0;
         let worst = g.events.iter().filter(|e| e.resolved.is_none()).map(|e| e.insight.severity).max();
-        let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, ROW_H));
+        let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
         // On the app lists' grid: the icon flush with the card's content edge, the name 30 in.
         app_icon(ui, g.icon.as_deref().filter(|i| i.ends_with(".app")), x, mid, 20.0);
         // The kinds, most frequent first: "CPU ×2, memory growth ×1".
@@ -288,17 +256,12 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             }
         }
         kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
-        let summary = format!(
-            "{} alert{}: {}",
-            g.events.len(),
-            if g.events.len() == 1 { "" } else { "s" },
-            kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect::<Vec<_>>().join(", ")
-        );
+        let summary = format!("{}: {}", plural(g.events.len(), "alert"), kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect::<Vec<_>>().join(", "));
         let name_x = x + 30.0;
         // The times end where the figures of the Overview's app list above end.
         let when_x = x + w - FIGURE_INSET - when_w;
         let text_right = when_x - 12.0;
-        let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, ((text_right - name_x) * 0.5).max(60.0), ROW_H), Align::Left, Truncate::Middle);
+        let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, ((text_right - name_x) * 0.5).max(60.0), LIST_ROW), Align::Left, Truncate::Middle);
         // The summary, then the disclosure chevron, as the Apps page heads its sections.
         let sx = name_x + nw + 10.0;
         let chevron_room = 18.0;
@@ -310,7 +273,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             None => format!("Last {}", fmt::when(g.latest(), now)),
         };
         ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), on_name_baseline(ui, cy, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
-        cy += ROW_H;
+        cy += LIST_ROW;
         if !open {
             continue;
         }
@@ -319,9 +282,9 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         let trunk_top = mid + 10.0 + 4.0;
         let mut branches: Vec<f64> = Vec::new();
         for e in &g.events {
-            cy += PITCH - ROW_H;
+            cy += LIST_PITCH - LIST_ROW;
             let (iid, iapp) = (e.insight.id.clone(), e.insight.app_id.clone());
-            row_button(ui, &format!("alert.{}", e.id), Rect::new(name_x - 8.0, cy, x + w + 8.0 - (name_x - 8.0), ROW_H), metrics::CONTROL_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
+            list_row(ui, &format!("alert.{}", e.id), name_x, cy, x + w - name_x, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
             let began = fmt::when(e.date, now);
             let lasted = match e.resolved {
                 Some(end) if e.ended_by_quit == Some(true) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
@@ -333,15 +296,15 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             let rest = e.insight.title.strip_prefix(&prefix).unwrap_or(&e.insight.title);
             let mut chars = rest.chars();
             let title: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-            ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, (text_right - name_x).max(0.0), ROW_H), Align::Left, Truncate::Tail);
+            ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, (text_right - name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
             let when = match e.resolved {
                 None => format!("Active since {began}"),
                 Some(end) => format!("{began}, {}", fmt::duration(end - e.date)),
             };
             let ink = if e.resolved.is_none() { active_ink(e.insight.severity) } else { shade::TEXT3 };
             ui.p.text_in(&when, Typo::BODY, ink, on_name_baseline(ui, cy, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
-            branches.push(cy + ROW_H / 2.0);
-            cy += ROW_H;
+            branches.push(cy + LIST_ROW / 2.0);
+            cy += LIST_ROW;
         }
         tree_lines(ui, x + 10.0, trunk_top, &branches, name_x - 8.0);
     }
@@ -390,7 +353,7 @@ fn tree_lines(ui: &Ui, trunk_x: f64, top: f64, branches: &[f64], branch_end: f64
 fn on_name_baseline(ui: &Ui, row_y: f64, typo: Typo, x: f64, w: f64) -> Rect {
     let name_h = ui.p.measure("Ag", Typo::ROW).1;
     let small_h = ui.p.measure("Ag", typo).1;
-    let name_top = row_y + ((ROW_H - name_h) / 2.0).round();
+    let name_top = row_y + ((LIST_ROW - name_h) / 2.0).round();
     Rect::new(x, name_top + ascender(Typo::ROW) - ascender(typo), w, small_h)
 }
 
