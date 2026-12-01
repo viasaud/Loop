@@ -244,7 +244,7 @@ pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
                         for &corner in &stroke[1..] {
                             path.line_to(place(corner));
                         }
-                        p.stroke(&path, line, 1.5);
+                        p.stroke_square(&path, line, mark::STROKE * scale);
                     }
                 }
                 Piece::Space(_) => {}

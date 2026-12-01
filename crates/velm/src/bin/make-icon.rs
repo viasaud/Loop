@@ -61,7 +61,7 @@ fn document(folder: &Path, v: &Variant) {
     for (name, paths, hex) in layers(v) {
         let paths: String = paths.iter().map(|p| format!("<path d=\"{p}\"/>")).collect();
         let svg = format!(
-            "{header}<g transform=\"rotate({} 512 512)\" fill=\"none\" stroke=\"#{hex:06x}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{paths}</g></svg>\n",
+            "{header}<g transform=\"rotate({} 512 512)\" fill=\"none\" stroke=\"#{hex:06x}\" stroke-width=\"{}\" stroke-linecap=\"square\" stroke-linejoin=\"miter\">{paths}</g></svg>\n",
             TURN_DEGREES as i64, STROKE as i64
         );
         std::fs::write(assets.join(format!("{name}.svg")), svg).unwrap_or_else(|e| fail(&e.to_string()));
@@ -182,8 +182,8 @@ fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
                 let pts = mark_points(p);
                 let path = NSBezierPath::bezierPath();
                 path.setLineWidth(STROKE);
-                path.setLineCapStyle(NSLineCapStyle::Round);
-                path.setLineJoinStyle(NSLineJoinStyle::Round);
+                path.setLineCapStyle(NSLineCapStyle::Square);
+                path.setLineJoinStyle(NSLineJoinStyle::Miter);
                 path.moveToPoint(NSPoint::new(pts[0].0, pts[0].1));
                 for &(x, y) in &pts[1..] {
                     path.lineToPoint(NSPoint::new(x, y));

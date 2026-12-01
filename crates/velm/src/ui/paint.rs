@@ -280,6 +280,18 @@ impl Painter {
         path.0.stroke();
     }
 
+    /// A stroke with square ends and sharp corners, as the spark is drawn.
+    pub fn stroke_square(&self, path: &Path, color: Color, width: f64) {
+        if self.dry || color.a <= 0.0 {
+            return;
+        }
+        color.ns().setStroke();
+        path.0.setLineWidth(width);
+        path.0.setLineCapStyle(NSLineCapStyle::Square);
+        path.0.setLineJoinStyle(NSLineJoinStyle::Miter);
+        path.0.stroke();
+    }
+
     pub fn stroke_dashed(&self, path: &Path, color: Color, width: f64, dash: &[f64]) {
         if self.dry {
             return;
