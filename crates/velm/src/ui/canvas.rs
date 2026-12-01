@@ -33,8 +33,13 @@ pub struct CanvasIvars {
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
     /// The regions that have a tooltip, as last handed to AppKit.
     tip_rects: RefCell<Vec<Rect>>,
-    /// The pixel buffers the view paints into and the layer shows: one on screen, one to paint.
+    /// The pixel buffers the view paints into and the layer shows: one on screen, one to paint,
+    /// and a third while the window server is still letting go of an older one.
     buffers: RefCell<Vec<bitmap::Buffer>>,
+    /// Which buffer the layer shows.
+    shown: Cell<Option<usize>>,
+    /// A later look at the buffers off screen is due, to let macOS reclaim them once free.
+    settle_pending: Cell<bool>,
 }
 
 define_class!(
@@ -168,7 +173,7 @@ define_class!(
 
 impl CanvasView {
     pub fn new(mtm: MainThreadMarker, surface: Surface) -> Retained<CanvasView> {
-        let this = Self::alloc(mtm).set_ivars(CanvasIvars { surface: Cell::new(surface), tracking: RefCell::new(None), tip_rects: RefCell::new(Vec::new()), buffers: RefCell::new(Vec::new()) });
+        let this = Self::alloc(mtm).set_ivars(CanvasIvars { surface: Cell::new(surface), tracking: RefCell::new(None), tip_rects: RefCell::new(Vec::new()), buffers: RefCell::new(Vec::new()), shown: Cell::new(None), settle_pending: Cell::new(false) });
         let view: Retained<CanvasView> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         // Painted again as the window is resized, never shown stretched.
         view.setLayerContentsRedrawPolicy(objc2_app_kit::NSViewLayerContentsRedrawPolicy::DuringViewResize);
@@ -200,19 +205,30 @@ impl CanvasView {
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
         let (w, h) = ((bounds.size.width * scale).round().max(1.0) as usize, (bounds.size.height * scale).round().max(1.0) as usize);
         let mut buffers = self.ivars().buffers.borrow_mut();
-        buffers.retain(|b| b.width == w && b.height == h);
-        // The buffer on screen stays untouched while the next frame is painted into the other,
-        // so a frame is never seen half drawn.
-        let index = match buffers.iter().position(|b| !b.in_use()) {
+        if buffers.iter().any(|b| b.width != w || b.height != h) {
+            buffers.clear();
+            self.ivars().shown.set(None);
+        }
+        // A frame is only ever painted into a buffer nobody is showing: not the layer's, and
+        // not one the window server still holds from a frame before. Painting into either is
+        // seen, half drawn, as a flicker.
+        let shown = self.ivars().shown.get();
+        let free = (0..buffers.len()).find(|&i| Some(i) != shown && !buffers[i].in_use());
+        let index = match free {
             Some(i) => i,
-            None if buffers.len() < 2 => match bitmap::Buffer::new(w, h) {
+            None if buffers.len() < 3 => match bitmap::Buffer::new(w, h) {
                 Some(b) => {
                     buffers.push(b);
                     buffers.len() - 1
                 }
                 None => return,
             },
-            None => 0,
+            None => {
+                // Every buffer is still on its way off screen: this frame waits for the next.
+                let surface = self.ivars().surface.get();
+                crate::app::dispatch_after(1.0 / 120.0, move || crate::app::post(move |app| app.redraw(surface)));
+                return;
+            }
         };
         let buffer = &buffers[index];
         // The window's sidebar and page paint every pixel with their opaque background, so
@@ -237,17 +253,41 @@ impl CanvasView {
             let _: () = msg_send![layer, setOpaque: opaque];
             let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
         }
-        // The one now off screen may be reclaimed by macOS until it is next painted into.
-        for (i, b) in buffers.iter().enumerate() {
-            if i != index {
+        self.ivars().shown.set(Some(index));
+        drop(buffers);
+        self.settle();
+    }
+
+    /// Lets macOS reclaim the buffers off screen, once the window server has let go of them;
+    /// looks again shortly for any it still holds.
+    pub fn settle(&self) {
+        let shown = self.ivars().shown.get();
+        let mut held = false;
+        for (i, b) in self.ivars().buffers.borrow().iter().enumerate() {
+            if Some(i) == shown {
+                continue;
+            }
+            if b.in_use() {
+                held = true;
+            } else {
                 b.set_volatile(true);
             }
         }
+        if held && !self.ivars().settle_pending.replace(true) {
+            let surface = self.ivars().surface.get();
+            crate::app::dispatch_after(0.5, move || crate::app::post(move |app| app.settle_buffers(surface)));
+        }
+    }
+
+    pub fn settle_done(&self) {
+        self.ivars().settle_pending.set(false);
+        self.settle();
     }
 
     /// Lets go of the view's pixels while it is out of sight; it paints afresh when next shown.
     pub fn release_buffers(&self) {
         self.ivars().buffers.borrow_mut().clear();
+        self.ivars().shown.set(None);
         let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
         if !layer.is_null() {
             let _: () = unsafe { msg_send![layer, setContents: std::ptr::null_mut::<AnyObject>()] };

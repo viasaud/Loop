@@ -264,6 +264,13 @@ impl App {
         }
     }
 
+    /// A later look at a surface's spare pixel buffers, from the canvas itself.
+    pub fn settle_buffers(&self, surface: Surface) {
+        if let Some(v) = self.canvas(surface) {
+            v.settle_done();
+        }
+    }
+
     pub fn redraw(&self, surface: Surface) {
         if let Some(v) = self.canvas(surface) {
             v.setNeedsDisplay(true);
@@ -675,7 +682,7 @@ impl App {
         page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
         scroll.setDocumentView(Some(&page));
         content.addSubview(&scroll);
-        // The page redraws as it scrolls, for the views that skip what is out of sight.
+        // What the pointer rests on is looked at again as the page scrolls under it.
         let clip = scroll.contentView();
         clip.setPostsBoundsChangedNotifications(true);
         with_delegate(|d| {
@@ -1144,9 +1151,18 @@ define_class!(
             post(App::close_panel);
         }
 
+        /// Scrolling moves the page's pixels as they are, without painting it again; only what
+        /// the pointer rests on can change, so the pointer is told it moved over the page.
         #[unsafe(method(pageScrolled:))]
         fn page_scrolled(&self, _n: &NSNotification) {
-            post(|app| app.redraw(Surface::Page));
+            let Some((page, window)) = with(|app| app.page.clone().zip(app.window.clone())).flatten() else { return };
+            let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+            let p = Point::new(p.x, p.y);
+            if Rect::from_ns(page.visibleRect()).contains(p) {
+                mouse(Surface::Page, MouseKind::Move, p);
+            } else if with(|app| app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())) == Some(true) {
+                mouse(Surface::Page, MouseKind::Exit, p);
+            }
         }
 
         #[unsafe(method(control:textView:doCommandBySelector:))]
