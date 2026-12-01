@@ -2,7 +2,8 @@
 //! from made-up readings, so the colours can be checked without loading the Mac. A debug build
 //! launched with `--snapshot <folder> --gallery` saves it in place of the pages.
 
-use super::hardware::{heat_color, heat_zones, lead_over, sensors_dot, Stat};
+use super::hardware::{heat_color, heat_zones, sensors_dot};
+use super::lead::{lead_over, Stat};
 use super::power::{charge_color, charge_zones};
 use crate::app::App;
 use crate::store::{ChartRange, Store};

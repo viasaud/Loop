@@ -7,8 +7,8 @@ use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::font::Zero;
 use crate::ui::geom::Rect;
 use crate::ui::paint::line_height;
-use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
-use crate::ui::widgets::{fit_text, flow_columns, multi_segments, page_title, pill, pill_width, segments, segments_width, toggle};
+use crate::ui::theme::{metrics, shade, status, Typo, Weight};
+use crate::ui::widgets::{allow_link, fit_text, flow_columns, form_row as row, multi_segments, multi_segments_at_right, page_title, pill, pill_width, segments_at_right, toggle_at_right};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 
@@ -55,49 +55,14 @@ fn set_login(enabled: bool) -> Option<String> {
     result.err().map(|_| "macOS didn't allow that. Move Velm to the Applications folder and try again.".to_string())
 }
 
-/// A setting, the way Specs lists a fact: its name on the left in grey, its control on the
-/// right (drawn by `control` against the right edge and the row's middle), and under the name an
-/// optional note in its own colour. Hovering the name shows `tip`. Returns the row's height.
-fn row(ui: &mut Ui, title: &str, tip: Option<&str>, note: Option<(&str, Color)>, x: f64, y: f64, w: f64, control: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
-    let th = line_height(Typo::ROW);
-    let nh = note.map(|(n, c)| ui.measure(|ui| ui.p.paragraph(n, Typo::CAPTION, c, 0.0, 0.0, w * 0.55, 0)));
-    let content = th + nh.map_or(0.0, |h| 3.0 + h);
-    let h = (content + 14.0).max(ROW_H);
-    let ty = y + (h - content) / 2.0;
-    let tw = ui.p.text_width(title, Typo::ROW);
-    if let Some(t) = tip {
-        ui.hit(id(&format!("set.tip.{title}")), Rect::new(x, ty, tw, th), None);
-        ui.tip(t);
-    }
-    ui.p.text(title, Typo::ROW, shade::TEXT2, x, ty);
-    if let Some((n, c)) = note {
-        ui.p.paragraph(n, Typo::CAPTION, c, x, ty + th + 3.0, w * 0.55, 0);
-    }
-    control(ui, x + w, y + h / 2.0);
-    h
-}
-
-const ROW_H: f64 = 42.0;
-
 fn strings(labels: &[&str]) -> Vec<String> {
     labels.iter().map(|s| s.to_string()).collect()
-}
-
-fn seg_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[&str], selected: usize, enabled: bool, pick: impl Fn(usize) -> Action) -> f64 {
-    let labels = strings(labels);
-    let w = segments_width(ui, &labels);
-    segments(ui, key, right - w, mid - metrics::CONTROL_HEIGHT / 2.0, &labels, selected, enabled, pick);
-    w
-}
-
-fn switch(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, enabled: bool, click: Action) -> Rect {
-    toggle(ui, key, right - 32.0, mid - 9.5, on, enabled, click)
 }
 
 /// A setting that is on or off; `flip` turns it the other way.
 fn switch_row(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, on: bool, flip: fn(&mut Settings), x: f64, y: f64, w: f64) -> f64 {
     row(ui, title, tip, None, x, y, w, |ui, r, m| {
-        switch(ui, key, r, m, on, true, change(flip));
+        toggle_at_right(ui, key, r, m, on, true, change(flip));
     })
 }
 
@@ -106,22 +71,18 @@ fn switch_row(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, on: bool, 
 fn choice_row<T: PartialEq + Copy + 'static>(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, labels: &[&str], values: &[T], current: T, fallback: usize, set: fn(&mut Settings, T), x: f64, y: f64, w: f64) -> f64 {
     let selected = values.iter().position(|v| *v == current).unwrap_or(fallback);
     row(ui, title, tip, None, x, y, w, |ui, r, m| {
-        seg_right(ui, key, r, m, labels, selected, true, |i| {
+        segments_at_right(ui, key, r, m, &strings(labels), selected, true, |i| {
             let v = values[i];
             change(move |s| set(s, v))
         });
     })
 }
 
-/// A quiet text button left of a control, for the one step only System Settings can take.
-fn allow_link(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
+/// The one step only System Settings can take, ending at `right`, left of a control.
+fn allow(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     let label = "Allow in System Settings";
-    let typo = Typo::BODY_STRONG;
-    let lw = ui.p.text_width(label, typo);
-    let lh = line_height(typo);
-    let r = Rect::new(right - lw, mid - lh / 2.0, lw, lh);
-    let (hover, _) = ui.hit(id(key), r.inset(-4.0, -4.0), Some(click));
-    ui.p.text(label, typo, if hover { shade::TEXT } else { status::WARNING }, r.x, r.y);
+    let lw = ui.p.text_width(label, Typo::BODY_STRONG);
+    allow_link(ui, key, label, right - lw, mid - line_height(Typo::BODY_STRONG) / 2.0, None, click);
 }
 
 fn change(f: impl Fn(&mut Settings) + 'static) -> Action {
@@ -165,14 +126,14 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let approval = login_needs_approval();
     let login_note = note.as_deref().map(|n| (n, status::SERIOUS));
     cy += row(ui, "Open at login", None, login_note, x, cy, w, |ui, r, m| {
-        let t = switch(ui, "set.login", r, m, enabled, true, action(move |app: &mut App| {
+        let t = toggle_at_right(ui, "set.login", r, m, enabled, true, action(move |app: &mut App| {
             app.page_state.settings.login_note = set_login(!enabled);
             if login_needs_approval() && !enabled {
                 open_login_settings();
             }
         }));
         if approval {
-            allow_link(ui, "set.login.allow", t.x - 14.0, m, action(|_| open_login_settings()));
+            allow(ui, "set.login.allow", t.x - 14.0, m, action(|_| open_login_settings()));
         }
     });
     cy += switch_row(ui, "Open the window on launch", None, "set.window", s.open_window_at_launch, |s| s.open_window_at_launch = !s.open_window_at_launch, x, cy, w);
@@ -265,14 +226,14 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let denied = app.store.notifications_denied;
     cy += row(ui, "Notifications", None, None, x, cy, w, |ui, r, m| {
         let on = s.notifications && !denied;
-        let t = switch(ui, "set.notify", r, m, on, !denied, change(move |s| {
+        let t = toggle_at_right(ui, "set.notify", r, m, on, !denied, change(move |s| {
             s.notifications = !on;
             if !on {
                 crate::notify::request_permission();
             }
         }));
         if denied {
-            allow_link(ui, "set.notify.allow", t.x - 14.0, m, action(|_| {
+            allow(ui, "set.notify.allow", t.x - 14.0, m, action(|_| {
                 let id = crate::app::bundle_identifier().unwrap_or_default();
                 crate::app::open_url(&format!("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={id}"));
             }));
@@ -281,9 +242,8 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let notify_on = s.notifications && !denied;
     let kinds: Vec<String> = ALERT_KINDS.iter().map(|(_, l)| l.to_string()).collect();
     let kinds_on: Vec<bool> = ALERT_KINDS.iter().map(|(k, _)| !s.muted_alerts.iter().any(|m| m == k)).collect();
-    let kw = segments_width(ui, &kinds);
     cy += row(ui, "Notify about", None, None, x, cy, w, |ui, r, m| {
-        multi_segments(ui, "set.kinds", r - kw, m - metrics::CONTROL_HEIGHT / 2.0, None, &kinds, &kinds_on, notify_on, |i| {
+        multi_segments_at_right(ui, "set.kinds", r, m, &kinds, &kinds_on, notify_on, |i| {
             let kind = ALERT_KINDS[i].0;
             change(move |s| s.toggle_muted(kind))
         });
@@ -322,9 +282,8 @@ fn typeface(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += choice_row(ui, "Zero", None, "set.zero", &zeros, &Zero::ALL, s.typeface.zero, 0, |s, v| s.typeface.zero = v, x, cy, w);
     let glyphs = strings(&["Round a", "Crossed 7", "Straight 6 9"]);
     let gon = [s.typeface.round_a, s.typeface.crossed_seven, s.typeface.straight_six_nine];
-    let gw = segments_width(ui, &glyphs);
     cy += row(ui, "Variants", None, None, x, cy, w, |ui, r, m| {
-        multi_segments(ui, "set.glyphs", r - gw, m - metrics::CONTROL_HEIGHT / 2.0, None, &glyphs, &gon, true, |i| {
+        multi_segments_at_right(ui, "set.glyphs", r, m, &glyphs, &gon, true, |i| {
             change(move |s| match i {
                 0 => s.typeface.round_a = !s.typeface.round_a,
                 1 => s.typeface.crossed_seven = !s.typeface.crossed_seven,
@@ -347,7 +306,7 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let dsel = options.iter().position(|d| *d == days).unwrap_or(1);
     let kept = oldest.map(|o| format!("{} minutes since {}", fmt::count(saved as i64), fmt::when_minute(o, now)));
     cy += row(ui, "Keep for", None, kept.as_deref().map(|k| (k, shade::TEXT3)), x, cy, w, |ui, r, m| {
-        seg_right(ui, "set.history", r, m, &["7d", "30d", "90d", "1y"], dsel, true, |i| {
+        segments_at_right(ui, "set.history", r, m, &strings(&["7d", "30d", "90d", "1y"]), dsel, true, |i| {
             let d = options[i];
             action(move |app: &mut App| {
                 // Only asked when there are readings old enough to lose.
@@ -375,7 +334,8 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 app.refresh();
             });
         });
-        pill(ui, "set.clear", Rect::new(r - bw, m - 12.0, bw, 24.0), label, true, oldest.is_some(), Some(clear));
+        let h = metrics::SMALL_CONTROL;
+        pill(ui, "set.clear", Rect::new(r - bw, m - h / 2.0, bw, h), label, true, oldest.is_some(), Some(clear));
     });
     cy - y
 }

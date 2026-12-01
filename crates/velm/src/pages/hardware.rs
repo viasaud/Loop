@@ -1,128 +1,19 @@
 //! The hardware pages: CPU, memory, GPU, disk, network and sensors.
 
-use super::common::{app_list, core_list, core_list_width, fact_rows, figure_cell, percent_text, range_tabs, rows, rows_level_with, side_stat, side_stat_height, table_head, Figure, COLUMN_GAP, COLUMN_W, TABLE_HEAD_H};
-use super::past;
+use super::common::{core_list, core_list_width, fact_rows, kind_table, percent_text, Figure, Kind};
+use super::lead::{beside_top_apps, lead, Stat};
 use super::text::{self, flow_parts, flow_total};
 use crate::app::App;
-use crate::store::Store;
-use crate::store::{AppMetric, ChartRange};
-use crate::ui::chart::{load_color, load_zones, temperature_bounds, time_label, time_weighted, zone_color, zone_of, Scale, Series, TimeChart};
+use crate::store::AppMetric;
+use crate::ui::chart::{load_color, load_zones, temperature_bounds, time_label, zone_color, zone_of, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
-use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{ascender, line_height, Align, Truncate};
-use crate::ui::theme::metrics::{self, LIST_PITCH, LIST_ROW};
-use crate::ui::theme::{memory_hue, pressure_severity, series, severity_color, shade, status, Color, Typo};
-use crate::ui::widgets::{beside, glow_dot, page_header, quiet_row, stack, two_columns};
+use crate::ui::theme::metrics;
+use crate::ui::theme::{memory_hue, pressure_severity, series, severity_color, shade, status, Color};
+use crate::ui::widgets::{beside, stack};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::history::{MetricKey, TimedValue};
 use velm_core::models::{NetworkSnapshot, SensorGroup, SensorSnapshot, ThermalLevel};
-
-/// A supporting figure beside the headline: its name, the figure, and what it means on hover.
-pub(super) struct Stat {
-    pub label: &'static str,
-    pub value: String,
-    pub tip: Option<String>,
-}
-
-impl Stat {
-    pub fn new(label: &'static str, value: String, tip: impl Into<String>) -> Stat {
-        Stat { label, value, tip: Some(tip.into()) }
-    }
-
-    /// A reading's highest over the range, and when it was reached.
-    pub fn peak(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
-        let peak = st.peak(key, range);
-        let when = peak.as_ref().map(|p| format!(", at {}", fmt::when(p.date, st.snapshot.date))).unwrap_or_default();
-        Stat::new("Peak", peak.map_or("—".into(), |p| f(p.value)), format!("Highest sample {}{when}", st.span_label(range)))
-    }
-
-    /// A reading's average over the range, by how long each value held.
-    pub fn average(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
-        let value = time_weighted(&st.series(key, range, usize::MAX)).map_or("—".into(), |t| f(t.0));
-        Stat::new("Average", value, format!("Time-weighted average, {}", st.span_label(range)))
-    }
-}
-
-/// The top of a hardware page, the Overview's way: the page's name and the range tabs, then a
-/// lit dot and one big figure over a caption, a few supporting figures on the right, and the
-/// figure's stepped line over the range. `read` turns the reading under the pointer (its time
-/// and each series' value), or the latest when nothing is pointed at, into the figure, the dot's colour and
-/// the caption. Its ranges run from the last minute to as far back as the history is kept.
-/// Returns the height, with the gap under it, and the moment under the pointer when the line is
-/// pointed at.
-fn lead(ui: &mut Ui, st: &Store, page: Page, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
-    chart.stepped = true;
-    let (h, moment) = lead_over(ui, st, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w);
-    (h + metrics::LEAD_GAP, moment)
-}
-
-/// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
-pub(super) fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRange], range: ChartRange, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
-    let mut cy = y + page_header(ui, st.title(page), x, y, w, |ui, right, ty| {
-        if ranges.len() > 1 {
-            range_tabs(ui, page, ranges, right, ty, range);
-        }
-    });
-
-    // The headline's height is fixed, so the chart under it is drawn first and the headline can
-    // then show the reading under the pointer.
-    let dh = line_height(Typo::DISPLAY);
-    let caption_h = line_height(Typo::ROW);
-    // The display face's descent leaves room enough under the figure; the caption tucks into it.
-    let tuck = 10.0;
-    let head_y = cy;
-    let head_h = dh - tuck + caption_h;
-    cy += head_h + 26.0;
-
-    chart.bare = true;
-    chart.height = 200.0;
-    let (window, end) = (chart.window, chart.end);
-    let (chart_h, reading) = chart.render(ui, x, cy, w);
-    cy += chart_h;
-    // A line over hours or days has its moments named under it.
-    if window > 3600.0 {
-        cy += past::axis(ui, window, end, x, cy, w);
-    }
-
-    let (value, dot, caption) = read(reading.as_ref().map(|(date, values)| (*date, values.as_slice())));
-    // The dot sits level with the middle of the figures, the way the Overview's verdict does.
-    let indent = 22.0;
-    let digits_mid = head_y + ascender(Typo::DISPLAY) - Typo::DISPLAY.size * 0.36;
-    glow_dot(ui, Point::new(x + 5.0, digits_mid), dot);
-    ui.p.text(&value, Typo::DISPLAY, shade::TEXT, x + indent - 3.0, head_y);
-    ui.p.text(&caption, Typo::ROW, shade::TEXT2, x + indent, head_y + dh - tuck);
-
-    // The supporting figures, on the right, level with the bottom of the headline; the last
-    // listed at the far right.
-    let sy = head_y + head_h - side_stat_height();
-    let mut sx = x + w;
-    for s in stats.iter().rev() {
-        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, sy) + 44.0;
-    }
-    (cy - y, reading.map(|r| r.0))
-}
-
-/// Below a hardware page's line: a table of its own on the left beside the apps using the most
-/// of it on the right, side by side when each half has `min_col`, else one under the other. Side
-/// by side, the app list runs as long as the table so both columns end level. `left` draws the
-/// table at (x, y) across a width and returns its height (none, for no table). Over a range of
-/// hours or days the apps are those that used the most over it, or in the minute at `moment`.
-pub(super) fn beside_top_apps(app: &App, ui: &mut Ui, metric: AppMetric, column: &str, min_col: f64, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let key = &format!("top.{metric:?}");
-    let (cw, side_by_side) = two_columns(w, min_col);
-    let left_h = left(ui, x, y, cw);
-    let (rx, ry) = if side_by_side { (x + cw + metrics::COLUMN_SPACE, y) } else if left_h > 0.0 { (x, y + left_h + metrics::SECTION_GAP) } else { (x, y) };
-    let count = if side_by_side { rows_level_with(left_h - TABLE_HEAD_H).max(5) } else { 5 };
-    let right_h = if !range.is_live() && past::has_usage(metric) {
-        past::range_apps(app, ui, key, metric, range, moment, count, rx, ry, cw)
-    } else {
-        let h = table_head(ui, "Top apps", Some(column), rx, ry, cw);
-        h + app_list(app, ui, key, metric, count, rx, ry + h, cw)
-    };
-    let bottom = if side_by_side { y + f64::max(left_h, right_h) } else { ry + right_h };
-    bottom - y
-}
 
 /// The CPU page: the load now and over the range, then the cores beside the apps behind it.
 pub fn cpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
@@ -232,71 +123,6 @@ fn gpu_memory(ui: &mut Ui, g: &velm_core::models::GpuSnapshot, mac_total: u64, x
     kind_table(ui, "gpu.kind", "GPU memory", Some("Of RAM"), "", &kinds, None, x, y, w)
 }
 
-/// One row of a breakdown: what it is, how much, what that means on hover, its dot (hollow
-/// when None), and its share as a figure column shows it.
-pub(super) struct Kind {
-    pub name: String,
-    pub amount: String,
-    pub tip: String,
-    pub dot: Option<Color>,
-    pub figure: Figure,
-}
-
-impl Kind {
-    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, dot: Option<Color>, figure: Figure) -> Kind {
-        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), dot, figure }
-    }
-
-    /// A kind that is a share of a whole: its figure the share, lit in the kind's colour.
-    pub fn share(name: &str, amount: String, tip: impl Into<String>, color: Color, part: f64, whole: f64) -> Kind {
-        let fraction = (part / whole).min(1.0);
-        Kind::new(name, amount, tip, Some(color), Figure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
-    }
-}
-
-/// A breakdown as a table: its head, then each kind as a row (see `kind_row`), or `empty`
-/// quietly when there are none. Given `whole`, the parts follow as one long tick meter in a row
-/// of their own (see `tick_strip`). Returns the height.
-pub(super) fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empty: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
-    let head = table_head(ui, title, right, x, y, w);
-    head + if kinds.is_empty() && !empty.is_empty() { quiet_row(ui, empty, x, y + head, w) } else { kind_rows(ui, key, kinds, whole, x, y + head, w) }
-}
-
-/// `kind_table` without its head.
-pub(super) fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
-    let col_x = x + w - COLUMN_W;
-    let mut h = rows(ui, kinds, y, |ui, k, ry| kind_row(ui, &format!("{key}.{}", k.name), k, col_x, x, ry, w));
-    if let Some(parts) = whole {
-        // Level with the next row of the app list beside it.
-        let top = y + h + if kinds.is_empty() { 0.0 } else { LIST_PITCH - LIST_ROW };
-        tick_strip(ui, parts, x, top + LIST_ROW / 2.0, w);
-        h = top + LIST_ROW - y;
-    }
-    h
-}
-
-/// One row of a breakdown, on the app list's grid: a dot (hollow when it has none) flush with
-/// the column's edge, the name, the amount, then the share as a tick meter and a figure.
-pub(super) fn kind_row(ui: &mut Ui, key: &str, k: &Kind, col_x: f64, x: f64, y: f64, w: f64) {
-    let rh = LIST_ROW;
-    let mid = y + rh / 2.0;
-    ui.hit(crate::ui::ctx::id(key), Rect::new(x, y, w, rh), None);
-    ui.tip(&k.tip);
-    let at = Point::new(x + 4.0, mid);
-    match k.dot {
-        Some(c) => ui.p.circle(at, 4.0, c),
-        None => {
-            ui.p.circle(at, 4.0, shade::TEXT3);
-            ui.p.circle(at, 3.0, shade::BASE);
-        }
-    }
-    let amount_w = 110.0;
-    let amount_x = col_x - COLUMN_GAP - amount_w;
-    ui.p.text_in(&k.name, Typo::ROW, shade::TEXT, Rect::new(x + 20.0, y, (amount_x - 12.0 - x - 20.0).max(0.0), rh), Align::Left, Truncate::Middle);
-    ui.p.text_in(&k.amount, Typo::BODY, shade::TEXT3, Rect::new(amount_x, y, amount_w, rh), Align::Right, Truncate::Tail);
-    figure_cell(ui, &k.figure, col_x, mid, Typo::BODY);
-}
-
 /// Where the memory has gone: one bar of the kinds in proportion, then each kind as the Apps
 /// page lists an app, its tick meter and share in the bar's colour.
 fn memory_breakdown(ui: &mut Ui, m: &velm_core::models::MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
@@ -313,31 +139,6 @@ fn memory_breakdown(ui: &mut Ui, m: &velm_core::models::MemorySnapshot, x: f64, 
     let parts: Vec<(f64, Color)> = kinds[..4].iter().map(|k| (k.1 as f64 / total, k.2)).collect();
     let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind { dot: (*name != "Free").then_some(*color), ..Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total) }).collect();
     kind_table(ui, "memory.kind", "Breakdown", Some("Of RAM"), "", &kinds, Some(&parts), x, y, w)
-}
-
-/// A whole as one long tick meter across a column, centred on `mid`: each tick in the colour
-/// of the part it falls in, in order, and what the parts leave over unlit.
-pub(super) fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
-    if ui.dry() {
-        return;
-    }
-    let tick_h = 14.0;
-    // Flush with the column at both ends, the ticks about four points apart, each on a whole
-    // device pixel so none of them blurs.
-    let n = ((w + 2.0) / 4.0).round().max(2.0) as usize;
-    let step = (w - 2.0) / (n - 1) as f64;
-    let ends: Vec<f64> = parts
-        .iter()
-        .scan(0.0, |acc, p| {
-            *acc += p.0;
-            Some(*acc)
-        })
-        .collect();
-    for i in 0..n {
-        let at = (i as f64 + 0.5) / n as f64;
-        let color = ends.iter().position(|e| at < *e).map_or(shade::TRACK, |k| parts[k].1);
-        ui.p.fill_round(Rect::new(x + (i as f64 * step * 2.0).round() / 2.0, mid - tick_h / 2.0, 2.0, tick_h), 1.0, color);
-    }
 }
 
 /// The value of a series at a moment: the reading nearest it.
@@ -545,18 +346,18 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// Temperature colours from the bottom up, in °C: mint while the chip is comfortable, warming
 /// to coral as it nears the point where macOS starts holding it back.
-pub(super) fn heat_zones() -> Vec<(f64, Color)> {
+pub fn heat_zones() -> Vec<(f64, Color)> {
     vec![(f64::NEG_INFINITY, status::GOOD), (70.0, status::WARNING), (85.0, status::SERIOUS), (95.0, status::CRITICAL)]
 }
 
 /// A temperature's colour.
-pub(super) fn heat_color(celsius: f64) -> Color {
+pub fn heat_color(celsius: f64) -> Color {
     zone_color(&heat_zones(), celsius)
 }
 
 /// The sensors page's dot: the hotter of what the sensors read and what macOS says of it, so a
 /// Mac being held back never shows calm, and the dot always matches a colour of the line.
-pub(super) fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
+pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
     let zones = heat_zones();
     let by_heat = if celsius.is_nan() { 0 } else { zone_of(&zones, celsius) };
     let by_state = match thermal {

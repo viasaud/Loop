@@ -5,6 +5,7 @@ pub mod background;
 pub mod common;
 pub mod gallery;
 pub mod hardware;
+pub mod lead;
 pub mod past;
 pub mod mole;
 pub mod overview;

@@ -2,7 +2,7 @@
 
 use super::ctx::{id, Action, Ui};
 use super::geom::{Point, Rect};
-use super::paint::{line_height, Align, Truncate};
+use super::paint::{ascender, line_height, Align, Truncate};
 use super::theme::{metrics, shade, Color, Typo, Weight};
 
 /// A card: a hairline-edged panel one shade lighter than the window.
@@ -29,23 +29,84 @@ pub fn rule(ui: &Ui, x: f64, y: f64, w: f64) {
     ui.p.hline(x, y, w, shade::LINE);
 }
 
+// MARK: Marks
+
+/// The radius of a state's dot, wherever one stands for a state.
+pub const DOT: f64 = 3.5;
+
+/// A state's dot, in its colour; hollow, a ring in the quietest grey, when it has none.
+pub fn dot(ui: &Ui, center: Point, color: Option<Color>) {
+    match color {
+        Some(c) => ui.p.circle(center, DOT, c),
+        None => {
+            ui.p.circle(center, DOT, shade::TEXT3);
+            ui.p.circle(center, DOT - 1.0, shade::BASE);
+        }
+    }
+}
+
+/// The chevron of something that opens in place: down while open, right while closed.
+pub fn chevron(ui: &Ui, open: bool, x: f64, cy: f64, ink: Color) {
+    ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 8.0, Weight::Semibold, ink, Point::new(x, cy));
+}
+
 /// A small tag reporting a state: a dot in the state's colour, and its name.
-pub fn chip(ui: &Ui, text: &str, dot: Color, x: f64, y: f64) {
+pub fn chip(ui: &Ui, text: &str, color: Color, x: f64, y: f64) {
     let tw = ui.p.text_width(text, Typo::CAPTION_STRONG);
     let h = line_height(Typo::CAPTION_STRONG) + 6.0;
     ui.p.fill_round(Rect::new(x, y, 25.0 + tw, h), metrics::CHIP_RADIUS, shade::RAISED);
-    ui.p.circle(Point::new(x + 10.0, y + h / 2.0), 3.0, dot);
+    dot(ui, Point::new(x + 10.0, y + h / 2.0), Some(color));
     ui.p.text(text, Typo::CAPTION_STRONG, shade::TEXT, x + 18.0, y + 3.0);
+}
+
+/// The width a `chip` takes.
+pub fn chip_width(ui: &Ui, text: &str) -> f64 {
+    25.0 + ui.p.text_width(text, Typo::CAPTION_STRONG)
+}
+
+/// A figure in a capsule with its symbol before it, saying what it is on hover. Returns its width.
+pub fn tag(ui: &mut Ui, key: &str, symbol: &str, value: &str, tip: &str, x: f64, y: f64) -> f64 {
+    let h = metrics::SMALL_CONTROL;
+    let vw = ui.p.text_width(value, Typo::BODY);
+    let w = 9.0 + 14.0 + 6.0 + vw + 9.0;
+    let r = Rect::new(x, y, w, h);
+    ui.p.fill_round(r, h / 2.0, shade::RAISED);
+    ui.p.stroke_round(r, h / 2.0, shade::LINE, 1.0);
+    ui.p.symbol(symbol, 11.0, Weight::Regular, shade::TEXT3, Point::new(x + 16.0, y + h / 2.0));
+    ui.p.text_in(value, Typo::BODY, shade::TEXT, Rect::new(x + 29.0, y, vw + 2.0, h), Align::Left, Truncate::Tail);
+    ui.hit(id(key), r, None);
+    ui.tip(tip);
+    w
+}
+
+// MARK: Buttons
+
+fn pill_typo(small: bool) -> Typo {
+    if small { Typo::CAPTION_STRONG } else { Typo::BODY_STRONG }
 }
 
 /// The width a pill button needs for its label.
 pub fn pill_width(ui: &Ui, label: &str, small: bool) -> f64 {
-    let typo = if small { Typo::CAPTION_STRONG } else { Typo::BODY_STRONG };
-    ui.p.text_width(label, typo) + if small { 18.0 } else { 24.0 }
+    ui.p.text_width(label, pill_typo(small)) + if small { 18.0 } else { 24.0 }
+}
+
+/// The width a `pill_icon` needs.
+pub fn pill_icon_width(ui: &Ui, label: &str, small: bool) -> f64 {
+    pill_width(ui, label, small) + 14.0
 }
 
 /// The standard button: a quiet raised key. Draws in `r`; returns whether it is hovered.
 pub fn pill(ui: &mut Ui, key: &str, r: Rect, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
+    key_button(ui, key, r, None, label, small, enabled, click)
+}
+
+/// A pill button with a small symbol before its label, such as a lock on one that asks for a
+/// password.
+pub fn pill_icon(ui: &mut Ui, key: &str, r: Rect, symbol: &str, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
+    key_button(ui, key, r, Some(symbol), label, small, enabled, click)
+}
+
+fn key_button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
     let lifted = (pressed || hover) && enabled;
     let fill = if pressed {
@@ -59,8 +120,16 @@ pub fn pill(ui: &mut Ui, key: &str, r: Rect, label: &str, small: bool, enabled: 
     let rr = if pressed { r.inset(r.w * 0.015, r.h * 0.015) } else { r };
     ui.p.fill_round(rr, metrics::CONTROL_RADIUS, fill.alpha(alpha));
     ui.p.stroke_round(rr, metrics::CONTROL_RADIUS, (if lifted { shade::KEY_EDGE } else { shade::LINE_STRONG }).alpha(alpha), 1.0);
-    let typo = if small { Typo::CAPTION_STRONG } else { Typo::BODY_STRONG };
-    ui.p.text_in(label, typo, shade::TEXT.alpha(alpha), rr, Align::Center, Truncate::Tail);
+    let ink = shade::TEXT.alpha(alpha);
+    match symbol {
+        Some(s) => {
+            ui.p.symbol(s, 9.0, Weight::Regular, ink, Point::new(rr.x + 12.0, rr.mid_y()));
+            ui.p.text_in(label, pill_typo(small), ink, Rect::new(rr.x + 20.0, rr.y, rr.w - 24.0, rr.h), Align::Center, Truncate::Tail);
+        }
+        None => {
+            ui.p.text_in(label, pill_typo(small), ink, rr, Align::Center, Truncate::Tail);
+        }
+    }
     hover
 }
 
@@ -69,6 +138,38 @@ pub fn icon_pill(ui: &mut Ui, key: &str, r: Rect, symbol: &str, size: f64, click
     let hover = pill(ui, key, r, "", true, true, click);
     ui.p.symbol(symbol, size, Weight::Medium, shade::TEXT, Point::new(r.mid_x(), r.mid_y()));
     hover
+}
+
+/// The side of an `icon_button`.
+pub const ICON_BUTTON: f64 = 26.0;
+
+/// An icon button with no frame: a quiet glyph that lights up, on a soft round, under the
+/// pointer, and fades when there is nothing it can do. Drawn after its row, so it takes the click.
+pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, click: Option<Action>) {
+    let center = Point::new(r.mid_x(), r.mid_y());
+    if click.is_none() {
+        ui.p.symbol(symbol, 13.0, Weight::Medium, shade::TEXT3.alpha(0.4), center);
+        return;
+    }
+    let (hover, pressed) = ui.hit(id(key), r, click);
+    ui.tip(tip);
+    if pressed {
+        ui.p.fill_round(r, metrics::CONTROL_RADIUS, shade::KEY_PRESSED);
+    } else if hover {
+        ui.p.fill_round(r, metrics::CONTROL_RADIUS, shade::KEY_HOVER);
+    }
+    ui.p.symbol(symbol, 13.0, Weight::Medium, if hover { shade::TEXT } else { shade::TEXT3 }, center);
+}
+
+/// The slot for the `i`th icon button from a row's trailing edge (0 the last), centred on `mid`.
+pub fn icon_slot(x: f64, w: f64, mid: f64, i: usize) -> Rect {
+    let s = ICON_BUTTON;
+    Rect::new(x + w - s + 4.0 - i as f64 * (s + 2.0), mid - s / 2.0, s, s)
+}
+
+/// The room `n` icon buttons take at a row's trailing edge.
+pub const fn icon_slots_width(n: usize) -> f64 {
+    if n == 0 { 0.0 } else { n as f64 * (ICON_BUTTON + 2.0) - 2.0 - 4.0 }
 }
 
 /// A small segmented control. Returns its width. `pick(i)` is the action for option `i`.
@@ -113,6 +214,18 @@ pub fn segments_width(ui: &Ui, labels: &[String]) -> f64 {
     labels.iter().map(|l| ui.p.text_width(l, Typo::CAPTION_STRONG) + 20.0).sum::<f64>() + (labels.len().saturating_sub(1)) as f64 + 4.0
 }
 
+/// `segments` ending at `right`, centred on `mid`. Returns its width.
+pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, enabled: bool, pick: impl Fn(usize) -> Action) -> f64 {
+    let w = segments_width(ui, labels);
+    segments(ui, key, right - w, mid - metrics::CONTROL_HEIGHT / 2.0, labels, selected, enabled, pick)
+}
+
+/// `multi_segments` at its natural width, ending at `right`, centred on `mid`. Returns its width.
+pub fn multi_segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], on: &[bool], enabled: bool, pick: impl Fn(usize) -> Action) -> f64 {
+    let w = segments_width(ui, labels);
+    multi_segments(ui, key, right - w, mid - metrics::CONTROL_HEIGHT / 2.0, None, labels, on, enabled, pick)
+}
+
 /// An on/off switch in the app's own shades: a white track when on.
 pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, click: Action) -> Rect {
     let r = Rect::new(x, y, 32.0, 19.0);
@@ -127,6 +240,14 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, c
     let knob_x = if on { x + 13.0 + 3.0 } else { x + 3.0 };
     ui.p.circle(Point::new(knob_x + 6.5, y + 9.5), 6.5, (if on { shade::BASE } else { shade::TEXT2 }).alpha(alpha));
     r
+}
+
+/// The width of a `toggle`.
+pub const TOGGLE_W: f64 = 32.0;
+
+/// A `toggle` ending at `right`, centred on `mid`.
+pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, enabled: bool, click: Action) -> Rect {
+    toggle(ui, key, right - TOGGLE_W, mid - 9.5, on, enabled, click)
 }
 
 /// One line of text, shrunk (to 70% at the least) until it fits its width.
@@ -158,15 +279,258 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, pressed_fill: Co
 /// A quiet link: grey, white under the pointer, greyer still when it does nothing. Returns its
 /// width.
 pub fn link(ui: &mut Ui, key: &str, label: &str, typo: Typo, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
+    link_in(ui, key, label, typo, shade::TEXT2, x, y, tip, click)
+}
+
+/// `link` resting in `ink` rather than grey.
+pub fn link_in(ui: &mut Ui, key: &str, label: &str, typo: Typo, ink: Color, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
     let lw = ui.p.text_width(label, typo);
     let enabled = click.is_some();
     let (hover, _) = ui.hit(id(key), Rect::new(x, y - 3.0, lw, line_height(typo) + 6.0), click);
     if let Some(t) = tip {
         ui.tip(t);
     }
-    let ink = if !enabled { shade::TEXT3 } else if hover { shade::TEXT } else { shade::TEXT2 };
+    let ink = if !enabled { shade::TEXT3 } else if hover { shade::TEXT } else { ink };
     ui.p.text(label, typo, ink, x, y);
     lw
+}
+
+/// The one step only System Settings can take, as a link in the warning's colour. Returns its width.
+pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Option<&str>, click: Action) -> f64 {
+    link_in(ui, key, label, Typo::BODY_STRONG, super::theme::status::WARNING, x, y, tip, Some(click))
+}
+
+/// The way to the rest of a long list, or back to fewer. Returns its height.
+pub fn show_more(ui: &mut Ui, key: &str, total: usize, all_shown: bool, x: f64, y: f64, click: Action) -> f64 {
+    let label = if all_shown { "Show fewer".to_string() } else { format!("Show all {total}") };
+    link(ui, key, &label, Typo::BODY, x, y, None, Some(click));
+    line_height(Typo::BODY)
+}
+
+/// A column's name that sorts its table: grey, lit while the table is sorted by it, with an
+/// arrow for the direction. Sits in a row 20 tall at `y`. Returns its width.
+pub fn sort_head(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, x: f64, y: f64, click: Action) -> f64 {
+    let typo = Typo::CAPTION_STRONG;
+    let tw = ui.p.text_width(title, typo);
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y, tw + 16.0, 20.0), Some(click));
+    let ink = if sorted || hover { shade::TEXT } else { shade::TEXT3 };
+    ui.p.text(title, typo, ink, x, y + (20.0 - line_height(typo)) / 2.0);
+    if sorted {
+        ui.p.symbol(if ascending { "chevron.up" } else { "chevron.down" }, 7.0, Weight::Bold, ink, Point::new(x + tw + 8.0, y + 10.0));
+    }
+    tw
+}
+
+/// A heading that opens and closes what is under it: its name, a quiet count after it, and a
+/// chevron, lit under the pointer. Without `click` it only names what is under it. Centred in a
+/// row `h` tall. Returns its width.
+pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open: bool, x: f64, y: f64, h: f64, click: Option<Action>) -> f64 {
+    let typo = Typo::CAPTION_STRONG;
+    let lw = ui.p.text_width(label, typo);
+    let cw = count.map_or(0.0, |c| 7.0 + ui.p.text_width(c, Typo::CAPTION));
+    let foldable = click.is_some();
+    let w = lw + cw + if foldable { 18.0 } else { 0.0 };
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), click);
+    let ink = if hover && foldable { shade::TEXT } else { shade::TEXT2 };
+    ui.p.text(label, typo, ink, x, y + (h - line_height(typo)) / 2.0);
+    if let Some(c) = count {
+        ui.p.text(c, Typo::CAPTION, shade::TEXT3, x + lw + 7.0, y + (h - line_height(Typo::CAPTION)) / 2.0);
+    }
+    if foldable {
+        chevron(ui, open, x + lw + cw + 10.0, y + h / 2.0, ink);
+    }
+    w
+}
+
+/// A card's heading, and a quiet count after it. Returns its height.
+pub fn heading(ui: &Ui, title: &str, count: Option<&str>, x: f64, y: f64) -> f64 {
+    let tw = ui.p.text(title, Typo::HEADING, shade::TEXT, x, y);
+    let hh = line_height(Typo::HEADING);
+    if let Some(c) = count {
+        ui.p.text(c, Typo::CAPTION, shade::TEXT3, x + tw + 7.0, y + hh - line_height(Typo::CAPTION));
+    }
+    hh
+}
+
+/// A part of a `dotted_line`.
+pub enum Bit<'a> {
+    Text(&'a str),
+    /// Words that say more on hover: (key, text, tip).
+    Tip(&'a str, &'a str, &'a str),
+    /// (key, label, tip, action).
+    Link(&'a str, &'a str, Option<&'a str>, Action),
+}
+
+/// One quiet line of bits, a dot between each, after an optional lead in. Bits that would run
+/// past the width are left off. Returns its height.
+pub fn dotted_line(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, x: f64, y: f64, w: f64) -> f64 {
+    let mut cx = x;
+    if let Some(l) = lead {
+        cx += ui.p.text(l, typo, shade::TEXT3, cx, y) + 8.0;
+    }
+    let dot_w = ui.p.text_width("·", typo) + 16.0;
+    for (i, bit) in bits.into_iter().enumerate() {
+        let label = match &bit {
+            Bit::Text(t) | Bit::Tip(_, t, _) | Bit::Link(_, t, _, _) => *t,
+        };
+        let sep = if i > 0 { dot_w } else { 0.0 };
+        if cx + sep + ui.p.text_width(label, typo) > x + w {
+            break;
+        }
+        if i > 0 {
+            ui.p.text("·", typo, shade::TEXT3, cx + 8.0, y);
+            cx += sep;
+        }
+        cx += match bit {
+            Bit::Text(t) => ui.p.text(t, typo, shade::TEXT3, cx, y),
+            Bit::Tip(key, t, tip) => {
+                let tw = ui.p.text(t, typo, shade::TEXT3, cx, y);
+                ui.hit(id(key), Rect::new(cx, y, tw, line_height(typo)), None);
+                ui.tip(tip);
+                tw
+            }
+            Bit::Link(key, label, tip, click) => link(ui, key, label, typo, cx, y, tip, Some(click)),
+        };
+    }
+    line_height(typo)
+}
+
+// MARK: Lines
+
+/// A small line of an opened row, as tall as a `detail_line`.
+pub const DETAIL_LINE: f64 = 24.0;
+
+/// A small line of an opened row: a name on the left in `ink`, its figure quietly on the right.
+/// Returns `DETAIL_LINE`.
+pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
+    let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, Typo::BODY).min(w * 0.4) };
+    ui.p.text_in(name, Typo::BODY, ink, Rect::new(x, y, w - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
+    if fw > 0.0 {
+        ui.p.text_in(figure, Typo::BODY, shade::TEXT3, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
+    }
+    DETAIL_LINE
+}
+
+/// A quiet line of an opened row: what is going on, or that there is nothing. Returns `DETAIL_LINE`.
+pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
+    detail_line(ui, text, shade::TEXT3, "", Truncate::Tail, x, y, w)
+}
+
+/// How something went, on a line under its row: a dot in its state's colour and a few words,
+/// with more on hover when `tip` says more. Returns `DETAIL_LINE`.
+pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
+    dot(ui, Point::new(x + 3.0, y + DETAIL_LINE / 2.0), Some(color));
+    let tw = ui.p.text_in(text, Typo::BODY, shade::TEXT2, Rect::new(x + 14.0, y, w - 14.0, DETAIL_LINE), Align::Left, Truncate::Tail);
+    if !tip.is_empty() && tip != text {
+        ui.hit(id(key), Rect::new(x, y, 14.0 + tw, DETAIL_LINE), None);
+        ui.tip(tip);
+    }
+    DETAIL_LINE
+}
+
+/// Where smaller text goes in a row, `x` to `x + w`, to sit on the baseline of the row's name
+/// (in `name_typo`, centred in the row as `text_in` centres it) rather than merely beside it.
+pub fn on_baseline(ui: &Ui, row_y: f64, row_h: f64, name_typo: Typo, typo: Typo, x: f64, w: f64) -> Rect {
+    let name_h = ui.p.measure("Ag", name_typo).1;
+    let small_h = ui.p.measure("Ag", typo).1;
+    let name_top = row_y + ((row_h - name_h) / 2.0).round();
+    Rect::new(x, name_top + ascender(name_typo) - ascender(typo), w, small_h)
+}
+
+/// A row's name, then something quieter after it, in a row `LIST_ROW` tall. The name keeps most
+/// of the room; the rest goes to the aside, cut in its middle.
+pub fn name_and_aside(ui: &Ui, name: &str, name_ink: Color, aside: &str, aside_ink: Color, x: f64, y: f64, w: f64) {
+    let rh = metrics::LIST_ROW;
+    if aside.is_empty() {
+        ui.p.text_in(name, Typo::ROW, name_ink, Rect::new(x, y, w.max(0.0), rh), Align::Left, Truncate::Middle);
+        return;
+    }
+    let nw = ui.p.text_in(name, Typo::ROW, name_ink, Rect::new(x, y, (w * 0.6).max(w - 140.0).min(w).max(0.0), rh), Align::Left, Truncate::Tail);
+    let ax = x + nw + 10.0;
+    if x + w - ax > 30.0 {
+        ui.p.text_in(aside, Typo::BODY, aside_ink, on_baseline(ui, y, rh, Typo::ROW, Typo::BODY, ax, x + w - ax), Align::Left, Truncate::Middle);
+    }
+}
+
+// MARK: Surfaces
+
+/// A panel that floats over the page: a card's shade, a firmer edge, and a soft shadow.
+pub fn popover_surface(ui: &Ui, r: Rect) {
+    for i in 0..6 {
+        let s = 2.0 + i as f64 * 2.0;
+        ui.p.fill_round(r.offset(0.0, 4.0).inset(-s, -s), metrics::INNER_RADIUS + s, Color::BLACK.alpha(0.06));
+    }
+    ui.p.fill_round(r, metrics::INNER_RADIUS, shade::CARD);
+    ui.p.stroke_round(r, metrics::INNER_RADIUS, shade::LINE_STRONG, 1.0);
+}
+
+/// In place of a list that came out empty: what happened, a quieter line on what to do, and
+/// optionally a button that does it, all centred. Returns the height.
+pub fn empty_state(ui: &mut Ui, key: &str, title: &str, detail: &str, button: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
+    let mut cy = y;
+    ui.p.text_in(title, Typo::BODY_STRONG, shade::TEXT, Rect::new(x, cy, w, 20.0), Align::Center, Truncate::Middle);
+    cy += 26.0;
+    ui.p.text_in(detail, Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, 20.0), Align::Center, Truncate::Tail);
+    cy += 26.0;
+    if let Some((label, click)) = button {
+        let bw = pill_width(ui, label, false);
+        pill(ui, key, Rect::new(x + (w - bw) / 2.0, cy, bw, metrics::CONTROL_HEIGHT), label, false, true, Some(click));
+        cy += metrics::CONTROL_HEIGHT;
+    }
+    cy - y
+}
+
+// MARK: Forms
+
+/// The least height of a `form_row`.
+pub const FORM_ROW: f64 = 42.0;
+
+/// A setting, the way a fact is listed: its name on the left in grey, its control on the right
+/// (drawn by `control` against the right edge and the row's middle), and under the name an
+/// optional note in its own colour. Hovering the name shows `tip`. Returns the row's height.
+pub fn form_row(ui: &mut Ui, title: &str, tip: Option<&str>, note: Option<(&str, Color)>, x: f64, y: f64, w: f64, control: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
+    let th = line_height(Typo::ROW);
+    let nh = note.map(|(n, c)| ui.measure(|ui| ui.p.paragraph(n, Typo::CAPTION, c, 0.0, 0.0, w * 0.55, 0)));
+    let content = th + nh.map_or(0.0, |h| 3.0 + h);
+    let h = (content + 14.0).max(FORM_ROW);
+    let ty = y + (h - content) / 2.0;
+    let tw = ui.p.text_width(title, Typo::ROW);
+    if let Some(t) = tip {
+        ui.hit(id(&format!("form.tip.{title}")), Rect::new(x, ty, tw, th), None);
+        ui.tip(t);
+    }
+    ui.p.text(title, Typo::ROW, shade::TEXT2, x, ty);
+    if let Some((n, c)) = note {
+        ui.p.paragraph(n, Typo::CAPTION, c, x, ty + th + 3.0, w * 0.55, 0);
+    }
+    control(ui, x + w, y + h / 2.0);
+    h
+}
+
+// MARK: Navigation
+
+/// The height of a `nav_row`, and the step to the next.
+pub const NAV_ROW: f64 = 28.0;
+
+/// A group's name over the rows of a navigation list. Returns its height.
+pub fn nav_head(ui: &Ui, title: &str, x: f64, y: f64) -> f64 {
+    ui.p.text(title, Typo::CAPTION_STRONG, shade::TEXT3, x + 9.0, y);
+    line_height(Typo::CAPTION_STRONG) + 5.0
+}
+
+/// A place in a navigation list: its symbol, its name, and a live figure quietly at the end;
+/// on the selected shade while it is the one on show.
+pub fn nav_row(ui: &mut Ui, key: &str, r: Rect, symbol: &str, title: &str, value: &str, selected: bool, click: Action) {
+    if selected {
+        ui.p.fill_round(r, metrics::CONTROL_RADIUS, shade::SELECTED);
+    }
+    row_button(ui, key, r, metrics::CONTROL_RADIUS, shade::ROW_PRESSED, Some(click));
+    ui.p.symbol(symbol, 12.0, Weight::Regular, if selected { shade::TEXT } else { shade::TEXT2 }, Point::new(r.x + 17.0, r.mid_y()));
+    let vw = if value.is_empty() { 0.0 } else { ui.p.text_width(value, Typo::CAPTION) };
+    ui.p.text_in(title, Typo::ROW, shade::TEXT, Rect::new(r.x + 33.0, r.y, r.w - 42.0 - vw - 6.0, r.h), Align::Left, Truncate::Tail);
+    if !value.is_empty() {
+        ui.p.text_in(value, Typo::CAPTION, shade::TEXT2, Rect::new(r.max_x() - 9.0 - vw, r.y, vw, r.h), Align::Right, Truncate::Tail);
+    }
 }
 
 // MARK: Page

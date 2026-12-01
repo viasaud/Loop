@@ -1,16 +1,16 @@
 //! The apps that are running, ranked by one thing at a time. A row opens in place to show how the
 //! app has been doing and what can be done about it.
 
-use super::common::{app_icon, column_title, cpu_share, figure, figure_cell, is_idle, percent_text, rank, tip_if_cut, COLUMNS, COLUMN_GAP, COLUMN_W};
+use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, is_idle, metric_heads, percent_text, rank, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
 use super::text::plural;
 use crate::app::{ask, App, Pending};
 use crate::store::{AppMetric, AppSection, Selection};
 use crate::ui::chart::step_chart;
 use crate::ui::ctx::{action, id, Action, Ui};
-use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{ascender, line_height, Align, Truncate};
-use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
-use crate::ui::widgets::{chip, icon_pill, page_header, pill, pill_width, rule};
+use crate::ui::geom::Rect;
+use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::theme::{metrics, shade, status, Typo};
+use crate::ui::widgets::{chip, chip_width, disclosure, empty_state, icon_pill, on_baseline, page_header, pill, pill_icon, pill_icon_width, pill_width, popover_surface, row_button, rule, show_more, tag};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use velm_core::format as fmt;
@@ -34,8 +34,8 @@ const ICON: f64 = 24.0;
 const ICON_GAP: f64 = 12.0;
 const NAME_COLUMN: f64 = INSET + ICON + ICON_GAP;
 const ROW_H: f64 = 44.0;
-/// The row of column names that sort the list.
-const SORT_ROW_H: f64 = 20.0;
+/// A process's row, in an opened app.
+const PROC_ROW: f64 = 28.0;
 
 pub fn section_of(a: &AppGroup) -> AppSection {
     if a.is_system {
@@ -228,7 +228,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // The rows start under the title, the column names and their rule. The column names are not
     // part of the list: the order holds still only while the pointer is over the rows themselves,
     // so a click on a column name re-sorts at once.
-    let list_top = y + metrics::HEADER_H + SORT_ROW_H + 6.0 + 1.0 + 4.0;
+    let list_top = y + metrics::HEADER_H + super::common::TABLE_HEAD_H;
     let hovering = ui.mouse.is_some_and(|m| m.y >= list_top && m.x >= x - 10.0 && m.x <= x + w + 10.0);
     if !ui.dry() || !hovering {
         if hovering {
@@ -261,33 +261,20 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = metric(app);
     let lx = x - 10.0;
     let lw = w + 20.0;
-    let cols_x = lx + lw - INSET - (COLUMN_W * 3.0 + COLUMN_GAP * 2.0);
-    let ch = line_height(Typo::CAPTION_STRONG);
-    let sort_button = |ui: &mut Ui, key: &str, title: &str, sorted: bool, chevron: &str, sx: f64, act: Action| {
-        let tw = ui.p.text_width(title, Typo::CAPTION_STRONG);
-        let (hover, _) = ui.hit(id(key), Rect::new(sx, cy, tw + 16.0, SORT_ROW_H), Some(act));
-        let ink = if sorted || hover { shade::TEXT } else { shade::TEXT3 };
-        ui.p.text(title, Typo::CAPTION_STRONG, ink, sx, cy + (20.0 - ch) / 2.0);
-        if sorted {
-            ui.p.symbol(chevron, 7.0, Weight::Bold, ink, Point::new(sx + tw + 8.0, cy + 10.0));
-        }
-    };
-    sort_button(ui, "apps.sort.name", "Name", st.apps_by_name, "chevron.up", lx + NAME_COLUMN, action(|app: &mut App| {
+    let cols_x = figures_x(x, w, COLUMNS.len());
+    let by_name = action(|app: &mut App| {
         app.store.apps_by_name = true;
         // A new order is asked for: drop the one held for the pointer.
         app.page_state.apps.held = None;
-    }));
-    for (i, c) in COLUMNS.iter().enumerate() {
-        let cc = *c;
-        sort_button(ui, &format!("apps.sort.{i}"), column_title(*c), !st.apps_by_name && *c == m, "chevron.down", cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), action(move |app: &mut App| {
+    });
+    let sorted = (!st.apps_by_name).then_some(m);
+    cy += metric_heads(ui, "apps.sort", lx + NAME_COLUMN, Some((st.apps_by_name, by_name)), sorted, |c| {
+        action(move |app: &mut App| {
             app.store.apps_by_name = false;
-            app.store.apps_metric = cc;
+            app.store.apps_metric = c;
             app.page_state.apps.held = None;
-        }));
-    }
-    cy += SORT_ROW_H + 6.0;
-    rule(ui, x, cy, w);
-    cy += 1.0 + 4.0;
+        })
+    }, x, cy, w);
     debug_assert!(ui.dry() || (cy - list_top).abs() < 0.5, "the list starts where the hover zone does");
 
     let open = open_app(app);
@@ -300,19 +287,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             }
             let can_fold = !l.filtering;
             let k = *kind;
-            let r = Rect::new(lx, cy, lw, 30.0);
-            let (hover, _) = ui.hit(id(&format!("apps.section.{}", section_title(*kind))), r, can_fold.then(|| action(move |app: &mut App| {
+            let count = apps.len().to_string();
+            disclosure(ui, &format!("apps.section.{}", section_title(*kind)), section_title(*kind), Some(&count), *is_open, lx + 10.0, cy, 30.0, can_fold.then(|| action(move |app: &mut App| {
                 if !app.store.apps_collapsed.remove(&k) {
                     app.store.apps_collapsed.insert(k);
                 }
             })));
-            let ink = if hover && can_fold { shade::TEXT } else { shade::TEXT2 };
-            let tw = ui.p.text(section_title(*kind), Typo::CAPTION_STRONG, ink, lx + 10.0, cy + (30.0 - ch) / 2.0);
-            let count = apps.len().to_string();
-            let cw = ui.p.text(&count, Typo::CAPTION, shade::TEXT3, lx + 10.0 + tw + 7.0, cy + (30.0 - line_height(Typo::CAPTION)) / 2.0);
-            if can_fold {
-                ui.p.symbol(if *is_open { "chevron.down" } else { "chevron.right" }, 8.0, Weight::Semibold, ink, Point::new(lx + 10.0 + tw + 7.0 + cw + 10.0, cy + 15.0));
-            }
             cy += 30.0;
         }
         if !is_open {
@@ -336,18 +316,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if l.order.is_empty() && l.filtering {
         cy += 60.0;
         let msg = format!("Nothing matches “{}”", st.search);
-        ui.p.text_in(&msg, Typo::BODY_STRONG, shade::TEXT, Rect::new(x, cy, w, 20.0), Align::Center, Truncate::Middle);
-        cy += 26.0;
-        ui.p.text_in("Try a broader search, or show everything.", Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, 20.0), Align::Center, Truncate::Tail);
-        cy += 26.0;
-        let bw = pill_width(ui, "Show All", false);
-        pill(ui, "apps.showall", Rect::new(x + (w - bw) / 2.0, cy, bw, metrics::CONTROL_HEIGHT), "Show All", false, true, Some(action(|app: &mut App| {
+        cy += empty_state(ui, "apps.showall", &msg, "Try a broader search, or show everything.", Some(("Show All", action(|app: &mut App| {
             app.store.search.clear();
             if let Some(f) = app.fields.get("apps.search") {
                 f.setStringValue(&objc2_foundation::NSString::from_str(""));
             }
-        })));
-        cy += metrics::CONTROL_HEIGHT;
+        }))), x, cy, w);
     }
     if st.show_filter_help {
         filter_help(ui, x + w - 380.0, y + 40.0, x, w);
@@ -370,19 +344,20 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
     let draw = |ui: &mut Ui| -> f64 {
         let header = Rect::new(x, y, w, ROW_H);
         let aid = a.id.clone();
-        let (hover, pressed) = ui.hit(id(&format!("apps.row.{}", a.id)), header, Some(action(move |app: &mut App| {
+        let toggle = action(move |app: &mut App| {
             app.store.selection = if open_app(app).as_deref() == Some(aid.as_str()) { None } else { Some(Selection::App(aid.clone())) };
-        })));
-        tip_if_cut(ui, &a.name, Typo::ROW, cols_x - COLUMN_GAP - (x + NAME_COLUMN) - if a.is_suspended { 100.0 } else { 0.0 });
+        });
+        // Open, the row is the top of its card, which is tint enough.
+        let key = format!("apps.row.{}", a.id);
+        if is_open {
+            ui.hit(id(&key), header, Some(toggle));
+        } else {
+            row_button(ui, &key, header, metrics::CARD_RADIUS, shade::RAISED, Some(toggle));
+        }
+        let chip_room = if a.is_suspended { chip_width(ui, "Suspended") + 8.0 } else { 0.0 };
+        tip_if_cut(ui, &a.name, Typo::ROW, cols_x - COLUMN_GAP - (x + NAME_COLUMN) - chip_room);
         let menu_app = a.clone();
         ui.menu(action(move |app: &mut App| app_menu(app, &menu_app, true)));
-        if !is_open {
-            if pressed {
-                ui.p.fill_round(header, metrics::CARD_RADIUS, shade::RAISED);
-            } else if hover {
-                ui.p.fill_round(header, metrics::CARD_RADIUS, shade::CARD);
-            }
-        }
         let mid = y + ROW_H / 2.0;
         app_icon(ui, a.bundle_path.as_deref(), x + INSET, mid, ICON);
         let name_x = x + NAME_COLUMN;
@@ -390,7 +365,7 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
         let rh = line_height(Typo::ROW);
         let mh = line_height(Typo::CAPTION);
         let text_top = if matches.is_empty() { mid - rh / 2.0 } else { mid - (rh + 1.0 + mh) / 2.0 };
-        let nw = ui.p.text_in(&a.name, Typo::ROW, shade::TEXT, Rect::new(name_x, text_top, name_w - if a.is_suspended { 100.0 } else { 0.0 }, rh), Align::Left, Truncate::Middle);
+        let nw = ui.p.text_in(&a.name, Typo::ROW, shade::TEXT, Rect::new(name_x, text_top, name_w - chip_room, rh), Align::Left, Truncate::Middle);
         if a.is_suspended {
             chip(ui, "Suspended", status::WARNING, name_x + nw + 8.0, text_top - 2.0);
         }
@@ -401,9 +376,8 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
             }
             ui.p.text_in(&text, Typo::CAPTION, shade::TEXT3, Rect::new(name_x, text_top + rh + 1.0, name_w, mh), Align::Left, Truncate::Tail);
         }
-        for (i, c) in COLUMNS.iter().enumerate() {
-            figure_cell(ui, &figure(a, *c, s), cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), mid, Typo::ROW);
-        }
+        let cells: Vec<Cell> = COLUMNS.iter().map(|c| Cell::Figure(figure(a, *c, s))).collect();
+        draw_cells(ui, &cells, cols_x, y, ROW_H, COLUMN_GAP, Typo::ROW);
         let mut cy = y + ROW_H;
         if is_open {
             cy += detail(app, ui, a, by_pid, x + NAME_COLUMN, cy + 2.0, w - NAME_COLUMN - INSET, cols_x) + 2.0 + 14.0;
@@ -451,40 +425,28 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     ];
     let mut tx = x;
     for (icon, label, value) in tags.iter() {
-        let vw = ui.p.text_width(value, Typo::BODY);
-        let tw = 9.0 + 14.0 + 6.0 + vw + 9.0;
-        let r = Rect::new(tx, cy, tw, 24.0);
-        ui.p.fill_round(r, 12.0, shade::RAISED);
-        ui.p.stroke_round(r, 12.0, shade::LINE, 1.0);
-        ui.p.symbol(icon, 11.0, Weight::Regular, shade::TEXT3, Point::new(tx + 9.0 + 7.0, cy + 12.0));
-        ui.p.text_in(value, Typo::BODY, shade::TEXT, Rect::new(tx + 9.0 + 20.0, cy, vw + 2.0, 24.0), Align::Left, Truncate::Tail);
-        ui.hit(id(&format!("apps.tag.{}.{icon}", a.id)), r, None);
-        ui.tip(label);
-        tx += tw + 6.0;
+        tx += tag(ui, &format!("apps.tag.{}.{icon}", a.id), icon, value, label, tx, cy) + 6.0;
     }
-    let more = Rect::new(x + w - 24.0, cy, 24.0, 24.0);
+    let sh = metrics::SMALL_CONTROL;
+    let more = Rect::new(x + w - sh, cy, sh, sh);
     let ma = a.clone();
     icon_pill(ui, &format!("apps.more.{}", a.id), more, "ellipsis", 12.0, Some(action(move |app: &mut App| app_menu(app, &ma, false))));
     let qa = a.clone();
     if a.is_restricted() {
-        let label = "Quit";
-        let qw = pill_width(ui, label, true) + 14.0;
-        let r = Rect::new(more.x - 6.0 - qw, cy, qw, 24.0);
-        pill(ui, &format!("apps.quit.{}", a.id), r, "", true, true, Some(action(move |app: &mut App| {
+        let qw = pill_icon_width(ui, "Quit", true);
+        pill_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), "lock.fill", "Quit", true, true, Some(action(move |app: &mut App| {
             let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
             quit_as_admin(&qa.name, qa.is_system, members, false);
         })));
         ui.tip(if a.is_system { "Runs from a macOS system path. Sending it SIGTERM needs an administrator's password." } else { "Owned by another user. Sending it SIGTERM needs an administrator's password." });
-        ui.p.symbol("lock.fill", 9.0, Weight::Regular, shade::TEXT, Point::new(r.x + 12.0, r.mid_y()));
-        ui.p.text_in(label, Typo::CAPTION_STRONG, shade::TEXT, Rect::new(r.x + 20.0, r.y, r.w - 24.0, r.h), Align::Center, Truncate::Tail);
     } else {
         let qw = pill_width(ui, "Quit", true);
-        pill(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, 24.0), "Quit", true, true, Some(action(move |app: &mut App| {
+        pill(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), "Quit", true, true, Some(action(move |app: &mut App| {
             let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
             ask(quit_app(&qa, &members));
         })));
     }
-    cy += 24.0;
+    cy += sh;
     if a.process_count() > 1 {
         cy += 14.0;
         cy += process_list(app, ui, a, by_pid, x, cy, w, cols_x);
@@ -499,12 +461,8 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
     let open = st.apps_expanded.contains(&a.id);
     let mut cy = y;
     let label = format!("{} processes", a.process_count());
-    let lw = ui.p.text_width(&label, Typo::CAPTION_STRONG);
     let aid = a.id.clone();
-    let (hover, _) = ui.hit(id(&format!("apps.procs.{}", a.id)), Rect::new(x, cy, lw + 20.0, 22.0), Some(action(move |app: &mut App| toggle_processes(app, &aid))));
-    let ink = if hover { shade::TEXT } else { shade::TEXT2 };
-    ui.p.text(&label, Typo::CAPTION_STRONG, ink, x, cy + (22.0 - line_height(Typo::CAPTION_STRONG)) / 2.0);
-    ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 8.0, Weight::Semibold, ink, Point::new(x + lw + 10.0, cy + 11.0));
+    disclosure(ui, &format!("apps.procs.{}", a.id), &label, None, open, x, cy, 22.0, Some(action(move |app: &mut App| toggle_processes(app, &aid))));
     cy += 22.0;
     if !open {
         return cy - y;
@@ -522,63 +480,57 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
     let limit = if show_all { members.len() } else { 8 };
     for p in members.iter().take(limit) {
         let selected = st.selection == Some(Selection::Process(p.pid));
-        let r = Rect::new(x - 8.0, cy, w + 16.0, 28.0);
+        let r = Rect::new(x - 8.0, cy, w + 16.0, PROC_ROW);
         let (pid, aid) = (p.pid, a.id.clone());
-        let (hover, pressed) = ui.hit(id(&format!("apps.proc.{}", p.pid)), r, Some(action(move |app: &mut App| {
+        row_button(ui, &format!("apps.proc.{}", p.pid), r, metrics::CHIP_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| {
             app.store.selection = if app.store.selection == Some(Selection::Process(pid)) { Some(Selection::App(aid.clone())) } else { Some(Selection::Process(pid)) };
         })));
+        // Over the pointer's tint: a selected row stays selected under it.
+        if selected {
+            ui.p.fill_round(r, metrics::CHIP_RADIUS, shade::SELECTED);
+        }
+        // The name, its number and any chip share the room left of the figures.
+        let name = short_name(p, a);
+        let pid = p.pid.to_string();
+        let chip_room = if p.is_suspended { chip_width(ui, "Suspended") + 8.0 } else { 0.0 };
+        let room = (cols_x - COLUMN_GAP - x - ui.p.text_width(&pid, Typo::CAPTION) - 8.0 - chip_room).max(40.0);
         // The row shows a helper by what follows its app's name: the tooltip gives the whole of it.
-        let room = cols_x - COLUMN_GAP - x - ui.p.text_width(&p.pid.to_string(), Typo::CAPTION) - 8.0 - if p.is_suspended { 100.0 } else { 0.0 };
-        if short_name(p, a) != p.name {
+        if name != p.name {
             ui.tip(&p.name);
         } else {
-            tip_if_cut(ui, &p.name, Typo::BODY, room.max(40.0));
+            tip_if_cut(ui, &p.name, Typo::BODY, room);
         }
         let mp = (*p).clone();
         ui.menu(action(move |_app: &mut App| process_menu(&mp)));
-        if selected || pressed {
-            ui.p.fill_round(r, metrics::CHIP_RADIUS, shade::SELECTED);
-        } else if hover {
-            ui.p.fill_round(r, metrics::CHIP_RADIUS, shade::HOVER);
-        }
-        let name = short_name(p, a);
-        let pid = p.pid.to_string();
         let mut nx = x;
-        // The name, its number and any chip share the room left of the figures.
-        let room = cols_x - COLUMN_GAP - x - ui.p.text_width(&pid, Typo::CAPTION) - 8.0 - if p.is_suspended { 100.0 } else { 0.0 };
-        let nw = ui.p.text_in(&name, Typo::BODY, shade::TEXT, Rect::new(nx, cy, room.max(40.0), 28.0), Align::Left, Truncate::Tail);
-        nx += nw + 8.0;
+        nx += ui.p.text_in(&name, Typo::BODY, shade::TEXT, Rect::new(nx, cy, room, PROC_ROW), Align::Left, Truncate::Tail) + 8.0;
         // The number sits on the name's baseline, not merely centred beside it.
-        let body_top = cy + ((28.0 - ui.p.measure(&name, Typo::BODY).1) / 2.0).round();
-        let pw = ui.p.text(&pid, Typo::CAPTION, shade::TEXT3, nx, body_top + ascender(Typo::BODY) - ascender(Typo::CAPTION));
+        let pw = ui.p.text_width(&pid, Typo::CAPTION);
+        ui.p.text_in(&pid, Typo::CAPTION, shade::TEXT3, on_baseline(ui, cy, PROC_ROW, Typo::BODY, Typo::CAPTION, nx, pw + 1.0), Align::Left, Truncate::Tail);
         nx += pw + 8.0;
         if p.is_suspended {
             chip(ui, "Suspended", status::WARNING, nx, cy + 3.0);
         }
         let cpu = cpu_share(p.cpu, s);
-        let cells = [
+        let cells: Vec<Cell> = [
             (AppMetric::Cpu, percent_text(cpu), is_idle(cpu)),
             (AppMetric::Gpu, percent_text(p.gpu), is_idle(p.gpu)),
             (AppMetric::Memory, fmt::bytes(p.memory), false),
-        ];
-        for (i, (c, text, idle)) in cells.iter().enumerate() {
-            let ink = if *idle { shade::TEXT3 } else if *c == m { shade::TEXT } else { shade::TEXT2 };
-            let r = Rect::new(cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), cy, COLUMN_W, 28.0);
-            ui.p.text_in(text, Typo::BODY, ink, r, Align::Right, Truncate::Tail);
-        }
-        cy += 28.0;
+        ]
+        .into_iter()
+        .map(|(c, text, idle)| Cell::Text(text, if idle { shade::TEXT3 } else if c == m { shade::TEXT } else { shade::TEXT2 }, COLUMN_W))
+        .collect();
+        draw_cells(ui, &cells, cols_x, cy, PROC_ROW, COLUMN_GAP, Typo::BODY);
+        cy += PROC_ROW;
     }
     if members.len() > 8 {
         cy += 8.0;
-        let label = if show_all { "Show Fewer".to_string() } else { format!("Show All {}", members.len()) };
-        let bw = pill_width(ui, &label, true);
         let aid = a.id.clone();
-        pill(ui, &format!("apps.procs.all.{}", a.id), Rect::new(x, cy, bw, 24.0), &label, true, true, Some(action(move |app: &mut App| {
+        cy += show_more(ui, &format!("apps.procs.all.{}", a.id), members.len(), show_all, x, cy, action(move |app: &mut App| {
             if !app.page_state.apps.show_all.remove(&aid) {
                 app.page_state.apps.show_all.insert(aid.clone());
             }
-        })));
-        cy += 24.0;
+        }));
     }
     cy - y
 }
@@ -623,12 +575,7 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
     // A click anywhere else closes it.
     ui.hit(id("apps.help.outside"), Rect::new(page_x - 30.0, -10000.0, page_w + 60.0, 30000.0), Some(action(|app: &mut App| app.store.show_filter_help = false)));
     let r = Rect::new(x, y, w, h);
-    for i in 0..6 {
-        let s = 2.0 + i as f64 * 2.0;
-        ui.p.fill_round(r.offset(0.0, 4.0).inset(-s, -s), metrics::INNER_RADIUS + s, Color::BLACK.alpha(0.06));
-    }
-    ui.p.fill_round(r, metrics::INNER_RADIUS, shade::CARD);
-    ui.p.stroke_round(r, metrics::INNER_RADIUS, shade::LINE_STRONG, 1.0);
+    popover_surface(ui, r);
     ui.hit(id("apps.help.card"), r, Some(action(|_| {})));
     let mut cy = y + 12.0;
     for (examples, words) in rows {

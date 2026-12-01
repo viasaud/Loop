@@ -3,12 +3,12 @@
 
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
-use crate::ui::ctx::{action, id, Ui};
+use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::chart::load_color;
 use crate::ui::theme::{metrics, shade, Color, Typo, Weight};
-use crate::ui::widgets::{list_row, quiet_row, rule};
+use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -263,26 +263,167 @@ pub fn app_list(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, count: usi
         return quiet_row(ui, &empty_text(app, metric), x, y, w);
     }
     let s = &app.store.snapshot;
-    rows(ui, shown, y, |ui, a, cy| app_row(app, ui, key, &a.id, a.bundle_path.as_deref(), &a.name, &figure(a, metric, s), None, x, cy, w))
+    rows(ui, shown, y, |ui, a, cy| app_row(app, ui, key, &a.id, a.bundle_path.as_deref(), &a.name, &[figure(a, metric, s)], None, x, cy, w))
 }
 
-/// An app's row on the app lists' grid: its icon, its name, and its figure as a tick meter in
-/// the figure column. While the app runs, clicking the row opens it on the Apps page. `tip`
+/// An app's row on the app lists' grid: its icon, its name, and its figures as tick meters in
+/// the figure columns. While the app runs, clicking the row opens it on the Apps page. `tip`
 /// says more on hover; without one, the name does when it is cut short.
-pub fn app_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, bundle: Option<&str>, name: &str, f: &Figure, tip: Option<&str>, x: f64, y: f64, w: f64) {
-    let (rh, col_x) = (metrics::LIST_ROW, x + w - COLUMN_W);
-    let name_w = col_x - x - 30.0 - COLUMN_GAP;
+pub fn app_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, bundle: Option<&str>, name: &str, figures: &[Figure], tip: Option<&str>, x: f64, y: f64, w: f64) {
     let aid = app_id.to_string();
     let click = app.store.app(app_id).is_some().then(|| action(move |app: &mut App| app.store.reveal_app(&aid)));
-    list_row(ui, &format!("{key}.{app_id}"), x, y, w, click);
-    match tip {
-        Some(t) => ui.tip(t),
-        None => tip_if_cut(ui, name, Typo::ROW, name_w),
+    let cells = figures.iter().cloned().map(Cell::Figure).collect();
+    table_row(ui, Row { key: format!("{key}.{app_id}"), lead: Lead::App(bundle), name, cells, tip: tip.map(str::to_owned), click, ..Default::default() }, x, y, w);
+}
+
+// MARK: Rows
+
+/// What leads a table row, before its name.
+#[derive(Clone, Copy, Debug)]
+pub enum Lead<'a> {
+    /// An app's icon, from its bundle; a quiet glyph when it has none.
+    App(Option<&'a str>),
+    /// A symbol for what the row is.
+    Symbol(&'a str),
+    /// A state's dot, or a part's colour; hollow when None.
+    Dot(Option<Color>),
+}
+
+impl Lead<'_> {
+    /// How far in from the row's edge its name starts.
+    pub fn inset(&self) -> f64 {
+        match self {
+            Lead::Dot(_) => 22.0,
+            _ => 30.0,
+        }
     }
+
+    /// Draws the lead at the row's edge, centred on `mid`.
+    pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
+        match *self {
+            Lead::App(bundle) => app_icon(ui, bundle, x, mid, 20.0),
+            Lead::Symbol(s) => ui.p.symbol(s, 13.0, Weight::Regular, shade::TEXT2, Point::new(x + 10.0, mid)),
+            Lead::Dot(c) => dot(ui, Point::new(x + 5.0, mid), c),
+        }
+    }
+}
+
+/// A column at a row's trailing edge.
+#[derive(Clone, Debug)]
+pub enum Cell {
+    /// A figure column: its tick meter, then the figure.
+    Figure(Figure),
+    /// Words or a figure on their own, right-aligned in a column this wide.
+    Text(String, Color, f64),
+}
+
+impl Cell {
+    pub fn width(&self) -> f64 {
+        match self {
+            Cell::Figure(_) => COLUMN_W,
+            Cell::Text(_, _, w) => *w,
+        }
+    }
+}
+
+/// The room cells take, `gap` between each.
+pub fn cells_width(cells: &[Cell], gap: f64) -> f64 {
+    cells.iter().map(Cell::width).sum::<f64>() + gap * cells.len().saturating_sub(1) as f64
+}
+
+/// Where `n` figure columns begin, ending at the right edge of `x + w`.
+pub fn figures_x(x: f64, w: f64, n: usize) -> f64 {
+    x + w - (n as f64 * COLUMN_W + n.saturating_sub(1) as f64 * COLUMN_GAP)
+}
+
+/// Cells left to right from `x`, `gap` apart, in a row `h` tall at `y`, their figures in `typo`.
+pub fn draw_cells(ui: &Ui, cells: &[Cell], x: f64, y: f64, h: f64, gap: f64, typo: Typo) {
+    let mut cx = x;
+    for c in cells {
+        match c {
+            Cell::Figure(f) => figure_cell(ui, f, cx, y + h / 2.0, typo),
+            Cell::Text(text, ink, w) => {
+                ui.p.text_in(text, typo, *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
+            }
+        }
+        cx += c.width() + gap;
+    }
+}
+
+/// What something running costs, as two cells: its share of the whole processor, then its memory.
+pub fn usage_cells(cpu_share: f64, memory: u64, ink: Color) -> Vec<Cell> {
+    vec![Cell::Text(percent_text(cpu_share * 100.0), ink, 56.0), Cell::Text(velm_core::format::bytes(memory), ink, 80.0)]
+}
+
+/// The width of `usage_cells`, side by side.
+pub const USAGE_W: f64 = 56.0 + 80.0;
+
+/// One row of a page's table: what leads it, its name and something quieter after it, and its
+/// cells at the trailing edge, `trailing` in from it to leave room for controls the row's page
+/// draws itself.
+pub struct Row<'a> {
+    pub key: String,
+    pub lead: Lead<'a>,
+    pub name: &'a str,
+    pub name_ink: Color,
+    pub aside: String,
+    pub aside_ink: Color,
+    pub cells: Vec<Cell>,
+    pub gap: f64,
+    pub trailing: f64,
+    pub tip: Option<String>,
+    pub click: Option<Action>,
+    pub menu: Option<Action>,
+}
+
+impl Default for Row<'_> {
+    fn default() -> Self {
+        Row { key: String::new(), lead: Lead::App(None), name: "", name_ink: shade::TEXT, aside: String::new(), aside_ink: shade::TEXT3, cells: Vec::new(), gap: COLUMN_GAP, trailing: 0.0, tip: None, click: None, menu: None }
+    }
+}
+
+/// Draws a table row (see `Row`), `LIST_ROW` tall: it tints under the pointer when it does
+/// something. Without a tip, the name says itself in full on hover when it is cut short.
+/// Returns where its cells begin.
+pub fn table_row(ui: &mut Ui, row: Row, x: f64, y: f64, w: f64) -> f64 {
+    let rh = metrics::LIST_ROW;
     let mid = y + rh / 2.0;
-    app_icon(ui, bundle, x, mid, 20.0);
-    ui.p.text_in(name, Typo::ROW, shade::TEXT, Rect::new(x + 30.0, y, name_w, rh), Align::Left, Truncate::Middle);
-    figure_cell(ui, f, col_x, mid, Typo::BODY);
+    list_row(ui, &row.key, x, y, w, row.click);
+    let name_x = x + row.lead.inset();
+    let right = x + w - row.trailing;
+    let cells_x = right - cells_width(&row.cells, row.gap);
+    let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x - name_x - COLUMN_GAP };
+    match &row.tip {
+        Some(t) => ui.tip(t),
+        None => tip_if_cut(ui, row.name, Typo::ROW, room),
+    }
+    if let Some(m) = row.menu {
+        ui.menu(m);
+    }
+    row.lead.draw(ui, x, mid);
+    name_and_aside(ui, row.name, row.name_ink, &row.aside, row.aside_ink, name_x, y, room);
+    draw_cells(ui, &row.cells, cells_x, y, rh, row.gap, Typo::BODY);
+    cells_x
+}
+
+/// The head of a table of apps by their figures: "Name" over the names (at `name_x`), and each
+/// figure's name over its column, sorting the table by it when clicked. With `name`, the names
+/// sort it too: whether they do now, and how to make them. Returns `TABLE_HEAD_H`.
+pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Action)>, sorted: Option<AppMetric>, pick: impl Fn(AppMetric) -> Action, x: f64, y: f64, w: f64) -> f64 {
+    let cols_x = figures_x(x, w, COLUMNS.len());
+    match name {
+        Some((by_name, click)) => {
+            sort_head(ui, &format!("{key}.name"), "Name", by_name, true, name_x, y, click);
+        }
+        None => {
+            ui.p.text("Name", Typo::CAPTION_STRONG, shade::TEXT3, name_x, y + (20.0 - line_height(Typo::CAPTION_STRONG)) / 2.0);
+        }
+    }
+    for (i, c) in COLUMNS.iter().enumerate() {
+        sort_head(ui, &format!("{key}.{i}"), column_title(*c), sorted == Some(*c), false, cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), y, pick(*c));
+    }
+    rule(ui, x, y + 20.0 + 6.0, w);
+    TABLE_HEAD_H
 }
 
 const CORE_CELL_MIN: f64 = 64.0 + COLUMN_W;
@@ -343,6 +484,79 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
         cy += rows as f64 * rh;
     }
     cy - y
+}
+
+// MARK: Breakdowns
+
+/// One row of a breakdown: what it is, how much, what that means on hover, its dot (hollow
+/// when None), and its share as a figure column shows it.
+pub struct Kind {
+    pub name: String,
+    pub amount: String,
+    pub tip: String,
+    pub dot: Option<Color>,
+    pub figure: Figure,
+}
+
+impl Kind {
+    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, dot: Option<Color>, figure: Figure) -> Kind {
+        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), dot, figure }
+    }
+
+    /// A kind that is a share of a whole: its figure the share, lit in the kind's colour.
+    pub fn share(name: &str, amount: String, tip: impl Into<String>, color: Color, part: f64, whole: f64) -> Kind {
+        let fraction = (part / whole).min(1.0);
+        Kind::new(name, amount, tip, Some(color), Figure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
+    }
+}
+
+/// A breakdown as a table: its head, then each kind as a row, or `empty`
+/// quietly when there are none. Given `whole`, the parts follow as one long tick meter in a row
+/// of their own (see `tick_strip`). Returns the height.
+pub fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empty: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
+    let head = table_head(ui, title, right, x, y, w);
+    head + if kinds.is_empty() && !empty.is_empty() { quiet_row(ui, empty, x, y + head, w) } else { kind_rows(ui, key, kinds, whole, x, y + head, w) }
+}
+
+/// `kind_table` without its head.
+pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
+    // Each kind: its dot (hollow when it has none), the name, the amount, then its share.
+    let mut h = rows(ui, kinds, y, |ui, k, ry| {
+        let cells = vec![Cell::Text(k.amount.clone(), shade::TEXT3, 110.0), Cell::Figure(k.figure.clone())];
+        table_row(ui, Row { key: format!("{key}.{}", k.name), lead: Lead::Dot(k.dot), name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
+    });
+    if let Some(parts) = whole {
+        // Level with the next row of the app list beside it.
+        let top = y + h + if kinds.is_empty() { 0.0 } else { metrics::LIST_PITCH - metrics::LIST_ROW };
+        tick_strip(ui, parts, x, top + metrics::LIST_ROW / 2.0, w);
+        h = top + metrics::LIST_ROW - y;
+    }
+    h
+}
+
+/// A whole as one long tick meter across a column, centred on `mid`: each tick in the colour
+/// of the part it falls in, in order, and what the parts leave over unlit.
+pub fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
+    if ui.dry() {
+        return;
+    }
+    let tick_h = 14.0;
+    // Flush with the column at both ends, the ticks about four points apart, each on a whole
+    // device pixel so none of them blurs.
+    let n = ((w + 2.0) / 4.0).round().max(2.0) as usize;
+    let step = (w - 2.0) / (n - 1) as f64;
+    let ends: Vec<f64> = parts
+        .iter()
+        .scan(0.0, |acc, p| {
+            *acc += p.0;
+            Some(*acc)
+        })
+        .collect();
+    for i in 0..n {
+        let at = (i as f64 + 0.5) / n as f64;
+        let color = ends.iter().position(|e| at < *e).map_or(shade::TRACK, |k| parts[k].1);
+        ui.p.fill_round(Rect::new(x + (i as f64 * step * 2.0).round() / 2.0, mid - tick_h / 2.0, 2.0, tick_h), 1.0, color);
+    }
 }
 
 // MARK: Tables
@@ -429,30 +643,15 @@ pub fn side_stat_height() -> f64 {
     line_height(Typo::CAPTION) + 4.0 + line_height(Typo::VALUE)
 }
 
-/// The range choices as plain words; the chosen one sits on a soft pill.
+/// The range choices, as the standard segmented control, ending at `x_right`. Returns its width.
 pub fn range_tabs(ui: &mut Ui, page: Page, ranges: &[ChartRange], x_right: f64, y: f64, current: ChartRange) -> f64 {
-    let typo = Typo::CAPTION_STRONG;
-    let h = 24.0;
-    let widths: Vec<f64> = ranges.iter().map(|r| ui.p.text_width(r.raw(), typo) + 18.0).collect();
-    let total: f64 = widths.iter().sum::<f64>() + 2.0 * widths.len().saturating_sub(1) as f64;
-    let mut cx = x_right - total;
-    for (i, r) in ranges.iter().enumerate() {
-        let rect = Rect::new(cx, y, widths[i], h);
-        let range = *r;
-        let (hover, _) = ui.hit(
-            id(&format!("tabs.{}.{}", page.raw(), r.raw())),
-            rect,
-            Some(action(move |app: &mut App| {
-                app.store.ranges.insert(page, range);
-            })),
-        );
-        let chosen = *r == current;
-        if chosen {
-            ui.p.fill_round(rect, h / 2.0, shade::RAISED);
-        }
-        let color = if chosen { shade::TEXT } else if hover { shade::TEXT2 } else { shade::TEXT3 };
-        ui.p.text_in(r.raw(), typo, color, rect, Align::Center, Truncate::Tail);
-        cx += widths[i] + 2.0;
-    }
-    total
+    let labels: Vec<String> = ranges.iter().map(|r| r.raw().to_string()).collect();
+    let selected = ranges.iter().position(|r| *r == current).unwrap_or(0);
+    let ranges = ranges.to_vec();
+    segments_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + metrics::CONTROL_HEIGHT / 2.0, &labels, selected, true, move |i| {
+        let range = ranges[i];
+        action(move |app: &mut App| {
+            app.store.ranges.insert(page, range);
+        })
+    })
 }

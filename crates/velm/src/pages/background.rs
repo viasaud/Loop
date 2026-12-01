@@ -3,18 +3,16 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{app_icon, cpu_capacity, percent_text, table};
+use super::common::{cpu_capacity, percent_text, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_W};
 use super::text::plural;
-use super::tools::{icon_button, name_and_aside_in, usage, ICON, USAGE_W};
 use crate::app::{ask, App, Pending};
 use crate::shell;
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
-use crate::ui::geom::Rect;
-use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::paint::line_height;
 use crate::ui::theme::{metrics, shade, status, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{link, page_title, list_row, toggle, verdict};
+use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use velm_core::apphistory::AppUsage;
@@ -306,8 +304,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
     verdict(ui, &headline, &bits.join(" · "), status::GOOD, shade::TEXT2, None, x, y, w)
 }
 
-/// The switch: 32 wide, and the gap before the remove slot.
-const SWITCH_W: f64 = 32.0;
+/// The gap between the switch and the remove slot.
 const SWITCH_GAP: f64 = 12.0;
 
 /// One item: its icon, its name and who made it, what it costs while it runs (or that it isn't
@@ -317,26 +314,14 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     let mid = y + LIST_ROW / 2.0;
     let first_pid = r.procs.first().map(|p| p.pid);
     let click: Option<Action> = first_pid.map(|pid| action(move |app: &mut App| app.store.reveal_process(pid)));
-    list_row(ui, &format!("bg.{}", item.id), x, y, w, click);
-    ui.tip(&tooltip(r, now));
-    ui.menu(row_menu(r));
-
     let icon = if item.kind == ItemKind::LoginItem { item.url.clone() } else { item.parent_path.clone().or_else(|| item.executable_path.as_deref().and_then(velm_core::processes::bundle_path)) };
-    app_icon(ui, icon.as_deref(), x, mid, 20.0);
-
-    let remove_x = x + w - ICON + 4.0;
-    let switch_x = remove_x - SWITCH_GAP - SWITCH_W;
-    let figures_x = switch_x - 20.0 - USAGE_W;
     // Which part of its app it is, when the title is its app's, then who made it.
     let aside = match &r.helper {
         Some(h) => format!("{h} · {}", r.maker),
         None => r.maker.clone(),
     };
-    let name_ink = if r.on() { shade::TEXT } else { shade::TEXT2 };
-    name_and_aside_in(ui, &r.title, name_ink, &aside, if r.doubtful { status::WARNING } else { shade::TEXT3 }, x + 30.0, y, figures_x - x - 30.0 - 16.0);
-
-    if r.running() {
-        usage(ui, r.cpu() / cap, r.memory(), shade::TEXT, figures_x, y);
+    let cells = if r.running() {
+        usage_cells(r.cpu() / cap, r.memory(), shade::TEXT)
     } else {
         let state = if r.busy.is_some() {
             if r.on() { "Turning on" } else { "Turning off" }
@@ -345,8 +330,15 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        ui.p.text_in(state, Typo::BODY, shade::TEXT3, Rect::new(figures_x, y, USAGE_W, LIST_ROW), Align::Right, Truncate::Tail);
-    }
+        vec![Cell::Text(state.into(), shade::TEXT3, USAGE_W)]
+    };
+    let remove = icon_slot(x, w, mid, 0);
+    let switch_right = remove.x - SWITCH_GAP;
+    let name_ink = if r.on() { shade::TEXT } else { shade::TEXT2 };
+    let aside_ink = if r.doubtful { status::WARNING } else { shade::TEXT3 };
+    let trailing = x + w - switch_right + TOGGLE_W + 20.0;
+    let line = Line { key: format!("bg.{}", item.id), lead: Lead::App(icon.as_deref()), name: &r.title, name_ink, aside, aside_ink, cells, gap: 0.0, trailing, tip: Some(tooltip(r, now)), click, menu: Some(row_menu(r)) };
+    table_row(ui, line, x, y, w);
 
     // The switch, drawn after the row so it takes the click.
     let on = r.on();
@@ -355,7 +347,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         Switch::Settings => action(|_| open_settings()),
         _ => action(move |app: &mut App| set_on(app, &it, &title, !on)),
     };
-    toggle(ui, &format!("bg.switch.{}", item.id), switch_x, mid - 9.5, on, r.busy.is_none(), click);
+    toggle_at_right(ui, &format!("bg.switch.{}", item.id), switch_right, mid, on, r.busy.is_none(), click);
     ui.tip(&match switch {
         Switch::Settings if item.state == ItemState::OffInSettings => "Switched off in System Settings. Click to open it.".to_string(),
         Switch::Settings => "Only System Settings can switch this. Click to open it.".to_string(),
@@ -367,8 +359,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
 
     if let Some(removal) = r.removal().filter(|_| r.busy.is_none()) {
         let (it, title) = (item.clone(), r.title.clone());
-        let slot = Rect::new(remove_x, mid - ICON / 2.0, ICON, ICON);
-        icon_button(ui, &format!("bg.remove.{}", item.id), slot, "trash", "Remove", action(move |_| confirm_remove(&it, &title, removal)));
+        icon_button(ui, &format!("bg.remove.{}", item.id), remove, "trash", "Remove", Some(action(move |_| confirm_remove(&it, &title, removal))));
     }
 }
 
@@ -449,9 +440,9 @@ fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
     let typo = Typo::BODY;
     let h = line_height(typo);
     let lead = "Showing the last complete list: reading /private/var/db/com.apple.backgroundtaskmanagement needs Full Disk Access.";
-    let lw = ui.p.text(lead, typo, status::WARNING, x, y);
+    let lw = ui.p.text(lead, typo, shade::TEXT2, x, y);
     let tip = "Open Privacy & Security › Full Disk Access, then switch Velm on. Already on? Remove Velm with − and add it again: the switch belongs to an older build";
-    link(ui, "bg.access", "Allow", Typo::BODY_STRONG, x + lw + 10.0, y, Some(tip), Some(action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"))));
+    allow_link(ui, "bg.access", "Allow in System Settings", x + lw + 10.0, y, Some(tip), action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")));
     h
 }
 

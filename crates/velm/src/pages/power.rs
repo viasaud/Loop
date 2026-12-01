@@ -1,19 +1,16 @@
 //! The Battery page (Power on a Mac without one), laid out as the hardware pages are: the
 //! charge as one big figure over its line, then one table beside the apps behind it.
 
-use super::common::{app_icon, app_row, figure_cell, rows, rows_level_with, table_head, table_head_with, Figure, COLUMN_GAP, COLUMN_W};
-use super::common::fact_rows;
-use super::hardware::{beside_top_apps, kind_rows, lead_over, Kind, Stat};
+use super::common::{app_row, fact_rows, kind_rows, rows, table_head, table_head_with, table_row, Cell, Figure, Kind, Lead, Row, COLUMN_W};
+use super::lead::{beside_list, beside_top_apps, lead_over, Stat};
 use super::text::battery_status;
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::{time_label, time_weighted, zone_color, Scale, Series, TimeChart};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{memory_hue, metrics, series, shade, status, Color, Typo, Weight};
-use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
-use crate::ui::widgets::{quiet_row, list_row, stack, two_columns, Block};
+use crate::ui::theme::{memory_hue, metrics, series, shade, status, Color};
+use crate::ui::theme::metrics::LIST_PITCH;
+use crate::ui::widgets::{quiet_row, stack, Block};
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
 use velm_core::format as fmt;
@@ -232,14 +229,11 @@ fn discharge(app: &App, ui: &mut Ui, session: &DischargeSession, x: f64, y: f64,
         head + if ready { kind_rows(ui, "battery.kind", &kinds, Some(&parts), x, y + head, w) } else { quiet_row(ui, pending, x, y + head, w) }
     };
 
-    let (cw, side_by_side) = two_columns(w, metrics::MIN_COLUMN);
-    let left_h = left_stack(app, ui, Some(&table), x, y, cw);
-    let (rx, ry) = if side_by_side { (x + cw + metrics::COLUMN_SPACE, y) } else { (x, y + left_h + metrics::SECTION_GAP) };
-    let mut right_h = table_head(ui, "Top apps", Some("Of charge"), rx, ry, cw);
-    let count = if side_by_side { rows_level_with(left_h - right_h).max(5) } else { 6 };
-    right_h += if ready { drain_apps(app, ui, &b, count, rx, ry + right_h, cw) } else { quiet_row(ui, pending, rx, ry + right_h, cw) };
-    let bottom = if side_by_side { y + left_h.max(right_h) } else { ry + right_h };
-    bottom - y
+    let left = |ui: &mut Ui, x, y, w| left_stack(app, ui, Some(&table), x, y, w);
+    beside_list(ui, metrics::MIN_COLUMN, x, y, w, left, |ui, count, x, y, w| {
+        let head = table_head(ui, "Top apps", Some("Of charge"), x, y, w);
+        head + if ready { drain_apps(app, ui, &b, count, x, y + head, w) } else { quiet_row(ui, pending, x, y + head, w) }
+    })
 }
 
 /// The apps that used the charge, most first, as `app_list` lists them; past `count`, the rest
@@ -262,32 +256,28 @@ fn drain_apps(app: &App, ui: &mut Ui, b: &DrainBreakdown, count: usize, x: f64, 
         return quiet_row(ui, "No per-app energy recorded", x, y, w);
     }
     let shown = if apps.len() > count || (other.is_some() && apps.len() >= count) { count.saturating_sub(1) } else { apps.len() };
-    let col_x = x + w - COLUMN_W;
-    let name_w = col_x - x - 30.0 - COLUMN_GAP;
     let mut cy = y;
     for a in apps.iter().take(shown) {
         let tip = format!("{} · {}", a.name, fmt::energy(a.energy));
-        app_row(app, ui, "drain", &a.id, a.id.ends_with(".app").then_some(a.id.as_str()), &a.name, &charge_figure(a.points, APPS), Some(&tip), x, cy, w);
+        app_row(app, ui, "drain", &a.id, a.id.ends_with(".app").then_some(a.id.as_str()), &a.name, &[charge_figure(a.points, APPS)], Some(&tip), x, cy, w);
         cy += LIST_PITCH;
     }
     if shown < apps.len() || other.is_some() {
         let rest = &apps[shown..];
-        let mid = cy + LIST_ROW / 2.0;
         let points = rest.iter().map(|a| a.points).sum::<f64>() + other.map_or(0.0, |o| o.points);
         let energy = rest.iter().map(|a| a.energy).sum::<f64>() + other.map_or(0.0, |o| o.energy);
-        list_row(ui, "drain.more", x, cy, w, None);
-        ui.tip(&match other {
+        let tip = match other {
             Some(o) if rest.is_empty() => format!("Apps outside each minute's {SLOTS} saved · {}", fmt::energy(o.energy)),
             Some(o) => format!("{} smaller saved apps · {}\nApps outside each minute's {SLOTS} saved · {}", rest.len(), fmt::energy(energy - o.energy), fmt::energy(o.energy)),
             None => format!("{} smaller apps · {}", rest.len(), fmt::energy(energy)),
-        });
-        ui.p.symbol("square.grid.2x2", 12.0, Weight::Regular, shade::TEXT3, Point::new(x + 10.0, mid));
+        };
         let label = if other.is_some() { "Other apps".to_string() } else { format!("{} more apps", rest.len()) };
-        ui.p.text_in(&label, Typo::ROW, shade::TEXT2, Rect::new(x + 30.0, cy, name_w, LIST_ROW), Align::Left, Truncate::Tail);
-        figure_cell(ui, &charge_figure(points, APPS), col_x, mid, Typo::BODY);
+        let cells = vec![Cell::Figure(charge_figure(points, APPS))];
+        let row = Row { key: "drain.more".into(), lead: Lead::Symbol("square.grid.2x2"), name: &label, name_ink: shade::TEXT2, cells, tip: Some(tip), ..Default::default() };
+        table_row(ui, row, x, cy, w);
         cy += LIST_PITCH;
     }
-    cy - LIST_PITCH + LIST_ROW - y
+    cy - LIST_PITCH + metrics::LIST_ROW - y
 }
 
 // MARK: Keeping the Mac awake
@@ -362,26 +352,19 @@ fn blockers(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let holders = holders(list);
     let head = table_head_with(ui, "Power assertions", &holders.len().to_string(), Some("Held for"), x, y, w).0;
     let now = app.store.snapshot.date;
-    let col_x = x + w - COLUMN_W;
     head + rows(ui, holders, y + head, |ui, h, cy| {
         let b = h.first;
-        let mid = cy + LIST_ROW / 2.0;
         let pid = b.pid;
         let live = app.store.snapshot.processes.process(pid).is_some();
-        list_row(ui, &format!("blocker.{}", b.id()), x, cy, w, live.then(|| action(move |app: &mut App| app.store.reveal_process(pid))));
         let what = if h.stops_sleep { "Prevents idle system sleep" } else { "Prevents idle display sleep" };
         let via = b.holder_name.as_ref().map(|n| format!(" · held by {n} (PID {})", b.holder_pid)).unwrap_or_default();
         let since = h.since.map(|s| format!("\nSince {}", fmt::when(s, now))).unwrap_or_default();
-        ui.tip(&format!("{what}: {}\nPID {}{via}{since}\n{}", h.types.join(", "), b.pid, h.reasons.join("\n")));
-        app_icon(ui, b.bundle_path.as_deref(), x, mid, 20.0);
-        let text_w = col_x - x - 30.0 - COLUMN_GAP;
-        let name_w = ui.p.text_width(&b.name, Typo::ROW).min(text_w * 0.6);
-        ui.p.text_in(&b.name, Typo::ROW, shade::TEXT, Rect::new(x + 30.0, cy, name_w, LIST_ROW), Align::Left, Truncate::Tail);
-        let rx = x + 30.0 + name_w + 12.0;
-        let reason = h.reasons.first().cloned().unwrap_or_default();
-        ui.p.text_in(&reason, Typo::BODY, shade::TEXT3, Rect::new(rx, cy, (col_x - COLUMN_GAP - rx).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
-        let since = h.since.map(|s| fmt::duration(now - s)).unwrap_or_else(|| "—".into());
-        ui.p.text_in(&since, Typo::BODY, shade::TEXT, Rect::new(col_x, cy, COLUMN_W, LIST_ROW), Align::Right, Truncate::Tail);
+        let held = h.since.map(|s| fmt::duration(now - s)).unwrap_or_else(|| "—".into());
+        let tip = format!("{what}: {}\nPID {}{via}{since}\n{}", h.types.join(", "), b.pid, h.reasons.join("\n"));
+        let click = live.then(|| action(move |app: &mut App| app.store.reveal_process(pid)));
+        let (aside, cells) = (h.reasons.first().cloned().unwrap_or_default(), vec![Cell::Text(held, shade::TEXT, COLUMN_W)]);
+        let row = Row { key: format!("blocker.{}", b.id()), lead: Lead::App(b.bundle_path.as_deref()), name: &b.name, aside, cells, tip: Some(tip), click, ..Default::default() };
+        table_row(ui, row, x, cy, w);
     })
 }
 

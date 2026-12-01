@@ -182,6 +182,8 @@ pub mod metrics {
     /// Between cards.
     pub const GAP: f64 = 12.0;
     pub const CONTROL_HEIGHT: f64 = 28.0;
+    /// A small button or tag, inside a row or an opened row.
+    pub const SMALL_CONTROL: f64 = 24.0;
     /// The page's left and right margin, shared by titles and cards.
     pub const PAGE_MARGIN: f64 = 22.0;
     /// From the top of a page to its first block: the title row and the space under it.

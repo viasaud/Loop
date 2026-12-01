@@ -2,25 +2,22 @@
 //! the line named under it, and the apps that used the most over the range or in the minute
 //! under the pointer. Also the alerts as the Overview lists them.
 
-use super::common::{app_icon, app_row, cpu_capacity, percent_text, table, Figure};
+use super::common::{app_row, cpu_capacity, percent_text, table, Figure, Lead};
 use super::text::plural;
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::time_label;
-use crate::ui::ctx::{action, id, Ui};
+use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{ascender, line_height, Align, Path, Truncate};
+use crate::ui::paint::{Align, Path, Truncate};
 use crate::store::{InsightEvent, Status};
 use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
-use crate::ui::theme::{severity_color, shade, status, Typo, Weight};
-use crate::ui::widgets::list_row;
+use crate::ui::theme::{severity_color, shade, status, Typo};
+use crate::ui::widgets::{chevron, list_row, on_baseline, show_more};
 use velm_core::apphistory::AppUsage;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
 use velm_core::time;
-
-/// How far in from a card's content edge the Overview's app list ends its figures.
-const FIGURE_INSET: f64 = 8.0;
 
 // MARK: Time axis
 
@@ -102,7 +99,7 @@ pub fn has_usage(metric: AppMetric) -> bool {
 /// An app as `app_row` draws it, its figure as a tick meter against the busiest app's.
 fn usage_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
     let f = Figure { text, fraction, active: fraction > 0.0, color: status::GOOD };
-    app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &f, None, x, y, w);
+    app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &[f], None, x, y, w);
 }
 
 /// The apps that used the most of a figure over a long range, as a table; while the pointer is
@@ -245,7 +242,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
         let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
         // On the app lists' grid: the icon flush with the card's content edge, the name 30 in.
-        app_icon(ui, g.icon.as_deref().filter(|i| i.ends_with(".app")), x, mid, 20.0);
+        Lead::App(g.icon.as_deref().filter(|i| i.ends_with(".app"))).draw(ui, x, mid);
         // The kinds, most frequent first: "CPU ×2, memory growth ×1".
         let mut kinds: Vec<(&str, usize)> = Vec::new();
         for e in &g.events {
@@ -259,20 +256,20 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         let summary = format!("{}: {}", plural(g.events.len(), "alert"), kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect::<Vec<_>>().join(", "));
         let name_x = x + 30.0;
         // The times end where the figures of the Overview's app list above end.
-        let when_x = x + w - FIGURE_INSET - when_w;
+        let when_x = x + w - when_w;
         let text_right = when_x - 12.0;
         let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, ((text_right - name_x) * 0.5).max(60.0), LIST_ROW), Align::Left, Truncate::Middle);
         // The summary, then the disclosure chevron, as the Apps page heads its sections.
         let sx = name_x + nw + 10.0;
         let chevron_room = 18.0;
-        let sw = ui.p.text_in(&summary, Typo::BODY, shade::TEXT3, on_name_baseline(ui, cy, Typo::BODY, sx, (text_right - sx - chevron_room).max(0.0)), Align::Left, Truncate::Tail);
+        let sw = ui.p.text_in(&summary, Typo::BODY, shade::TEXT3, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, sx, (text_right - sx - chevron_room).max(0.0)), Align::Left, Truncate::Tail);
         let ink = if hover { shade::TEXT } else { shade::TEXT2 };
-        ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 8.0, Weight::Semibold, ink, Point::new(sx + sw + 10.0, mid));
+        chevron(ui, open, sx + sw + 10.0, mid, ink);
         let when = match g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min) {
             Some(d) => format!("Active since {}", fmt::when(d, now)),
             None => format!("Last {}", fmt::when(g.latest(), now)),
         };
-        ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), on_name_baseline(ui, cy, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
+        ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
         cy += LIST_ROW;
         if !open {
             continue;
@@ -302,27 +299,19 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
                 Some(end) => format!("{began}, {}", fmt::duration(end - e.date)),
             };
             let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
-            ui.p.text_in(&when, Typo::BODY, ink, on_name_baseline(ui, cy, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
+            ui.p.text_in(&when, Typo::BODY, ink, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
             branches.push(cy + LIST_ROW / 2.0);
             cy += LIST_ROW;
         }
         tree_lines(ui, x + 10.0, trunk_top, &branches, name_x - 8.0);
     }
     if groups.len() > limit {
-        let label = if all_shown { "Show fewer".to_string() } else { format!("{} more", groups.len() - limit) };
-        let h = line_height(Typo::BODY);
-        let r = Rect::new(x, cy + 8.0, ui.p.text_width(&label, Typo::BODY), h);
-        let (hover, _) = ui.hit(
-            id("alerts.more"),
-            r,
-            Some(action(|app: &mut App| {
-                if !app.page_state.flags.remove("alerts.all") {
-                    app.page_state.flags.insert("alerts.all".into());
-                }
-            })),
-        );
-        ui.p.text(&label, Typo::BODY, if hover { shade::TEXT } else { shade::TEXT3 }, r.x, r.y);
-        cy += 8.0 + h;
+        cy += 8.0;
+        cy += show_more(ui, "alerts.more", groups.len(), all_shown, x, cy, action(|app: &mut App| {
+            if !app.page_state.flags.remove("alerts.all") {
+                app.page_state.flags.insert("alerts.all".into());
+            }
+        }));
     }
     cy - y
 }
@@ -346,15 +335,6 @@ fn tree_lines(ui: &Ui, trunk_x: f64, top: f64, branches: &[f64], branch_end: f64
         branch.line_to(Point::new(branch_end, snap(b)));
         ui.p.stroke(&branch, ink, 1.0);
     }
-}
-
-/// A rectangle for smaller text in a row, `x` to `x + w`, that puts it on the baseline of the
-/// row's name (centred in the row in `Typo::ROW`, as `text_in` centres it).
-fn on_name_baseline(ui: &Ui, row_y: f64, typo: Typo, x: f64, w: f64) -> Rect {
-    let name_h = ui.p.measure("Ag", Typo::ROW).1;
-    let small_h = ui.p.measure("Ag", typo).1;
-    let name_top = row_y + ((LIST_ROW - name_h) / 2.0).round();
-    Rect::new(x, name_top + ascender(Typo::ROW) - ascender(typo), w, small_h)
 }
 
 /// The colour an alert that is still going on is timed in: its severity's.
