@@ -6,7 +6,7 @@ use crate::settings::{MenuBarReading, Settings, ALERT_KINDS};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::font::Zero;
 use crate::ui::geom::Rect;
-use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::paint::line_height;
 use crate::ui::theme::{metrics, shade, status, Color, Typo, Weight};
 use crate::ui::widgets::{fit_text, flow_columns, multi_segments, page_title, pill, pill_width, segments, segments_width, toggle};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -232,12 +232,9 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += 6.0;
     let strip = Rect::new(x, cy, w, 32.0);
     ui.p.fill_round(strip, 8.0, shade::RAISED);
-    let clock = velm_core::time::format(app.store.snapshot.date, "%a %-d %b %H:%M");
-    let cw = ui.p.text_width(&clock, Typo::ROW);
-    ui.p.text_in(&clock, Typo::ROW, shade::TEXT2, Rect::new(strip.max_x() - 12.0 - cw, cy, cw, strip.h), Align::Left, Truncate::Tail);
     let img = crate::status::image(&app.store, true);
     let size = img.size();
-    let ix = strip.max_x() - 12.0 - cw - 18.0 - size.width;
+    let ix = strip.x + (strip.w - size.width) / 2.0;
     ui.p.image(&img, Rect::new(ix, cy + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);
     cy += strip.h + 6.0;
     if size.width > 240.0 {
