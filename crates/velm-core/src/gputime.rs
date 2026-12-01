@@ -15,18 +15,21 @@ pub fn per_process() -> FastMap<Pid, u64> {
     let mut totals: FastMap<Pid, u64> = FastMap::default();
     ioreg::for_each("IOAccelerator", |accelerator| {
         ioreg::for_each_child(accelerator, "IOService", |child| {
-            let creator = ioreg::property(child, "IOUserClientCreator");
-            let Some(pid) = creator.as_ref().and_then(|c| c.as_str()).and_then(pid) else { return };
+            // The usage first: most connections have none (two in three, on a Mac at rest), and
+            // for those the creator, a second round trip to the kernel, is never asked for.
             let Some(usage) = ioreg::property(child, "AppUsage") else { return };
             let Some(entries) = usage.as_array() else { return };
             let time = entries
                 .iter()
                 .filter_map(|e| e.as_dict())
                 .fold(0u64, |sum, e| sum.wrapping_add(e.u64("accumulatedGPUTime").unwrap_or(0)));
-            if time > 0 {
-                let slot = totals.entry(pid).or_insert(0);
-                *slot = slot.wrapping_add(time);
+            if time == 0 {
+                return;
             }
+            let creator = ioreg::property(child, "IOUserClientCreator");
+            let Some(pid) = creator.as_ref().and_then(|c| c.as_str()).and_then(pid) else { return };
+            let slot = totals.entry(pid).or_insert(0);
+            *slot = slot.wrapping_add(time);
         });
     });
     totals
