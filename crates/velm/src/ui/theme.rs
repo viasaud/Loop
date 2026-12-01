@@ -47,8 +47,10 @@ impl Color {
 /// next. Hierarchy comes from these steps and from hairlines; colour is kept for data.
 pub mod shade {
     use super::Color;
-    /// The window and the sidebar.
+    /// The window behind the pages.
     pub const BASE: Color = Color::hex(0x101010);
+    /// The sidebar: the card shade, a step up from the page, so the two read as separate panes.
+    pub const SIDEBAR: Color = Color::hex(0x161616);
     /// Cards and panels.
     pub const CARD: Color = Color::hex(0x161616);
     /// Control tracks and hovered rows.
@@ -124,16 +126,6 @@ pub fn severity_color(s: Severity) -> Color {
     }
 }
 
-pub fn severity_symbol(s: Severity) -> &'static str {
-    match s {
-        Severity::Good => "checkmark.circle.fill",
-        Severity::Info => "info.circle.fill",
-        Severity::Warning => "exclamationmark.triangle.fill",
-        Severity::Serious => "exclamationmark.octagon.fill",
-        Severity::Critical => "xmark.octagon.fill",
-    }
-}
-
 pub fn pressure_severity(p: MemoryPressure) -> Severity {
     match p {
         MemoryPressure::Normal => Severity::Good,
@@ -189,8 +181,6 @@ pub mod metrics {
     pub const CARD_PADDING: f64 = 18.0;
     /// Between cards.
     pub const GAP: f64 = 12.0;
-    /// Every list row, in every card.
-    pub const ROW_HEIGHT: f64 = 32.0;
     pub const CONTROL_HEIGHT: f64 = 28.0;
     /// The page's left and right margin, shared by titles and cards.
     pub const PAGE_MARGIN: f64 = 22.0;

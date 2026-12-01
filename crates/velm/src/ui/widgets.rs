@@ -129,16 +129,6 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, c
     r
 }
 
-/// A thin rounded meter.
-pub fn meter(ui: &Ui, r: Rect, fraction: f64, color: Color) {
-    let rad = r.h / 2.0;
-    ui.p.fill_round(r, rad, shade::TRACK);
-    let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
-    if f > 0.002 {
-        ui.p.fill_round(Rect::new(r.x, r.y, (r.w * f).max(r.h), r.h), rad, color);
-    }
-}
-
 /// One line of text, shrunk (to 70% at the least) until it fits its width.
 pub fn fit_text(ui: &Ui, text: &str, typo: Typo, color: Color, r: Rect) {
     let mut t = typo;

@@ -1,4 +1,4 @@
-//! The application: its delegate, the window, the menu bar item and its panel, and the plumbing
+//! The application: its delegate, the window, the menu bar item and its menu, and the plumbing
 //! that hands drawing, pointer and key events to the views.
 
 use crate::pages;
@@ -14,8 +14,8 @@ use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization,
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions, NSBackingStoreType,
-    NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSMenuItemValidation, NSPanel, NSScrollView,
-    NSScrollerStyle, NSStatusBar, NSStatusItem, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSMenuItemValidation, NSScrollView,
+    NSScrollerStyle, NSStatusBar, NSStatusItem, NSView, NSWindow, NSWindowDelegate,
     NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_foundation::{
@@ -29,10 +29,6 @@ use velm_core::insights::{Health, Insight};
 use velm_core::models::Snapshot;
 use velm_core::query::ProcessQuery;
 
-/// The margin the panel keeps around its card for the card's own drawn shadow.
-pub const PANEL_SIDE: f64 = 22.0;
-pub const PANEL_TOP: f64 = 6.0;
-pub const PANEL_BOTTOM: f64 = 30.0;
 pub const SIDEBAR_WIDTH: f64 = 208.0;
 
 thread_local! {
@@ -224,11 +220,8 @@ pub struct App {
     sidebar: Option<Retained<CanvasView>>,
     page: Option<Retained<CanvasView>>,
     page_scroll: Option<Retained<NSScrollView>>,
-    panel: Option<Retained<NSPanel>>,
-    panel_view: Option<Retained<CanvasView>>,
     status_item: Option<Retained<NSStatusItem>>,
     pub fields: HashMap<&'static str, Retained<objc2_app_kit::NSSearchField>>,
-    monitors: Vec<Retained<AnyObject>>,
     status_drawn: Option<(String, f64, bool)>,
     last_page: Option<Page>,
     pub page_state: pages::PageState,
@@ -258,10 +251,6 @@ impl App {
             self.redraw(Surface::Sidebar);
             self.redraw(Surface::Page);
         }
-        if self.store.popover_visible {
-            self.layout_panel();
-            self.redraw(Surface::Panel);
-        }
     }
 
     /// A later look at a surface's spare pixel buffers, from the canvas itself.
@@ -281,7 +270,6 @@ impl App {
         match surface {
             Surface::Sidebar => self.sidebar.as_deref(),
             Surface::Page => self.page.as_deref(),
-            Surface::Panel => self.panel_view.as_deref(),
         }
     }
 
@@ -295,7 +283,6 @@ impl App {
             let h = match surface {
                 Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
-                Surface::Panel => pages::popover::render(self, &mut ui),
             };
             (h, ui.hits)
         };
@@ -353,7 +340,7 @@ impl App {
         let item = bar.statusItemWithLength(-1.0);
         if let Some(button) = item.button(self.mtm) {
             with_delegate(|d| unsafe { button.setTarget(Some(d)) });
-            unsafe { button.setAction(Some(sel!(togglePopover:))) };
+            unsafe { button.setAction(Some(sel!(statusClicked:))) };
             button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown);
         }
         self.status_item = Some(item);
@@ -388,33 +375,35 @@ impl App {
         self.refresh();
     }
 
-    fn toggle_popover(&mut self) {
+    /// A click on the menu bar item shows its menu, or, when Settings says so, a left click
+    /// opens the window. A right or control click always shows the menu.
+    fn status_clicked(&mut self) {
         let event = NSApplication::sharedApplication(self.mtm).currentEvent();
-        if let Some(e) = event {
-            let t = e.r#type();
-            if t == NSEventType::RightMouseDown || (t == NSEventType::LeftMouseDown && e.modifierFlags().contains(NSEventModifierFlags::Control)) {
-                self.close_panel();
-                self.show_status_menu();
-                return;
-            }
-        }
-        if self.store.settings.click_opens_window {
+        let plain_left = event.is_some_and(|e| e.r#type() == NSEventType::LeftMouseDown && !e.modifierFlags().contains(NSEventModifierFlags::Control));
+        if self.store.settings.click_opens_window && plain_left {
             self.show_window();
-        } else if self.store.popover_visible {
-            self.close_panel();
         } else {
-            self.open_panel();
+            self.show_status_menu();
         }
     }
 
     fn show_status_menu(&mut self) {
-        let menu = new_menu(self.mtm);
-        menu.addItem(&menu_item("Open Velm", true, Some(Rc::new(|app: &mut App| app.show_window()))));
-        menu.addItem(&menu_item("Settings", true, Some(Rc::new(|app: &mut App| app.show_page(Page::Settings)))));
-        let title = if self.store.paused { "Resume Readings" } else { "Pause Readings" };
-        menu.addItem(&menu_item(title, true, Some(Rc::new(|app: &mut App| app.toggle_pause()))));
-        menu.addItem(&NSMenuItem::separatorItem(self.mtm));
-        menu.addItem(&menu_item("Quit Velm", true, Some(Rc::new(|app: &mut App| app.quit()))));
+        use velm_core::mole::Task;
+        let mtm = self.mtm;
+        let menu = new_menu(mtm);
+        let add = |title: &str, action: Option<Action>| menu.addItem(&menu_item(title, action.is_some(), action));
+        add("Open Velm", Some(Rc::new(|app: &mut App| app.show_window())));
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        for t in [Task::Clean, Task::Optimize] {
+            let (title, enabled) = pages::mole::menu_title(self, t);
+            add(&title, enabled.then(|| Rc::new(move |app: &mut App| pages::mole::run_from_menu(app, t)) as Action));
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        add(if self.store.paused { "Resume Readings" } else { "Pause Readings" }, Some(Rc::new(|app: &mut App| app.toggle_pause())));
+        add("Settings", Some(Rc::new(|app: &mut App| app.show_page(Page::Settings))));
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        add(&format!("Velm {}", velm_core::VERSION), None);
+        add("Quit Velm", Some(Rc::new(|app: &mut App| app.quit())));
         let Some(item) = self.status_item.clone() else { return };
         // Shown as the item's own menu, so it sits flush under the menu bar with the item lit.
         run_free(move || {
@@ -438,156 +427,9 @@ impl App {
         post(move |_| app.terminate(None));
     }
 
-    // MARK: The panel
-
-    fn open_panel(&mut self) {
-        if self.panel.is_none() {
-            let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-                NSPanel::alloc(self.mtm),
-                NSRect::ZERO,
-                NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-                NSBackingStoreType::Buffered,
-                true,
-            );
-            panel.setFloatingPanel(true);
-            panel.setLevel(101); // NSPopUpMenuWindowLevel
-            panel.setOpaque(false);
-            panel.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
-            panel.setHasShadow(false);
-            panel.setCollectionBehavior(
-                NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle | NSWindowCollectionBehavior::FullScreenAuxiliary,
-            );
-            unsafe { panel.setReleasedWhenClosed(false) };
-            let view = CanvasView::new(self.mtm, Surface::Panel);
-            panel.setContentView(Some(&view));
-            with_delegate(|d| {
-                let center = objc2_foundation::NSNotificationCenter::defaultCenter();
-                unsafe {
-                    center.addObserver_selector_name_object(
-                        d,
-                        sel!(panelResignedKey:),
-                        Some(objc2_app_kit::NSWindowDidResignKeyNotification),
-                        Some(&panel),
-                    )
-                };
-            });
-            self.panel_view = Some(view);
-            self.panel = Some(panel);
-        }
-        self.store.panel_rows = 5;
-        self.store.set_popover_visible(true);
-        self.layout_panel();
-        if let Some(panel) = &self.panel {
-            panel.setIgnoresMouseEvents(false);
-            panel.makeKeyAndOrderFront(None);
-        }
-        self.redraw(Surface::Panel);
-        if let Some(item) = self.status_item.clone() {
-            post(move |app| {
-                if app.store.popover_visible && let Some(b) = item.button(app.mtm) {
-                    b.highlight(true);
-                }
-            });
-        }
-        // Like a menu, the panel goes away as soon as attention moves anywhere else.
-        let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
-            NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
-            &block2::RcBlock::new(|_e: std::ptr::NonNull<NSEvent>| post(App::close_panel)),
-        );
-        if let Some(g) = global {
-            self.monitors.push(g);
-        }
-        let local = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-                NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
-                &block2::RcBlock::new(|e: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
-                    let event = e.as_ref();
-                    let loc = event.locationInWindow();
-                    let window_ptr = event.window(MainThreadMarker::new().unwrap()).map(|w| Retained::as_ptr(&w) as usize);
-                    post(move |app| {
-                        let Some(panel) = &app.panel else { return };
-                        if window_ptr != Some(Retained::as_ptr(panel) as *const NSPanel as usize) {
-                            return;
-                        }
-                        let f = panel.frame();
-                        let card = NSRect::new(
-                            NSPoint::new(PANEL_SIDE, PANEL_BOTTOM),
-                            NSSize::new(f.size.width - PANEL_SIDE * 2.0, f.size.height - PANEL_TOP - PANEL_BOTTOM),
-                        );
-                        let inside = loc.x >= card.origin.x
-                            && loc.x <= card.origin.x + card.size.width
-                            && loc.y >= card.origin.y
-                            && loc.y <= card.origin.y + card.size.height;
-                        if !inside {
-                            app.close_panel();
-                        }
-                    });
-                    e.as_ptr()
-                }),
-            )
-        };
-        if let Some(l) = local {
-            self.monitors.push(l);
-        }
-    }
-
-    pub fn close_panel(&mut self) {
-        for m in self.monitors.drain(..) {
-            unsafe { NSEvent::removeMonitor(&m) };
-        }
-        let Some(panel) = self.panel.clone() else { return };
-        if !self.store.popover_visible {
-            return;
-        }
-        self.store.set_popover_visible(false);
-        panel.setIgnoresMouseEvents(true);
-        if let Some(item) = &self.status_item && let Some(b) = item.button(self.mtm) {
-            b.highlight(false);
-        }
-        if let Some(s) = self.surfaces.get_mut(&Surface::Panel) {
-            s.mouse = None;
-            s.pressed = None;
-        }
-        panel.orderOut(None);
-        if let Some(v) = &self.panel_view {
-            v.release_buffers();
-        }
-    }
-
-    /// Sizes the panel to its content and hangs it under the menu bar item, top edge fixed.
-    fn layout_panel(&mut self) {
-        let (Some(panel), Some(item)) = (self.panel.clone(), self.status_item.clone()) else { return };
-        if !self.store.popover_visible {
-            return;
-        }
-        let Some(button) = item.button(self.mtm) else { return };
-        let Some(button_window) = button.window() else { return };
-        let width = 340.0 + PANEL_SIDE * 2.0;
-        let height = self.render(Surface::Panel, Rect::new(0.0, 0.0, width, 10000.0), true);
-        let anchor = button_window.convertRectToScreen(button.convertRect_toView(button.bounds(), None));
-        let screen = button_window.screen().or_else(|| objc2_app_kit::NSScreen::mainScreen(self.mtm));
-        let visible = screen.as_ref().map(|s| s.visibleFrame()).unwrap_or(NSRect::ZERO);
-        let screen_min_y = screen.as_ref().map(|s| s.frame().origin.y).unwrap_or(visible.origin.y);
-        let available = anchor.origin.y - screen_min_y - 8.0;
-        // On a small display the panel lists fewer apps rather than running off the bottom.
-        if height - PANEL_BOTTOM > available && self.store.panel_rows > 0 {
-            self.store.panel_rows -= if self.store.panel_rows > 2 { 1 } else { self.store.panel_rows };
-            return self.layout_panel();
-        }
-        let mid = anchor.origin.x + anchor.size.width / 2.0;
-        let mut x = mid - width / 2.0;
-        x = x.max(visible.origin.x + 8.0 - PANEL_SIDE).min(visible.origin.x + visible.size.width - width - 8.0 + PANEL_SIDE);
-        let frame = NSRect::new(NSPoint::new(x, anchor.origin.y - height), NSSize::new(width, height));
-        let current = panel.frame();
-        if current.origin != frame.origin || current.size != frame.size {
-            panel.setFrame_display(frame, true);
-        }
-    }
-
     // MARK: The window
 
     pub fn show_window(&mut self) {
-        self.close_panel();
         let ns_app = NSApplication::sharedApplication(self.mtm);
         ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
         if self.window.is_none() {
@@ -1098,9 +940,9 @@ define_class!(
             post(App::show_window);
         }
 
-        #[unsafe(method(togglePopover:))]
-        fn toggle_popover(&self, _sender: Option<&AnyObject>) {
-            with(App::toggle_popover);
+        #[unsafe(method(statusClicked:))]
+        fn status_clicked(&self, _sender: Option<&AnyObject>) {
+            with(App::status_clicked);
         }
 
         #[unsafe(method(showSettings:))]
@@ -1144,11 +986,6 @@ define_class!(
             #[allow(deprecated)]
             ns_app.activateIgnoringOtherApps(true);
             ns_app.orderFrontStandardAboutPanel(None);
-        }
-
-        #[unsafe(method(panelResignedKey:))]
-        fn panel_resigned_key(&self, _n: &NSNotification) {
-            post(App::close_panel);
         }
 
         /// Scrolling moves the page's pixels as they are, without painting it again; only what
@@ -1244,11 +1081,8 @@ fn launched() {
         sidebar: None,
         page: None,
         page_scroll: None,
-        panel: None,
-        panel_view: None,
         status_item: None,
         fields: HashMap::new(),
-        monitors: Vec::new(),
         status_drawn: None,
         last_page: None,
         page_state: pages::PageState::default(),
@@ -1351,7 +1185,8 @@ impl App {
                 SNAPSHOTS.with(|s| s.borrow_mut().push((page, rep, path)));
             }
         }
-        dispatch2::DispatchQueue::main().exec_async(|| {
+        let window_path = format!("{dir}/window.png");
+        dispatch2::DispatchQueue::main().exec_async(move || {
             let jobs = SNAPSHOTS.with(|s| std::mem::take(&mut *s.borrow_mut()));
             for (page, rep, path) in jobs {
                 let name = path.rsplit('/').next().unwrap_or("").trim_end_matches(".png").to_string();
@@ -1379,6 +1214,17 @@ impl App {
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
                 if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
                     let _ = std::fs::write(&path, data.to_vec());
+                }
+            }
+            // The whole window too, sidebar and all, on the last page saved.
+            let content = with(|app| app.window.as_ref().and_then(|w| w.contentView())).flatten();
+            if let Some(view) = content {
+                view.displayIfNeeded();
+                if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+                    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+                    if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
+                        let _ = std::fs::write(&window_path, data.to_vec());
+                    }
                 }
             }
             std::process::exit(0);

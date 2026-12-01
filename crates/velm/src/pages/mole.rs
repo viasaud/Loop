@@ -288,7 +288,7 @@ fn finished(app: &mut App, work: Work, outcome: Outcome) {
 /// A job, for real, after saying what it does. Pickers get as many rows ticked as the dry run
 /// listed, and Mole's own confirmation is checked against that count.
 fn run_job(app: &mut App, t: Task) {
-    let Some(p) = path(app) else { return };
+    let Some(p) = path(app).or_else(mole::locate) else { return };
     if app.store.mole.running.is_some() {
         return;
     }
@@ -332,6 +332,25 @@ fn run_job(app: &mut App, t: Task) {
         return;
     }
     crate::app::confirm_then(&title, &message, button, move |app| start(app, Work::Task(t), Job::task(t, &p, found)));
+}
+
+/// Clean or Optimize from the menu bar: the Mole page opens, so the run shows there, and the job
+/// asks first as it does from its row. Without Mole the page says how to get it.
+pub fn run_from_menu(app: &mut App, t: Task) {
+    app.show_page(velm_core::link::PageId::Mole);
+    run_job(app, t);
+}
+
+/// The menu's words for a job: what it does, or what it is doing.
+pub fn menu_title(app: &App, t: Task) -> (String, bool) {
+    let busy = app.store.mole.running.is_some();
+    let doing = app.store.mole.running == Some(Work::Task(t));
+    match (t, doing) {
+        (Task::Clean, true) => ("Cleaning Mac".into(), false),
+        (Task::Optimize, true) => ("Optimizing Mac".into(), false),
+        (Task::Clean, false) => ("Clean Mac".into(), !busy),
+        _ => ("Optimize Mac".into(), !busy),
+    }
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {

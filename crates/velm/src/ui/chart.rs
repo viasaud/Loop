@@ -666,34 +666,6 @@ pub fn settled_bounds(ui: &mut Ui, key: u64, values: &[f64], min_span: f64) -> O
     Some(next)
 }
 
-/// A tiny trend line with no axes, scaled to its own range with headroom.
-/// The last `slots` readings fill the width, the newest at the right edge.
-pub fn sparkline(ui: &mut Ui, key: &str, values: &[f64], color: Color, min_span: f64, slots: usize, r: Rect) {
-    let shown = &values[values.len().saturating_sub(slots)..];
-    let bounds = settled_bounds(ui, id(key), shown, min_span);
-    if ui.dry() {
-        return;
-    }
-    let Some((bottom, top)) = bounds.filter(|_| shown.len() > 1) else {
-        ui.p.hline(r.x, r.max_y() - 1.0, r.w, shade::TRACK);
-        return;
-    };
-    let slots = slots.max(shown.len());
-    let step = r.w / (slots - 1).max(1) as f64;
-    let origin = r.max_x() - (shown.len() - 1) as f64 * step;
-    let pts: Vec<Point> = shown
-        .iter()
-        .enumerate()
-        .map(|(i, v)| Point::new(origin + i as f64 * step, r.max_y() - 1.0 - (v - bottom) / (top - bottom) * (r.h - 2.0)))
-        .collect();
-    let area = Path::smooth(&pts);
-    area.line_to(Point::new(r.max_x(), r.max_y()));
-    area.line_to(Point::new(origin, r.max_y()));
-    area.close();
-    ui.p.fill_gradient(&area, color.alpha(0.18), color.alpha(0.0), r.y, r.max_y());
-    ui.p.stroke(&Path::smooth(&pts), color, 1.3);
-}
-
 /// The load colours from the bottom up: each from its share of `full` until the next.
 pub fn load_zones(full: f64) -> Vec<(f64, Color)> {
     use super::theme::status;

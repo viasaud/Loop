@@ -151,7 +151,7 @@ pub struct Settings {
     pub muted_alerts: Vec<String>,
     /// The window opens on the page it was last left on, rather than the Overview.
     pub open_last_page: bool,
-    /// A click on the menu bar item opens the window rather than the panel.
+    /// A left click on the menu bar item opens the window rather than the menu.
     pub click_opens_window: bool,
     /// On battery power, readings are taken at most every 5 seconds.
     pub slow_on_battery: bool,

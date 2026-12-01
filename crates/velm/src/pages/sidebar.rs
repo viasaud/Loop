@@ -14,7 +14,7 @@ use velm_core::insights::Severity;
 
 pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
-        ui.p.fill_rect(bounds, shade::BASE);
+        ui.p.fill_rect(bounds, shade::SIDEBAR);
         ui.p.vline(bounds.max_x() - 1.0, bounds.y, bounds.h, shade::LINE);
     }
     let store = &app.store;
@@ -55,34 +55,37 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     rows.push((Some("Tools"), Page::Developer, String::new(), None));
     rows.push((None, Page::Background, String::new(), None));
     rows.push((None, Page::Mole, String::new(), None));
-    rows.push((None, Page::Settings, String::new(), None));
 
     let current = store.page;
     let titles: Vec<&'static str> = rows.iter().map(|r| store.title(r.1)).collect();
-    for (i, (head, page, value, symbol)) in rows.into_iter().enumerate() {
-        if let Some(h) = head {
-            header(ui, h, &mut y, i == 0);
-        }
-        let r = Rect::new(x, y, w, 28.0);
+    let page_row = |ui: &mut Ui, r: Rect, page: Page, title: &str, value: &str, symbol: Option<&str>| {
         let selected = current == page;
         if selected {
             ui.p.fill_round(r, metrics::CONTROL_RADIUS, shade::SELECTED);
         }
         row_button(ui, &format!("sidebar.{}", page.raw()), r, metrics::CONTROL_RADIUS, shade::ROW_PRESSED, Some(action(move |app: &mut App| app.store.go(page))));
         ui.p.symbol(symbol.unwrap_or(page_symbol(page)), 12.0, Weight::Regular, if selected { shade::TEXT } else { shade::TEXT2 }, Point::new(r.x + 9.0 + 8.0, r.mid_y()));
-        let vw = if value.is_empty() { 0.0 } else { ui.p.text_width(&value, Typo::CAPTION) };
-        ui.p.text_in(titles[i], Typo::ROW, shade::TEXT, Rect::new(r.x + 9.0 + 24.0, r.y, r.w - 42.0 - vw - 6.0, r.h), Align::Left, Truncate::Tail);
+        let vw = if value.is_empty() { 0.0 } else { ui.p.text_width(value, Typo::CAPTION) };
+        ui.p.text_in(title, Typo::ROW, shade::TEXT, Rect::new(r.x + 9.0 + 24.0, r.y, r.w - 42.0 - vw - 6.0, r.h), Align::Left, Truncate::Tail);
         if !value.is_empty() {
-            ui.p.text_in(&value, Typo::CAPTION, shade::TEXT2, Rect::new(r.max_x() - 9.0 - vw, r.y, vw, r.h), Align::Right, Truncate::Tail);
+            ui.p.text_in(value, Typo::CAPTION, shade::TEXT2, Rect::new(r.max_x() - 9.0 - vw, r.y, vw, r.h), Align::Right, Truncate::Tail);
         }
+    };
+    for (i, (head, page, value, symbol)) in rows.into_iter().enumerate() {
+        if let Some(h) = head {
+            header(ui, h, &mut y, i == 0);
+        }
+        page_row(ui, Rect::new(x, y, w, 28.0), page, titles[i], &value, symbol);
         y += 29.0;
     }
 
-    // The footer: the Mac's state in one line, always in view.
+    // The footer: the Mac's state in one line, always in view, with Settings just above it.
     let fy = bounds.max_y() - 44.0;
+    let sy = (fy - 8.0 - 28.0).max(y + 8.0);
     if !ui.dry() {
-        ui.p.fill_rect(Rect::new(0.0, fy, bounds.w - 1.0, 44.0), shade::BASE);
+        ui.p.fill_rect(Rect::new(0.0, sy - 8.0, bounds.w - 1.0, bounds.max_y() - sy + 8.0), shade::SIDEBAR);
     }
+    page_row(ui, Rect::new(x, sy, w, 28.0), Page::Settings, store.title(Page::Settings), "", None);
     rule(ui, 0.0, fy, bounds.w - 1.0);
     let paused = app.store.paused;
     let dot = if paused { shade::TEXT3 } else { severity_color(app.store.health.severity) };

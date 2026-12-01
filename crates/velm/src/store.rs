@@ -244,8 +244,6 @@ pub struct Store {
     pub specs: Option<velm_core::specs::MacSpecs>,
     pending_page: Option<Page>,
     per_app_network_linger: Date,
-    pub panel_rows: usize,
-    pub panel_metric: AppMetric,
     pub show_filter_help: bool,
     pub search_focus_pending: bool,
     pub selection: Option<Selection>,
@@ -258,7 +256,6 @@ pub struct Store {
     pub pending_reveal: bool,
     pub notifications_denied: bool,
     pub window_visible: bool,
-    pub popover_visible: bool,
     pub paused: bool,
     /// When this copy of Velm started sampling: where its running totals (bytes read and
     /// written, received and sent) count from.
@@ -339,8 +336,6 @@ impl Store {
             specs: None,
             pending_page: None,
             per_app_network_linger: DISTANT_PAST,
-            panel_rows: 5,
-            panel_metric: AppMetric::Cpu,
             show_filter_help: false,
             search_focus_pending: false,
             selection: None,
@@ -353,7 +348,6 @@ impl Store {
             pending_reveal: false,
             notifications_denied: false,
             window_visible: false,
-            popover_visible: false,
             paused: false,
             started: sys::now(),
             settings,
@@ -462,7 +456,7 @@ impl Store {
     }
 
     pub fn is_visible(&self) -> bool {
-        self.window_visible || self.popover_visible
+        self.window_visible
     }
 
     fn interval(&self) -> f64 {
@@ -483,7 +477,7 @@ impl Store {
         use crate::settings::MenuBarReading;
         let visible = self.is_visible();
         let o = SamplerOptions {
-            developer: visible && (self.page == Page::Developer || self.page == Page::Apps || self.popover_visible),
+            developer: visible && (self.page == Page::Developer || self.page == Page::Apps),
             per_app_network: self.window_visible
                 && (self.page == Page::Network || self.page == Page::Apps || sys::now() < self.per_app_network_linger),
             // With only the menu bar item on show, the list of every process is read less often.
@@ -493,7 +487,7 @@ impl Store {
             // temperatures move slowly: only their own page reads them at the full pace.
             sensor_interval: if self.window_visible && self.page == Page::Sensors {
                 1.5
-            } else if self.popover_visible || self.settings.menu_bar_readings.contains(&MenuBarReading::Temperature) {
+            } else if self.settings.menu_bar_readings.contains(&MenuBarReading::Temperature) {
                 3.0
             } else if visible {
                 5.0
@@ -523,13 +517,6 @@ impl Store {
     pub fn set_window_visible(&mut self, v: bool) {
         if self.window_visible != v {
             self.window_visible = v;
-            self.update_options();
-        }
-    }
-
-    pub fn set_popover_visible(&mut self, v: bool) {
-        if self.popover_visible != v {
-            self.popover_visible = v;
             self.update_options();
         }
     }
@@ -872,10 +859,6 @@ impl Store {
     /// The most recent `count` live values, for sparklines.
     pub fn recent(&self, key: MetricKey, count: usize) -> Vec<f64> {
         self.live.get(&key).map(|l| l.suffix(count).iter().map(|p| p.value).collect()).unwrap_or_default()
-    }
-
-    pub fn recent_process_counts(&self, count: usize) -> Vec<f64> {
-        self.process_trail.suffix(count)
     }
 
     /// Highest reading in a live range: the tallest point its chart draws.

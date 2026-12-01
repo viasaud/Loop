@@ -1,8 +1,8 @@
-//! How figures are worded, in one place, so the sidebar, the Overview, the panel and the pages
+//! How figures are worded, in one place, so the sidebar, the Overview and the pages
 //! always say the same thing.
 
 use velm_core::format as fmt;
-use velm_core::models::{BatterySnapshot, NetworkSnapshot, SensorSnapshot};
+use velm_core::models::{BatterySnapshot, NetworkSnapshot};
 
 /// Below this, a pair of rates is noise rather than activity.
 pub const IDLE_BELOW: f64 = 1024.0;
@@ -61,16 +61,6 @@ pub fn battery_status(b: &BatterySnapshot) -> String {
         return if b.fully_charged { "AC power · fully charged".into() } else { "AC power · not charging".into() };
     }
     b.minutes_remaining.map_or("On battery · estimating time".into(), |m| format!("On battery · {} to empty", fmt::duration(m as f64 * 60.0)))
-}
-
-/// The fans: the fastest one's speed, or the thermal state on a Mac without fans.
-pub fn sensor_fans(s: &SensorSnapshot) -> String {
-    if s.fans.is_empty() {
-        return format!("No fans · thermal state {}", s.thermal.label().to_lowercase());
-    }
-    let fastest = s.fans.iter().map(|f| f.rpm).fold(0.0, f64::max);
-    let label = if s.fans.len() == 1 { "Fan" } else { "Fastest fan" };
-    format!("{label} {} rpm", fmt::count(fmt::whole(fastest)))
 }
 
 /// "1 agent", "3 agents", "2 processes".

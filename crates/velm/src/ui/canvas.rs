@@ -15,7 +15,6 @@ use std::cell::{Cell, RefCell};
 pub enum Surface {
     Sidebar,
     Page,
-    Panel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,7 +117,7 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             // A click in the window's sidebar or page takes the keyboard there, out of any field.
-            if self.ivars().surface.get() != Surface::Panel && let Some(w) = self.window() {
+            if let Some(w) = self.window() {
                 w.makeFirstResponder(Some(self));
             }
             self.mouse(MouseKind::Down, event);
@@ -231,10 +230,9 @@ impl CanvasView {
             }
         };
         let buffer = &buffers[index];
-        // The window's sidebar and page paint every pixel with their opaque background, so
-        // theirs are neither cleared first nor blended over what is behind them.
-        let opaque = self.ivars().surface.get() != Surface::Panel;
-        buffer.paint(!opaque, |ctx| unsafe {
+        // The sidebar and page paint every pixel with their opaque background, so they are
+        // neither cleared first nor blended over what is behind them.
+        buffer.paint(false, |ctx| unsafe {
             // Flipped, in points: the top-left of the view's bounds at the top-left pixel.
             bitmap::CGContextTranslateCTM(ctx, 0.0, h as f64);
             bitmap::CGContextScaleCTM(ctx, scale, -scale);
@@ -250,7 +248,7 @@ impl CanvasView {
         });
         unsafe {
             let _: () = msg_send![layer, setContentsScale: scale];
-            let _: () = msg_send![layer, setOpaque: opaque];
+            let _: () = msg_send![layer, setOpaque: true];
             let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
         }
         self.ivars().shown.set(Some(index));
@@ -282,16 +280,6 @@ impl CanvasView {
     pub fn settle_done(&self) {
         self.ivars().settle_pending.set(false);
         self.settle();
-    }
-
-    /// Lets go of the view's pixels while it is out of sight; it paints afresh when next shown.
-    pub fn release_buffers(&self) {
-        self.ivars().buffers.borrow_mut().clear();
-        self.ivars().shown.set(None);
-        let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
-        if !layer.is_null() {
-            let _: () = unsafe { msg_send![layer, setContents: std::ptr::null_mut::<AnyObject>()] };
-        }
     }
 
     fn mouse(&self, kind: MouseKind, event: &NSEvent) {

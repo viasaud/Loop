@@ -53,7 +53,7 @@ opens into a full window.
   installer inside Velm, only when asked; Velm itself makes no network connections.
 - **Health and alerts.** A score and a one-line status, plus alerts for runaway apps, memory
   pressure, fast memory growth, heat and low storage. Notifications are optional.
-- **Menu bar.** Choose the readings to show; click for a panel with the essentials.
+- **Menu bar.** Choose the readings to show; click for a menu that opens Velm, cleans or optimizes the Mac with Mole, and pauses readings.
 - **URL scheme.** `velm://open` shows the window. Add `?tab=cpu` to open a page (`overview`,
   `apps`, `cpu`, `memory`, `gpu`, `disk`, `network`, `battery`, `sensors`, `specs`, `developer`,
   `background`, `mole`, `settings`), `&filter=chrome` to filter Apps, or `&select=top` to select
@@ -139,7 +139,7 @@ something. The palette is [Vesper](https://github.com/raunofreiberg/vesper)'s, w
 all in `crates/velm/src/ui/theme.rs`: `Shade` for surfaces and text, `Series` for telling lines
 apart within a chart, and `Status` for state. Series colours are handed to a chart's lines in a
 fixed order; no reading owns one. Status keeps the warm colours to itself, plus green for all is
-well, which is what an Overview or panel reading's trend is drawn in.
+well, which is what an Overview reading's trend is drawn in.
 
 Icons are [Hugeicons](https://hugeicons.com) from the free stroke-rounded set (MIT, © 2025
 Hugeicons), kept in `crates/velm-core/src/hugeicons.rs` and keyed by the SF Symbol each replaces.

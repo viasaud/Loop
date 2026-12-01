@@ -7,8 +7,8 @@ use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::chart::load_color;
-use crate::ui::theme::{metrics, series, shade, Color, Typo, Weight};
-use crate::ui::widgets::{list_row, meter, quiet_row, rule, row_button};
+use crate::ui::theme::{metrics, shade, Color, Typo, Weight};
+use crate::ui::widgets::{list_row, quiet_row, rule};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -253,57 +253,6 @@ pub fn empty_text(app: &App, metric: AppMetric) -> String {
         return format!("Collecting per-app traffic: sample {} of 4", store.per_app_network_ticks.min(4));
     }
     metric.empty_text().into()
-}
-
-/// The apps using the most of one thing: a compact table with a bar in each row.
-pub fn top_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, count: usize, opens_window: bool, meter_w: f64, x: f64, y: f64, w: f64) -> f64 {
-    let store = &app.store;
-    let shown = pick_top(app, ui, key, metric, count, Rect::new(x - 6.0, y, w + 12.0, count as f64 * 33.0), false);
-    let s = &store.snapshot;
-    let top = shown.iter().map(|a| metric.value(a)).fold(0.0, f64::max);
-    let scale = match metric {
-        AppMetric::Cpu => top.max(50.0),
-        AppMetric::Gpu => 100.0,
-        AppMetric::Memory => top.max(s.memory.total as f64 * 0.15),
-        AppMetric::Power => top.max(0.02),
-        AppMetric::Disk => top.max(s.disk.read_rate + s.disk.write_rate).max(64.0 * 1024.0),
-        AppMetric::Network => top.max(s.network.down_rate + s.network.up_rate).max(16.0 * 1024.0),
-    };
-    let mut cy = y;
-    if shown.is_empty() {
-        ui.p.text_in(&empty_text(app, metric), Typo::BODY, shade::TEXT2, Rect::new(x, cy, w, metrics::ROW_HEIGHT), Align::Left, Truncate::Tail);
-        return metrics::ROW_HEIGHT;
-    }
-    for (i, a) in shown.iter().enumerate() {
-        if i > 0 {
-            rule(ui, x, cy, w);
-            cy += 1.0;
-        }
-        let r = Rect::new(x - 6.0, cy, w + 12.0, metrics::ROW_HEIGHT);
-        let app_id = a.id.clone();
-        row_button(
-            ui,
-            &format!("{key}.{}", a.id),
-            r,
-            metrics::CHIP_RADIUS,
-            shade::SELECTED,
-            Some(action(move |app: &mut App| {
-                app.store.reveal_app(&app_id);
-                if opens_window {
-                    app.show_window();
-                }
-            })),
-        );
-        let mid = cy + metrics::ROW_HEIGHT / 2.0;
-        app_icon(ui, a.bundle_path.as_deref(), x, mid, 18.0);
-        let vw = 70.0;
-        let name_w = w - 18.0 - 9.0 - meter_w - 9.0 - vw - 9.0;
-        ui.p.text_in(&a.name, Typo::ROW, shade::TEXT, Rect::new(x + 27.0, cy, name_w, metrics::ROW_HEIGHT), Align::Left, Truncate::Middle);
-        meter(ui, Rect::new(x + w - vw - 9.0 - meter_w, mid - 1.5, meter_w, 3.0), metric.value(a) / scale, series::ONE);
-        ui.p.text_in(&metric.text(a), Typo::BODY, shade::TEXT, Rect::new(x + w - vw, cy, vw, metrics::ROW_HEIGHT), Align::Right, Truncate::Tail);
-        cy += metrics::ROW_HEIGHT;
-    }
-    cy - y
 }
 
 /// The apps using the most of one thing, as the Apps page lists them: icon, name, and the

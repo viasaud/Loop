@@ -1,4 +1,4 @@
-//! Every page of the window, the sidebar, and the menu bar panel.
+//! Every page of the window, and the sidebar.
 
 pub mod apps;
 pub mod background;
@@ -8,7 +8,6 @@ pub mod hardware;
 pub mod past;
 pub mod mole;
 pub mod overview;
-pub mod popover;
 pub mod power;
 pub mod settings;
 pub mod sidebar;
@@ -125,13 +124,5 @@ pub fn key(app: &mut App, surface: Surface, code: u16) -> bool {
             Page::Apps => apps::key(app, code),
             _ => sidebar::key(app, code),
         },
-        Surface::Panel => {
-            if code == 53 {
-                app.close_panel();
-                true
-            } else {
-                false
-            }
-        }
     }
 }

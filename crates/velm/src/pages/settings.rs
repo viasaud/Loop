@@ -223,7 +223,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += 8.0;
     multi_segments(ui, "set.show", x, cy, Some(w), &labels, &on, true, pick);
     cy += metrics::CONTROL_HEIGHT + 6.0;
-    cy += choice_row(ui, "Click opens", Some("Right-click always shows the menu"), "set.click", &["Panel", "Window"], &[false, true], s.click_opens_window, 0, |s, v| s.click_opens_window = v, x, cy, w);
+    cy += choice_row(ui, "Click opens", Some("Right-click always shows the menu"), "set.click", &["Menu", "Window"], &[false, true], s.click_opens_window, 0, |s, v| s.click_opens_window = v, x, cy, w);
     cy - y
 }
 
