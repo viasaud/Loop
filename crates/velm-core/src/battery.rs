@@ -189,10 +189,7 @@ fn merge_power_source_info(s: &mut BatterySnapshot) {
 }
 
 fn run_profiler() -> (Option<i64>, Option<String>) {
-    match sys::run_tool("/usr/sbin/system_profiler", &["SPPowerDataType", "-json"], Duration::from_secs(15)) {
-        Some(data) => parse_profiler(&data),
-        None => (None, None),
-    }
+    sys::run_tool("/usr/sbin/system_profiler", &["SPPowerDataType", "-json"], Duration::from_secs(15)).map_or((None, None), |data| parse_profiler(&data))
 }
 
 pub fn parse_profiler(data: &[u8]) -> (Option<i64>, Option<String>) {

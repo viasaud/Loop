@@ -62,6 +62,18 @@ pub fn job(f: impl FnOnce() + Send + 'static) {
     });
 }
 
+/// Works something out on a thread of its own, then hands it to `then` with the app, on the main
+/// thread, and brings what is on show up to date.
+pub fn job_then<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(&mut App, T) + Send + 'static) {
+    job(move || {
+        let result = work();
+        post_send(move |app| {
+            then(app, result);
+            app.refresh();
+        });
+    });
+}
+
 /// Runs `f` with the app on the main thread, from any thread.
 pub fn post_send(f: impl FnOnce(&mut App) + Send + 'static) {
     dispatch2::DispatchQueue::main().exec_async(move || post(f));
@@ -130,11 +142,15 @@ pub fn ask(p: Pending) {
 }
 
 pub fn notice(title: &str, message: &str) {
-    let mtm = MainThreadMarker::new().unwrap();
-    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert(title, message).runModal();
+}
+
+/// An alert saying `title`, then `message` under it. Main thread only.
+fn alert(title: &str, message: &str) -> Retained<objc2_app_kit::NSAlert> {
+    let alert = objc2_app_kit::NSAlert::new(MainThreadMarker::new().unwrap());
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(message));
-    alert.runModal();
+    alert
 }
 
 /// Remembers an action for a menu item, which calls back through the delegate.
@@ -638,10 +654,7 @@ impl App {
                 self.store.go(Page::Apps);
             }
             if let Some(f) = filter {
-                self.store.search = f.clone();
-                if let Some(field) = self.fields.get("apps.search") {
-                    field.setStringValue(&NSString::from_str(&f));
-                }
+                pages::apps::set_search(self, f);
             }
         } else if let Some(p) = page {
             self.store.go(p);
@@ -664,14 +677,17 @@ impl App {
             with_delegate(|d| unsafe { item.setTarget(Some(d)) });
             item
         };
-        let sub = |title: &str, menu: &NSMenu| {
+        // A menu in the menu bar, filled in after.
+        let sub = |title: &str| -> Retained<NSMenu> {
+            let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
             let item = NSMenuItem::new(mtm);
             item.setTitle(&NSString::from_str(title));
-            item.setSubmenu(Some(menu));
+            item.setSubmenu(Some(&menu));
             main.addItem(&item);
+            menu
         };
 
-        let app_menu = NSMenu::new(mtm);
+        let app_menu = sub("Velm");
         targeted(&app_menu, "About Velm", sel!(showAbout:), "");
         app_menu.addItem(&NSMenuItem::separatorItem(mtm));
         targeted(&app_menu, "Settings", sel!(showSettings:), ",");
@@ -686,13 +702,10 @@ impl App {
         add(&app_menu, "Show All", Some(sel!(unhideAllApplications:)), "");
         app_menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&app_menu, "Quit Velm", Some(sel!(terminate:)), "q");
-        sub("Velm", &app_menu);
 
-        let file = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("File"));
-        add(&file, "Close Window", Some(sel!(performClose:)), "w");
-        sub("File", &file);
+        add(&sub("File"), "Close Window", Some(sel!(performClose:)), "w");
 
-        let edit = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Edit"));
+        let edit = sub("Edit");
         add(&edit, "Undo", Some(sel!(undo:)), "z");
         add(&edit, "Redo", Some(sel!(redo:)), "z").setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
         edit.addItem(&NSMenuItem::separatorItem(mtm));
@@ -702,9 +715,8 @@ impl App {
         add(&edit, "Select All", Some(sel!(selectAll:)), "a");
         edit.addItem(&NSMenuItem::separatorItem(mtm));
         targeted(&edit, "Find", sel!(findApp:), "f");
-        sub("Edit", &edit);
 
-        let view = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("View"));
+        let view = sub("View");
         // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘3 for the tools.
         let monitors = [Page::Overview, Page::Apps, Page::Cpu, Page::Memory, Page::Gpu, Page::Disk, Page::Network, Page::Battery, Page::Sensors];
         let tools = [Page::Developer, Page::Background, Page::Mole];
@@ -726,22 +738,19 @@ impl App {
         view.addItem(&NSMenuItem::separatorItem(mtm));
         // Not ⌘P: everywhere else on a Mac that prints.
         targeted(&view, "Pause Readings", sel!(togglePause:), "p").setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Option);
-        sub("View", &view);
 
-        let window_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Window"));
+        let window_menu = sub("Window");
         add(&window_menu, "Minimize", Some(sel!(performMiniaturize:)), "m");
         add(&window_menu, "Zoom", Some(sel!(performZoom:)), "");
         window_menu.addItem(&NSMenuItem::separatorItem(mtm));
         targeted(&window_menu, "Velm", sel!(showMainWindow:), "0");
         window_menu.addItem(&NSMenuItem::separatorItem(mtm));
         add(&window_menu, "Bring All to Front", Some(sel!(arrangeInFront:)), "");
-        sub("Window", &window_menu);
         NSApplication::sharedApplication(mtm).setWindowsMenu(Some(&window_menu));
 
         // A Help menu gives every Mac app its menu search field.
-        let help = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Help"));
+        let help = sub("Help");
         targeted(&help, "Filtering Apps", sel!(showHelp:), "");
-        sub("Help", &help);
         NSApplication::sharedApplication(mtm).setHelpMenu(Some(&help));
 
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&main));
@@ -1174,11 +1183,8 @@ impl App {
         // The menu bar item, at its real size, for both menu bar shades.
         for (name, dark) in [("status-dark", true), ("status-light", false)] {
             let img = crate::status::image(&self.store, dark);
-            if let Some(tiff) = img.TIFFRepresentation()
-                && let Some(rep) = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&tiff)
-                && let Some(png) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) }
-            {
-                let _ = std::fs::write(format!("{dir}/{name}.png"), png.to_vec());
+            if let Some(rep) = img.TIFFRepresentation().and_then(|tiff| objc2_app_kit::NSBitmapImageRep::imageRepWithData(&tiff)) {
+                write_png(&rep, &format!("{dir}/{name}.png"));
             }
         }
         self.show_window();
@@ -1226,9 +1232,7 @@ impl App {
                 page.displayIfNeeded();
                 let rep = page.bitmapImageRepForCachingDisplayInRect(page.bounds()).unwrap_or(rep);
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
-                if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
-                    let _ = std::fs::write(&path, data.to_vec());
-                }
+                write_png(&rep, &path);
             }
             // The whole window too, sidebar and all, on the last page saved.
             let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
@@ -1236,13 +1240,17 @@ impl App {
                 view.displayIfNeeded();
                 if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
                     view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-                    if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
-                        let _ = std::fs::write(&window_path, data.to_vec());
-                    }
+                    write_png(&rep, &window_path);
                 }
             }
             std::process::exit(0);
         });
+    }
+}
+
+fn write_png(rep: &objc2_app_kit::NSBitmapImageRep, path: &str) {
+    if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
+        let _ = std::fs::write(path, data.to_vec());
     }
 }
 
@@ -1297,10 +1305,7 @@ pub fn place_in_page(app: &App, view: &NSView, r: Option<Rect>) {
 
 /// Asks before doing something that cannot be undone. Returns true for the confirming button.
 pub fn confirm(message: &str, info: &str, confirm_title: &str, destructive: bool) -> bool {
-    let mtm = MainThreadMarker::new().unwrap();
-    let alert = objc2_app_kit::NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str(message));
-    alert.setInformativeText(&NSString::from_str(info));
+    let alert = alert(message, info);
     let ok = alert.addButtonWithTitle(&NSString::from_str(confirm_title));
     ok.setHasDestructiveAction(destructive);
     alert.addButtonWithTitle(ns_string!("Cancel"));
@@ -1326,10 +1331,8 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
     let slot = answer.clone();
     let ask = move || {
         let mtm = MainThreadMarker::new().unwrap();
-        let alert = objc2_app_kit::NSAlert::new(mtm);
-        alert.setMessageText(&NSString::from_str(&title));
         let info = if wrong { format!("That password didn't work. {message}") } else { message };
-        alert.setInformativeText(&NSString::from_str(&info));
+        let alert = alert(&title, &info);
         alert.addButtonWithTitle(ns_string!("OK"));
         alert.addButtonWithTitle(ns_string!("Cancel"));
         let field = objc2_app_kit::NSSecureTextField::initWithFrame(objc2_app_kit::NSSecureTextField::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(240.0, 24.0)));

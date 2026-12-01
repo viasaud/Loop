@@ -20,43 +20,33 @@ use velm_core::sampler::{Sampler, SamplerOptions};
 use velm_core::sleep::{self, PowerEvent};
 use velm_core::sys::{self, Date, DISTANT_PAST};
 
-pub fn page_title(p: Page) -> &'static str {
+/// A page's name, and its symbol in the sidebar and the View menu.
+fn page_info(p: Page) -> (&'static str, &'static str) {
     match p {
-        Page::Overview => "Overview",
-        Page::Apps => "Apps",
-        Page::Cpu => "CPU",
-        Page::Memory => "Memory",
-        Page::Gpu => "GPU",
-        Page::Disk => "Disk",
-        Page::Network => "Network",
-        Page::Battery => "Battery",
-        Page::Sensors => "Sensors",
-        Page::Specs => "Specs",
-        Page::Developer => "Developer",
-        Page::Background => "Background",
-        Page::Mole => "Mole",
-        Page::Settings => "Settings",
+        Page::Overview => ("Overview", "square.grid.2x2"),
+        Page::Apps => ("Apps", "square.stack.3d.up"),
+        Page::Cpu => ("CPU", "cpu"),
+        Page::Memory => ("Memory", "memorychip"),
+        Page::Gpu => ("GPU", "cube"),
+        Page::Disk => ("Disk", "internaldrive"),
+        Page::Network => ("Network", "arrow.up.arrow.down"),
+        Page::Battery => ("Battery", "battery.100percent"),
+        Page::Sensors => ("Sensors", "thermometer.medium"),
+        Page::Specs => ("Specs", "display"),
+        Page::Developer => ("Developer", "terminal"),
+        Page::Background => ("Background", "gearshape.2"),
+        // Hugeicons has no mole: its rat stands in.
+        Page::Mole => ("Mole", "velm.mole"),
+        Page::Settings => ("Settings", "gearshape"),
     }
 }
 
+pub fn page_title(p: Page) -> &'static str {
+    page_info(p).0
+}
+
 pub fn page_symbol(p: Page) -> &'static str {
-    match p {
-        Page::Overview => "square.grid.2x2",
-        Page::Apps => "square.stack.3d.up",
-        Page::Cpu => "cpu",
-        Page::Memory => "memorychip",
-        Page::Gpu => "cube",
-        Page::Disk => "internaldrive",
-        Page::Network => "arrow.up.arrow.down",
-        Page::Battery => "battery.100percent",
-        Page::Sensors => "thermometer.medium",
-        Page::Specs => "display",
-        Page::Developer => "terminal",
-        Page::Background => "gearshape.2",
-        // Hugeicons has no mole: its rat stands in.
-        Page::Mole => "velm.mole",
-        Page::Settings => "gearshape",
-    }
+    page_info(p).1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -78,33 +68,27 @@ impl ChartRange {
     pub const LONG_TERM: [ChartRange; 7] =
         [ChartRange::Hour, ChartRange::SixHours, ChartRange::Day, ChartRange::Week, ChartRange::Month, ChartRange::Quarter, ChartRange::Year];
 
-    pub fn raw(self) -> &'static str {
+    /// Its name, and how many seconds it spans.
+    fn info(self) -> (&'static str, f64) {
+        const DAY: f64 = 86400.0;
         match self {
-            ChartRange::Minute => "1m",
-            ChartRange::Five => "5m",
-            ChartRange::Fifteen => "15m",
-            ChartRange::Hour => "1h",
-            ChartRange::SixHours => "6h",
-            ChartRange::Day => "24h",
-            ChartRange::Week => "7d",
-            ChartRange::Month => "30d",
-            ChartRange::Quarter => "90d",
-            ChartRange::Year => "1y",
+            ChartRange::Minute => ("1m", 60.0),
+            ChartRange::Five => ("5m", 300.0),
+            ChartRange::Fifteen => ("15m", 900.0),
+            ChartRange::Hour => ("1h", 3600.0),
+            ChartRange::SixHours => ("6h", 6.0 * 3600.0),
+            ChartRange::Day => ("24h", DAY),
+            ChartRange::Week => ("7d", 7.0 * DAY),
+            ChartRange::Month => ("30d", 30.0 * DAY),
+            ChartRange::Quarter => ("90d", 90.0 * DAY),
+            ChartRange::Year => ("1y", 365.0 * DAY),
         }
     }
+    pub fn raw(self) -> &'static str {
+        self.info().0
+    }
     pub fn seconds(self) -> f64 {
-        match self {
-            ChartRange::Minute => 60.0,
-            ChartRange::Five => 300.0,
-            ChartRange::Fifteen => 900.0,
-            ChartRange::Hour => 3600.0,
-            ChartRange::SixHours => 6.0 * 3600.0,
-            ChartRange::Day => 86400.0,
-            ChartRange::Week => 7.0 * 86400.0,
-            ChartRange::Month => 30.0 * 86400.0,
-            ChartRange::Quarter => 90.0 * 86400.0,
-            ChartRange::Year => 365.0 * 86400.0,
-        }
+        self.info().1
     }
     /// Ranges up to an hour come from live samples; longer ones from the per-minute history.
     pub fn is_live(self) -> bool {
@@ -123,35 +107,26 @@ pub enum AppMetric {
 }
 
 impl AppMetric {
-    pub fn label(self) -> &'static str {
+    /// Its name in a sentence; the smallest value worth listing, as anything below it would
+    /// display as zero; and what a list says when no app reaches that.
+    fn info(self) -> (&'static str, f64, &'static str) {
         match self {
-            AppMetric::Cpu => "CPU",
-            AppMetric::Gpu => "GPU",
-            AppMetric::Memory => "memory",
-            AppMetric::Power => "power",
-            AppMetric::Disk => "disk activity",
-            AppMetric::Network => "traffic",
+            AppMetric::Cpu => ("CPU", 0.05, "Every app at 0.00% CPU"),
+            AppMetric::Gpu => ("GPU", 0.005, "Every app at 0.00% GPU"),
+            AppMetric::Memory => ("memory", 1.0, "No process memory read"),
+            AppMetric::Power => ("power", 0.005, "Every app at 0.00 W"),
+            AppMetric::Disk => ("disk activity", 1024.0, "Every app under 1 KB/s disk I/O"),
+            AppMetric::Network => ("traffic", 1024.0, "Every app under 1 KB/s traffic"),
         }
     }
-    /// The smallest value worth listing: anything below it would display as zero.
+    pub fn label(self) -> &'static str {
+        self.info().0
+    }
     pub fn floor(self) -> f64 {
-        match self {
-            AppMetric::Cpu => 0.05,
-            AppMetric::Gpu => 0.005,
-            AppMetric::Memory => 1.0,
-            AppMetric::Power => 0.005,
-            AppMetric::Disk | AppMetric::Network => 1024.0,
-        }
+        self.info().1
     }
     pub fn empty_text(self) -> &'static str {
-        match self {
-            AppMetric::Cpu => "Every app at 0.00% CPU",
-            AppMetric::Gpu => "Every app at 0.00% GPU",
-            AppMetric::Memory => "No process memory read",
-            AppMetric::Power => "Every app at 0.00 W",
-            AppMetric::Disk => "Every app under 1 KB/s disk I/O",
-            AppMetric::Network => "Every app under 1 KB/s traffic",
-        }
+        self.info().2
     }
     pub fn value(self, app: &AppGroup) -> f64 {
         match self {
@@ -1119,13 +1094,9 @@ impl Store {
             self.app_usage_pending.borrow_mut().insert(range);
             let store = self.app_history.clone();
             let since = self.snapshot.date - range.seconds();
-            crate::app::job(move || {
-                let usage = store.usage(since, f64::INFINITY);
-                crate::app::post_send(move |app| {
-                    app.store.app_usage_pending.borrow_mut().remove(&range);
-                    app.store.app_usage_cache.borrow_mut().insert(range, (stamp, usage));
-                    app.refresh();
-                });
+            crate::app::job_then(move || store.usage(since, f64::INFINITY), move |app, usage| {
+                app.store.app_usage_pending.borrow_mut().remove(&range);
+                app.store.app_usage_cache.borrow_mut().insert(range, (stamp, usage));
             });
         }
         cached.map(|c| c.1)
@@ -1213,19 +1184,17 @@ impl Store {
             let start = session.start;
             let asleep = sleep::asleep_intervals(self.sleep_events());
             let records = self.minute_records.clone();
-            crate::app::job(move || {
+            let work = move || {
                 // Every measured app's watts in a minute, from the saved minutes.
                 let all_apps = |minute: f64| {
                     let i = records.partition_point(|r| r.timestamp < minute);
                     records.get(i).filter(|r| r.timestamp == minute).map_or(f64::NAN, |r| r.value(MetricKey::AppsPower))
                 };
-                let usage = store.usage_awake(start - 30.0, end, &asleep, &all_apps);
-                let since = store.first_minute();
-                crate::app::post_send(move |app| {
-                    app.store.discharge_usage_pending.set(false);
-                    *app.store.discharge_usage_cache.borrow_mut() = Some(DischargeUsage { start, end, minute: stamp, log, usage, since });
-                    app.refresh();
-                });
+                (store.usage_awake(start - 30.0, end, &asleep, &all_apps), store.first_minute())
+            };
+            crate::app::job_then(work, move |app, (usage, since)| {
+                app.store.discharge_usage_pending.set(false);
+                *app.store.discharge_usage_cache.borrow_mut() = Some(DischargeUsage { start, end, minute: stamp, log, usage, since });
             });
         }
         cached.map(|c| (c.usage, c.since))
@@ -1237,12 +1206,8 @@ impl Store {
     pub fn refresh_sleep_log(&mut self, force: bool) {
         let ticket = if force { self.sleep_log.begin() } else { self.sleep_log.begin_if_due(60.0) };
         let Some(ticket) = ticket else { return };
-        crate::app::job(|| {
-            let events = sleep::read_sleep_log(7, sys::now());
-            crate::app::post_send(move |app| {
-                app.store.sleep_log.finish(ticket, events);
-                app.refresh();
-            });
+        crate::app::job_then(|| sleep::read_sleep_log(7, sys::now()), move |app, events| {
+            app.store.sleep_log.finish(ticket, events);
         });
     }
 

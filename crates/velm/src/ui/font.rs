@@ -24,35 +24,27 @@ pub enum Zero {
 
 impl Zero {
     pub const ALL: [Zero; 5] = [Zero::Dot, Zero::Slash, Zero::LongSlash, Zero::Bar, Zero::ShortSlash];
-    pub fn raw(self) -> &'static str {
+    /// Its name in the defaults, in Settings, and the stylistic set that draws it.
+    fn info(self) -> (&'static str, &'static str, Option<&'static str>) {
         match self {
-            Zero::Dot => "dot",
-            Zero::Slash => "slash",
-            Zero::LongSlash => "longSlash",
-            Zero::Bar => "bar",
-            Zero::ShortSlash => "shortSlash",
+            Zero::Dot => ("dot", "Dot", None),
+            Zero::Slash => ("slash", "Slash", Some("ss02")),
+            Zero::LongSlash => ("longSlash", "Long slash", Some("ss03")),
+            Zero::Bar => ("bar", "Bar", Some("ss04")),
+            Zero::ShortSlash => ("shortSlash", "Short slash", Some("ss05")),
         }
+    }
+    pub fn raw(self) -> &'static str {
+        self.info().0
     }
     pub fn parse(s: &str) -> Option<Zero> {
         Zero::ALL.iter().copied().find(|z| z.raw() == s)
     }
     pub fn label(self) -> &'static str {
-        match self {
-            Zero::Dot => "Dot",
-            Zero::Slash => "Slash",
-            Zero::LongSlash => "Long slash",
-            Zero::Bar => "Bar",
-            Zero::ShortSlash => "Short slash",
-        }
+        self.info().1
     }
     fn feature(self) -> Option<&'static str> {
-        match self {
-            Zero::Dot => None,
-            Zero::Slash => Some("ss02"),
-            Zero::LongSlash => Some("ss03"),
-            Zero::Bar => Some("ss04"),
-            Zero::ShortSlash => Some("ss05"),
-        }
+        self.info().2
     }
 }
 

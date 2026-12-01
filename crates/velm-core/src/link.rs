@@ -96,7 +96,7 @@ impl VelmLink {
         let rest = url.strip_prefix("velm://")?;
         let (host, query) = match rest.find(['/', '?']) {
             Some(i) => {
-                let q = rest[i..].find('?').map(|j| &rest[i + j + 1..]).unwrap_or("");
+                let q = rest[i..].find('?').map_or("", |j| &rest[i + j + 1..]);
                 (&rest[..i], q)
             }
             None => (rest, ""),

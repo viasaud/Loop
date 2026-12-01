@@ -316,10 +316,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     let click: Option<Action> = first_pid.map(|pid| action(move |app: &mut App| app.store.reveal_process(pid)));
     let icon = if item.kind == ItemKind::LoginItem { item.url.clone() } else { item.parent_path.clone().or_else(|| item.executable_path.as_deref().and_then(velm_core::processes::bundle_path)) };
     // Which part of its app it is, when the title is its app's, then who made it.
-    let aside = match &r.helper {
-        Some(h) => format!("{h} · {}", r.maker),
-        None => r.maker.clone(),
-    };
+    let aside = r.helper.as_ref().map_or_else(|| r.maker.clone(), |h| format!("{h} · {}", r.maker));
     let cells = if r.running() {
         usage_cells(r.cpu() / cap, r.memory(), shade::TEXT)
     } else {

@@ -445,7 +445,7 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
     let col_gap = CORE_COL_GAP;
     let cw = (w - col_gap * (cols - 1) as f64) / cols as f64;
     let mut kinds: Vec<CoreKind> = cores.iter().map(|c| c.kind).collect();
-    kinds.sort_by_key(|k| std::cmp::Reverse(k.rank()));
+    kinds.sort_by_key(|k| std::cmp::Reverse(*k));
     kinds.dedup();
     let mut cy = y;
     for (gi, kind) in kinds.iter().enumerate() {

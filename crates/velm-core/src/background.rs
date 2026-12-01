@@ -10,18 +10,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ItemKind {
     /// An app that opens when you log in.
-    #[serde(rename = "loginItem")]
     LoginItem,
     /// Runs in the background for you.
-    #[serde(rename = "agent")]
     Agent,
     /// Runs in the background for every user, as root.
-    #[serde(rename = "daemon")]
     Daemon,
     /// Work an app has macOS run for it in the background.
-    #[serde(rename = "backgroundTask")]
     BackgroundTask,
 }
 
@@ -37,18 +34,15 @@ impl ItemKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ItemState {
     /// Registered and allowed: it runs.
-    #[serde(rename = "on")]
     On,
     /// Registered, but switched off in System Settings.
-    #[serde(rename = "offInSettings")]
     OffInSettings,
     /// Installed but not registered to run.
-    #[serde(rename = "notInUse")]
     NotInUse,
     /// Switched off with launchd (as Velm's switch does), or a login item Velm took out.
-    #[serde(rename = "disabled")]
     Disabled,
 }
 
@@ -519,10 +513,7 @@ pub fn switch_commands(item: &BackgroundItem, on: bool, uid: u32) -> Option<Vec<
     let target = format!("{domain}/{label}");
     let lc = |args: &[&str]| std::iter::once("/bin/launchctl").chain(args.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
     Some(if on {
-        let start = match standalone_plist(item) {
-            Some(p) => lc(&["bootstrap", &domain, &p]),
-            None => lc(&["kickstart", &target]),
-        };
+        let start = standalone_plist(item).map_or_else(|| lc(&["kickstart", &target]), |p| lc(&["bootstrap", &domain, &p]));
         vec![lc(&["enable", &target]), start]
     } else {
         vec![lc(&["disable", &target]), lc(&["bootout", &target])]
@@ -675,7 +666,7 @@ pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
                 continue;
             }
             let Some(plist) = cf::read_plist_dict(&path) else { continue };
-            let label = plist.str("Label").map(str::to_owned).unwrap_or_else(|| name[..name.len() - 6].to_string());
+            let label = plist.str("Label").map_or_else(|| name[..name.len() - 6].to_string(), str::to_owned);
             let disabled = plist.bool("Disabled").unwrap_or(false);
             let mut item = BackgroundItem::new(&path, &label, kind, if disabled { ItemState::NotInUse } else { ItemState::On });
             item.executable_path = program(&plist, None);

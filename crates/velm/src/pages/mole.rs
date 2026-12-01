@@ -148,16 +148,16 @@ fn path(app: &App) -> Option<String> {
 
 pub fn refresh(app: &mut App) {
     let Some(ticket) = app.store.mole.probe.begin() else { return };
-    crate::app::job(|| {
+    let work = || {
         let install = mole::detect();
         let update = install.as_ref().and_then(mole::update_available);
         let history = install.as_ref().and_then(|i| mole::history(&i.path, 50)).unwrap_or_default();
-        crate::app::post_send(move |app| {
-            app.store.mole.probe.finish(ticket, Probe { install, update, history });
-            load_apps(app);
-            check(app, false);
-            app.refresh();
-        });
+        Probe { install, update, history }
+    };
+    crate::app::job_then(work, move |app, probe| {
+        app.store.mole.probe.finish(ticket, probe);
+        load_apps(app);
+        check(app, false);
     });
 }
 
@@ -209,23 +209,19 @@ fn load_apps(app: &mut App) {
         return;
     }
     let Some(ticket) = m.apps.begin() else { return };
-    crate::app::job(move || {
-        let apps = mole::apps(&p);
-        crate::app::post_send(move |app| {
-            let me = crate::app::bundle_identifier();
-            let m = &mut app.store.mole;
-            match apps {
-                // Velm doesn't offer to remove itself.
-                Some(a) => {
-                    m.apps.finish(ticket, a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect());
-                }
-                None => m.apps.fail(ticket),
+    crate::app::job_then(move || mole::apps(&p), move |app, apps| {
+        let me = crate::app::bundle_identifier();
+        let m = &mut app.store.mole;
+        match apps {
+            // Velm doesn't offer to remove itself.
+            Some(a) => {
+                m.apps.finish(ticket, a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect());
             }
-            if let Some(c) = &m.chosen_app && m.apps.get().is_some_and(|a| !a.iter().any(|x| &x.path == c)) {
-                m.chosen_app = None;
-            }
-            app.refresh();
-        });
+            None => m.apps.fail(ticket),
+        }
+        if let Some(c) = &m.chosen_app && m.apps.get().is_some_and(|a| !a.iter().any(|x| &x.path == c)) {
+            m.chosen_app = None;
+        }
     });
 }
 
@@ -243,15 +239,11 @@ fn choose(app: &mut App, a: &mole::App) {
     }
     let Some(ticket) = plan.begin() else { return };
     let a = a.clone();
-    crate::app::job(move || {
-        let plan = mole::plan(&a, &p).unwrap_or_default();
-        crate::app::post_send(move |app| {
-            // Gone when the app was removed meanwhile.
-            if let Some(f) = app.store.mole.plans.get_mut(&a.path) {
-                f.finish(ticket, plan);
-            }
-            app.refresh();
-        });
+    crate::app::job_then(move || (mole::plan(&a, &p).unwrap_or_default(), a.path), move |app, (plan, path)| {
+        // Gone when the app was removed meanwhile.
+        if let Some(f) = app.store.mole.plans.get_mut(&path) {
+            f.finish(ticket, plan);
+        }
     });
 }
 
@@ -325,10 +317,7 @@ fn run_job(app: &mut App, t: Task) {
     let size = report.map(|r| r.bytes).filter(|b| *b > 0).map(fmt::storage);
     let (title, message, button) = match t {
         Task::Clean => (
-            match &size {
-                Some(s) => format!("Clean {s}?"),
-                None => "Clean your Mac?".into(),
-            },
+            size.as_ref().map_or_else(|| "Clean your Mac?".into(), |s| format!("Clean {s}?")),
             "Mole removes caches, logs and other files apps make again as they need them, and empties the Trash. System caches, which need an administrator, are left alone.".to_string(),
             "Clean",
         ),
@@ -338,10 +327,7 @@ fn run_job(app: &mut App, t: Task) {
             "Optimize",
         ),
         Task::Purge => (
-            match &size {
-                Some(s) => format!("Remove {s} of project artifacts?"),
-                None => "Remove project artifacts?".into(),
-            },
+            size.as_ref().map_or_else(|| "Remove project artifacts?".into(), |s| format!("Remove {s} of project artifacts?")),
             "Mole removes old node_modules, build folders and other output your projects can build again.".into(),
             "Remove",
         ),
@@ -489,10 +475,7 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
             }
         })
     });
-    let tip = match report {
-        Some(r) => format!("{}\nMole's dry run: {}", t.detail(), r.summary),
-        None => t.detail().to_string(),
-    };
+    let tip = report.map_or_else(|| t.detail().to_string(), |r| format!("{}\nMole's dry run: {}", t.detail(), r.summary));
     let (figure, ink) = if running {
         ("Running".to_string(), shade::TEXT2)
     } else if m.pending.contains(&t) {
@@ -577,7 +560,7 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
         let file = r.list_file.clone().unwrap_or_default();
         let (key, tip) = (format!("mole.list.{file}"), fmt::abbreviate_home(&file));
         if r.list_file.is_some() {
-            let f = file.clone();
+            let f = file;
             bits.push(Bit::Link(&key, "Full list", Some(&tip), action(move |_| crate::app::reveal_in_finder(&f))));
         }
         dotted_line(ui, Typo::CAPTION, None, bits, x, ty, w);
@@ -744,10 +727,7 @@ fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
 /// Mole itself, on one quiet line: its version and its page.
 fn footer(ui: &mut Ui, install: &Install, x: f64, y: f64, w: f64) -> f64 {
     rule(ui, x, y, w);
-    let version = match &install.version {
-        Some(v) => format!("Mole {v}"),
-        None => "Mole".into(),
-    };
+    let version = install.version.as_ref().map_or_else(|| "Mole".into(), |v| format!("Mole {v}"));
     let bits = vec![Bit::Tip("mole.version", &version, &install.path), Bit::Link("mole.about", "About Mole", Some(mole::HOMEPAGE), action(|_| crate::app::open_url(mole::HOMEPAGE)))];
     14.0 + dotted_line(ui, Typo::CAPTION, None, bits, x, y + 14.0, w)
 }

@@ -12,7 +12,7 @@ pub struct CpuTopology {
 
 impl CpuTopology {
     pub fn detect() -> CpuTopology {
-        let count = sysctl::int("hw.logicalcpu").map(|n| n as usize).unwrap_or_else(sys::processor_count);
+        let count = sysctl::int("hw.logicalcpu").map_or_else(sys::processor_count, |n| n as usize);
         let top_name = sysctl::string("hw.perflevel0.name").unwrap_or_else(|| "Performance".into());
         let has_super = top_name.to_lowercase() == "super";
 

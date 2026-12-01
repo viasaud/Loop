@@ -161,7 +161,7 @@ pub struct AppHistoryStore {
 }
 
 pub fn default_directory() -> Option<PathBuf> {
-    crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
 }
 
 /// The running totals for the app on name line `ni`, started the first time it is met.
@@ -508,7 +508,7 @@ impl AppHistoryStore {
     /// Reads the file afresh when it has grown, or for the first time.
     fn remap(&self, inner: &mut Inner) {
         let Some(p) = &self.records_path else { return };
-        let size = std::fs::metadata(p).map(|m| m.len() as i64).unwrap_or(0);
+        let size = std::fs::metadata(p).map_or(0, |m| m.len() as i64);
         if size == inner.mapped_size {
             return;
         }
@@ -558,24 +558,21 @@ impl AppHistoryStore {
         inner.hours.clear();
         inner.index_by_id = new_names.iter().enumerate().map(|(i, (id, _))| (id.clone(), i as u32)).collect();
         inner.names = new_names;
-        match (self.is_writable, &self.records_path, &self.names_path) {
-            (true, Some(rp), Some(np)) => {
-                let mut data = header();
-                for r in &rewritten {
-                    data.extend_from_slice(r);
-                }
-                inner.mapped = Mapped::None;
-                sys::write_atomic(rp, &data);
-                sys::write_atomic(np, names_text(&inner.names).as_bytes());
-                inner.pending.clear();
-                inner.mapped_size = -1;
-                self.remap(inner);
+        if let (true, Some(rp), Some(np)) = (self.is_writable, &self.records_path, &self.names_path) {
+            let mut data = header();
+            for r in &rewritten {
+                data.extend_from_slice(r);
             }
-            _ => {
-                inner.mapped = Mapped::None;
-                inner.mapped_size = -1;
-                inner.pending = rewritten;
-            }
+            inner.mapped = Mapped::None;
+            sys::write_atomic(rp, &data);
+            sys::write_atomic(np, names_text(&inner.names).as_bytes());
+            inner.pending.clear();
+            inner.mapped_size = -1;
+            self.remap(inner);
+        } else {
+            inner.mapped = Mapped::None;
+            inner.mapped_size = -1;
+            inner.pending = rewritten;
         }
     }
 

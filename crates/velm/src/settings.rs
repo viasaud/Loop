@@ -27,30 +27,26 @@ impl MenuBarReading {
         MenuBarReading::Power,
         MenuBarReading::Battery,
     ];
-    pub fn raw(self) -> &'static str {
+    /// Its name in the defaults, and in Settings.
+    fn names(self) -> (&'static str, &'static str) {
         match self {
-            MenuBarReading::Cpu => "cpu",
-            MenuBarReading::Memory => "memory",
-            MenuBarReading::Gpu => "gpu",
-            MenuBarReading::Temperature => "temperature",
-            MenuBarReading::Network => "network",
-            MenuBarReading::Power => "power",
-            MenuBarReading::Battery => "battery",
+            MenuBarReading::Cpu => ("cpu", "CPU"),
+            MenuBarReading::Memory => ("memory", "Memory"),
+            MenuBarReading::Gpu => ("gpu", "GPU"),
+            MenuBarReading::Temperature => ("temperature", "Temperature"),
+            MenuBarReading::Network => ("network", "Network"),
+            MenuBarReading::Power => ("power", "Power"),
+            MenuBarReading::Battery => ("battery", "Battery"),
         }
+    }
+    pub fn raw(self) -> &'static str {
+        self.names().0
     }
     pub fn parse(s: &str) -> Option<MenuBarReading> {
         Self::ALL.iter().copied().find(|r| r.raw() == s)
     }
     pub fn label(self) -> &'static str {
-        match self {
-            MenuBarReading::Cpu => "CPU",
-            MenuBarReading::Memory => "Memory",
-            MenuBarReading::Gpu => "GPU",
-            MenuBarReading::Temperature => "Temperature",
-            MenuBarReading::Network => "Network",
-            MenuBarReading::Power => "Power",
-            MenuBarReading::Battery => "Battery",
-        }
+        self.names().1
     }
 }
 

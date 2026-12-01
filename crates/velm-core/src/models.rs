@@ -7,6 +7,7 @@ pub type Uid = u32;
 
 // MARK: - CPU
 
+/// In order of speed, slowest first: the fastest cores are listed first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CoreKind {
     Efficiency,
@@ -20,14 +21,6 @@ impl CoreKind {
             CoreKind::Efficiency => "Efficiency",
             CoreKind::Performance => "Performance",
             CoreKind::SuperCore => "Super",
-        }
-    }
-    /// Higher is faster. Used to list the fastest cores first.
-    pub fn rank(self) -> i32 {
-        match self {
-            CoreKind::Efficiency => 0,
-            CoreKind::Performance => 1,
-            CoreKind::SuperCore => 2,
         }
     }
 }

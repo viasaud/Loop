@@ -97,16 +97,12 @@ pub fn pill_icon_width(ui: &Ui, label: &str, small: bool) -> f64 {
 
 /// The standard button: a quiet raised key. Draws in `r`; returns whether it is hovered.
 pub fn pill(ui: &mut Ui, key: &str, r: Rect, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
-    key_button(ui, key, r, None, label, small, enabled, click)
+    pill_icon(ui, key, r, None, label, small, enabled, click)
 }
 
-/// A pill button with a small symbol before its label, such as a lock on one that asks for a
-/// password.
-pub fn pill_icon(ui: &mut Ui, key: &str, r: Rect, symbol: &str, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
-    key_button(ui, key, r, Some(symbol), label, small, enabled, click)
-}
-
-fn key_button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
+/// A pill button, with a small symbol before its label when given one, such as a lock on one
+/// that asks for a password.
+pub fn pill_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, small: bool, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
     let lifted = (pressed || hover) && enabled;
     let fill = if pressed {

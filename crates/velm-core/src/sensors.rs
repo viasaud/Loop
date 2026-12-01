@@ -286,15 +286,12 @@ impl SensorSampler {
         if now - self.smc_refreshed >= interval {
             self.smc_refreshed = now;
             for t in sensors.iter_mut().filter(|t| t.misses < MISS_LIMIT) {
-                match smc.read_number(&t.key).filter(|v| v.is_finite() && *v > 0.0 && *v < 130.0) {
-                    Some(v) => {
-                        t.misses = 0;
-                        t.celsius = Some(v);
-                    }
-                    None => {
-                        t.misses += 1;
-                        t.celsius = None;
-                    }
+                if let Some(v) = smc.read_number(&t.key).filter(|v| v.is_finite() && *v > 0.0 && *v < 130.0) {
+                    t.misses = 0;
+                    t.celsius = Some(v);
+                } else {
+                    t.misses += 1;
+                    t.celsius = None;
                 }
             }
         }

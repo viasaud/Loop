@@ -323,9 +323,9 @@ impl TimeChart<'_> {
             ui.state.charts.remove(&key);
         }
         let held = ui.state.charts.get(&key).filter(|h| h.window == self.window).cloned();
-        let series: Vec<Series> = held.as_ref().map(|h| h.series.clone()).unwrap_or_else(|| self.series.clone());
-        let top = held.as_ref().map(|h| h.top).unwrap_or_else(|| self.top_value(&series));
-        let end = held.as_ref().map(|h| h.end).unwrap_or(self.end);
+        let series: Vec<Series> = held.as_ref().map_or_else(|| self.series.clone(), |h| h.series.clone());
+        let top = held.as_ref().map_or_else(|| self.top_value(&series), |h| h.top);
+        let end = held.as_ref().map_or(self.end, |h| h.end);
         let legend_values = if held.is_some() { held.as_ref().and_then(|h| h.legend.clone()) } else { self.legend.clone() };
         let start = end - self.window;
         let threshold = self.gap_threshold(&series);
@@ -571,10 +571,7 @@ impl TimeChart<'_> {
                     .as_ref()
                     .and_then(|l| l.get(i).cloned())
                     .or_else(|| series[i].points.last().map(|p| (self.format)(p.value)));
-                let caption = match figure {
-                    Some(f) => format!("{} {}", series[i].name, f),
-                    None => series[i].name.clone(),
-                };
+                let caption = figure.map_or_else(|| series[i].name.clone(), |f| format!("{} {}", series[i].name, f));
                 let (tw, th) = ui.p.measure(&caption, Typo::CAPTION);
                 let ty = if top_edge { plot.y + 3.0 } else { plot.max_y() - 3.0 - th };
                 ui.p.fill_round(Rect::new(plot.x + 1.0, ty - 1.0, tw + 6.0, th + 2.0), 3.0, shade::CARD);

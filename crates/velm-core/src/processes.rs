@@ -271,10 +271,7 @@ pub fn address_v6(bytes: &[u8]) -> String {
         return "*".into();
     }
     let ip = std::net::Ipv6Addr::from(octets);
-    match ip.to_ipv4_mapped() {
-        Some(v4) => v4.to_string(),
-        None => format!("[{ip}]"),
-    }
+    ip.to_ipv4_mapped().map_or_else(|| format!("[{ip}]"), |v4| v4.to_string())
 }
 
 /// True for an address only this Mac can reach: anything in 127.0.0.0/8. The address is in
@@ -446,10 +443,7 @@ impl ProcessSampler {
             }
             let start = info.start;
             let uid = info.uid;
-            let fresh = match self.statics.get(&pid) {
-                Some(known) => (known.start - start).abs() >= 0.001,
-                None => true,
-            };
+            let fresh = self.statics.get(&pid).is_none_or(|known| (known.start - start).abs() >= 0.001);
             if fresh {
                 let p = path(pid);
                 let name = if pid == 0 {
@@ -592,47 +586,38 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
     for process in processes {
         let leader_index = index_by_pid.get(&process.responsible_pid).copied();
         let leader_pid = if leader_index.is_none() { process.pid } else { process.responsible_pid };
-        let slot = match slot_by_leader.get(&leader_pid) {
-            Some(&s) => s,
-            None => {
-                let leader = leader_index.map(|i| &processes[i]).unwrap_or(process);
-                let bundle = bundle_path(&leader.path);
-                let key = bundle.clone().unwrap_or_else(|| {
-                    if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() }
+        let slot = if let Some(&s) = slot_by_leader.get(&leader_pid) { s } else {
+            let leader = leader_index.map_or(process, |i| &processes[i]);
+            let bundle = bundle_path(&leader.path);
+            let key = bundle.clone().unwrap_or_else(|| {
+                if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() }
+            });
+            let s = if let Some(&s) = slot_by_key.get(&key) { s } else {
+                let name = bundle.as_ref().map_or_else(|| leader.name.clone(), |b| deleting_extension(last_component(b)).to_string());
+                let s = groups.len();
+                slot_by_key.insert(key.clone(), s);
+                groups.push(AppGroup {
+                    id: key,
+                    name,
+                    bundle_path: bundle,
+                    leader_pid: leader.pid,
+                    pids: Vec::new(),
+                    cpu: 0.0,
+                    memory: 0,
+                    power: 0.0,
+                    disk_rate: 0.0,
+                    net_in_rate: 0.0,
+                    net_out_rate: 0.0,
+                    is_system: leader.is_system,
+                    is_suspended: false,
+                    start_time: leader.start_time,
+                    measured_count: 0,
+                    gpu: 0.0,
                 });
-                let s = match slot_by_key.get(&key) {
-                    Some(&s) => s,
-                    None => {
-                        let name = match &bundle {
-                            Some(b) => deleting_extension(last_component(b)).to_string(),
-                            None => leader.name.clone(),
-                        };
-                        let s = groups.len();
-                        slot_by_key.insert(key.clone(), s);
-                        groups.push(AppGroup {
-                            id: key,
-                            name,
-                            bundle_path: bundle,
-                            leader_pid: leader.pid,
-                            pids: Vec::new(),
-                            cpu: 0.0,
-                            memory: 0,
-                            power: 0.0,
-                            disk_rate: 0.0,
-                            net_in_rate: 0.0,
-                            net_out_rate: 0.0,
-                            is_system: leader.is_system,
-                            is_suspended: false,
-                            start_time: leader.start_time,
-                            measured_count: 0,
-                            gpu: 0.0,
-                        });
-                        s
-                    }
-                };
-                slot_by_leader.insert(leader_pid, s);
                 s
-            }
+            };
+            slot_by_leader.insert(leader_pid, s);
+            s
         };
         let g = &mut groups[slot];
         g.pids.push(process.pid);

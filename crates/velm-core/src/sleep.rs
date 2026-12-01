@@ -93,7 +93,7 @@ pub fn blocker(holder: Pid, a: &Dict) -> Option<SleepBlocker> {
         return None;
     }
     let reason = a.str("AssertName").unwrap_or("").to_string();
-    let holder_name = a.str("Process Name").map(str::to_owned).unwrap_or_else(|| proc_kit::name(holder));
+    let holder_name = a.str("Process Name").map_or_else(|| proc_kit::name(holder), str::to_owned);
     // macOS's own "the display is on, so don't sleep" is a consequence, not a cause.
     if holder_name == "powerd" && reason.starts_with("Powerd - Prevent sleep while display is on") {
         return None;
@@ -128,14 +128,12 @@ pub fn blocker(holder: Pid, a: &Dict) -> Option<SleepBlocker> {
 // MARK: - When the Mac slept and woke, and why
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PowerEventKind {
-    #[serde(rename = "sleep")]
     Sleep,
     /// A full wake: the display came on.
-    #[serde(rename = "wake")]
     Wake,
     /// A wake with the display off, for maintenance, Power Nap or a network request.
-    #[serde(rename = "darkWake")]
     DarkWake,
 }
 
@@ -474,10 +472,7 @@ pub fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &s
     match requested_by {
         Some("dasd") => {
             // "com.apple.dasd:501:com.apple.Backup.Hourly": the task is the last part.
-            match info.split(':').rfind(|s| !s.is_empty()).filter(|t| t.contains('.')) {
-                Some(task) => format!("dasd: {task}"),
-                None => "dasd (scheduled background tasks)".into(),
-            }
+            info.split(':').rfind(|s| !s.is_empty()).filter(|t| t.contains('.')).map_or_else(|| "dasd (scheduled background tasks)".into(), |task| format!("dasd: {task}"))
         }
         Some(process) if info.is_empty() => format!("{process} (scheduled wake)"),
         Some(process) => format!("{process}: {info}"),

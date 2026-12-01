@@ -146,10 +146,8 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     let exposed = !p.is_local_only;
     let reach = if exposed { "Non-loopback bind: reachable from other hosts unless a firewall blocks it" } else { "Loopback bind: reachable from this Mac only" };
     let proto = if p.is_ipv6 { "TCP6" } else { "TCP" };
-    let tip = match p.cwd.as_deref().map(fmt::abbreviate_home) {
-        Some(c) => format!("{} · PID {pid} · {proto} {}:{port} LISTEN\n{c}\n{reach}", p.process_name, p.address),
-        None => format!("{} · PID {pid} · {proto} {}:{port} LISTEN\n{reach}", p.process_name, p.address),
-    };
+    let cwd = p.cwd.as_deref().map(|c| format!("{}\n", fmt::abbreviate_home(c))).unwrap_or_default();
+    let tip = format!("{} · PID {pid} · {proto} {}:{port} LISTEN\n{cwd}{reach}", p.process_name, p.address);
     // The folder it runs from says which project it is; failing that, the app it belongs to.
     let aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name)).unwrap_or_default();
     let (lead, cells) = (Lead::Dot(Some(if exposed { status::WARNING } else { status::GOOD })), vec![Cell::Text(String::new(), shade::TEXT, ADDRESS_W)]);

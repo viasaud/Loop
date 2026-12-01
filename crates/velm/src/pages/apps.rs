@@ -205,10 +205,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Showing a row another page asked for: clear what could hide it, open its section.
     if app.store.apps_requests.reveal && ui.dry() {
         app.store.apps_requests.reveal = false;
-        app.store.search.clear();
-        if let Some(f) = app.fields.get("apps.search") {
-            f.setStringValue(&objc2_foundation::NSString::from_str(""));
-        }
+        set_search(app, String::new());
         app.page_state.apps.held = None;
         let target = open_app(app).and_then(|i| app.store.app(&i).cloned());
         if let Some(t) = target {
@@ -316,12 +313,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if l.order.is_empty() && l.filtering {
         cy += 60.0;
         let msg = format!("Nothing matches “{}”", st.search);
-        cy += empty_state(ui, "apps.showall", &msg, "Try a broader search, or show everything.", Some(("Show All", action(|app: &mut App| {
-            app.store.search.clear();
-            if let Some(f) = app.fields.get("apps.search") {
-                f.setStringValue(&objc2_foundation::NSString::from_str(""));
-            }
-        }))), x, cy, w);
+        cy += empty_state(ui, "apps.showall", &msg, "Try a broader search, or show everything.", Some(("Show All", action(|app: &mut App| set_search(app, String::new())))), x, cy, w);
     }
     if st.show_filter_help {
         filter_help(ui, x + w - 380.0, y + 40.0, x, w);
@@ -431,20 +423,17 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     let more = Rect::new(x + w - sh, cy, sh, sh);
     let ma = a.clone();
     icon_pill(ui, &format!("apps.more.{}", a.id), more, "ellipsis", 12.0, Some(action(move |app: &mut App| app_menu(app, &ma, false))));
-    let qa = a.clone();
-    if a.is_restricted() {
-        let qw = pill_icon_width(ui, "Quit", true);
-        pill_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), "lock.fill", "Quit", true, true, Some(action(move |app: &mut App| {
-            let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
-            quit_as_admin(&qa.name, qa.is_system, members, false);
-        })));
+    // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
+    let (qa, restricted) = (a.clone(), a.is_restricted());
+    let quit = action(move |app: &mut App| {
+        let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
+        if restricted { quit_as_admin(&qa.name, qa.is_system, members, false) } else { ask(quit_app(&qa, &members)) }
+    });
+    let lock = restricted.then_some("lock.fill");
+    let qw = if restricted { pill_icon_width(ui, "Quit", true) } else { pill_width(ui, "Quit", true) };
+    pill_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, "Quit", true, true, Some(quit));
+    if restricted {
         ui.tip(if a.is_system { "Runs from a macOS system path. Sending it SIGTERM needs an administrator's password." } else { "Owned by another user. Sending it SIGTERM needs an administrator's password." });
-    } else {
-        let qw = pill_width(ui, "Quit", true);
-        pill(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), "Quit", true, true, Some(action(move |app: &mut App| {
-            let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
-            ask(quit_app(&qa, &members));
-        })));
     }
     cy += sh;
     if a.process_count() > 1 {
@@ -594,6 +583,14 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
     ui.p.text("Words combine: chrome mem>1GB. Also >= and <=.", Typo::CAPTION, shade::TEXT3, x + 12.0, cy);
 }
 
+/// Puts `text` in the search, and in its field.
+pub fn set_search(app: &mut App, text: String) {
+    if let Some(f) = app.fields.get("apps.search") {
+        f.setStringValue(&objc2_foundation::NSString::from_str(&text));
+    }
+    app.store.search = text;
+}
+
 /// Adds a term to the search, in place of any term of the same kind already there.
 fn add_term(app: &mut App, term: &str) {
     let key: String = term.chars().take_while(|c| *c != '>' && *c != ':').collect::<String>().to_lowercase();
@@ -602,10 +599,7 @@ fn add_term(app: &mut App, term: &str) {
         words.retain(|w| ![">", "<", ":"].iter().any(|s| w.to_lowercase().starts_with(&format!("{key}{s}"))));
     }
     words.push(term.to_string());
-    app.store.search = words.join(" ");
-    if let Some(f) = app.fields.get("apps.search") {
-        f.setStringValue(&objc2_foundation::NSString::from_str(&app.store.search));
-    }
+    set_search(app, words.join(" "));
     app.store.apps_requests.focus_search = true;
     app.store.show_filter_help = false;
 }

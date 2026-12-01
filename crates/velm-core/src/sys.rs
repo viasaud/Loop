@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub type Date = f64;
 
 pub fn now() -> Date {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// A date far in the past, for "never".
@@ -477,7 +477,7 @@ pub fn user_name(uid: u32) -> String {
 
 /// Number of logical processors.
 pub fn processor_count() -> usize {
-    std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(1)
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
 pub fn physical_memory() -> u64 {

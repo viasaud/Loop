@@ -284,12 +284,8 @@ fn drain_apps(app: &App, ui: &mut Ui, b: &DrainBreakdown, count: usize, x: f64, 
 
 fn refresh_blockers(app: &mut App) {
     let Some(ticket) = app.page_state.blockers.begin_if_due(5.0) else { return };
-    crate::app::job(|| {
-        let current = sleep::current_blockers();
-        crate::app::post_send(move |app| {
-            app.page_state.blockers.finish(ticket, current);
-            app.refresh();
-        });
+    crate::app::job_then(sleep::current_blockers, move |app, current| {
+        app.page_state.blockers.finish(ticket, current);
     });
 }
 
@@ -359,7 +355,7 @@ fn blockers(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let what = if h.stops_sleep { "Prevents idle system sleep" } else { "Prevents idle display sleep" };
         let via = b.holder_name.as_ref().map(|n| format!(" · held by {n} (PID {})", b.holder_pid)).unwrap_or_default();
         let since = h.since.map(|s| format!("\nSince {}", fmt::when(s, now))).unwrap_or_default();
-        let held = h.since.map(|s| fmt::duration(now - s)).unwrap_or_else(|| "—".into());
+        let held = h.since.map_or_else(|| "—".into(), |s| fmt::duration(now - s));
         let tip = format!("{what}: {}\nPID {}{via}{since}\n{}", h.types.join(", "), b.pid, h.reasons.join("\n"));
         let click = live.then(|| action(move |app: &mut App| app.store.reveal_process(pid)));
         let (aside, cells) = (h.reasons.first().cloned().unwrap_or_default(), vec![Cell::Text(held, shade::TEXT, COLUMN_W)]);

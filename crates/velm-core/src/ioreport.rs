@@ -207,7 +207,7 @@ impl ChipSampler {
             }
         }
         let mut clocks: Vec<ClusterClock> = cores.into_iter().filter(|(_, (_, t, _))| *t > 0.0).map(|(kind, (w, t, max))| ClusterClock { kind, mhz: w / t, max_mhz: max }).collect();
-        clocks.sort_by_key(|c| std::cmp::Reverse(c.kind.rank()));
+        clocks.sort_by_key(|c| std::cmp::Reverse(c.kind));
         reading.clocks = clocks;
         reading
     }
@@ -339,7 +339,7 @@ impl ChipSampler {
                 }
             }
         }
-        cores.sort_by_key(|(k, _)| std::cmp::Reverse(k.rank()));
+        cores.sort_by_key(|(k, _)| std::cmp::Reverse(*k));
         (cores, gpu)
     }
 }

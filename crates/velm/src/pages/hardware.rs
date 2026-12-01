@@ -463,10 +463,8 @@ fn surroundings(s: &SensorSnapshot) -> Vec<(String, String)> {
         facts.push(("Lid angle".to_string(), format!("{}°", a.round() as i64)));
     }
     if let Some(lux) = s.ambient_lux {
-        let light = match s.light_kelvin {
-            Some(k) => format!("{} lux · {} K", fmt::count(fmt::whole(lux)), fmt::count(fmt::whole(k / 10.0) * 10)),
-            None => format!("{} lux", fmt::count(fmt::whole(lux))),
-        };
+        let kelvin = s.light_kelvin.map_or_else(String::new, |k| format!(" · {} K", fmt::count(fmt::whole(k / 10.0) * 10)));
+        let light = format!("{} lux{kelvin}", fmt::count(fmt::whole(lux)));
         facts.push(("Ambient light".to_string(), light));
     }
     facts

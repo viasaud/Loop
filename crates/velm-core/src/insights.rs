@@ -327,10 +327,8 @@ impl InsightEngine {
                 Severity::Warning
             };
             let top = top_cpu();
-            let mut detail = match hottest {
-                Some(h) => format!("{} at {}; thermal state {}.", h.name, fmt::temperature(h.celsius, t.fahrenheit), thermal.label().to_lowercase()),
-                None => format!("Thermal state {}.", thermal.label().to_lowercase()),
-            };
+            let state = thermal.label().to_lowercase();
+            let mut detail = hottest.map_or_else(|| format!("Thermal state {state}."), |h| format!("{} at {}; thermal state {state}.", h.name, fmt::temperature(h.celsius, t.fahrenheit)));
             if let Some(top) = top.filter(|a| a.cpu > 50.0) {
                 detail.push_str(&format!(" Top app: {} at {:.2}%.", top.name, snapshot.cpu.share(top.cpu)));
             }

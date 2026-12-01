@@ -70,27 +70,20 @@ pub fn weekday(date: Date) -> i32 {
 
 /// A date from local components.
 pub fn make(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
-    let mut t: libc::tm = unsafe { std::mem::zeroed() };
-    t.tm_year = year - 1900;
-    t.tm_mon = month - 1;
-    t.tm_mday = day;
-    t.tm_hour = hour;
-    t.tm_min = minute;
-    t.tm_sec = second;
+    let mut t = components(year, month, day, hour, minute, second);
     t.tm_isdst = -1;
     unsafe { libc::mktime(&mut t) as f64 }
 }
 
 /// A date in UTC from components, for parsing stamps that carry their own offset.
 pub fn make_utc(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
+    unsafe { libc::timegm(&mut components(year, month, day, hour, minute, second)) as f64 }
+}
+
+fn components(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> libc::tm {
     let mut t: libc::tm = unsafe { std::mem::zeroed() };
-    t.tm_year = year - 1900;
-    t.tm_mon = month - 1;
-    t.tm_mday = day;
-    t.tm_hour = hour;
-    t.tm_min = minute;
-    t.tm_sec = second;
-    unsafe { libc::timegm(&mut t) as f64 }
+    (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec) = (year - 1900, month - 1, day, hour, minute, second);
+    t
 }
 
 /// Dates as Swift's `JSONEncoder` writes them by default: seconds since 1 January 2001. Files

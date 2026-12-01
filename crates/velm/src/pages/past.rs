@@ -265,10 +265,8 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         let sw = ui.p.text_in(&summary, Typo::BODY, shade::TEXT3, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, sx, (text_right - sx - chevron_room).max(0.0)), Align::Left, Truncate::Tail);
         let ink = if hover { shade::TEXT } else { shade::TEXT2 };
         chevron(ui, open, sx + sw + 10.0, mid, ink);
-        let when = match g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min) {
-            Some(d) => format!("Active since {}", fmt::when(d, now)),
-            None => format!("Last {}", fmt::when(g.latest(), now)),
-        };
+        let open_since = g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min);
+        let when = open_since.map_or_else(|| format!("Last {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
         ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
         cy += LIST_ROW;
         if !open {
@@ -294,10 +292,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             let mut chars = rest.chars();
             let title: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
             ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, (text_right - name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
-            let when = match e.ended() {
-                None => format!("Active since {began}"),
-                Some(end) => format!("{began}, {}", fmt::duration(end - e.date)),
-            };
+            let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began}, {}", fmt::duration(end - e.date)));
             let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
             ui.p.text_in(&when, Typo::BODY, ink, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
             branches.push(cy + LIST_ROW / 2.0);

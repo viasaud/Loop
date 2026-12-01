@@ -36,41 +36,27 @@ pub enum Task {
 impl Task {
     pub const ALL: [Task; 5] = [Task::Clean, Task::Optimize, Task::Purge, Task::Installer, Task::Slim];
 
-    pub fn raw(self) -> &'static str {
+    /// (raw name, title, what it does, symbol).
+    fn info(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
-            Task::Clean => "clean",
-            Task::Optimize => "optimize",
-            Task::Purge => "purge",
-            Task::Installer => "installer",
-            Task::Slim => "slim",
+            Task::Clean => ("clean", "Clean", "Caches, logs and the Trash: system, apps, browsers and developer tools", "sparkles"),
+            Task::Optimize => ("optimize", "Optimize", "Rebuild caches, repair preferences, refresh DNS and databases", "wand.and.stars"),
+            Task::Purge => ("purge", "Project artifacts", "Old node_modules, build folders and other regenerable output", "shippingbox"),
+            Task::Installer => ("installer", "Installer files", "Disk images and installers that have done their job", "opticaldiscdrive"),
+            Task::Slim => ("slim", "Slim apps", "Strip Intel code from universal apps on Apple silicon", "scissors"),
         }
+    }
+    pub fn raw(self) -> &'static str {
+        self.info().0
     }
     pub fn title(self) -> &'static str {
-        match self {
-            Task::Clean => "Clean",
-            Task::Optimize => "Optimize",
-            Task::Purge => "Project artifacts",
-            Task::Installer => "Installer files",
-            Task::Slim => "Slim apps",
-        }
+        self.info().1
     }
     pub fn detail(self) -> &'static str {
-        match self {
-            Task::Clean => "Caches, logs and the Trash: system, apps, browsers and developer tools",
-            Task::Optimize => "Rebuild caches, repair preferences, refresh DNS and databases",
-            Task::Purge => "Old node_modules, build folders and other regenerable output",
-            Task::Installer => "Disk images and installers that have done their job",
-            Task::Slim => "Strip Intel code from universal apps on Apple silicon",
-        }
+        self.info().2
     }
     pub fn symbol(self) -> &'static str {
-        match self {
-            Task::Clean => "sparkles",
-            Task::Optimize => "wand.and.stars",
-            Task::Purge => "shippingbox",
-            Task::Installer => "opticaldiscdrive",
-            Task::Slim => "scissors",
-        }
+        self.info().3
     }
 }
 
@@ -220,12 +206,9 @@ fn strip_escapes(text: &str) -> String {
         } else {
             None
         };
-        match skip {
-            Some(n) => rest = &after[n..],
-            None => {
-                out.push('\u{1B}');
-                rest = after;
-            }
+        if let Some(n) = skip { rest = &after[n..] } else {
+            out.push('\u{1B}');
+            rest = after;
         }
     }
     out.push_str(rest);
@@ -246,7 +229,7 @@ pub fn plain(text: &str) -> String {
     // No runs of blank lines, and none at either end.
     let mut kept: Vec<String> =
         lines.iter().enumerate().filter(|(i, l)| !(l.is_empty() && (*i == 0 || lines[i - 1].is_empty()))).map(|(_, l)| l.clone()).collect();
-    while kept.last().is_some_and(|l| l.is_empty()) {
+    while kept.last().is_some_and(std::string::String::is_empty) {
         kept.pop();
     }
     kept.join("\n")
@@ -557,10 +540,7 @@ pub fn parse_plan(text: &str) -> Option<Plan> {
             size = Some(body[dot + " · ".len()..].trim().to_string());
             body.truncate(dot);
         }
-        let path = match body.strip_prefix("~/") {
-            Some(rest) => format!("{home}/{rest}"),
-            None => body,
-        };
+        let path = body.strip_prefix("~/").map_or_else(|| body.clone(), |rest| format!("{home}/{rest}"));
         let item = PlanItem { path, size, selected: *selected };
         if section == Section::Files {
             plan.files.push(item);
@@ -623,7 +603,7 @@ impl Job {
     fn new(program: &str, args: &[&str], minutes: u64) -> Job {
         Job {
             program: program.to_string(),
-            args: args.iter().map(|a| a.to_string()).collect(),
+            args: args.iter().map(std::string::ToString::to_string).collect(),
             steps: Vec::new(),
             // sudo's own prompt, when Touch ID isn't used or is cancelled.
             always: vec![Rule::new("Password:", Reply::Password)],
@@ -677,10 +657,7 @@ impl Job {
 
     /// Installing Mole: with Homebrew when it is there, with Mole's own installer otherwise.
     pub fn install() -> Job {
-        match homebrew() {
-            Some(brew) => Job::new(&brew, &["install", "mole"], 15),
-            None => Job::new("/bin/bash", &["-c", INSTALL_SCRIPT], 15),
-        }
+        homebrew().map_or_else(|| Job::new("/bin/bash", &["-c", INSTALL_SCRIPT], 15), |brew| Job::new(&brew, &["install", "mole"], 15))
     }
 }
 
@@ -865,15 +842,12 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
                 }
                 Reply::Password => {
                     let wrong = fresh[..at].contains("Sorry, try again");
-                    match password(wrong) {
-                        Some(p) => {
-                            let _ = input.write_all(format!("{p}\n").as_bytes());
-                            let _ = input.flush();
-                        }
-                        None => {
-                            ended = Some(Ended::Cancelled);
-                            break;
-                        }
+                    if let Some(p) = password(wrong) {
+                        let _ = input.write_all(format!("{p}\n").as_bytes());
+                        let _ = input.flush();
+                    } else {
+                        ended = Some(Ended::Cancelled);
+                        break;
                     }
                 }
             }

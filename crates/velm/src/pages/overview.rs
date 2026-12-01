@@ -171,10 +171,7 @@ fn live_line(ui: &mut Ui, key: &str, values: &[f64], full: Option<f64>, min_span
     corners.push(Point::new(right, y_of(values[n - 1])));
     // Each stretch takes the colour of its own reading, so only the part that ran high turns
     // red. Readings with no limit to measure them against (rates) stay green.
-    let zones = match full {
-        Some(f) => load_zones(f),
-        None => vec![(f64::NEG_INFINITY, status::GOOD)],
-    };
+    let zones = full.map_or_else(|| vec![(f64::NEG_INFINITY, status::GOOD)], load_zones);
     let xs: Vec<f64> = (0..n).map(x_of).collect();
     let zs: Vec<usize> = values.iter().map(|v| zone_of(&zones, *v)).collect();
     for (from, to, z) in zone_runs(&xs, &zs, r.x - 4.0, right + 4.0) {

@@ -9,17 +9,15 @@ use serde::{Deserialize, Serialize};
 
 /// How the start is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Origin {
     /// Velm saw the adapter go.
-    #[serde(rename = "seen")]
     Seen,
     /// Worked out afterwards, from macOS's power log (which notes the power source at each sleep
     /// and wake) and Velm's saved minutes (a charge that went up, or held for an hour while
     /// awake, was on power). Close, but a little later than the real moment.
-    #[serde(rename = "estimated")]
     Estimated,
     /// Velm opened on battery and had nothing earlier to go on.
-    #[serde(rename = "launch")]
     Launch,
 }
 
