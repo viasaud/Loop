@@ -73,8 +73,13 @@ Requires an Apple silicon Mac running macOS 26 or later, Rust 1.88 or later (via
 ```sh
 Scripts/build.sh            # builds build/Velm.app (release)
 open build/Velm.app
-cargo test
+Scripts/check.sh            # what every change must pass
 ```
+
+`Scripts/check.sh` is the definition of done: Clippy with warnings as errors, the tests, and
+Velm's own rules that a compiler can't see (no interface text ending in "…", never opening
+Terminal, no network connections outside Mole's installer, one version, no source file past
+1,500 lines). A check that can't run fails rather than passing.
 
 The bundle is signed with the first Developer ID or Apple Development certificate in the keychain
 (or the one named in `VELM_SIGN_IDENTITY`), so privacy grants such as Full Disk Access survive a
@@ -132,7 +137,11 @@ cargo build --profile perf                           # a release build with symb
 ```
 
 `bench` prints each reading's median time, its slowest, and the processor time it used, which
-tells a reading that works from one that waits on the kernel or a sensor.
+tells a reading that works from one that waits on the kernel or a sensor. `Scripts/perf.sh` runs
+whole builds one at a time, with only the menu bar item and with the window open on a few pages,
+and prints the processor share and memory of each; given an older build first, it compares the
+two. On an M-series MacBook, version 1.2.6 used about 0.3% of one core with only the menu bar
+item on show and about 1% with the window open, in 21 MB and about 40 MB.
 
 ## How state changes
 

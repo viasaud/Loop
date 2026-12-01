@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 pub const HOMEPAGE: &str = "https://github.com/tw93/Mole";
 /// The official installer, as Mole's README gives it.
-pub const INSTALL_SCRIPT: &str = "curl -fsSL https://raw.githubusercontent.com/tw93/mole/main/install.sh | bash";
+pub const INSTALL_SCRIPT: &str = "curl -fsSL https://raw.githubusercontent.com/tw93/mole/main/install.sh | bash"; // network: Mole's installer, run only when asked
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Install {

@@ -4,7 +4,7 @@ members = ["crates/velm-core", "crates/velm"]
 
 # Velm's one version number: bump it here.
 [workspace.package]
-version = "1.2.6"
+version = "1.2.7"
 rust-version = "1.88"
 
 [profile.release]
@@ -19,3 +19,14 @@ strip = true
 inherits = "release"
 debug = "line-tables-only"
 strip = false
+
+# Lints every crate takes up (`[lints] workspace = true`). Clippy's defaults hold as well, and
+# `Scripts/check.sh` runs it with warnings as errors.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
