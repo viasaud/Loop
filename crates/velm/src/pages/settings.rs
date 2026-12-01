@@ -202,7 +202,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let clock = velm_core::time::format(app.store.snapshot.date, "%a %-d %b %H:%M");
     let cw = ui.p.text_width(&clock, Typo::ROW);
     ui.p.text_in(&clock, Typo::ROW, shade::TEXT2, Rect::new(strip.max_x() - 12.0 - cw, cy, cw, strip.h), Align::Left, Truncate::Tail);
-    let img = crate::status::image(&app.store, Some(true));
+    let img = crate::status::image(&app.store, true);
     let size = img.size();
     let ix = strip.max_x() - 12.0 - cw - 18.0 - size.width;
     ui.p.image(&img, Rect::new(ix, cy + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);
@@ -309,7 +309,7 @@ fn typeface(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     cy += table_head(ui, "History", None, x, cy, w);
-    let days = app.store.history_retention_days;
+    let days = app.store.settings.history_days;
     let oldest = app.store.minute_records.first().map(|r| r.timestamp);
     let saved = app.store.minute_records.len();
     let now = app.store.snapshot.date;

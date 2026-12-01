@@ -1,15 +1,6 @@
-//! Every icon draws, and the icons named in the core all have a Hugeicon.
+//! The icons named in the core all have a Hugeicon, and each draws at the stroke asked for.
 
 use velm_core::{hugeicons, mole};
-
-#[test]
-fn every_icon_has_a_drawing() {
-    for symbol in hugeicons::names() {
-        let svg = hugeicons::svg(symbol, 1.75).unwrap();
-        assert!(svg.contains("stroke-width=\"1.75\"") || !svg.contains("stroke-width"), "{symbol}");
-        assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"), "{symbol}");
-    }
-}
 
 #[test]
 fn core_symbols_are_covered() {
@@ -26,6 +17,8 @@ fn core_symbols_are_covered() {
         "battery.50percent",
     ]);
     for symbol in used {
-        assert!(hugeicons::svg(symbol, 1.5).is_some(), "{symbol}");
+        let svg = hugeicons::svg(symbol, 1.75).unwrap_or_else(|| panic!("{symbol}"));
+        assert!(svg.contains("stroke-width=\"1.75\"") || !svg.contains("stroke-width"), "{symbol}");
+        assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"), "{symbol}");
     }
 }

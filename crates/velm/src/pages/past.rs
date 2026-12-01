@@ -235,7 +235,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         }
         let flag = format!("alerts.open.{}", g.key);
         let open = app.page_state.flags.contains(&flag);
-        let toggle_flag = flag.clone();
+        let toggle_flag = flag;
         list_row(ui, &format!("alertgroup.{}", g.key), x, cy, w, Some(action(move |app: &mut App| {
             if !app.page_state.flags.remove(&toggle_flag) {
                 app.page_state.flags.insert(toggle_flag.clone());

@@ -208,7 +208,6 @@ fn the_charge_is_shared_out_by_energy() {
     assert_eq!(b.asleep_points, 2);
     assert_eq!(b.awake_points(), 18);
     assert_eq!(b.awake_energy, 36_000.0);
-    assert_eq!(b.average_power(), Some(10.0));
     assert_eq!(b.apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Browser", "Editor"]);
     assert!((b.apps[0].points - 9.0).abs() < 1e-9);
     assert!((b.rest_points - 6.0).abs() < 1e-9);
@@ -337,22 +336,6 @@ fn reads_the_cleanup_log() {
 }
 
 #[test]
-fn reads_a_disk_scan() {
-    let json = r#"
-    {"scan_status": "partial", "path": "/Users/me", "overview": false,
-     "entries": [{"scan_status": "complete", "name": "Library", "path": "/Users/me/Library", "size": 4983, "is_dir": true},
-                 {"name": "a.dmg", "path": "/Users/me/a.dmg", "size": 21, "is_dir": false, "last_access": "2026-11-29T17:11:27Z"}],
-     "large_files": [{"name": "a.dmg", "path": "/Users/me/a.dmg", "size": 21}],
-     "total_size": 5004, "total_files": 2}"#;
-    let usage = mole::parse_usage(json).unwrap();
-    assert_eq!(usage.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), vec!["Library", "a.dmg"]);
-    assert!(usage.entries[0].is_folder());
-    assert!(!usage.large_files.as_ref().unwrap()[0].is_folder());
-    assert_eq!(usage.total_size, Some(5004));
-    assert!(!usage.complete());
-}
-
-#[test]
 fn plain_output_drops_colour_and_redraws() {
     let raw = "\u{1B}[1;32mClean\u{1B}[0m   \n\n\n⠋ Scanning\r⠙ Scanning\r  ✓ Done\n\n";
     assert_eq!(mole::plain(raw), "Clean\n\n  ✓ Done");
@@ -362,11 +345,6 @@ fn plain_output_drops_colour_and_redraws() {
 fn plain_output_drops_window_titles_and_keeps_stray_escapes() {
     assert_eq!(mole::plain("\u{1B}]0;Mole\u{07}\u{1B}[?25lReady\u{1B}[0m"), "Ready");
     assert_eq!(mole::plain("50\u{1B}% done"), "50\u{1B}% done");
-}
-
-#[test]
-fn quotes_for_the_shell() {
-    assert_eq!(mole::shell_quote("it's"), "'it'\\''s'");
 }
 
 #[test]

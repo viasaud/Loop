@@ -264,7 +264,6 @@ pub struct Store {
     /// written, received and sent) count from.
     pub started: Date,
     pub settings: Settings,
-    pub history_retention_days: i64,
 
     shared: Arc<Shared>,
     history: Arc<HistoryStore>,
@@ -357,7 +356,6 @@ impl Store {
             popover_visible: false,
             paused: false,
             started: sys::now(),
-            history_retention_days: history.retention_days(),
             settings,
             shared,
             history,
@@ -742,7 +740,7 @@ impl Store {
         let Some(path) = Self::events_path() else { return };
         let Ok(data) = std::fs::read(&path) else { return };
         let Ok(mut loaded) = serde_json::from_slice::<Vec<InsightEvent>>(&data) else { return };
-        let cutoff = sys::now() - self.history.retention_days() as f64 * 86400.0;
+        let cutoff = sys::now() - self.settings.history_days as f64 * 86400.0;
         loaded.retain(|e| e.date >= cutoff && e.insight.severity >= Severity::Warning);
         // Entries saved in an earlier version's wording are reworded, and saved so, once.
         let mut reworded = false;
@@ -886,7 +884,7 @@ impl Store {
     }
 
     pub fn trail(&self, app: &str) -> Vec<AppReading> {
-        self.app_trails.get(app).map(|t| t.elements()).unwrap_or_default()
+        self.app_trails.get(app).map(velm_core::history::RingBuffer::elements).unwrap_or_default()
     }
 
     /// "last 5m", or "since 14:02:31" while the readings do not yet reach back that far.
@@ -1005,10 +1003,9 @@ impl Store {
         self.history.set_retention(days);
         self.app_history.set_retention(days);
         self.app_usage_cache.borrow_mut().clear();
-        self.history_retention_days = self.history.retention_days();
         self.minute_records = self.history.snapshot();
         self.history_cache.borrow_mut().clear();
-        let cutoff = sys::now() - self.history_retention_days as f64 * 86400.0;
+        let cutoff = sys::now() - days as f64 * 86400.0;
         self.events.retain(|e| e.date >= cutoff);
         self.save_events();
     }
@@ -1022,7 +1019,7 @@ impl Store {
 
     /// The long ranges that the kept history can fill.
     pub fn history_ranges(&self) -> Vec<ChartRange> {
-        ChartRange::LONG_TERM.iter().copied().filter(|r| r.seconds() <= self.history_retention_days as f64 * 86400.0).collect()
+        ChartRange::LONG_TERM.iter().copied().filter(|r| r.seconds() <= self.settings.history_days as f64 * 86400.0).collect()
     }
 
     /// How far back the saved history reaches, in seconds.
@@ -1093,7 +1090,7 @@ impl Store {
         if after == before {
             return;
         }
-        self.discharge = after.clone();
+        self.discharge.clone_from(&after);
         let changed = after.as_ref().map(|a| (a.start, a.ended, a.origin, a.unchecked))
             != before.as_ref().map(|b| (b.start, b.ended, b.origin, b.unchecked));
         if changed || minute_finished {
@@ -1174,13 +1171,9 @@ impl Store {
         });
     }
 
-    /// Checks what is set to open at login or run in the background. Reading macOS's own list
-    /// needs no permission, and while nothing in it has changed costs a few `stat` calls.
+    /// Checks what is set to open at login or run in the background. While nothing in macOS's
+    /// list has changed it costs a few `stat` calls.
     pub fn refresh_background_items(&mut self, force: bool) {
-        self.load_background_items(force);
-    }
-
-    fn load_background_items(&mut self, force: bool) {
         if self.background_items_reading {
             return;
         }
@@ -1190,7 +1183,8 @@ impl Store {
         self.background_items_reading = true;
         let show_cached = self.background_items.is_none();
         crate::app::job(move || {
-            if show_cached && let Some(cached) = background::cached() {
+            let merged = crate::pages::background::with_turned_off;
+            if show_cached && let Some(cached) = background::cached().map(merged) {
                 crate::app::post_send(move |app| {
                     if app.store.background_items.is_none() {
                         app.store.background_items = Some(cached);
@@ -1198,7 +1192,7 @@ impl Store {
                     }
                 });
             }
-            let items = background::read();
+            let items = merged(background::read());
             let complete = background::can_read_store();
             crate::app::post_send(move |app| {
                 app.store.background_items = Some(items);

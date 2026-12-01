@@ -40,9 +40,9 @@ impl DiskSampler {
             self.startup = read_startup_layout();
             self.volumes_refreshed = now;
         }
-        snapshot.volumes = self.volumes.clone();
-        snapshot.startup = self.startup.clone();
-        snapshot.drive = self.drive.get_or_insert_with(read_drive).clone();
+        snapshot.volumes.clone_from(&self.volumes);
+        snapshot.startup.clone_from(&self.startup);
+        snapshot.drive.clone_from(self.drive.get_or_insert_with(read_drive));
 
         let (mut read, mut write) = (0u64, 0u64);
         ioreg::for_each("IOBlockStorageDriver", |entry| {
@@ -112,13 +112,9 @@ pub fn read_volumes() -> Vec<VolumeInfo> {
             if total == 0 {
                 continue;
             }
-            let important = resource(url.0, kCFURLVolumeAvailableCapacityForImportantUsageKey).and_then(|v| v.as_i64()).unwrap_or(0);
-            let available = if important > 0 {
-                important as u64
-            } else {
-                resource(url.0, kCFURLVolumeAvailableCapacityKey).and_then(|v| v.as_u64()).unwrap_or(0)
-            };
             let free = resource(url.0, kCFURLVolumeAvailableCapacityKey).and_then(|v| v.as_u64()).unwrap_or(0);
+            let important = resource(url.0, kCFURLVolumeAvailableCapacityForImportantUsageKey).and_then(|v| v.as_i64()).unwrap_or(0);
+            let available = if important > 0 { important as u64 } else { free };
             let flag = |key| matches!(resource(url.0, key), Some(Value::Bool(true)));
             let last = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("/").to_string();
             result.push(VolumeInfo {

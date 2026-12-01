@@ -90,15 +90,6 @@ fn network_rates_can_be_written_in_bits() {
 }
 
 #[test]
-fn shares_always_add_up() {
-    assert_eq!(fmt::shares(&[29.4, 13.6, 7.6, 29.6, 19.8], 100).iter().sum::<i64>(), 100);
-    assert_eq!(fmt::shares(&[1.0, 1.0, 1.0], 100), vec![34, 33, 33]);
-    assert_eq!(fmt::shares(&[5.0, 3.0, 2.0], 51).iter().sum::<i64>(), 51);
-    assert_eq!(fmt::shares(&[0.0, 0.0], 100), vec![0, 0]);
-    assert_eq!(fmt::shares(&[f64::NAN, 4.0], 100), vec![0, 100]);
-}
-
-#[test]
 fn readings_that_are_not_numbers_do_not_crash() {
     assert_eq!(fmt::percent(f64::NAN), "—");
     assert_eq!(fmt::percent(f64::INFINITY), "—");
@@ -537,11 +528,13 @@ fn speed_tables_are_matched_to_clusters() {
 
 #[test]
 fn the_headline_is_the_chip() {
-    let mut s = velm_core::models::SensorSnapshot::default();
-    s.temperatures = vec![
-        TemperatureReading { name: "Chip die 1".into(), group: SensorGroup::Cpu, celsius: 41.0 },
-        TemperatureReading { name: "Charger".into(), group: SensorGroup::Charger, celsius: 52.0 },
-    ];
+    let mut s = velm_core::models::SensorSnapshot {
+        temperatures: vec![
+            TemperatureReading { name: "Chip die 1".into(), group: SensorGroup::Cpu, celsius: 41.0 },
+            TemperatureReading { name: "Charger".into(), group: SensorGroup::Charger, celsius: 52.0 },
+        ],
+        ..Default::default()
+    };
     assert_eq!(s.hottest().unwrap().name, "Chip die 1");
     assert_eq!(s.chip_count(), 1);
     s.temperatures.remove(0);
@@ -640,7 +633,6 @@ pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, cpu: 
     p.start_time = 1_800_000_000.0;
     p.cpu = cpu;
     p.memory = memory;
-    p.peak_memory = memory;
     p.is_system = is_system_path(path);
     p
 }

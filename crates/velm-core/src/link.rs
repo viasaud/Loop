@@ -65,10 +65,12 @@ impl PageId {
     }
 }
 
-/// What a `velm://` link asks for.
+/// What a `velm://open` link asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VelmLink {
-    Open { page: Option<PageId>, filter: Option<String>, select_top: bool },
+pub struct VelmLink {
+    pub page: Option<PageId>,
+    pub filter: Option<String>,
+    pub select_top: bool,
 }
 
 pub(crate) fn percent_decode(s: &str) -> String {
@@ -111,7 +113,7 @@ impl VelmLink {
             })
             .collect();
         let value = |name: &str| items.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
-        Some(VelmLink::Open {
+        Some(VelmLink {
             page: value("tab").and_then(|t| PageId::parse(&t)),
             filter: value("filter"),
             select_top: value("select").as_deref() == Some("top"),

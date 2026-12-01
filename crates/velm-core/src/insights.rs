@@ -480,7 +480,7 @@ pub fn modernize(i: &mut Insight) -> bool {
         }
         (t, d)
     } else if id == "disk.low" && title == "Startup disk is nearly full" {
-        ("Startup disk below 10% free".into(), detail.clone())
+        ("Startup disk below 10% free".into(), detail)
     } else if id == "battery.health" && title == "Battery capacity is reduced" {
         let h = detail.strip_prefix("Maximum capacity is ").and_then(|d| d.strip_suffix("% of the original.")).unwrap_or("?");
         (format!("Battery maximum capacity {h}%"), format!("{h}% of design capacity (alert below 80%)."))

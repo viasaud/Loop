@@ -15,7 +15,6 @@ struct CGSize {
 unsafe extern "C" {
     static kCGDisplayShowDuplicateLowResolutionModes: CFTypeRef;
     fn CGDisplayScreenSize(display: u32) -> CGSize;
-    fn CGDisplayIsBuiltin(display: u32) -> u32;
     fn CGDisplayCopyAllDisplayModes(display: u32, options: CFTypeRef) -> CFTypeRef;
     fn CGDisplayCopyDisplayMode(display: u32) -> CFTypeRef;
     fn CGDisplayModeGetWidth(mode: CFTypeRef) -> usize;
@@ -36,7 +35,6 @@ const NATIVE: u32 = 0x0200_0000;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Panel {
-    pub builtin: bool,
     /// Pixels the panel has.
     pub native: (usize, usize),
     /// The fastest refresh any of its modes offers, in hertz; 0 when none says.
@@ -78,7 +76,6 @@ pub fn panel(display: u32) -> Option<Panel> {
         }
         let size = CGDisplayScreenSize(display);
         Some(Panel {
-            builtin: CGDisplayIsBuiltin(display) != 0,
             native: native.unwrap_or(largest),
             max_hz,
             size_mm: (size.width, size.height),

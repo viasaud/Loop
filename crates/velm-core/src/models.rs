@@ -77,12 +77,6 @@ pub struct ClusterClock {
 }
 
 impl CpuSnapshot {
-    pub fn clock(&self, kind: CoreKind) -> Option<&ClusterClock> {
-        self.clocks.iter().find(|c| c.kind == kind)
-    }
-}
-
-impl CpuSnapshot {
     pub fn total(&self) -> f64 {
         self.user + self.system
     }
@@ -415,15 +409,6 @@ impl PortReading {
     }
 }
 
-impl FanReading {
-    pub fn fraction(&self) -> f64 {
-        if self.max_rpm <= self.min_rpm {
-            return 0.0;
-        }
-        ((self.rpm - self.min_rpm) / (self.max_rpm - self.min_rpm)).clamp(0.0, 1.0)
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum ThermalLevel {
     #[default]
@@ -473,10 +458,6 @@ impl SensorSnapshot {
             n => n,
         }
     }
-    pub fn cpu_average(&self) -> Option<f64> {
-        let cpu: Vec<f64> = self.temperatures.iter().filter(|t| t.group == SensorGroup::Cpu).map(|t| t.celsius).collect();
-        if cpu.is_empty() { None } else { Some(cpu.iter().sum::<f64>() / cpu.len() as f64) }
-    }
 }
 
 // MARK: - Processes
@@ -494,19 +475,13 @@ pub struct ProcessSample {
     /// Percent of one core. 100 means a full core.
     pub cpu: f64,
     pub memory: u64,
-    pub cpu_time: f64,
     pub disk_read_rate: f64,
     pub disk_write_rate: f64,
-    pub disk_read: u64,
-    pub disk_written: u64,
     /// Watts attributed to this process by the kernel's energy accounting.
     pub power: f64,
-    pub wakeups: f64,
     pub net_in_rate: f64,
     pub net_out_rate: f64,
-    pub peak_memory: u64,
     pub is_suspended: bool,
-    pub is_translated: bool,
     /// True when the kernel won't hand us detailed accounting and we fall back to `ps`.
     pub is_restricted: bool,
     pub is_system: bool,
@@ -528,18 +503,12 @@ impl ProcessSample {
             start_time: DISTANT_PAST,
             cpu: 0.0,
             memory: 0,
-            cpu_time: 0.0,
             disk_read_rate: 0.0,
             disk_write_rate: 0.0,
-            disk_read: 0,
-            disk_written: 0,
             power: 0.0,
-            wakeups: 0.0,
             net_in_rate: 0.0,
             net_out_rate: 0.0,
-            peak_memory: 0,
             is_suspended: false,
-            is_translated: false,
             is_restricted: false,
             is_system: false,
             gpu: 0.0,

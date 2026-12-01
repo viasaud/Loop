@@ -1,7 +1,7 @@
 //! App history, the power log and background items: the readings that answer "why".
 
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage, SLOTS};
-use velm_core::background::{self, BackgroundItem, ItemKind, ItemState};
+use velm_core::background::{self, BackgroundItem, ItemKind, ItemState, Record};
 use velm_core::models::AppGroup;
 use velm_core::powerlog::{self, PowerLogStore};
 use velm_core::sleep::{self, PowerEventKind, SleepSummary, WakeCause};
@@ -245,7 +245,7 @@ fn a_summary_counts_time_asleep_and_battery_lost() {
 #[test]
 fn entries_before_the_window_are_skipped() {
     use PowerEventKind::*;
-    let since = velm_core::time::parse_iso8601("2026-11-30T12:40:00Z").unwrap();
+    let since = velm_core::time::make_utc(2026, 11, 30, 12, 40, 0);
     // 12:40 UTC is 15:40 in the log's +0300: the last dark wake, sleep and wake remain.
     assert_eq!(sleep::parse_sleep_log(SAMPLE.as_bytes(), since).iter().map(|e| e.kind).collect::<Vec<_>>(), vec![DarkWake, Sleep, Wake]);
 }
@@ -265,86 +265,45 @@ fn wake_causes_are_named_from_the_log() {
 
 // MARK: - Background items
 
-const BTM: &str = "========================
- Records for UID -2 : FFFFEEEE-DDDD-CCCC-BBBB-AAAAFFFFFFFE
-========================
+fn record(uid: i64, kind: i64, disposition: i64, identifier: &str, name: &str) -> Record {
+    Record { uid, kind, disposition, identifier: Some(identifier.into()), name: Some(name.into()), ..Default::default() }
+}
 
- Items:
-
- #1:
-                 UUID: 614C9A30
-                 Name: Mullvad VPN
-       Developer Name: (null)
-      Team Identifier: CKG9MXH72F
-                 Type: app (0x2)
-          Disposition: [disabled, allowed, not notified] (0x2)
-           Identifier: 2.net.mullvad.vpn
-                  URL: /Applications/Mullvad VPN.app
-  Embedded Item Identifiers:
-    #1: 16.net.mullvad.daemon
-
- #2:
-                 UUID: F779E01F
-                 Name: Mullvad VPN
-       Developer Name: Mullvad VPN AB
-      Team Identifier: CKG9MXH72F
-                 Type: legacy daemon (0x10010)
-          Disposition: [enabled, allowed, notified] (0xb)
-           Identifier: 16.net.mullvad.daemon
-                  URL: /Library/LaunchDaemons/net.mullvad.daemon.plist
-      Executable Path: /Applications/Mullvad VPN.app/Contents/Resources/mullvad-daemon
-             Last Use: 2026-11-30 18:02:12+03:00
-    Parent Identifier: 2.net.mullvad.vpn
-
-========================
- Records for UID 501 : 9614368D
-========================
-
- Items:
-
- #1:
-                 UUID: BF69C6CF
-                 Name: Antinote
-       Developer Name: JOHNSON CI YU FUNG
-      Team Identifier: N6V9JYM57B
-                 Type: app (0x2)
-          Disposition: [enabled, allowed, notified] (0xb)
-           Identifier: 2.com.chabomakers.Antinote
-                  URL: /Applications/Antinote.app
-
- #2:
-                 UUID: B2C602EB
-                 Name: Ardia
-                 Type: app (0x2)
-          Disposition: [disabled, disallowed, notified] (0x8)
-           Identifier: 2.com.ardia.browser
-                  URL: /Applications/Ardia.app
-
- #3:
-                 UUID: 83F5C0B8
-                 Name: Avec
-                 Type: app (0x2)
-          Disposition: [enabled, disallowed, notified] (0x9)
-           Identifier: 2.inc.net.avec.desktop
-                  URL: /Applications/Avec.app
-
- #4:
-                 UUID: 298F7600
-                 Name: AvecDockTile.docktileplugin
-                 Type: dock tile (0x80)
-          Disposition: [enabled, allowed, notified] (0xb)
-           Identifier: 128.inc.net.avec.desktop.dock-tile
-
- #5:
-                 UUID: 11111111
-                 Name: Claude - background tasks
-                 Type: background tasks (0x2000)
-          Disposition: [enabled, disallowed, notified] (0x9)
-           Identifier: 8192.com.anthropic.claudefordesktop";
+/// Two stores' worth: nobody's (-2), holding Mullvad's app and its daemon, and the person's own.
+fn records() -> Vec<Record> {
+    let mullvad = Record {
+        team_id: Some("CKG9MXH72F".into()),
+        url: Some("/Applications/Mullvad VPN.app".into()),
+        ..record(-2, 0x2, 0x2, "2.net.mullvad.vpn", "Mullvad VPN")
+    };
+    let daemon = Record {
+        developer: Some("Mullvad VPN AB".into()),
+        team_id: Some("CKG9MXH72F".into()),
+        url: Some("/Library/LaunchDaemons/net.mullvad.daemon.plist".into()),
+        executable_path: Some("/Applications/Mullvad VPN.app/Contents/Resources/mullvad-daemon".into()),
+        parent: Some("2.net.mullvad.vpn".into()),
+        last_use: Some(1_796_000_000.0),
+        ..record(-2, 0x10010, 0xb, "16.net.mullvad.daemon", "Mullvad VPN")
+    };
+    let antinote = Record {
+        developer: Some("JOHNSON CI YU FUNG".into()),
+        url: Some("/Applications/Antinote.app".into()),
+        ..record(501, 0x2, 0xb, "2.com.chabomakers.Antinote", "Antinote")
+    };
+    vec![
+        mullvad,
+        daemon,
+        antinote,
+        Record { url: Some("/Applications/Ardia.app".into()), ..record(501, 0x2, 0x8, "2.com.ardia.browser", "Ardia") },
+        Record { url: Some("/Applications/Avec.app".into()), ..record(501, 0x2, 0x9, "2.inc.net.avec.desktop", "Avec") },
+        record(501, 0x80, 0xb, "128.inc.net.avec.desktop.dock-tile", "AvecDockTile.docktileplugin"),
+        record(501, 0x2000, 0x9, "8192.com.anthropic.claudefordesktop", "Claude - background tasks"),
+    ]
+}
 
 #[test]
 fn login_items_agents_and_daemons_are_read() {
-    let items = background::parse_btm(BTM, 501);
+    let items = background::parse_records(&records(), 501);
     // Ardia was never turned on; the dock tile is not something that runs; the shared copy of
     // Mullvad's app record is only its daemon's parent.
     let names: HashSet<&str> = items.iter().map(|i| i.name.as_str()).collect();
@@ -356,10 +315,11 @@ fn login_items_agents_and_daemons_are_read() {
     assert_eq!(items.iter().find(|i| i.name == "Avec").unwrap().state, ItemState::OffInSettings);
     let daemon = items.iter().find(|i| i.kind == ItemKind::Daemon).unwrap();
     assert!(daemon.is_legacy);
+    assert_eq!(daemon.state, ItemState::On);
     assert_eq!(daemon.developer.as_deref(), Some("Mullvad VPN AB"));
     assert_eq!(daemon.parent_name.as_deref(), Some("Mullvad VPN"));
     assert_eq!(daemon.app_id().as_deref(), Some("/Applications/Mullvad VPN.app"));
-    assert_eq!(daemon.last_used, Some(velm_core::time::parse_iso8601("2026-11-30T15:02:12Z").unwrap()));
+    assert_eq!(daemon.last_used, Some(1_796_000_000.0));
     assert_eq!(items.iter().find(|i| i.kind == ItemKind::BackgroundTask).unwrap().name, "Claude");
 }
 
@@ -378,28 +338,6 @@ fn the_fingerprint_moves_when_a_folder_changes() {
     std::fs::write(dir.join("com.example.agent.plist"), "<plist/>").unwrap();
     assert_ne!(background::fingerprint(&folders), before);
     let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn a_record_from_the_store_reads_as_one_from_sfltool() {
-    // The store gives the time it last ran as a date, not as text.
-    let mut fields = HashMap::new();
-    for (k, v) in [
-        ("Type", "(0x10010)"),
-        ("Disposition", "[enabled, allowed, notified]"),
-        ("Identifier", "16.net.mullvad.daemon"),
-        ("Name", "Mullvad VPN"),
-        ("URL", "/Library/LaunchDaemons/net.mullvad.daemon.plist"),
-    ] {
-        fields.insert(k.to_string(), v.to_string());
-    }
-    let record = background::Record { uid: -2, fields, last_use: Some(1_796_000_000.0) };
-    let items = background::parse_records(vec![record], 501);
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].kind, ItemKind::Daemon);
-    assert_eq!(items[0].state, ItemState::On);
-    assert!(items[0].is_legacy);
-    assert_eq!(items[0].last_used, Some(1_796_000_000.0));
 }
 
 fn job(kind: ItemKind, label: &str, url: &str) -> BackgroundItem {

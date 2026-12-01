@@ -47,11 +47,10 @@ opens into a full window.
   knows them, plus any property list in the launch folders that it doesn't. Each says who made it
   (and warns when nobody signed it), whether it is on, and what it is using now.
 - **Mole.** A window onto [Mole](https://github.com/tw93/Mole), the free open-source cleaner, if
-  it's installed (and a button to install it if not). Preview what Clean, Optimize, Purge and Slim
-  would do, uninstall apps after reviewing every file Mole would move to the Trash, see what takes
-  space folder by folder, and read what Mole has already cleaned. Installing and updating run
-  Mole's own official installer inside Velm, only when asked; Velm itself makes no network
-  connections.
+  it's installed (and a button to install it if not). Preview what Clean, Optimize, Purge,
+  Installer and Slim would do, uninstall apps after reviewing every file Mole would move to the
+  Trash, and read what Mole has already cleaned. Installing and updating run Mole's own official
+  installer inside Velm, only when asked; Velm itself makes no network connections.
 - **Health and alerts.** A score and a one-line status, plus alerts for runaway apps, memory
   pressure, fast memory growth, heat and low storage. Notifications are optional.
 - **Menu bar.** Choose the readings to show; click for a panel with the essentials.

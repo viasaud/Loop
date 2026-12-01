@@ -148,13 +148,9 @@ pub fn accessibility_label(store: &Store) -> String {
     format!("Velm{paused}. {}. {}.", all.join(", "), store.health.headline)
 }
 
-/// Draws the item. With `dark` known, it is drawn in real colours for that menu bar; without, it
-/// is a template image, all one colour.
-pub fn image(store: &Store, dark: Option<bool>) -> Retained<NSImage> {
-    let ink = match dark {
-        Some(true) => Color::WHITE,
-        _ => Color::BLACK,
-    };
+/// Draws the item in real colours for a dark or a light menu bar.
+pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
+    let ink = if dark { Color::WHITE } else { Color::BLACK };
     let mut pieces: Vec<Piece> = Vec::new();
     let shown = if store.has_data { readings(store) } else { Vec::new() };
     for (r, _) in &shown {
@@ -162,7 +158,7 @@ pub fn image(store: &Store, dark: Option<bool>) -> Retained<NSImage> {
             pieces.push(Piece::Space(GAP));
         }
         let f = fraction(*r, store);
-        pieces.push(Piece::Tile { letters: letters(*r, store), fraction: f, fill: dark.map_or(Color::BLACK, |d| level(*r, f, d)) });
+        pieces.push(Piece::Tile { letters: letters(*r, store), fraction: f, fill: level(*r, f, dark) });
     }
     if pieces.is_empty() {
         pieces.push(Piece::Mark);
@@ -174,7 +170,7 @@ pub fn image(store: &Store, dark: Option<bool>) -> Retained<NSImage> {
         pieces.insert(0, Piece::Pause);
         faint_from = 2;
     }
-    let total: f64 = pieces.iter().map(|p| p.width()).sum();
+    let total: f64 = pieces.iter().map(Piece::width).sum();
     let size = NSSize::new(total.ceil(), HEIGHT);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
     let label_typo = Typo::new(7.0, Weight::Bold);
@@ -258,6 +254,5 @@ pub fn image(store: &Store, dark: Option<bool>) -> Retained<NSImage> {
         NSGraphicsContext::restoreGraphicsState_class();
         image.addRepresentation(&rep);
     }
-    image.setTemplate(dark.is_none());
     image
 }

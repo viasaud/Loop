@@ -420,7 +420,6 @@ impl Drop for FileLock {
     }
 }
 
-/// Writes a file whole, through a temporary file beside it, so a reader never sees half of it.
 /// Hands memory the allocator holds free back to macOS. A one-off job (reading the power log,
 /// summing a week of history) can leave tens of megabytes freed but still counted against Velm.
 pub fn trim_heap() {
@@ -430,6 +429,7 @@ pub fn trim_heap() {
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
+/// Writes a file whole, through a temporary file beside it, so a reader never sees half of it.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
     let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
     std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, path).is_ok()
@@ -441,6 +441,11 @@ pub fn new_uuid() -> String {
     unsafe { libc::arc4random_buf(b.as_mut_ptr() as *mut c_void, 16) };
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
+    uuid_text(&b)
+}
+
+/// Sixteen bytes as Foundation writes a UUID: hex in capitals, grouped 8-4-4-4-12.
+pub fn uuid_text(b: &[u8; 16]) -> String {
     let h: Vec<String> = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
 }
@@ -472,7 +477,7 @@ pub fn user_name(uid: u32) -> String {
 
 /// Number of logical processors.
 pub fn processor_count() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+    std::thread::available_parallelism().map(std::num::NonZero::get).unwrap_or(1)
 }
 
 pub fn physical_memory() -> u64 {

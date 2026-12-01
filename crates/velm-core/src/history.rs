@@ -244,7 +244,6 @@ struct Inner {
     counts: Vec<u32>,
     bucket_count: u32,
     retention: f64,
-    days: i64,
 }
 
 /// Averages live samples into one record per minute and persists them.
@@ -263,7 +262,6 @@ pub struct HistoryStore {
 impl HistoryStore {
     /// `read_only` opens the history without ever writing to it, whoever else has it open.
     pub fn new(file: Option<PathBuf>, retention_days: i64, read_only: bool) -> HistoryStore {
-        let days = retention_days.max(1);
         let lock = file.as_ref().filter(|_| !read_only).and_then(|f| sys::FileLock::take(f));
         let store = HistoryStore {
             inner: Mutex::new(Inner {
@@ -272,8 +270,7 @@ impl HistoryStore {
                 sums: vec![0.0; MinuteRecord::FIELD_COUNT],
                 counts: vec![0; MinuteRecord::FIELD_COUNT],
                 bucket_count: 0,
-                retention: days as f64 * 86400.0,
-                days,
+                retention: retention_days.max(1) as f64 * 86400.0,
             }),
             file,
             is_writable: lock.is_some(),
@@ -289,16 +286,10 @@ impl HistoryStore {
         Some(dir.join("history.velm"))
     }
 
-    /// How many days of history this store keeps.
-    pub fn retention_days(&self) -> i64 {
-        self.inner.lock().unwrap().days
-    }
-
     /// Changes how long history is kept, at once. A shorter period drops the older records now.
     pub fn set_retention(&self, days: i64) {
         let mut inner = self.inner.lock().unwrap();
-        inner.days = days.max(1);
-        inner.retention = inner.days as f64 * 86400.0;
+        inner.retention = days.max(1) as f64 * 86400.0;
         let cutoff = sys::now() - inner.retention;
         if inner.records.first().is_some_and(|r| r.timestamp < cutoff) {
             Arc::make_mut(&mut inner.records).retain(|r| r.timestamp >= cutoff);
@@ -464,19 +455,6 @@ pub fn series(records: &[MinuteRecord], key: MetricKey, since: Date, max_points:
         result.push(b);
     }
     result
-}
-
-/// The highest minute of one metric in a window, with when it happened.
-pub fn peak(records: &[MinuteRecord], key: MetricKey, since: Date) -> Option<TimedValue> {
-    let mut best: Option<TimedValue> = None;
-    for r in &records[first_index(records, since)..] {
-        let v = r.value(key);
-        if !v.is_finite() || best.is_some_and(|b| v <= b.value) {
-            continue;
-        }
-        best = Some(TimedValue { date: r.timestamp + 30.0, value: v });
-    }
-    best
 }
 
 impl Snapshot {

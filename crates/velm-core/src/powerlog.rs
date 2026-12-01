@@ -67,7 +67,7 @@ impl PowerLogStore {
             }
         }
         let names: Vec<String> =
-            std::fs::read_dir(directory).ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            std::fs::read_dir(directory).ok()?.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         // Files are named for their day ("2026.11.30.asl"), so the name sorts by date. The day
         // before the window is read too, for the sleep that the window's first wake ends.
         let first_day = day_name(since - 86400.0);

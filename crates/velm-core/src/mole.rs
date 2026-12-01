@@ -22,11 +22,11 @@ pub struct Install {
     pub version: Option<String>,
 }
 
-/// The jobs Mole does, in the order a page lists them.
+/// The jobs Mole does, in the order a page lists them. Uninstalling, which takes a list of apps,
+/// is a `Job` of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Task {
     Clean,
-    Uninstall,
     Optimize,
     Purge,
     Installer,
@@ -34,12 +34,11 @@ pub enum Task {
 }
 
 impl Task {
-    pub const ALL: [Task; 6] = [Task::Clean, Task::Uninstall, Task::Optimize, Task::Purge, Task::Installer, Task::Slim];
+    pub const ALL: [Task; 5] = [Task::Clean, Task::Optimize, Task::Purge, Task::Installer, Task::Slim];
 
     pub fn raw(self) -> &'static str {
         match self {
             Task::Clean => "clean",
-            Task::Uninstall => "uninstall",
             Task::Optimize => "optimize",
             Task::Purge => "purge",
             Task::Installer => "installer",
@@ -49,7 +48,6 @@ impl Task {
     pub fn title(self) -> &'static str {
         match self {
             Task::Clean => "Clean",
-            Task::Uninstall => "Uninstall apps",
             Task::Optimize => "Optimize",
             Task::Purge => "Project artifacts",
             Task::Installer => "Installer files",
@@ -59,31 +57,22 @@ impl Task {
     pub fn detail(self) -> &'static str {
         match self {
             Task::Clean => "Caches, logs and the Trash: system, apps, browsers and developer tools",
-            Task::Uninstall => "Remove apps along with the files they leave behind",
             Task::Optimize => "Rebuild caches, repair preferences, refresh DNS and databases",
             Task::Purge => "Old node_modules, build folders and other regenerable output",
             Task::Installer => "Disk images and installers that have done their job",
-            Task::Slim => SLIM_DETAIL,
+            Task::Slim => "Strip Intel code from universal apps on Apple silicon",
         }
     }
     pub fn symbol(self) -> &'static str {
         match self {
             Task::Clean => "sparkles",
-            Task::Uninstall => "trash",
             Task::Optimize => "wand.and.stars",
             Task::Purge => "shippingbox",
             Task::Installer => "opticaldiscdrive",
             Task::Slim => "scissors",
         }
     }
-    /// True when `--dry-run` prints what it found, so Velm can show it. Installer's opens its
-    /// picker, which is read for the files it lists.
-    pub fn previewable(self) -> bool {
-        matches!(self, Task::Clean | Task::Optimize | Task::Purge | Task::Installer | Task::Slim)
-    }
 }
-
-const SLIM_DETAIL: &str = "Strip Intel code from universal apps on Apple silicon";
 
 /// Where Mole's installer and Homebrew put it.
 pub fn candidates() -> Vec<String> {
@@ -141,7 +130,7 @@ pub fn parse_version(text: &str) -> Option<String> {
         let words: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
         if let Some(i) = words.iter().position(|w| w.to_lowercase() == "version")
             && let Some(next) = words.get(i + 1)
-            && next.chars().next().is_some_and(|c| c.is_numeric())
+            && next.chars().next().is_some_and(char::is_numeric)
         {
             return Some(next.to_string());
         }
@@ -209,9 +198,9 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     Some((status.code().unwrap_or(-1), plain(&String::from_utf8_lossy(&data))))
 }
 
-/// Text with terminal escape codes removed: colour and cursor codes (`ESC [ … letter`) always,
-/// and window titles (`ESC ] … BEL`) when `titles` is true.
-fn strip_escapes(text: &str, titles: bool) -> String {
+/// Text with terminal escape codes removed: colour and cursor codes (`ESC [ … letter`) and window
+/// titles (`ESC ] … BEL`).
+fn strip_escapes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('\u{1B}') {
@@ -220,7 +209,7 @@ fn strip_escapes(text: &str, titles: bool) -> String {
         let skip = if let Some(code) = after.strip_prefix('[') {
             let params = code.find(|c: char| !(c.is_ascii_digit() || c == ';' || c == '?')).unwrap_or(code.len());
             code[params..].chars().next().filter(char::is_ascii_alphabetic).map(|_| 1 + params + 1)
-        } else if let Some(title) = after.strip_prefix(']').filter(|_| titles) {
+        } else if let Some(title) = after.strip_prefix(']') {
             // Ended by BEL, or by the string terminator ESC \.
             match (title.find('\u{07}'), title.find("\u{1B}\\")) {
                 (Some(b), Some(st)) if st < b => Some(1 + st + 2),
@@ -246,7 +235,7 @@ fn strip_escapes(text: &str, titles: bool) -> String {
 /// Terminal output as it would finally read: colour codes dropped, and of a line redrawn with
 /// carriage returns (a spinner, a progress count) only the last drawing kept.
 pub fn plain(text: &str) -> String {
-    let no_escapes = strip_escapes(text, true);
+    let no_escapes = strip_escapes(text);
     let lines: Vec<String> = no_escapes
         .split('\n')
         .map(|line| {
@@ -263,11 +252,9 @@ pub fn plain(text: &str) -> String {
     kept.join("\n")
 }
 
-/// What `--dry-run` says a job would do. Nothing is changed.
+/// What `--dry-run` says a job would do; Installer's opens its picker, which is read for the
+/// files it lists. Nothing is changed.
 pub fn preview(task: Task, path: &str) -> Option<String> {
-    if !task.previewable() {
-        return None;
-    }
     run(path, &[task.raw(), "--dry-run"], Duration::from_secs(120)).map(|r| r.1)
 }
 
@@ -399,10 +386,6 @@ pub fn parse_report(text: &str) -> Report {
     r
 }
 
-pub fn shell_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "'\\''"))
-}
-
 // MARK: Cleanup history
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -463,53 +446,6 @@ pub fn bytes(text: &str) -> Option<u64> {
         }
     }
     None
-}
-
-// MARK: What takes space
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Entry {
-    pub name: String,
-    pub path: String,
-    pub size: u64,
-    #[serde(rename = "is_dir", default)]
-    pub is_dir: Option<bool>,
-}
-
-impl Entry {
-    pub fn is_folder(&self) -> bool {
-        self.is_dir.unwrap_or(false)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-pub struct Usage {
-    pub path: String,
-    pub entries: Vec<Entry>,
-    #[serde(rename = "large_files", default)]
-    pub large_files: Option<Vec<Entry>>,
-    #[serde(rename = "total_size", default)]
-    pub total_size: Option<u64>,
-    #[serde(rename = "scan_status", default)]
-    pub scan_status: Option<String>,
-}
-
-impl Usage {
-    /// False when some folders could not be read in full, so the sizes are lower bounds.
-    pub fn complete(&self) -> bool {
-        self.scan_status.as_deref().is_none_or(|s| s == "complete")
-    }
-}
-
-/// What is inside a folder, largest first.
-pub fn analyze(folder: &str, path: &str) -> Option<Usage> {
-    let (_, out) = run(path, &["analyze", "--json", folder], Duration::from_secs(180))?;
-    parse_usage(&out)
-}
-
-pub fn parse_usage(text: &str) -> Option<Usage> {
-    let start = text.find('{')?;
-    serde_json::from_str(&text[start..]).ok()
 }
 
 // MARK: Uninstalling apps
@@ -722,7 +658,6 @@ impl Job {
             Task::Purge => Job::new(path, &["purge", "--yes"], 30),
             Task::Installer => Job::new(path, &["installer"], 15).pick_all(found, format!("Delete {found} installer")),
             Task::Slim => Job::new(path, &["slim"], 30).pick_all(found, format!("Slim {found} app")),
-            Task::Uninstall => Job::new(path, &["uninstall"], 10),
         }
     }
 
@@ -873,7 +808,7 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
     // Escape codes removed, carriage returns kept as line breaks.
     let text = || -> String {
         let raw = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
-        strip_escapes(&raw, true).replace('\r', "\n")
+        strip_escapes(&raw).replace('\r', "\n")
     };
     let running = |c: &mut std::process::Child| matches!(c.try_wait(), Ok(None));
     // Mole clears typed-ahead keys just before it reads, so each key waits for it to.

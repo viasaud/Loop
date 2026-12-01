@@ -33,7 +33,6 @@ const TSI_S_LISTEN: i32 = 1;
 const INI_IPV4: u8 = 1;
 const INI_IPV6: u8 = 2;
 const SSTOP: u8 = 4;
-const P_TRANSLATED: i32 = 0x20000;
 
 fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
     buf[at..at + N].try_into().unwrap()
@@ -65,7 +64,6 @@ pub struct KinfoProc {
     pub uid: Uid,
     pub start: Date,
     pub stat: u8,
-    pub flag: i32,
     pub comm: String,
 }
 
@@ -92,7 +90,6 @@ pub fn list_all() -> Option<Vec<KinfoProc>> {
                             let b = &buf[i * KINFO_PROC_SIZE..(i + 1) * KINFO_PROC_SIZE];
                             KinfoProc {
                                 start: i64_at(b, 0) as f64 + i32_at(b, 8) as f64 / 1_000_000.0,
-                                flag: i32_at(b, 32),
                                 stat: b[36],
                                 pid: i32_at(b, 40),
                                 comm: cstr_at(b, 243, 17),
@@ -139,12 +136,9 @@ pub fn name(pid: Pid) -> String {
 pub struct Rusage {
     pub user_time: u64,
     pub system_time: u64,
-    pub pkg_idle_wkups: u64,
-    pub interrupt_wkups: u64,
     pub phys_footprint: u64,
     pub diskio_bytesread: u64,
     pub diskio_byteswritten: u64,
-    pub lifetime_max_phys_footprint: u64,
     pub energy_nj: u64,
 }
 
@@ -156,12 +150,9 @@ pub fn rusage(pid: Pid) -> Option<Rusage> {
     Some(Rusage {
         user_time: u64_at(&b, 16),
         system_time: u64_at(&b, 24),
-        pkg_idle_wkups: u64_at(&b, 32),
-        interrupt_wkups: u64_at(&b, 40),
         phys_footprint: u64_at(&b, 72),
         diskio_bytesread: u64_at(&b, 144),
         diskio_byteswritten: u64_at(&b, 152),
-        lifetime_max_phys_footprint: u64_at(&b, 240),
         energy_nj: u64_at(&b, 336),
     })
 }
@@ -343,13 +334,13 @@ pub fn deleting_extension(name: &str) -> &str {
 pub fn display_name(path: &str) -> String {
     let base = last_component(path).to_string();
     let looks_like_version =
-        |t: &str| t.chars().next().is_some_and(|c| c.is_numeric()) && t.chars().all(|c| c.is_numeric() || c == '.');
+        |t: &str| t.chars().next().is_some_and(char::is_numeric) && t.chars().all(|c| c.is_numeric() || c == '.');
     // Helpers named by bundle identifier ("com.apple.quicklook.ThumbnailsAgent") read better by
     // their last part.
     let parts: Vec<&str> = base.split('.').filter(|p| !p.is_empty()).collect();
     if parts.len() >= 3 && ["com", "org", "net", "io", "app", "dev"].contains(&parts[0].to_lowercase().as_str()) {
         let last = parts[parts.len() - 1];
-        if last.chars().next().is_some_and(|c| c.is_alphabetic()) && last.chars().count() > 2 {
+        if last.chars().next().is_some_and(char::is_alphabetic) && last.chars().count() > 2 {
             return last.to_string();
         }
     }
@@ -400,7 +391,6 @@ struct Counters {
     disk_read: u64,
     disk_written: u64,
     energy: u64,
-    wakeups: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -484,7 +474,6 @@ impl ProcessSampler {
             s.user = fixed.user.clone();
             s.start_time = start;
             s.is_suspended = info.stat == SSTOP;
-            s.is_translated = info.flag & P_TRANSLATED != 0;
             s.is_system = fixed.is_system;
 
             if let Some(u) = rusage(pid) {
@@ -494,14 +483,9 @@ impl ProcessSampler {
                     disk_read: u.diskio_bytesread,
                     disk_written: u.diskio_byteswritten,
                     energy: u.energy_nj,
-                    wakeups: u.pkg_idle_wkups + u.interrupt_wkups,
                 };
                 next_counters.insert(pid, current);
-                s.cpu_time = cpu_time;
                 s.memory = u.phys_footprint;
-                s.peak_memory = u.lifetime_max_phys_footprint;
-                s.disk_read = u.diskio_bytesread;
-                s.disk_written = u.diskio_byteswritten;
                 if let Some(prev) = self.counters.get(&pid) && interval > 0.0 && current.cpu_time >= prev.cpu_time {
                     s.cpu = (current.cpu_time - prev.cpu_time) / interval * 100.0;
                     s.disk_read_rate = current.disk_read.wrapping_sub(prev.disk_read) as f64 / interval;
@@ -509,16 +493,12 @@ impl ProcessSampler {
                     if current.energy >= prev.energy {
                         s.power = (current.energy - prev.energy) as f64 / 1e9 / interval;
                     }
-                    if current.wakeups >= prev.wakeups {
-                        s.wakeups = (current.wakeups - prev.wakeups) as f64 / interval;
-                    }
                 }
             } else {
                 s.is_restricted = true;
                 if let Some(f) = self.restricted.get(&pid) {
                     s.cpu = f.cpu;
                     s.memory = f.memory;
-                    s.cpu_time = f.cpu_time;
                 }
             }
 

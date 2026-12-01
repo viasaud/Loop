@@ -215,7 +215,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         if let Some(t) = target {
             app.store.apps_collapsed.remove(&section_of(&t));
             if matches!(app.store.selection, Some(Selection::Process(_))) && t.process_count() > 1 {
-                app.store.apps_expanded.insert(t.id.clone());
+                app.store.apps_expanded.insert(t.id);
             }
         }
         app.page_state.apps.scroll_pending = true;

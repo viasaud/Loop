@@ -457,7 +457,7 @@ pub fn plain(raw: &str) -> String {
         }
         // A number glued to a dropped word ("Sensor1") is kept on its own.
         let rest: String = word.chars().skip(6).collect();
-        if lower.starts_with("sensor") && rest.chars().all(|c| c.is_numeric()) {
+        if lower.starts_with("sensor") && rest.chars().all(char::is_numeric) {
             words.push(rest);
         } else {
             words.push(word.to_string());

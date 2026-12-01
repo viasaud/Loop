@@ -283,7 +283,7 @@ pub fn parse(token: &str) -> Option<Term> {
             }
             _ => {
                 // A key nobody defined is a typo, not a name to search for.
-                if !key.is_empty() && key.chars().all(|c| c.is_alphabetic()) {
+                if !key.is_empty() && key.chars().all(char::is_alphabetic) {
                     return None;
                 }
             }

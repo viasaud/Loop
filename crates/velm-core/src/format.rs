@@ -162,30 +162,6 @@ pub fn percent(fraction: f64) -> String {
     format!("{}%", (fraction * 100.0).round() as i64)
 }
 
-/// Shares of a whole as whole percentages that always add up to `total` (largest remainders
-/// get the spare points), so a breakdown never reads 101%.
-pub fn shares(values: &[f64], total: i64) -> Vec<i64> {
-    let clean: Vec<f64> = values.iter().map(|&v| if v.is_finite() { v.max(0.0) } else { 0.0 }).collect();
-    let sum: f64 = clean.iter().sum();
-    if sum <= 0.0 || total <= 0 {
-        return vec![0; clean.len()];
-    }
-    let exact: Vec<f64> = clean.iter().map(|v| v / sum * total as f64).collect();
-    let mut result: Vec<i64> = exact.iter().map(|v| v.floor() as i64).collect();
-    let spare = total - result.iter().sum::<i64>();
-    let mut order: Vec<usize> = (0..exact.len()).collect();
-    // Largest remainder first; ties go to the earlier value.
-    order.sort_by(|&x, &y| {
-        let rx = exact[x] - exact[x].floor();
-        let ry = exact[y] - exact[y].floor();
-        ry.total_cmp(&rx).then(x.cmp(&y))
-    });
-    for &index in order.iter().take(spare.max(0) as usize) {
-        result[index] += 1;
-    }
-    result
-}
-
 /// CPU usage where 100 means one full core.
 pub fn cpu(percent_of_core: f64) -> String {
     if !percent_of_core.is_finite() {

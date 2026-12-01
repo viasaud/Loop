@@ -41,13 +41,13 @@ thread_local! {
 }
 
 extern "C" fn pressed(_call: *mut c_void, _event: *mut c_void, _user: *mut c_void) -> i32 {
-    crate::app::post(|app| app.show_window());
+    crate::app::post(crate::app::App::show_window);
     0
 }
 
 /// Makes the chosen shortcut (an index into `CHOICES`, 0 for none) the one registered.
 pub fn apply(choice: i64) {
-    if CURRENT.with(|c| c.get()) == choice {
+    if CURRENT.with(Cell::get) == choice {
         return;
     }
     CURRENT.with(|c| c.set(choice));

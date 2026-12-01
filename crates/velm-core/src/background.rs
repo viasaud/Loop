@@ -179,7 +179,7 @@ pub fn fingerprint(folders: &[String]) -> String {
             parts.push(format!("{folder}:-"));
             continue;
         };
-        let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = rd.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in names {
             let meta = std::fs::symlink_metadata(format!("{folder}/{name}")).ok();
@@ -251,37 +251,30 @@ fn read_uncached(print: &str, me: u32, overrides: &Overrides) -> Vec<BackgroundI
     if let Some(c) = cache.as_ref().filter(|c| c.fingerprint == print) {
         return c.items.clone();
     }
-    let items = match read_stores(me) {
-        Some(records) => {
-            let mut items = parse_records(records, me);
-            let known: HashSet<String> = items.iter().filter_map(|i| i.url.clone()).collect();
-            items.extend(scan_folders(&known));
-            let items: Vec<BackgroundItem> = items.into_iter().map(resolve).collect();
-            let mut items = apply_overrides(items, overrides);
-            sort_items(&mut items);
-            if let Some(p) = cache_path() && let Ok(data) = serde_json::to_vec(&Cache { version: CACHE_VERSION, fingerprint: print.to_string(), items: items.clone() }) {
-                crate::sys::write_atomic(&p, &data);
-            }
-            items
-        }
+    let records = read_stores(me);
+    let complete = records.is_some();
+    let mut listed: Vec<BackgroundItem> = match records {
+        Some(records) => parse_records(&records, me).into_iter().map(resolve).collect(),
         // macOS won't show its list (no Full Disk Access), or keeps it in a shape this doesn't
         // know: what the last complete read found that only it knows, less property lists since
-        // removed, and the folders read afresh. Never a prompt.
-        None => {
-            let listed: Vec<BackgroundItem> = cache
-                .map(|c| c.items)
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|i| !i.is_legacy && !i.url.as_deref().is_some_and(|u| u.ends_with(".plist") && !std::path::Path::new(u).exists()))
-                .collect();
-            let known: HashSet<String> = listed.iter().filter_map(|i| i.url.clone()).collect();
-            let mut items: Vec<BackgroundItem> = listed;
-            items.extend(scan_folders(&known).into_iter().map(resolve));
-            let mut items = apply_overrides(items, overrides);
-            sort_items(&mut items);
-            items
-        }
+        // removed, already resolved when it was read. Never a prompt.
+        None => cache
+            .map(|c| c.items)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| !i.is_legacy && !i.url.as_deref().is_some_and(|u| u.ends_with(".plist") && !std::path::Path::new(u).exists()))
+            .collect(),
     };
+    let known: HashSet<String> = listed.iter().filter_map(|i| i.url.clone()).collect();
+    listed.extend(scan_folders(&known).into_iter().map(resolve));
+    let mut items = apply_overrides(listed, overrides);
+    sort_items(&mut items);
+    if complete
+        && let Some(p) = cache_path()
+        && let Ok(data) = serde_json::to_vec(&Cache { version: CACHE_VERSION, fingerprint: print.to_string(), items: items.clone() })
+    {
+        crate::sys::write_atomic(&p, &data);
+    }
     items
 }
 
@@ -295,9 +288,6 @@ fn sort_items(items: &mut [BackgroundItem]) {
 struct Archive {
     objects: Vec<Value>,
 }
-
-/// Seconds between 1970 and 2001, where an archived date counts from.
-const REFERENCE_DATE: f64 = 978_307_200.0;
 
 impl Archive {
     fn class_of(&self, d: &Dict) -> Option<&str> {
@@ -329,7 +319,7 @@ impl Archive {
                         Value::Dict(keys.into_iter().zip(values).filter_map(|(k, v)| Some((k.as_str()?.to_string(), v))).collect())
                     }
                     Some("NSArray" | "NSMutableArray" | "NSSet" | "NSMutableSet" | "NSOrderedSet") => Value::Array(all("NS.objects")),
-                    Some("NSDate") => d.f64("NS.time").map_or(Value::Other, |t| Value::Date(t + REFERENCE_DATE)),
+                    Some("NSDate") => d.f64("NS.time").map_or(Value::Other, |t| Value::Date(t + cf::CF_EPOCH_OFFSET)),
                     Some("NSURL" | "NSMutableURL") => d.get("NS.relative").map_or(Value::Other, |r| self.resolve(r, depth + 1)),
                     Some("NSString" | "NSMutableString") => d.get("NS.string").cloned().unwrap_or(Value::Other),
                     _ => Value::Dict(d.iter().filter(|(k, _)| k.as_str() != "$class").map(|(k, v)| (k.clone(), self.resolve(v, depth + 1))).collect()),
@@ -349,8 +339,7 @@ fn user_uuid(uid: u32) -> Option<String> {
     if unsafe { mbr_uid_to_uuid(uid, uu.as_mut_ptr()) } != 0 {
         return None;
     }
-    let h: Vec<String> = uu.iter().map(|b| format!("{b:02X}")).collect();
-    Some(format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat()))
+    Some(sys::uuid_text(&uu))
 }
 
 /// The user a store belongs to: the shared stores are named for root (0) and nobody (-2).
@@ -365,7 +354,7 @@ fn store_uid(identifier: &str, me: u32, my_uuid: Option<&str>) -> Option<i64> {
 /// from the newest version of the store there is. None when there is no store, or none in a
 /// shape this knows.
 pub fn read_stores(me: u32) -> Option<Vec<Record>> {
-    let names: Vec<String> = std::fs::read_dir(BTM_STORES).ok()?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let names: Vec<String> = std::fs::read_dir(BTM_STORES).ok()?.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     // "BackgroundItems-v18-<UUID>.btm": the version, then whose it is.
     let parsed: Vec<(u32, &str)> = names
         .iter()
@@ -402,42 +391,29 @@ fn read_store(path: &str, me: u32, my_uuid: Option<&str>) -> Option<Vec<Record>>
     Some(records)
 }
 
-/// An archived item as `sfltool dumpbtm` would print it, then the items inside it.
+/// An archived item's record, then the records of the items inside it.
 fn collect_records(item: &Value, uid: i64, parent: Option<&str>, out: &mut Vec<Record>) {
     let Some(d) = item.as_dict() else { return };
-    let mut fields = HashMap::new();
-    let mut put = |key: &str, value: Option<String>| {
-        if let Some(v) = value.filter(|v| !v.is_empty()) {
-            fields.insert(key.to_string(), v);
-        }
+    let text = |key: &str| d.str(key).filter(|v| !v.is_empty()).map(str::to_owned);
+    let record = Record {
+        uid,
+        kind: d.i64("type").unwrap_or(0),
+        disposition: d.i64("disposition").unwrap_or(0),
+        identifier: text("identifier"),
+        name: text("name"),
+        developer: text("developerName"),
+        team_id: text("teamIdentifier"),
+        executable_path: text("executablePath"),
+        bundle_id: text("bundleIdentifier"),
+        parent: text("container").or(parent.map(str::to_owned)),
+        url: text("url").map(|u| clean_url(&u)),
+        last_use: match d.get("lastUseDate") {
+            Some(Value::Date(t)) => Some(*t),
+            _ => None,
+        },
     };
-    let kind = d.i64("type").unwrap_or(0);
-    let disposition = d.i64("disposition").unwrap_or(0);
-    put("Type", Some(format!("({kind:#x})")));
-    put(
-        "Disposition",
-        Some(format!(
-            "[{}, {}, {}]",
-            if disposition & 0x1 != 0 { "enabled" } else { "disabled" },
-            if disposition & 0x2 != 0 { "allowed" } else { "disallowed" },
-            if disposition & 0x8 != 0 { "notified" } else { "not notified" }
-        )),
-    );
-    let text = |key: &str| d.str(key).map(str::to_owned);
-    put("Identifier", text("identifier"));
-    put("Name", text("name"));
-    put("Developer Name", text("developerName"));
-    put("Team Identifier", text("teamIdentifier"));
-    put("Executable Path", text("executablePath"));
-    put("Bundle Identifier", text("bundleIdentifier"));
-    put("Parent Identifier", text("container").or(parent.map(str::to_owned)));
-    put("URL", text("url").map(|u| clean_url(&u)));
-    let last_use = match d.get("lastUseDate") {
-        Some(Value::Date(t)) => Some(*t),
-        _ => None,
-    };
-    let identifier = text("identifier");
-    out.push(Record { uid, fields, last_use });
+    let identifier = record.identifier.clone();
+    out.push(record);
     for inner in d.array("items").unwrap_or_default() {
         collect_records(inner, uid, identifier.as_deref(), out);
     }
@@ -575,71 +551,25 @@ pub fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
-/// One record from `sfltool dumpbtm`, its fields as written.
+/// One item in macOS's store.
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     pub uid: i64,
-    pub fields: HashMap<String, String>,
-    /// When it last ran, when the store gives it as a date rather than as text.
+    /// Bits saying what it is: 0x2 an app, 0x4 a login item, 0x8 an agent, 0x10 a daemon,
+    /// 0x2000 background tasks, 0x10000 one dropped in a launch folder the old way.
+    pub kind: i64,
+    /// Bits saying whether it is switched on (0x1) and allowed (0x2).
+    pub disposition: i64,
+    pub identifier: Option<String>,
+    pub name: Option<String>,
+    pub developer: Option<String>,
+    pub team_id: Option<String>,
+    pub executable_path: Option<String>,
+    pub bundle_id: Option<String>,
+    /// The identifier of the app it came with.
+    pub parent: Option<String>,
+    pub url: Option<String>,
     pub last_use: Option<Date>,
-}
-
-impl Record {
-    pub fn kind_bits(&self) -> i64 {
-        // "legacy daemon (0x10010)" → 0x10010
-        let Some(raw) = self.fields.get("Type") else { return 0 };
-        let (Some(open), Some(close)) = (raw.rfind('('), raw.rfind(')')) else { return 0 };
-        if close <= open {
-            return 0;
-        }
-        i64::from_str_radix(&raw[open + 1..close].replace("0x", ""), 16).unwrap_or(0)
-    }
-    pub fn disposition(&self) -> HashSet<String> {
-        let Some(raw) = self.fields.get("Disposition") else { return HashSet::new() };
-        let (Some(open), Some(close)) = (raw.find('['), raw.find(']')) else { return HashSet::new() };
-        if close <= open {
-            return HashSet::new();
-        }
-        raw[open + 1..close].split(',').filter(|s| !s.is_empty()).map(|s| s.trim().to_string()).collect()
-    }
-    pub fn value(&self, key: &str) -> Option<String> {
-        self.fields.get(key).filter(|v| v.as_str() != "(null)" && !v.is_empty()).cloned()
-    }
-}
-
-pub fn records(text: &str) -> Vec<Record> {
-    let mut result = Vec::new();
-    let mut uid: Option<i64> = None;
-    let mut current: Option<Record> = None;
-    for line in text.split('\n') {
-        if let Some(rest) = line.strip_prefix(" Records for UID ") {
-            if let Some(c) = current.take() {
-                result.push(c);
-            }
-            let number: String = rest.chars().take_while(|&c| c == '-' || c.is_numeric()).collect();
-            uid = number.parse().ok();
-            continue;
-        }
-        // " #1:" starts a record; deeper "    #1:" lines list embedded items.
-        if line.starts_with(" #") && line.ends_with(':') && line.len() >= 3 && line[2..line.len() - 1].chars().all(|c| c.is_numeric()) {
-            if let Some(c) = current.take() {
-                result.push(c);
-            }
-            current = uid.map(|u| Record { uid: u, fields: HashMap::new(), last_use: None });
-            continue;
-        }
-        let Some(cur) = current.as_mut() else { continue };
-        let Some(colon) = line.find(": ") else { continue };
-        let key = line[..colon].trim();
-        if key.is_empty() || key.starts_with('#') || cur.fields.contains_key(key) {
-            continue;
-        }
-        cur.fields.insert(key.to_string(), line[colon + 2..].trim().to_string());
-    }
-    if let Some(c) = current {
-        result.push(c);
-    }
-    result
 }
 
 fn join(base: &str, relative: &str) -> String {
@@ -648,18 +578,13 @@ fn join(base: &str, relative: &str) -> String {
 
 /// The records that matter to the person `uid`: their login items, and every agent, daemon and
 /// background task, each once.
-pub fn parse_btm(text: &str, uid: u32) -> Vec<BackgroundItem> {
-    parse_records(records(text), uid)
-}
-
-/// The records that matter to the person `uid`, however they were read.
-pub fn parse_records(all: Vec<Record>, uid: u32) -> Vec<BackgroundItem> {
+pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
     let me = uid as i64;
     // Parents, so an item can say which app it came with.
-    let mut parents: HashMap<String, Record> = HashMap::new();
-    for r in all.iter().filter(|r| r.kind_bits() & 0x2 != 0) {
-        if let Some(id) = r.value("Identifier") && (!parents.contains_key(&id) || r.uid == me) {
-            parents.insert(id, r.clone());
+    let mut parents: HashMap<&str, &Record> = HashMap::new();
+    for r in all.iter().filter(|r| r.kind & 0x2 != 0) {
+        if let Some(id) = r.identifier.as_deref() && (!parents.contains_key(id) || r.uid == me) {
+            parents.insert(id, r);
         }
     }
     let mut seen = HashSet::new();
@@ -668,7 +593,7 @@ pub fn parse_records(all: Vec<Record>, uid: u32) -> Vec<BackgroundItem> {
     let ordered: Vec<&Record> =
         all.iter().filter(|r| r.uid == me).chain(all.iter().filter(|r| r.uid != me && (r.uid == -2 || r.uid == 0))).collect();
     for record in ordered {
-        let t = record.kind_bits();
+        let t = record.kind;
         let kind = if t == 0x2 {
             // An app record is a login item only in the person's own list, and only once its
             // developer has registered it; in the shared lists it is just a parent.
@@ -688,16 +613,13 @@ pub fn parse_records(all: Vec<Record>, uid: u32) -> Vec<BackgroundItem> {
             // Dock tiles, Quick Look and Spotlight plug-ins and the like.
             continue;
         };
-        let identifier = record.value("Identifier").or(record.value("UUID")).unwrap_or_else(sys::new_uuid);
+        let identifier = record.identifier.clone().unwrap_or_else(sys::new_uuid);
         if !seen.insert(identifier.clone()) {
             continue;
         }
-        let disposition = record.disposition();
-        let enabled = disposition.contains("enabled");
-        let allowed = disposition.contains("allowed");
-        let state = if !enabled {
+        let state = if record.disposition & 0x1 == 0 {
             ItemState::NotInUse
-        } else if allowed {
+        } else if record.disposition & 0x2 != 0 {
             ItemState::On
         } else {
             ItemState::OffInSettings
@@ -706,28 +628,28 @@ pub fn parse_records(all: Vec<Record>, uid: u32) -> Vec<BackgroundItem> {
         if kind == ItemKind::LoginItem && state == ItemState::NotInUse {
             continue;
         }
-        let parent = record.value("Parent Identifier").and_then(|p| parents.get(&p));
-        let parent_path = parent.and_then(|p| p.value("URL"));
-        let mut url = record.value("URL");
+        let parent = record.parent.as_deref().and_then(|p| parents.get(p));
+        let parent_path = parent.and_then(|p| p.url.clone());
+        let mut url = record.url.clone();
         // Items inside an app give their place relative to it.
         if let (Some(rel), Some(pp)) = (&url, &parent_path) && !rel.starts_with('/') {
             url = Some(join(pp, rel));
         }
-        let mut name = record.value("Name").unwrap_or_else(|| identifier.clone());
+        let mut name = record.name.clone().unwrap_or_else(|| identifier.clone());
         if kind == ItemKind::BackgroundTask
-            && let Some(pn) = parent.and_then(|p| p.value("Name")).or_else(|| name.split(" - ").next().map(str::to_owned))
+            && let Some(pn) = parent.and_then(|p| p.name.clone()).or_else(|| name.split(" - ").next().map(str::to_owned))
         {
             name = pn;
         }
         let mut item = BackgroundItem::new(&identifier, &name, kind, state);
-        item.developer = record.value("Developer Name").or_else(|| parent.and_then(|p| p.value("Developer Name")));
-        item.team_id = record.value("Team Identifier");
+        item.developer = record.developer.clone().or_else(|| parent.and_then(|p| p.developer.clone()));
+        item.team_id = record.team_id.clone();
         item.url = url;
-        item.executable_path = record.value("Executable Path");
-        item.bundle_id = record.value("Bundle Identifier");
-        item.parent_name = parent.and_then(|p| p.value("Name"));
+        item.executable_path = record.executable_path.clone();
+        item.bundle_id = record.bundle_id.clone();
+        item.parent_name = parent.and_then(|p| p.name.clone());
         item.parent_path = parent_path;
-        item.last_used = record.last_use.or_else(|| record.value("Last Use").and_then(|v| crate::time::parse_iso8601(&v)));
+        item.last_used = record.last_use;
         item.is_legacy = t & 0x10000 != 0;
         items.push(item);
     }
@@ -745,7 +667,7 @@ pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
     let mut items = Vec::new();
     for (folder, kind) in folders {
         let Ok(rd) = std::fs::read_dir(&folder) else { continue };
-        let mut names: Vec<String> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = rd.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in names.iter().filter(|n| n.ends_with(".plist")) {
             let path = format!("{folder}/{name}");
@@ -756,9 +678,9 @@ pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
             let label = plist.str("Label").map(str::to_owned).unwrap_or_else(|| name[..name.len() - 6].to_string());
             let disabled = plist.bool("Disabled").unwrap_or(false);
             let mut item = BackgroundItem::new(&path, &label, kind, if disabled { ItemState::NotInUse } else { ItemState::On });
-            item.url = Some(path.clone());
             item.executable_path = program(&plist, None);
-            item.label = Some(label.clone());
+            item.url = Some(path);
+            item.label = Some(label);
             item.is_legacy = true;
             items.push(item);
         }
@@ -816,7 +738,7 @@ pub fn resolve(item: BackgroundItem) -> BackgroundItem {
                 }
                 developer = developer.or(Some(name));
             }
-            team = team.or(signing.team_id.clone());
+            team = team.or(signing.team_id);
         }
     }
     BackgroundItem { developer, team_id: team, executable_path: executable, is_unsigned: unsigned, label, ..item }

@@ -129,7 +129,7 @@ pub fn ask(p: Pending) {
                 "macOS didn't allow that. Processes that belong to the system or another user can't be controlled without administrator rights.",
             );
         }
-        post(|app| app.refresh());
+        post(App::refresh);
     });
 }
 
@@ -368,7 +368,7 @@ impl App {
             return;
         }
         self.status_drawn = Some((label.clone(), self.store.snapshot.date, dark));
-        let image = crate::status::image(&self.store, Some(dark));
+        let image = crate::status::image(&self.store, dark);
         button.setImage(Some(&image));
         button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
     }
@@ -485,7 +485,7 @@ impl App {
         // Like a menu, the panel goes away as soon as attention moves anywhere else.
         let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
             NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown,
-            &block2::RcBlock::new(|_e: std::ptr::NonNull<NSEvent>| post(|app| app.close_panel())),
+            &block2::RcBlock::new(|_e: std::ptr::NonNull<NSEvent>| post(App::close_panel)),
         );
         if let Some(g) = global {
             self.monitors.push(g);
@@ -729,7 +729,7 @@ impl App {
     /// `velm://open` shows the window, optionally on a page, with Apps filtered or its busiest
     /// app selected.
     fn open_link(&mut self, url: &str, attempt: u32) {
-        let Some(VelmLink::Open { page, filter, select_top }) = VelmLink::parse(url) else { return };
+        let Some(VelmLink { page, filter, select_top }) = VelmLink::parse(url) else { return };
         if filter.is_some() || select_top {
             if select_top && !self.store.has_data && attempt < 40 {
                 let url = url.to_string();
@@ -997,7 +997,7 @@ define_class!(
 
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn should_handle_reopen(&self, _a: &NSApplication, _visible: bool) -> bool {
-            post(|app| app.show_window());
+            post(App::show_window);
             true
         }
 
@@ -1015,7 +1015,7 @@ define_class!(
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _n: &NSNotification) {
-            post(|app| app.window_closed());
+            post(App::window_closed);
         }
 
         #[unsafe(method(windowDidMiniaturize:))]
@@ -1033,7 +1033,7 @@ define_class!(
 
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _n: &NSNotification) {
-            post(|app| app.refresh());
+            post(App::refresh);
         }
 
         #[unsafe(method(windowDidChangeOcclusionState:))]
@@ -1088,12 +1088,12 @@ define_class!(
 
         #[unsafe(method(showMainWindow:))]
         fn show_main_window(&self, _sender: Option<&AnyObject>) {
-            post(|app| app.show_window());
+            post(App::show_window);
         }
 
         #[unsafe(method(togglePopover:))]
         fn toggle_popover(&self, _sender: Option<&AnyObject>) {
-            with(|app| app.toggle_popover());
+            with(App::toggle_popover);
         }
 
         #[unsafe(method(showSettings:))]
@@ -1110,7 +1110,7 @@ define_class!(
 
         #[unsafe(method(togglePause:))]
         fn toggle_pause(&self, _sender: Option<&AnyObject>) {
-            post(|app| app.toggle_pause());
+            post(App::toggle_pause);
         }
 
         #[unsafe(method(findApp:))]
@@ -1141,7 +1141,7 @@ define_class!(
 
         #[unsafe(method(panelResignedKey:))]
         fn panel_resigned_key(&self, _n: &NSNotification) {
-            post(|app| app.close_panel());
+            post(App::close_panel);
         }
 
         #[unsafe(method(pageScrolled:))]
@@ -1154,7 +1154,7 @@ define_class!(
             let tag: isize = unsafe { msg_send![control, tag] };
             let down = tag == 1 && command == sel!(moveDown:);
             if down {
-                post(|app| app.focus_apps_list());
+                post(App::focus_apps_list);
             }
             down
         }
@@ -1308,7 +1308,7 @@ impl App {
     fn write_snapshots(&mut self, dir: &str, size: (f64, f64), only: Option<&[Page]>) {
         let _ = std::fs::create_dir_all(dir);
         // The menu bar item, at its real size, for both menu bar shades.
-        for (name, dark) in [("status-dark", Some(true)), ("status-light", Some(false))] {
+        for (name, dark) in [("status-dark", true), ("status-light", false)] {
             let img = crate::status::image(&self.store, dark);
             if let Some(tiff) = img.TIFFRepresentation()
                 && let Some(rep) = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&tiff)
@@ -1355,6 +1355,10 @@ impl App {
                         app.layout();
                     });
                 }
+                // The view paints its own layer, and caching reads the layer: it is painted for
+                // this page first, or the picture would be the page last on screen.
+                page.setNeedsDisplay(true);
+                page.displayIfNeeded();
                 let rep = page.bitmapImageRepForCachingDisplayInRect(page.bounds()).unwrap_or(rep);
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
                 if let Some(data) = unsafe { rep.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) } {
@@ -1437,8 +1441,8 @@ pub fn confirm_then(title: &str, message: &str, button: &'static str, then: impl
     });
 }
 
-/// Asks for the administrator password in Velm's own window, from any thread: a sheet-style
-/// alert with a secure field. None when the person cancels. The password is handed straight
+/// Asks for the administrator password in Velm's own window, from any thread: an alert with a
+/// secure field. None when the person cancels. The password is handed straight
 /// back and never kept.
 pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
     let (title, message) = (title.to_string(), message.to_string());

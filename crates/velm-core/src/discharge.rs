@@ -114,7 +114,7 @@ pub fn update(
         s.ended = true;
         return Some(s);
     }
-    if !saw_adapter && let Some(mut s) = saved.clone() && !s.ended && still_going(&s, battery, events) {
+    if !saw_adapter && let Some(mut s) = saved && !s.ended && still_going(&s, battery, events) {
         // A start that was a guess is worked out again as the log and the minutes say
         // more: one counted from Velm's opening may reach further back, an estimate may move.
         if s.origin != Origin::Seen && (events.is_some() || records.is_some())
@@ -279,11 +279,6 @@ pub struct DrainBreakdown {
 }
 
 impl DrainBreakdown {
-    /// Watts the Mac drew on average while awake. None before a minute has been measured.
-    pub fn average_power(&self) -> Option<f64> {
-        if self.measured >= 60.0 { Some(self.awake_energy / self.measured) } else { None }
-    }
-
     /// Points used while awake.
     pub fn awake_points(&self) -> i64 {
         (self.used - self.asleep_points).max(0)

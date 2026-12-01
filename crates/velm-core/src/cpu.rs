@@ -34,8 +34,8 @@ impl CpuTopology {
             let kinds = (0..count)
                 .map(|i| match cluster_by_cpu.get(&i) {
                     Some('E') => CoreKind::Efficiency,
-                    Some('M') => CoreKind::Performance,
                     Some('P') if has_super => CoreKind::SuperCore,
+                    // M, the middle tier, and P without super cores.
                     _ => CoreKind::Performance,
                 })
                 .collect();

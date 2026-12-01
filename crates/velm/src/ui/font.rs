@@ -82,7 +82,7 @@ thread_local! {
 }
 
 pub fn set_options(options: TypeOptions) {
-    if OPTIONS.with(|o| o.get()) != options {
+    if OPTIONS.with(Cell::get) != options {
         OPTIONS.with(|o| o.set(options));
         CACHE.with(|c| c.borrow_mut().clear());
         GENERATION.with(|g| g.set(g.get() + 1));
@@ -91,11 +91,11 @@ pub fn set_options(options: TypeOptions) {
 
 /// Moves on whenever the fonts change, so anything measured in the old ones is measured again.
 pub fn generation() -> u32 {
-    GENERATION.with(|g| g.get())
+    GENERATION.with(Cell::get)
 }
 
 pub fn options() -> TypeOptions {
-    OPTIONS.with(|o| o.get())
+    OPTIONS.with(Cell::get)
 }
 
 #[link(name = "CoreText", kind = "framework")]
@@ -120,7 +120,7 @@ fn font_folders() -> Vec<std::path::PathBuf> {
 
 /// True once Victor Mono is registered; false only if its files are missing.
 pub fn available() -> bool {
-    if let Some(a) = AVAILABLE.with(|a| a.get()) {
+    if let Some(a) = AVAILABLE.with(Cell::get) {
         return a;
     }
     let name = NSString::from_str("VictorMono-Regular");
@@ -178,10 +178,10 @@ pub fn font(typo: Typo) -> Retained<NSFont> {
     let font = if available() {
         match NSFont::fontWithName_size(&NSString::from_str(face(typo.weight)), typo.size) {
             Some(base) => with_features(&base, &system, typo.size),
-            None => system.clone(),
+            None => system,
         }
     } else {
-        system.clone()
+        system
     };
     CACHE.with(|c| c.borrow_mut().insert(key, font.clone()));
     font

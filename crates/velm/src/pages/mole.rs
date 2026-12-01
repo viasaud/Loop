@@ -18,8 +18,6 @@ use std::time::{Duration, Instant};
 use velm_core::format as fmt;
 use velm_core::mole::{self, Install, Job, Outcome, Plan, Report, Session, StopFlag, Task};
 
-/// The jobs on the page, in its order. Uninstalling has the list of apps.
-const JOBS: [Task; 5] = [Task::Clean, Task::Optimize, Task::Purge, Task::Installer, Task::Slim];
 /// How long a dry run's answer stands before the page asks again.
 const FRESH: Duration = Duration::from_secs(600);
 /// The apps shown before "Show all".
@@ -329,7 +327,6 @@ fn run_job(app: &mut App, t: Task) {
             "Mole removes the Intel code from these apps. Each slimmed copy is checked before it replaces the original, which goes to the Trash. App updates bring the Intel code back.".into(),
             "Slim",
         ),
-        Task::Uninstall => return,
     };
     if matches!(t, Task::Installer | Task::Slim) && found == 0 {
         return;
@@ -430,7 +427,7 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         link(ui, "mole.check", label, Typo::CAPTION_STRONG, x + w - lw, ty, Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
     }
     cy += head;
-    for (i, t) in JOBS.into_iter().enumerate() {
+    for (i, t) in Task::ALL.into_iter().enumerate() {
         if i > 0 {
             cy += 2.0;
         }
@@ -557,7 +554,7 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     let list = m.apps.as_deref().unwrap_or_default();
     let title = match &m.apps {
-        Some(a) if !a.is_empty() => format!("Uninstall apps · {} · {}", a.len(), fmt::storage(a.iter().map(|x| x.bytes()).sum())),
+        Some(a) if !a.is_empty() => format!("Uninstall apps · {} · {}", a.len(), fmt::storage(a.iter().map(velm_core::mole::App::bytes).sum())),
         _ => "Uninstall apps".to_string(),
     };
     let head = table_head(ui, &title, None, x, cy, w);

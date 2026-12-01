@@ -35,6 +35,6 @@ pub fn per_process() -> HashMap<Pid, u64> {
 /// The process number in a creator string such as "pid 414, WindowServer".
 pub fn pid(creator: &str) -> Option<Pid> {
     let rest = creator.strip_prefix("pid ")?;
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }

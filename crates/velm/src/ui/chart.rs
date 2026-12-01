@@ -277,7 +277,7 @@ struct Reading {
 
 impl TimeChart<'_> {
     /// A series' colour at a value: its zone's, when the chart has zones.
-    fn ink(&self, _index: usize, s: &Series, value: f64) -> Color {
+    fn ink(&self, s: &Series, value: f64) -> Color {
         if self.zones.is_empty() { s.color } else { zone_color(&self.zones, value) }
     }
 
@@ -437,8 +437,8 @@ impl TimeChart<'_> {
             if !self.mirrored && series.len() > 1 {
                 let ly = top_y - caption_h - 3.0;
                 let mut kx = plot.x;
-                for (i, s) in series.iter().enumerate().rev() {
-                    let color = s.points.last().map_or(s.color, |p| self.ink(i, s, p.value));
+                for s in series.iter().rev() {
+                    let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
                     kx += series_key(ui, color, true, kx, ly + caption_h / 2.0) + 6.0;
                     kx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, kx, ly) + 16.0;
                 }
@@ -545,7 +545,7 @@ impl TimeChart<'_> {
             }
             // The newest reading is marked, tying the end of the line to the figure above it.
             if held.is_none() && let Some(last) = s.points.last() && self.end - last.date < threshold {
-                markers.push((Point::new(fx(last.date), fy(last.value, index)), self.ink(index, s, last.value)));
+                markers.push((Point::new(fx(last.date), fy(last.value, index)), self.ink(s, last.value)));
             }
         }
         ui.p.restore();
@@ -588,7 +588,7 @@ impl TimeChart<'_> {
                 let v = r.values[i];
                 let c = Point::new(r.x, fy(v, i));
                 ui.p.circle(c, 4.5, halo);
-                ui.p.circle(c, 3.0, self.ink(i, s, v));
+                ui.p.circle(c, 3.0, self.ink(s, v));
             }
         }
         // The plot answers the pointer, so the page knows to redraw as it moves.

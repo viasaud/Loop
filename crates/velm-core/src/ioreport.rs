@@ -217,9 +217,8 @@ impl ChipSampler {
     fn kind_of(&self, name: &str) -> Option<CoreKind> {
         match name.chars().next()? {
             'E' => Some(CoreKind::Efficiency),
-            'M' => Some(CoreKind::Performance),
             'P' if self.top_is_super => Some(CoreKind::SuperCore),
-            'P' => Some(CoreKind::Performance),
+            'M' | 'P' => Some(CoreKind::Performance),
             _ => None,
         }
     }

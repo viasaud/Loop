@@ -21,7 +21,6 @@ pub mod inspector;
 pub mod ioreport;
 pub mod link;
 pub mod memory;
-pub mod menubar;
 pub mod models;
 pub mod mole;
 pub mod network;

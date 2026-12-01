@@ -188,7 +188,7 @@ impl DeveloperSampler {
         if let Some(a) = agent_label(&name) {
             return Some(a);
         }
-        let looks_like_version = name.chars().next().is_some_and(|c| c.is_numeric());
+        let looks_like_version = name.chars().next().is_some_and(char::is_numeric);
         let interpreter = INTERPRETERS.contains(&name.as_str());
         if !interpreter && !looks_like_version {
             return None;

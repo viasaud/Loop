@@ -139,16 +139,6 @@ pub enum PowerEventKind {
     DarkWake,
 }
 
-impl PowerEventKind {
-    pub fn raw(self) -> &'static str {
-        match self {
-            PowerEventKind::Sleep => "sleep",
-            PowerEventKind::Wake => "wake",
-            PowerEventKind::DarkWake => "darkWake",
-        }
-    }
-}
-
 /// One entry from macOS's power log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PowerEvent {
@@ -171,10 +161,6 @@ pub struct PowerEvent {
 impl PowerEvent {
     pub fn new(date: Date, kind: PowerEventKind, reason: &str) -> PowerEvent {
         PowerEvent { date, kind, reason: reason.into(), charge: None, on_battery: None, requested_by: None, request: None }
-    }
-
-    pub fn id(&self) -> String {
-        format!("{}-{}", self.date, self.kind.raw())
     }
 
     /// Why, as the log puts it, sorted into kinds.
@@ -377,18 +363,9 @@ impl Parser {
                 }
             }
             "Sleep" | "Wake" | "DarkWake" => {
-                let source = fields.get("powersource").map(|s| s.to_uppercase());
-                let on_battery = source.and_then(|s| {
-                    if s.starts_with("BATT") {
-                        Some(true)
-                    } else if s.starts_with("AC") {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                });
+                let battery = fields.get("powersource").and_then(|s| on_battery(s));
                 let charge = fields.get("batterypercentage").and_then(|c| c.parse().ok());
-                self.record(domain, date, message.unwrap_or(""), charge, on_battery);
+                self.record(domain, date, message.unwrap_or(""), charge, battery);
             }
             _ => {}
         }
@@ -429,18 +406,20 @@ pub fn due_to(text: &str) -> Option<String> {
     Some(reason.trim().to_string())
 }
 
-pub fn charge(text: &str) -> (Option<i64>, Option<bool>) {
-    let mut battery = None;
-    if let Some(i) = text.find("Using ") {
-        let source: String = text[i + 6..].chars().take_while(|&c| c != ' ').collect::<String>().to_uppercase();
-        battery = if source.starts_with("BATT") {
-            Some(true)
-        } else if source.starts_with("AC") {
-            Some(false)
-        } else {
-            None
-        };
+/// Whether the log's power source ("Batt", "AC") is the battery; None when it names neither.
+fn on_battery(source: &str) -> Option<bool> {
+    let source = source.to_uppercase();
+    if source.starts_with("BATT") {
+        Some(true)
+    } else if source.starts_with("AC") {
+        Some(false)
+    } else {
+        None
     }
+}
+
+pub fn charge(text: &str) -> (Option<i64>, Option<bool>) {
+    let battery = text.find("Using ").and_then(|i| on_battery(text[i + 6..].split(' ').next().unwrap_or("")));
     let Some(i) = text.find("Charge:") else { return (None, battery) };
     let digits: String = text[i + 7..].chars().skip_while(|&c| c == ' ').take_while(|c| c.is_numeric()).collect();
     (digits.parse().ok(), battery)
@@ -508,14 +487,6 @@ pub fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &s
     }
 }
 
-/// "com.apple.GenerativeFunctions.PeriodicTasks.SystemAppInstall.PostBuddy" → "GenerativeFunctions PeriodicTasks".
-pub fn friendly_task(identifier: &str) -> String {
-    let parts: Vec<&str> = identifier.split('.').filter(|s| !s.is_empty()).collect();
-    let skip = parts.iter().take_while(|p| ["com", "apple", "org", "net", "io"].contains(&p.to_lowercase().as_str())).count();
-    let text = parts[skip..].iter().take(2).copied().collect::<Vec<_>>().join(" ");
-    if text.is_empty() { identifier.to_string() } else { text }
-}
-
 /// What a stretch of the power log adds up to.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SleepSummary {
@@ -531,11 +502,6 @@ pub struct SleepSummary {
 }
 
 impl SleepSummary {
-    /// Percentage points lost per hour asleep on battery. None without enough to go on.
-    pub fn drain_per_hour(&self) -> Option<f64> {
-        if self.drained_over >= 3600.0 { Some(self.drained as f64 / (self.drained_over / 3600.0)) } else { None }
-    }
-
     /// Works out the figures for the time from `since` on. Events before it may be passed: a
     /// sleep already going on at `since` then counts, with only its time after `since`, so every
     /// wake counted ends a sleep counted. A sleep the log has no wake for yet is left out.

@@ -56,6 +56,21 @@ impl AppUsage {
     pub fn average_memory(&self) -> f64 {
         if self.minutes > 0 { self.memory_sum / self.minutes as f64 } else { 0.0 }
     }
+
+    /// Adds one saved minute, of which `share` (0 to 1) counts: the part the Mac was awake.
+    fn add_minute(&mut self, v: Values, share: f64) {
+        self.cpu_seconds += v.cpu as f64 / 100.0 * 60.0 * share;
+        if v.power.is_finite() {
+            self.energy += v.power as f64 * 60.0 * share;
+            self.has_energy = true;
+        }
+        if v.disk.is_finite() {
+            self.disk_bytes += v.disk as f64 * 60.0 * share;
+        }
+        self.peak_memory = self.peak_memory.max(v.memory as f64);
+        self.memory_sum += v.memory as f64;
+        self.minutes += 1;
+    }
 }
 
 pub const SLOTS: usize = 6;
@@ -147,6 +162,12 @@ pub struct AppHistoryStore {
 
 pub fn default_directory() -> Option<PathBuf> {
     crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
+}
+
+/// The running totals for the app on name line `ni`, started the first time it is met.
+fn entry<'a>(totals: &'a mut [Option<AppUsage>], names: &[(String, String)], ni: u32) -> Option<&'a mut AppUsage> {
+    let (id, name) = names.get(ni as usize)?;
+    Some(totals.get_mut(ni as usize)?.get_or_insert_with(|| AppUsage::new(id, name)))
 }
 
 fn f32_at(b: &[u8], at: usize) -> f32 {
@@ -651,7 +672,7 @@ impl AppHistoryStore {
                 if let Some(&i) = inner.index_by_id.get(&m.id) {
                     // An app renamed by an update keeps its line; the newest name is used from now on.
                     if inner.names[i as usize].1 != m.name {
-                        inner.names[i as usize].1 = m.name.clone();
+                        inner.names[i as usize].1.clone_from(&m.name);
                         renamed = true;
                     }
                     return (i, m);
@@ -754,22 +775,9 @@ impl AppHistoryStore {
         // Indexed by name line, so a long range is added up without a map lookup each.
         let mut totals: Vec<Option<AppUsage>> = vec![None; names.len()];
         let add_minute = |totals: &mut Vec<Option<AppUsage>>, ni: u32, v: Values| {
-            let slot = ni as usize;
-            if slot >= totals.len() {
-                return;
+            if let Some(t) = entry(totals, &names, ni) {
+                t.add_minute(v, 1.0);
             }
-            let t = totals[slot].get_or_insert_with(|| AppUsage::new(&names[slot].0, &names[slot].1));
-            t.cpu_seconds += v.cpu as f64 / 100.0 * 60.0;
-            if v.power.is_finite() {
-                t.energy += v.power as f64 * 60.0;
-                t.has_energy = true;
-            }
-            if v.disk.is_finite() {
-                t.disk_bytes += v.disk as f64 * 60.0;
-            }
-            t.peak_memory = t.peak_memory.max(v.memory as f64);
-            t.memory_sum += v.memory as f64;
-            t.minutes += 1;
         };
         let count = inner.record_count();
         // Hours before the newest minute's are finished: no minute can be added to them again.
@@ -781,11 +789,7 @@ impl AppHistoryStore {
             inner.for_each_minute(start, first_hour as f64 * 3600.0, &mut |ni, v| add_minute(&mut totals, ni, v));
             for hour in first_hour..last_hour {
                 for h in inner.hour_totals(hour) {
-                    let slot = h.name as usize;
-                    if slot >= totals.len() {
-                        continue;
-                    }
-                    let t = totals[slot].get_or_insert_with(|| AppUsage::new(&names[slot].0, &names[slot].1));
+                    let Some(t) = entry(&mut totals, &names, h.name) else { continue };
                     t.cpu_seconds += h.cpu / 100.0 * 60.0;
                     t.energy += h.energy;
                     t.has_energy = t.has_energy || h.has_energy;
@@ -840,23 +844,11 @@ impl AppHistoryStore {
                 share = crate::sleep::awake_seconds(asleep, ts) / 60.0;
                 saved = 0.0;
             }
-            let slot = ni as usize;
-            if slot >= totals.len() {
-                return;
-            }
-            let t = totals[slot].get_or_insert_with(|| AppUsage::new(&names[slot].0, &names[slot].1));
-            t.cpu_seconds += v.cpu as f64 / 100.0 * 60.0 * share;
+            let Some(t) = entry(&mut totals, &names, ni) else { return };
+            t.add_minute(v, share);
             if v.power.is_finite() {
-                t.energy += v.power as f64 * 60.0 * share;
-                t.has_energy = true;
                 saved += v.power as f64;
             }
-            if v.disk.is_finite() {
-                t.disk_bytes += v.disk as f64 * 60.0 * share;
-            }
-            t.peak_memory = t.peak_memory.max(v.memory as f64);
-            t.memory_sum += v.memory as f64;
-            t.minutes += 1;
         });
         close(minute, share, saved, &mut other);
         let mut result: Vec<AppUsage> = totals.into_iter().flatten().collect();

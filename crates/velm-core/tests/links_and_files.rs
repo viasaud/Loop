@@ -1,9 +1,8 @@
-//! Links, the menu bar's arithmetic, GPU time, and the history file.
+//! Links, GPU time, and the history file.
 
 use velm_core::link::{PageId, VelmLink};
 use velm_core::gputime;
 use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord};
-use velm_core::menubar;
 use velm_core::sys;
 use std::collections::HashMap;
 
@@ -20,7 +19,7 @@ fn remove(p: &std::path::Path) {
 
 #[test]
 fn links_say_what_to_open() {
-    let open = |page, filter: Option<&str>, select_top| VelmLink::Open { page, filter: filter.map(str::to_owned), select_top };
+    let open = |page, filter: Option<&str>, select_top| VelmLink { page, filter: filter.map(str::to_owned), select_top };
     assert_eq!(VelmLink::parse("velm://popover"), None);
     assert_eq!(VelmLink::parse("velm://open"), Some(open(None, None, false)));
     assert_eq!(VelmLink::parse("velm://open?tab=cpu&filter=chrome&select=top"), Some(open(Some(PageId::Cpu), Some("chrome"), true)));
@@ -50,32 +49,6 @@ fn reads_the_process_number_from_the_creator() {
     assert_eq!(gputime::pid("pid , nothing"), None);
     assert_eq!(gputime::pid(""), None);
     assert!(gputime::per_process().keys().all(|&p| p >= 0));
-}
-
-// MARK: - Menu bar
-
-#[test]
-fn the_graph_shows_an_idle_mac() {
-    // Under a straight scale 1% and 12% would be the same stub; here they differ.
-    let heights: Vec<f64> = [0.0, 0.01, 0.04, 0.12, 0.25, 0.5, 1.0].iter().map(|&f| menubar::bar_height(f, 13.0)).collect();
-    assert_eq!(heights, vec![1.0, 1.0, 3.0, 5.0, 7.0, 9.0, 13.0]);
-    assert_eq!(menubar::bar_height(f64::NAN, 13.0), 1.0);
-    assert_eq!(menubar::bar_height(7.0, 13.0), 13.0);
-}
-
-#[test]
-fn bars_are_the_busiest_of_their_readings_newest_last() {
-    // Ten readings, three bars of two: the oldest readings fall off the left.
-    assert_eq!(menubar::bars(&[9.0, 9.0, 9.0, 9.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3, 2), vec![2.0, 4.0, 6.0]);
-    // Too few readings: empty bars on the left, and a short first group still counts.
-    assert_eq!(menubar::bars(&[0.5, 0.2, 0.7], 4, 2), vec![0.0, 0.0, 0.5, 0.7]);
-    assert_eq!(menubar::bars(&[], 2, 3), vec![0.0, 0.0]);
-    // Ten bars always span a minute.
-    assert_eq!(menubar::readings_per_bar(1.0, 10), 6);
-    assert_eq!(menubar::readings_per_bar(2.0, 10), 3);
-    assert_eq!(menubar::readings_per_bar(5.0, 10), 1);
-    assert_eq!(menubar::bar_height(0.03, 14.0), 2.0);
-    assert_eq!(menubar::bar_height(1.0, 14.0), 14.0);
 }
 
 // MARK: - The history file
@@ -108,13 +81,11 @@ fn series_thins_without_losing_the_peak() {
     let since = now - 1000.0 * 60.0;
     let series = history::series(&records, MetricKey::Cpu, since, 100, false);
     assert!(series.len() <= 101 && series.len() >= 90, "{}", series.len());
-    // The spike survives thinning, at the minute it happened, and is what `peak` reports.
+    // The spike survives thinning, at the minute it happened.
     let top = series.iter().copied().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
     assert!((top.value - 0.9).abs() < 0.0001);
     assert_eq!(top.date, records[517].timestamp + 30.0);
-    assert_eq!(history::peak(&records, MetricKey::Cpu, since), Some(top));
     assert!(history::series(&records, MetricKey::Cpu, now + 60.0, 400, false).is_empty());
-    assert_eq!(history::peak(&records, MetricKey::Cpu, now + 60.0), None);
 }
 
 #[test]

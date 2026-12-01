@@ -35,7 +35,7 @@ struct Running {
 impl Running {
     fn new(snapshot: &ProcessSnapshot, items: &[BackgroundItem]) -> Running {
         let paths: HashSet<String> = items.iter().filter(|i| i.kind != ItemKind::LoginItem).filter_map(|i| i.executable_path.clone()).collect();
-        let apps: HashSet<String> = items.iter().filter(|i| i.kind == ItemKind::LoginItem).filter_map(|i| i.app_id()).collect();
+        let apps: HashSet<String> = items.iter().filter(|i| i.kind == ItemKind::LoginItem).filter_map(BackgroundItem::app_id).collect();
         let mut group_of = HashMap::new();
         for a in snapshot.apps.iter().filter(|a| apps.contains(&a.id)) {
             for p in &a.pids {
@@ -96,15 +96,16 @@ fn forget_off(path: &str) {
 }
 
 /// macOS's list, with the login items Velm turned off put back in as turned off. One that is a
-/// login item again (put back in System Settings, say) is just itself.
-fn with_turned_off(mut items: Vec<BackgroundItem>) -> Vec<BackgroundItem> {
+/// login item again (put back in System Settings, say) is just itself. Checks each one's
+/// signature, so it runs where the list is read, off the main thread.
+pub fn with_turned_off(mut items: Vec<BackgroundItem>) -> Vec<BackgroundItem> {
     let present: HashSet<String> = items.iter().filter(|i| i.kind == ItemKind::LoginItem).filter_map(|i| i.url.clone()).collect();
     for t in turned_off() {
         if present.contains(&t.path) || !std::path::Path::new(&t.path).exists() {
             continue;
         }
         let mut item = BackgroundItem::new(&format!("velm.off.{}", t.path), &t.name, ItemKind::LoginItem, ItemState::Disabled);
-        item.url = Some(t.path.clone());
+        item.url = Some(t.path);
         items.push(bg::resolve(item));
     }
     items
@@ -228,14 +229,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let mut cy = y + page_title(ui, "Background", x, y, w);
 
-    let Some(items) = st.background_items.clone() else {
+    let Some(items) = st.background_items.as_deref() else {
         cy += verdict(ui, "Reading the background task database", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
         return cy - y;
     };
-    let items = with_turned_off(items);
     let usage: HashMap<String, AppUsage> = st.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
-    let running = Running::new(&st.snapshot.processes, &items);
-    let mut rows: Vec<Row> = items.into_iter().map(|i| Row::new(i, &running, &usage, &st.background_busy)).collect();
+    let running = Running::new(&st.snapshot.processes, items);
+    let mut rows: Vec<Row> = items.iter().map(|i| Row::new(i.clone(), &running, &usage, &st.background_busy)).collect();
     rows.sort_by(|a, b| a.order().cmp(&b.order()).then(a.title.to_lowercase().cmp(&b.title.to_lowercase())));
     let (login, other): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| r.item.kind == ItemKind::LoginItem);
 
@@ -473,7 +473,7 @@ fn as_admin(commands: &[Vec<String>]) -> Result<(), Option<String>> {
 /// After a change: macOS's list read afresh, and the row let go.
 fn finish(id: String, failure: Option<String>) {
     bg::invalidate();
-    let items = bg::read();
+    let items = with_turned_off(bg::read());
     let complete = bg::can_read_store();
     crate::app::post_send(move |app| {
         app.store.background_items = Some(items);
@@ -519,7 +519,7 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
                 None => Some(format!("{title} can only be changed in System Settings.")),
             }
         };
-        finish(item.id.clone(), failure);
+        finish(item.id, failure);
     });
 }
 
@@ -594,7 +594,7 @@ fn confirm_remove(item: &BackgroundItem, title: &str, removal: Removal) {
                     }
                     Removal::PropertyList => remove_plist(&item, admin),
                 };
-                finish(item.id.clone(), failure);
+                finish(item.id, failure);
             });
             true
         }),
@@ -622,7 +622,7 @@ fn remove_plist(item: &BackgroundItem, admin: bool) -> Option<String> {
     if admin {
         // Stopping is tried first and fails harmlessly when it isn't running; the move is what
         // has to succeed, so its result is the script's.
-        let mv = shell::line(&["/bin/mv".to_string(), plist.clone(), dest]);
+        let mv = shell::line(&["/bin/mv".to_string(), plist, dest]);
         return shell::as_root(&stop.map_or(mv.clone(), |s| format!("{} ; {mv}", shell::line(&s)))).err().flatten();
     }
     if let Some(s) = stop {
