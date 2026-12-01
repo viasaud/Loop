@@ -7,12 +7,12 @@
 use crate::cf::DictExt;
 use crate::models::Pid;
 use crate::sys::ioreg;
-use std::collections::HashMap;
+use crate::fasthash::FastMap;
 
 /// Nanoseconds of GPU time per process, summed over all its connections. A process missing
 /// from the result has not used the GPU.
-pub fn per_process() -> HashMap<Pid, u64> {
-    let mut totals: HashMap<Pid, u64> = HashMap::new();
+pub fn per_process() -> FastMap<Pid, u64> {
+    let mut totals: FastMap<Pid, u64> = FastMap::default();
     ioreg::for_each("IOAccelerator", |accelerator| {
         ioreg::for_each_child(accelerator, "IOService", |child| {
             let creator = ioreg::property(child, "IOUserClientCreator");

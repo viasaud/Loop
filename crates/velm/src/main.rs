@@ -11,6 +11,7 @@ mod hotkey;
 mod mark;
 mod notify;
 mod pages;
+mod perf;
 mod settings;
 mod shell;
 mod status;

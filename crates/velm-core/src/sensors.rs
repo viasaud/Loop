@@ -37,8 +37,37 @@ const MISS_LIMIT: u32 = 3;
 
 struct Service {
     name: String,
+    /// What `describe` makes of its name: whether it is read when only the chip is asked for.
+    group: SensorGroup,
     service: cf::Owned,
     misses: u32,
+    /// Its last reading, shown until it is next read.
+    celsius: Option<f64>,
+}
+
+/// Which sensors are read at the pace asked for. Only the Sensors page shows every one;
+/// everything else (the sidebar, the menu bar, the history, the heat alert) needs the hottest
+/// chip temperature, and the battery's for when its gauge gives none. Each sensor is a round
+/// trip that waits on the chip's power manager (0.8 ms for a die, near 3 ms for the SSD), so
+/// leaving out the SSD, Wi-Fi, charger and palm rest, their SMC keys, the USB-C ports, the lid
+/// and the light saves about a seventh of a reading.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SensorScope {
+    /// The chip's and the battery's temperatures, and the fans; the other sensors once every
+    /// `REST_INTERVAL`, so the Sensors page has every row the moment it opens.
+    #[default]
+    Chip,
+    /// Every sensor: all temperatures, the fans, the USB-C ports, the lid and the light.
+    All,
+}
+
+/// How often the sensors outside the chip are read while the Sensors page is closed.
+pub const REST_INTERVAL: f64 = 60.0;
+
+impl SensorScope {
+    pub fn reads(self, group: SensorGroup) -> bool {
+        self == SensorScope::All || group.is_chip() || group == SensorGroup::Battery
+    }
 }
 
 /// A temperature key of the SMC's that Velm knows how to name, and its last reading.
@@ -69,6 +98,10 @@ pub struct SensorSampler {
     lid: Option<cf::Owned>,
     cached: SensorSnapshot,
     refreshed: Date,
+    /// The scope last asked for: a wider one reads again at once.
+    cached_scope: SensorScope,
+    /// When every sensor was last read.
+    rest_refreshed: Date,
 }
 
 // The HID client and SMC connection are only ever used from the thread that owns the sampler.
@@ -164,27 +197,41 @@ impl SensorSampler {
             lid: open_lid_sensor(),
             cached: SensorSnapshot::default(),
             refreshed: DISTANT_PAST,
+            cached_scope: SensorScope::Chip,
+            rest_refreshed: DISTANT_PAST,
         }
     }
 
-    /// Reads the sensors when `minimum_interval` has passed since the last time, else hands back
-    /// that reading. The SMC's own temperatures, a hundred or more round trips that cost about
-    /// a fifth of a millisecond each, are read at most every `smc_interval`.
-    pub fn sample(&mut self, now: Date, minimum_interval: f64, smc_interval: f64) -> SensorSnapshot {
-        if now - self.refreshed < minimum_interval {
+    /// Reads the sensors `scope` names when `minimum_interval` has passed since the last time,
+    /// else hands back that reading; the others keep their last reading. The SMC's own
+    /// temperatures, a hundred or more round trips that cost about a fifth of a millisecond
+    /// each, are read at most every `smc_interval`.
+    pub fn sample(&mut self, now: Date, minimum_interval: f64, smc_interval: f64, scope: SensorScope) -> SensorSnapshot {
+        let widened = scope == SensorScope::All && self.cached_scope == SensorScope::Chip;
+        if now - self.refreshed < minimum_interval && !widened {
             return self.cached.clone();
         }
+        if widened {
+            self.smc_refreshed = DISTANT_PAST;
+        }
         self.refreshed = now;
-        let mut temperatures = self.read_temperatures(now);
-        temperatures.extend(self.read_smc_temperatures(now, smc_interval));
+        self.cached_scope = scope;
+        let read = if scope == SensorScope::All || now - self.rest_refreshed >= REST_INTERVAL { SensorScope::All } else { SensorScope::Chip };
+        if read == SensorScope::All {
+            self.rest_refreshed = now;
+        }
+        let mut temperatures = self.read_temperatures(now, read);
+        temperatures.extend(self.read_smc_temperatures(now, smc_interval, read));
         temperatures.sort_by_key(|a| (group_index(a.group), sort_key(&a.name)));
-        let (ambient_lux, light_kelvin) = self.read_light();
+        let previous = std::mem::take(&mut self.cached);
+        let all = read == SensorScope::All;
+        let (ambient_lux, light_kelvin) = if all { self.read_light() } else { (previous.ambient_lux, previous.light_kelvin) };
         let snapshot = SensorSnapshot {
             temperatures,
             fans: self.read_fans(),
             thermal: thermal_state(),
-            ports: self.read_ports(),
-            lid_angle: self.read_lid(),
+            ports: if all { self.read_ports() } else { previous.ports },
+            lid_angle: if all { self.read_lid() } else { previous.lid_angle },
             ambient_lux,
             light_kelvin,
         };
@@ -197,7 +244,7 @@ impl SensorSampler {
         self.smc.as_mut()?.read_number("PSTR").filter(|&v| v > 0.0 && v < 1000.0)
     }
 
-    fn read_temperatures(&mut self, now: Date) -> Vec<TemperatureReading> {
+    fn read_temperatures(&mut self, now: Date, scope: SensorScope) -> Vec<TemperatureReading> {
         let Some(client) = &self.client else { return Vec::new() };
         if self.services.is_empty() || now - self.services_loaded > 300.0 {
             self.services_loaded = now;
@@ -209,28 +256,27 @@ impl SensorSampler {
                         let service = cf::CFArrayGetValueAtIndex(list.0, i);
                         let name = cf::Owned::new(IOHIDServiceClientCopyProperty(service, key.0)).map(|o| o.value());
                         // A calibration channel is never shown, so it is never read either.
-                        if let Some(Value::Str(name)) = name && describe(&name).is_some() {
+                        if let Some(Value::Str(name)) = name && let Some((_, group)) = describe(&name) {
                             cf::CFRetain(service);
-                            self.services.push(Service { name, service: cf::Owned(service), misses: 0 });
+                            self.services.push(Service { name, group, service: cf::Owned(service), misses: 0, celsius: None });
                         }
                     }
                 }
             }
         }
 
+        // A Mac whose sensors don't say which are the chip's has every one read.
+        let scope = if self.services.iter().any(|s| s.group.is_chip()) { scope } else { SensorScope::All };
         // Several services can share one name (one per power-management IC), so they are averaged.
         let mut sums: BTreeMap<String, (f64, u32)> = BTreeMap::new();
         for s in self.services.iter_mut().filter(|s| s.misses < MISS_LIMIT) {
-            let Some(event) = cf::Owned::new(unsafe { IOHIDServiceClientCopyEvent(s.service.0, TEMPERATURE_EVENT, 0, 0) }) else {
-                s.misses += 1;
-                continue;
-            };
-            let value = unsafe { IOHIDEventGetFloatValue(event.0, TEMPERATURE_FIELD) };
-            if !(value.is_finite() && value > 0.0 && value < 130.0) {
-                s.misses += 1;
-                continue;
+            if scope.reads(s.group) {
+                let event = cf::Owned::new(unsafe { IOHIDServiceClientCopyEvent(s.service.0, TEMPERATURE_EVENT, 0, 0) });
+                let value = event.map(|e| unsafe { IOHIDEventGetFloatValue(e.0, TEMPERATURE_FIELD) });
+                s.celsius = value.filter(|v| v.is_finite() && *v > 0.0 && *v < 130.0);
+                s.misses = if s.celsius.is_some() { 0 } else { s.misses + 1 };
             }
-            s.misses = 0;
+            let Some(value) = s.celsius else { continue };
             let e = sums.entry(s.name.clone()).or_insert((0.0, 0));
             e.0 += value;
             e.1 += 1;
@@ -275,7 +321,7 @@ impl SensorSampler {
 
     /// The SMC's temperatures that HID does not carry: each GPU core, the CPU clusters, the
     /// SSD's flash, the battery's cells, the Wi-Fi module, the charger and the palm rest.
-    fn read_smc_temperatures(&mut self, now: Date, interval: f64) -> Vec<TemperatureReading> {
+    fn read_smc_temperatures(&mut self, now: Date, interval: f64, scope: SensorScope) -> Vec<TemperatureReading> {
         let Some(smc) = self.smc.as_mut() else { return Vec::new() };
         if let Some(found) = self.smc_keys.as_ref().and_then(|r| r.try_recv().ok()) {
             self.smc_temperatures = Some(found);
@@ -285,7 +331,7 @@ impl SensorSampler {
         let Some(sensors) = self.smc_temperatures.as_mut() else { return Vec::new() };
         if now - self.smc_refreshed >= interval {
             self.smc_refreshed = now;
-            for t in sensors.iter_mut().filter(|t| t.misses < MISS_LIMIT) {
+            for t in sensors.iter_mut().filter(|t| t.misses < MISS_LIMIT && scope.reads(t.group)) {
                 if let Some(v) = smc.read_number(&t.key).filter(|v| v.is_finite() && *v > 0.0 && *v < 130.0) {
                     t.misses = 0;
                     t.celsius = Some(v);

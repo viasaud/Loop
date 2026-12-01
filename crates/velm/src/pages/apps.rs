@@ -1,7 +1,7 @@
 //! The apps that are running, ranked by one thing at a time. A row opens in place to show how the
 //! app has been doing and what can be done about it.
 
-use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, is_idle, metric_heads, percent_text, rank, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
+use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, is_idle, metric_heads, percent_text, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
 use super::text::plural;
 use crate::app::{ask, App, Pending};
 use crate::store::{AppMetric, AppSection, Selection};
@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use velm_core::format as fmt;
 use velm_core::inspector::ProcessAction;
-use velm_core::models::{AppGroup, Pid, ProcessSample, Snapshot};
+use velm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
 use velm_core::query::{ProcessQuery, QuerySubject};
 
 #[derive(Default)]
@@ -99,23 +99,24 @@ pub fn app_subject(a: &AppGroup, members: &[&ProcessSample], ports_by_pid: &Hash
     }
 }
 
-struct Listing {
-    sections: Vec<(AppSection, Vec<AppGroup>, bool)>,
+struct Listing<'a> {
+    sections: Vec<(AppSection, Vec<&'a AppGroup>, bool)>,
     order: Vec<String>,
     partial: HashMap<String, Vec<Pid>>,
     unrecognised: Vec<String>,
     filtering: bool,
 }
 
-fn listing(app: &App, held: Option<&Vec<String>>) -> Listing {
+/// The rows to show, in order, by section. `procs` is the snapshot's process list, shared, so the
+/// rows can point into it rather than copy every app.
+fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>) -> Listing<'a> {
     let st = &app.store;
     let s = &st.snapshot;
-    let by_pid: HashMap<Pid, &ProcessSample> = s.processes.processes.iter().map(|p| (p.pid, p)).collect();
+    let by_pid: HashMap<Pid, &ProcessSample> = procs.processes.iter().map(|p| (p.pid, p)).collect();
     let query = ProcessQuery::new(&st.search);
     let ports_by_pid = if query.is_empty() { HashMap::new() } else { ports_by_pid(s) };
     let mut partial = HashMap::new();
-    let filtered: Vec<AppGroup> = s
-        .processes
+    let filtered: Vec<&AppGroup> = procs
         .apps
         .iter()
         .filter(|a| {
@@ -163,32 +164,33 @@ fn listing(app: &App, held: Option<&Vec<String>>) -> Listing {
             }
             true
         })
-        .cloned()
         .collect();
     let m = metric(app);
     let by_name = st.apps_by_name;
-    let mut sorted = filtered;
-    sorted.sort_by(|l, r| {
-        if by_name {
-            return l.name.to_lowercase().cmp(&r.name.to_lowercase()).then(l.id.cmp(&r.id));
-        }
-        let (a, b) = (rank(l, m, s), rank(r, m, s));
-        b.total_cmp(&a)
-            .then(((r.cpu * 10.0).round()).total_cmp(&(l.cpu * 10.0).round()))
-            .then(l.name.to_lowercase().cmp(&r.name.to_lowercase()))
-            .then(l.id.cmp(&r.id))
-    });
+    // Each row's keys worked out once, not in every comparison: a name lowercased, and the
+    // column's full scale (for some columns, the busiest app of all), found again per
+    // comparison, made sorting most of the cost of laying out the page.
+    let scale = super::common::full(m, s);
+    let mut keyed: Vec<(f64, f64, String, &AppGroup)> = filtered
+        .into_iter()
+        .map(|a| {
+            let (rank, cpu) = if by_name { (0.0, 0.0) } else { (super::common::rank(a, m, scale), (a.cpu * 10.0).round()) };
+            (rank, cpu, a.name.to_lowercase(), a)
+        })
+        .collect();
+    keyed.sort_by(|l, r| r.0.total_cmp(&l.0).then(r.1.total_cmp(&l.1)).then_with(|| l.2.cmp(&r.2)).then_with(|| l.3.id.cmp(&r.3.id)));
+    let mut sorted: Vec<&AppGroup> = keyed.into_iter().map(|(_, _, _, a)| a).collect();
     if let Some(order) = held {
         // The order from when the pointer arrived; anything new since goes after it.
         let place: HashMap<&String, usize> = order.iter().enumerate().map(|(i, k)| (k, i)).collect();
-        let mut known: Vec<AppGroup> = sorted.iter().filter(|a| place.contains_key(&a.id)).cloned().collect();
+        let (mut known, new): (Vec<&AppGroup>, Vec<&AppGroup>) = sorted.into_iter().partition(|a| place.contains_key(&a.id));
         known.sort_by_key(|a| place[&a.id]);
-        known.extend(sorted.iter().filter(|a| !place.contains_key(&a.id)).cloned());
+        known.extend(new);
         sorted = known;
     }
     let mut out = Listing { sections: Vec::new(), order: Vec::new(), partial, unrecognised: query.unrecognised.clone(), filtering: !query.is_empty() };
     for kind in [AppSection::Apps, AppSection::Background, AppSection::System] {
-        let apps: Vec<AppGroup> = sorted.iter().filter(|a| section_of(a) == kind).cloned().collect();
+        let apps: Vec<&AppGroup> = sorted.iter().copied().filter(|a| section_of(a) == kind).collect();
         if apps.is_empty() {
             continue;
         }
@@ -237,7 +239,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         }
     }
     let held = app.page_state.apps.held.clone();
-    let l = listing(app, held.as_ref());
+    let procs = app.store.snapshot.processes.clone();
+    let l = listing(app, &procs, held.as_ref());
     app.page_state.apps.order = l.order.clone();
     let app = &*app;
     let st = &app.store;

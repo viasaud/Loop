@@ -1,0 +1,67 @@
+//! Frame timings, for working on Velm's speed: run any build with `VELM_PERF=1` and every ten
+//! seconds it prints, per surface and page, how many passes it made and what they cost (the
+//! measuring pass and the painting pass apart), and how tall the surface was. Off, it costs one
+//! check of a flag per pass.
+
+use crate::ui::canvas::Surface;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use velm_core::link::PageId as Page;
+
+/// Whether timings are being taken: `VELM_PERF` is set in the environment.
+pub fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VELM_PERF").is_some())
+}
+
+#[derive(Default)]
+struct Totals {
+    passes: u32,
+    time: Duration,
+    worst: Duration,
+    height: f64,
+}
+
+struct Report {
+    since: Instant,
+    /// By surface, page and whether the pass only measured.
+    totals: BTreeMap<(&'static str, &'static str, bool), Totals>,
+}
+
+thread_local! {
+    static REPORT: RefCell<Option<Report>> = const { RefCell::new(None) };
+}
+
+/// Counts one pass over a surface that took `time`.
+pub fn record(surface: Surface, page: Page, dry: bool, time: Duration, height: f64) {
+    REPORT.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let report = cell.get_or_insert_with(|| Report { since: Instant::now(), totals: BTreeMap::new() });
+        let surface = match surface {
+            Surface::Sidebar => "sidebar",
+            Surface::Page => "page",
+        };
+        let t = report.totals.entry((surface, page.raw(), dry)).or_default();
+        t.passes += 1;
+        t.time += time;
+        t.worst = t.worst.max(time);
+        t.height = height;
+        let elapsed = report.since.elapsed();
+        if elapsed >= Duration::from_secs(10) {
+            for ((surface, page, dry), t) in &report.totals {
+                let average = t.time.as_secs_f64() * 1000.0 / t.passes.max(1) as f64;
+                let share = t.time.as_secs_f64() / elapsed.as_secs_f64() * 100.0;
+                eprintln!(
+                    "velm perf: {surface:<7} {page:<10} {:<7} {:>4} passes  {average:6.2} ms each  {:6.2} ms worst  {share:5.2}% of a core  {:.0} pt tall",
+                    if *dry { "measure" } else { "paint" },
+                    t.passes,
+                    t.worst.as_secs_f64() * 1000.0,
+                    t.height,
+                );
+            }
+            *cell = None;
+        }
+    });
+}

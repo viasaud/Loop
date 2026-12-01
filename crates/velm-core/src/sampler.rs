@@ -9,7 +9,7 @@ use crate::memory::{GpuSampler, MemorySampler};
 use crate::models::{DeveloperSnapshot, ProcessSnapshot, SensorGroup, Snapshot};
 use crate::network::{NetTopMonitor, NetworkSampler};
 use crate::processes::ProcessSampler;
-use crate::sensors::SensorSampler;
+use crate::sensors::{SensorSampler, SensorScope};
 use crate::sys::{self, Date};
 use std::collections::HashMap;
 
@@ -35,6 +35,8 @@ pub struct SamplerOptions {
     /// Read clock speeds and power from IOReport, a few milliseconds a time, for the pages
     /// that show them.
     pub chip: bool,
+    /// Which sensors to read: every one only for the Sensors page.
+    pub sensors: SensorScope,
 }
 
 impl Default for SamplerOptions {
@@ -47,6 +49,7 @@ impl Default for SamplerOptions {
             sensor_interval: 1.5,
             smc_interval: 30.0,
             chip: false,
+            sensors: SensorScope::Chip,
         }
     }
 }
@@ -66,7 +69,7 @@ pub struct Sampler {
     net_top: NetTopMonitor,
     last_sample: Option<Date>,
     last_process_sample: Option<Date>,
-    last_processes: ProcessSnapshot,
+    last_processes: std::sync::Arc<ProcessSnapshot>,
     last_developer: DeveloperSnapshot,
     /// The SMC's whole-system watts and when they were read: refreshed with the battery's own
     /// figures, every few seconds, not every sample.
@@ -95,7 +98,7 @@ impl Sampler {
             net_top: NetTopMonitor::default(),
             last_sample: None,
             last_process_sample: None,
-            last_processes: ProcessSnapshot::default(),
+            last_processes: Default::default(),
             last_developer: DeveloperSnapshot::default(),
             system_power: (f64::NEG_INFINITY, None),
         }
@@ -112,7 +115,7 @@ impl Sampler {
         s.gpu = self.gpu.sample();
         s.disk = self.disk.sample(interval, now);
         s.network = self.network.sample(interval, now);
-        s.sensors = self.sensors.sample(now, options.sensor_interval, options.smc_interval);
+        s.sensors = self.sensors.sample(now, options.sensor_interval, options.smc_interval, options.sensors);
         if options.chip
             && let Some(chip) = self.chip.sample(now, 15.0)
         {
@@ -149,7 +152,7 @@ impl Sampler {
             self.processes.restricted_interval = options.restricted_interval;
             if let Some(fresh) = self.processes.sample(process_interval, now, &traffic) {
                 self.last_process_sample = Some(now);
-                self.last_processes = fresh;
+                self.last_processes = std::sync::Arc::new(fresh);
             }
             if options.developer {
                 self.last_developer = self.developer.sample(&self.last_processes, now, 4.0);

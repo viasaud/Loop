@@ -308,6 +308,7 @@ impl App {
 
     /// Renders a surface: measuring when `dry`, drawing otherwise. Returns its height.
     fn render(&mut self, surface: Surface, bounds: Rect, dry: bool) -> f64 {
+        let started = crate::perf::enabled().then(std::time::Instant::now);
         let state = self.surfaces.entry(surface).or_default();
         let (mouse, pressed) = (state.mouse, state.pressed);
         let mut views = std::mem::take(&mut self.views);
@@ -327,6 +328,9 @@ impl App {
             }
             let state = self.surfaces.entry(surface).or_default();
             state.hits = hits;
+        }
+        if let Some(started) = started {
+            crate::perf::record(surface, self.store.page, dry, started.elapsed(), h);
         }
         h
     }

@@ -12,6 +12,7 @@ pub mod developer;
 pub mod discharge;
 pub mod disk;
 pub mod display;
+pub mod fasthash;
 pub mod format;
 pub mod gputime;
 pub mod history;

@@ -16,36 +16,36 @@ struct Info {
     addresses: HashMap<String, String>,
 }
 
-struct Counter {
-    name: String,
-    bytes_in: u64,
-    bytes_out: u64,
+/// One link counted toward throughput, and its byte counters when last read.
+struct Link {
+    index: u32,
+    counters: Option<(u64, u64)>,
 }
 
 pub struct NetworkSampler {
-    last_in: Option<u64>,
-    last_out: Option<u64>,
     session_in: u64,
     session_out: u64,
     info: Info,
     info_refreshed: Date,
-    /// Interface names by index. Looking one up walks every address on the Mac, so each is
-    /// looked up once and kept until the rest of the network details are next refreshed.
-    interface_names: HashMap<u16, String>,
-    counter_buffer: Vec<u8>,
+    /// Every interface by name, in the kernel's order, as of the last refresh.
+    names: Vec<String>,
+    /// The hardware links (`en`, `pdp_ip`) whose traffic makes the totals.
+    links: Vec<Link>,
+    /// What System Settings calls the primary interface, kept until the primary changes:
+    /// finding it asks the configuration daemon for every interface on the Mac.
+    kind: Option<(String, Option<String>)>,
 }
 
 impl Default for NetworkSampler {
     fn default() -> Self {
         NetworkSampler {
-            last_in: None,
-            last_out: None,
             session_in: 0,
             session_out: 0,
             info: Info::default(),
             info_refreshed: DISTANT_PAST,
-            interface_names: HashMap::new(),
-            counter_buffer: Vec::new(),
+            names: Vec::new(),
+            links: Vec::new(),
+            kind: None,
         }
     }
 }
@@ -59,41 +59,43 @@ impl NetworkSampler {
     pub fn sample(&mut self, interval: f64, now: Date) -> NetworkSnapshot {
         let mut snapshot = NetworkSnapshot::default();
         if now - self.info_refreshed > 10.0 {
-            self.info = read_info();
+            self.refresh();
             self.info_refreshed = now;
-            self.interface_names.clear();
         }
-        let counters = self.read_counters();
-        let (mut total_in, mut total_out) = (0u64, 0u64);
-        for c in counters.iter().filter(|c| is_physical(&c.name)) {
-            total_in = total_in.wrapping_add(c.bytes_in);
-            total_out = total_out.wrapping_add(c.bytes_out);
+        // Each link is read by itself, a few microseconds each, rather than every interface on
+        // the Mac at once (tens of them, with tunnels and bridges: up to a quarter of a
+        // millisecond). Each link's change is added up apart, so a link that comes or goes, or
+        // whose counter starts again, adds nothing that tick instead of its whole history.
+        let (mut down, mut up) = (0u64, 0u64);
+        for link in &mut self.links {
+            let fresh = link_counters(link.index);
+            if let (Some((last_in, last_out)), Some((now_in, now_out))) = (link.counters, fresh) {
+                down = down.wrapping_add(now_in.saturating_sub(last_in));
+                up = up.wrapping_add(now_out.saturating_sub(last_out));
+            }
+            link.counters = fresh;
         }
-        if let (Some(li), Some(lo)) = (self.last_in, self.last_out) && interval > 0.0 {
-            // A counter that goes backwards means an interface went away; skip that tick.
-            let di = total_in.saturating_sub(li);
-            let d_out = total_out.saturating_sub(lo);
-            snapshot.down_rate = di as f64 / interval;
-            snapshot.up_rate = d_out as f64 / interval;
-            self.session_in = self.session_in.wrapping_add(di);
-            self.session_out = self.session_out.wrapping_add(d_out);
+        if interval > 0.0 {
+            snapshot.down_rate = down as f64 / interval;
+            snapshot.up_rate = up as f64 / interval;
+            self.session_in = self.session_in.wrapping_add(down);
+            self.session_out = self.session_out.wrapping_add(up);
         }
-        self.last_in = Some(total_in);
-        self.last_out = Some(total_out);
         snapshot.session_in = self.session_in;
         snapshot.session_out = self.session_out;
         snapshot.primary_interface = self.info.primary.clone();
         snapshot.primary_kind = self.info.kind.clone();
         snapshot.router = self.info.router.clone();
         snapshot.dns = self.info.dns.clone();
-        snapshot.interfaces = counters
+        snapshot.interfaces = self
+            .names
             .iter()
-            .filter_map(|c| {
-                let ipv4 = self.info.addresses.get(&c.name).cloned();
-                if (ipv4.is_none() && Some(&c.name) != self.info.primary.as_ref()) || c.name.starts_with("lo") {
+            .filter_map(|name| {
+                let ipv4 = self.info.addresses.get(name).cloned();
+                if (ipv4.is_none() && Some(name) != self.info.primary.as_ref()) || name.starts_with("lo") {
                     return None;
                 }
-                Some(NetworkInterface { name: c.name.clone(), ipv4 })
+                Some(NetworkInterface { name: name.clone(), ipv4 })
             })
             .collect();
         snapshot.vpn_active = snapshot.interfaces.iter().any(|i| {
@@ -102,66 +104,68 @@ impl NetworkSampler {
         snapshot
     }
 
-    fn interface_name(&mut self, index: u16) -> Option<String> {
-        if let Some(n) = self.interface_names.get(&index) {
-            return Some(n.clone());
+    /// Reads the slow-changing details again: the interfaces, addresses, router and DNS.
+    fn refresh(&mut self) {
+        self.info = read_info();
+        if let Some(primary) = self.info.primary.clone() {
+            let kind = match &self.kind {
+                Some((name, kind)) if *name == primary => kind.clone(),
+                _ => display_name(&primary).or_else(|| primary.starts_with("utun").then(|| "VPN".to_string())),
+            };
+            self.info.kind = kind.clone();
+            self.kind = Some((primary, kind));
         }
-        let mut buf = [0 as c_char; libc::IF_NAMESIZE + 1];
-        let r = unsafe { libc::if_indextoname(index as u32, buf.as_mut_ptr()) };
-        if r.is_null() {
-            return None;
+        let interfaces = interfaces();
+        let mut links = Vec::new();
+        for (index, _) in interfaces.iter().filter(|(_, n)| is_physical(n)) {
+            // A link already known keeps its counters, so the next tick still has a rate.
+            let counters = self.links.iter().find(|l| l.index == *index).and_then(|l| l.counters);
+            links.push(Link { index: *index, counters });
         }
-        let name = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
-        self.interface_names.insert(index, name.clone());
-        Some(name)
+        self.links = links;
+        self.names = interfaces.into_iter().map(|(_, n)| n).collect();
     }
+}
 
-    fn read_counters(&mut self) -> Vec<Counter> {
-        const NET_RT_IFLIST2: i32 = 6;
-        const RTM_IFINFO2: u8 = 0x12;
-        let mut mib = [libc::CTL_NET, libc::PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0];
-        let mut length = 0usize;
-        unsafe {
-            if libc::sysctl(mib.as_mut_ptr(), 6, std::ptr::null_mut(), &mut length, std::ptr::null_mut(), 0) != 0 || length == 0 {
-                return Vec::new();
-            }
-            // Room to spare, so an interface that appears between the two calls still fits.
-            length += 4096;
-            if self.counter_buffer.len() < length {
-                self.counter_buffer = vec![0; length];
-            }
-            length = self.counter_buffer.len();
-            if libc::sysctl(mib.as_mut_ptr(), 6, self.counter_buffer.as_mut_ptr() as *mut _, &mut length, std::ptr::null_mut(), 0) != 0 {
-                return Vec::new();
-            }
+/// Every network interface's index and name, in the kernel's order.
+fn interfaces() -> Vec<(u32, String)> {
+    let mut result = Vec::new();
+    unsafe {
+        let list = libc::if_nameindex();
+        if list.is_null() {
+            return result;
         }
-        let buffer = std::mem::take(&mut self.counter_buffer);
-        let mut result = Vec::new();
-        let mut offset = 0usize;
-        let u16_at = |o: usize| u16::from_ne_bytes([buffer[o], buffer[o + 1]]);
-        let u64_at = |o: usize| u64::from_ne_bytes(buffer[o..o + 8].try_into().unwrap());
-        // if_msghdr2: msglen at 0, type at 3, index at 12, if_data64 at 32
-        // (its byte counters at +64 and +72); 160 bytes in all.
-        while offset + 4 <= length {
-            let message_length = u16_at(offset) as usize;
-            if message_length == 0 {
-                break;
-            }
-            if buffer[offset + 3] == RTM_IFINFO2 && offset + 160 <= length {
-                let index = u16_at(offset + 12);
-                if let Some(name) = self.interface_name(index) {
-                    result.push(Counter {
-                        name,
-                        bytes_in: u64_at(offset + 32 + 64),
-                        bytes_out: u64_at(offset + 32 + 72),
-                    });
-                }
-            }
-            offset += message_length;
+        let mut cursor = list;
+        while (*cursor).if_index != 0 && !(*cursor).if_name.is_null() {
+            result.push(((*cursor).if_index, CStr::from_ptr((*cursor).if_name).to_string_lossy().into_owned()));
+            cursor = cursor.add(1);
         }
-        self.counter_buffer = buffer;
-        result
+        libc::if_freenameindex(list);
     }
+    result
+}
+
+/// One interface's bytes received and sent since it came up, from its interface MIB entry.
+/// These are the full 64-bit counters: the routing table's interface list hands a process
+/// without privileges only their low 32 bits, which wrap every 4 GB.
+fn link_counters(index: u32) -> Option<(u64, u64)> {
+    // net.link.generic.ifdata.<index>.general: a struct ifmibdata, whose if_data64 starts 52
+    // bytes in (16 for the name, then nine 32-bit fields), with the byte counters 64 and 72
+    // bytes into that.
+    const PF_LINK: i32 = 18;
+    const NETLINK_GENERIC: i32 = 0;
+    const IFMIB_IFDATA: i32 = 2;
+    const IFDATA_GENERAL: i32 = 1;
+    const DATA: usize = 52;
+    let mut mib = [libc::CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, index as i32, IFDATA_GENERAL];
+    let mut buffer = [0u8; 256];
+    let mut length = buffer.len();
+    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 6, buffer.as_mut_ptr().cast(), &mut length, std::ptr::null_mut(), 0) } == 0;
+    if !ok || length < DATA + 80 {
+        return None;
+    }
+    let u64_at = |o: usize| u64::from_ne_bytes(buffer[o..o + 8].try_into().unwrap_or_default());
+    Some((u64_at(DATA + 64), u64_at(DATA + 72)))
 }
 
 #[link(name = "SystemConfiguration", kind = "framework")]
@@ -199,10 +203,6 @@ fn read_info() -> Info {
             .map(|s| s.split('%').next().unwrap_or(s).to_string())
             .collect();
     }
-    if let Some(primary) = &info.primary {
-        info.kind = display_name(primary).or_else(|| primary.starts_with("utun").then(|| "VPN".to_string()));
-    }
-
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut list) != 0 || list.is_null() {

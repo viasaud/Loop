@@ -4,7 +4,8 @@
 use crate::gputime;
 use crate::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Uid};
 use crate::sys::{self, sysctl, Date, DISTANT_PAST};
-use std::collections::{HashMap, HashSet};
+use crate::fasthash::{self, FastMap};
+use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::{Mutex, OnceLock};
 
@@ -380,6 +381,10 @@ struct Static {
     responsible: Pid,
     user: String,
     is_system: bool,
+    /// The owner it had when the kernel last refused its accounting. Another user's processes
+    /// are refused every time, a third of all processes, so each is asked once, and again only
+    /// if its owner changes (a process that sets its user ID).
+    refused_as: Option<Uid>,
 }
 
 #[derive(Clone, Copy)]
@@ -398,12 +403,12 @@ struct Restricted {
 }
 
 pub struct ProcessSampler {
-    statics: HashMap<Pid, Static>,
-    counters: HashMap<Pid, Counters>,
-    restricted: HashMap<Pid, Restricted>,
+    statics: FastMap<Pid, Static>,
+    counters: FastMap<Pid, Counters>,
+    restricted: FastMap<Pid, Restricted>,
     /// GPU time each process had used at the last reading, with its start time so a reused
     /// process number never inherits another process's total.
-    gpu_times: HashMap<Pid, (Date, u64)>,
+    gpu_times: FastMap<Pid, (Date, u64)>,
     restricted_refreshed: Date,
     pub restricted_interval: f64,
     my_uid: Uid,
@@ -412,10 +417,10 @@ pub struct ProcessSampler {
 impl Default for ProcessSampler {
     fn default() -> Self {
         ProcessSampler {
-            statics: HashMap::new(),
-            counters: HashMap::new(),
-            restricted: HashMap::new(),
-            gpu_times: HashMap::new(),
+            statics: FastMap::default(),
+            counters: FastMap::default(),
+            restricted: FastMap::default(),
+            gpu_times: FastMap::default(),
             restricted_refreshed: DISTANT_PAST,
             restricted_interval: 3.5,
             my_uid: unsafe { libc::getuid() },
@@ -430,10 +435,10 @@ impl ProcessSampler {
         self.refresh_restricted(now);
 
         let mut samples = Vec::with_capacity(list.len());
-        let mut seen: HashSet<Pid> = HashSet::with_capacity(list.len());
-        let mut next_counters = HashMap::with_capacity(list.len());
+        let mut seen = fasthash::set_with_capacity(list.len());
+        let mut next_counters = fasthash::map_with_capacity(list.len());
         let gpu_now = gputime::per_process();
-        let mut next_gpu = HashMap::new();
+        let mut next_gpu = fasthash::map_with_capacity(gpu_now.len());
         let tb = timebase();
 
         for info in &list {
@@ -456,7 +461,7 @@ impl ProcessSampler {
                 let is_system = is_system_path(&p) || (uid != self.my_uid && uid < 500);
                 self.statics.insert(
                     pid,
-                    Static { start, name, path: p, responsible: responsible(pid), user: user_name(uid), is_system },
+                    Static { start, name, path: p, responsible: responsible(pid), user: user_name(uid), is_system, refused_as: None },
                 );
             }
             let fixed = &self.statics[&pid];
@@ -470,7 +475,11 @@ impl ProcessSampler {
             s.is_suspended = info.stat == SSTOP;
             s.is_system = fixed.is_system;
 
-            if let Some(u) = rusage(pid) {
+            let accounting = if fixed.refused_as == Some(uid) { None } else { rusage(pid) };
+            if accounting.is_none() && uid != self.my_uid && fixed.refused_as != Some(uid) && let Some(f) = self.statics.get_mut(&pid) {
+                f.refused_as = Some(uid);
+            }
+            if let Some(u) = accounting {
                 let cpu_time = (u.user_time + u.system_time) as f64 * tb / 1e9;
                 let current = Counters {
                     cpu_time,
@@ -530,7 +539,7 @@ impl ProcessSampler {
         if rows.is_empty() {
             return;
         }
-        let mut next = HashMap::with_capacity(rows.len());
+        let mut next = fasthash::map_with_capacity(rows.len());
         for (pid, cpu_time, memory) in rows {
             let mut cpu = 0.0;
             if let Some(prev) = self.restricted.get(&pid) && elapsed < 60.0 && cpu_time >= prev.cpu_time {
@@ -577,11 +586,12 @@ pub fn parse_cpu_time(text: &str) -> Option<f64> {
 
 /// Rolls helper processes up into the app that is responsible for them.
 pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
-    let index_by_pid: HashMap<Pid, usize> = processes.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+    let mut index_by_pid: FastMap<Pid, usize> = fasthash::map_with_capacity(processes.len());
+    index_by_pid.extend(processes.iter().enumerate().map(|(i, p)| (p.pid, i)));
     // Where each group is: by the process that leads it, so the path is taken apart once per
     // leader rather than once per process, and by its key, for an app that has several leaders.
-    let mut slot_by_leader: HashMap<Pid, usize> = HashMap::new();
-    let mut slot_by_key: HashMap<String, usize> = HashMap::new();
+    let mut slot_by_leader: FastMap<Pid, usize> = fasthash::map_with_capacity(processes.len());
+    let mut slot_by_key: FastMap<String, usize> = fasthash::map_with_capacity(processes.len() / 2);
     let mut groups: Vec<AppGroup> = Vec::new();
     for process in processes {
         let leader_index = index_by_pid.get(&process.responsible_pid).copied();

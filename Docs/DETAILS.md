@@ -112,6 +112,28 @@ read on a thread of its own that hands its memory back when done. Sampling slows
 on show: temperatures, the process list and `ps` are read less often while only the menu bar item
 is visible.
 
+Sampling asks the system for no more than is shown. Only the Sensors page reads every sensor
+at its own pace: everywhere else the chip's temperatures are enough (for the hottest reading, its
+history and the heat alert), and the rest are read once a minute so the page has every row the
+moment it opens. Network throughput reads each hardware link's own counters (a few microseconds) rather
+than the list of every interface, and takes their full 64-bit values, which that list cuts to 32
+bits for an app without privileges. The process list is shared between readings rather than
+copied, another user's process is asked for its accounting once rather than every second (the
+kernel refuses it every time), and the tables rebuilt each reading use a fast hash.
+
+### Measuring
+
+Three tools, so a change to Velm's speed is judged by numbers:
+
+```sh
+cargo run --release -p velm-core --example bench    # what each reading costs, one at a time
+VELM_PERF=1 target/release/velm --tab apps          # every 10 s: each page's measuring and painting passes
+cargo build --profile perf                           # a release build with symbols, for `sample` or Instruments
+```
+
+`bench` prints each reading's median time, its slowest, and the processor time it used, which
+tells a reading that works from one that waits on the kernel or a sensor.
+
 ## How state changes
 
 Everything the interface shows lives in one `Store` on the main thread; pages are drawn from it on

@@ -81,9 +81,20 @@ pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_color(fraction) }
 }
 
+
+/// Two apps in the order of their names, ignoring case, then of their ids: without making a
+/// lowercase copy of each name, as a sort compares the same rows many times.
+pub fn by_name(a: &AppGroup, b: &AppGroup) -> std::cmp::Ordering {
+    fn lower(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars().flat_map(char::to_lowercase)
+    }
+    lower(&a.name).cmp(lower(&b.name)).then_with(|| a.id.cmp(&b.id))
+}
+
 /// The figure a list sorts by, rounded to what it shows: rows that read the same are a tie.
-pub fn rank(app: &AppGroup, column: AppMetric, s: &Snapshot) -> f64 {
-    (column.value(app) / full(column, s) * 10_000.0).round()
+/// `scale` is the column's `full`, found once for the whole list.
+pub fn rank(app: &AppGroup, column: AppMetric, scale: f64) -> f64 {
+    (column.value(app) / scale * 10_000.0).round()
 }
 
 /// A tooltip that repeats a name only when the name is cut short where it is drawn: one that
@@ -217,9 +228,10 @@ pub fn pick_top<'a>(app: &'a App, ui: &mut Ui, key: &str, metric: AppMetric, cou
     }
     if shown.is_empty() && by_share {
         // Rounded to what the rows show, so rows that read the same tie and fall back to name.
-        let s = &app.store.snapshot;
-        let mut ranked: Vec<(&AppGroup, f64)> = all.iter().map(|a| (a, rank(a, metric, s))).filter(|(_, r)| *r > 0.0).collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase())).then(a.0.id.cmp(&b.0.id)));
+        // The scale is found once: for some figures it is the busiest app, a pass over them all.
+        let scale = full(metric, &app.store.snapshot);
+        let mut ranked: Vec<(&AppGroup, f64)> = all.iter().map(|a| (a, rank(a, metric, scale))).filter(|(_, r)| *r > 0.0).collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| by_name(a.0, b.0)));
         shown = ranked.into_iter().take(count).map(|r| r.0).collect();
     } else if shown.is_empty() {
         let mut list: Vec<(&AppGroup, f64, String)> =
@@ -228,7 +240,7 @@ pub fn pick_top<'a>(app: &'a App, ui: &mut Ui, key: &str, metric: AppMetric, cou
             if a.2 != b.2 {
                 return b.1.total_cmp(&a.1);
             }
-            a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()).then(a.0.id.cmp(&b.0.id))
+            by_name(a.0, b.0)
         });
         shown = list.into_iter().take(count).map(|l| l.0).collect();
     }

@@ -617,7 +617,9 @@ pub struct Snapshot {
     pub network: NetworkSnapshot,
     pub battery: BatterySnapshot,
     pub sensors: SensorSnapshot,
-    pub processes: ProcessSnapshot,
+    /// Shared, not copied: the list is read every few seconds at most, while a sample is
+    /// taken every second, and each copy would be hundreds of processes and their names.
+    pub processes: std::sync::Arc<ProcessSnapshot>,
     pub developer: DeveloperSnapshot,
 }
 

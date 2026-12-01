@@ -4,7 +4,7 @@ members = ["crates/velm-core", "crates/velm"]
 
 # Velm's one version number: bump it here.
 [workspace.package]
-version = "1.2.5"
+version = "1.2.6"
 rust-version = "1.88"
 
 [profile.release]
@@ -13,3 +13,9 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# A release build that keeps its symbols, for `sample`, Instruments and `Scripts/profile.sh`.
+[profile.perf]
+inherits = "release"
+debug = "line-tables-only"
+strip = false

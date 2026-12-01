@@ -685,8 +685,7 @@ fn snapshot(at: f64, apps: Vec<ProcessSample>, pressure: MemoryPressure, cpu: f6
     s.memory.pressure = pressure;
     // Eight cores, so a share of the Mac comes out the same on any machine the tests run on.
     s.cpu.cores = vec![CoreLoad { kind: CoreKind::Performance, user: 0.0, system: 0.0 }; 8];
-    s.processes.apps = processes::group(&apps);
-    s.processes.processes = apps;
+    s.processes = std::sync::Arc::new(ProcessSnapshot { apps: processes::group(&apps), processes: apps });
     s
 }
 
@@ -863,6 +862,40 @@ fn insights_round_trip_as_swift_wrote_them() {
     assert_eq!(back["since"], serde_json::json!(786000000.0));
 }
 
+#[test]
+fn the_fast_map_is_a_map() {
+    use velm_core::fasthash::{map_with_capacity, FastMap};
+    let mut m: FastMap<String, usize> = map_with_capacity(4);
+    for i in 0..2000 {
+        m.insert(format!("/Applications/App {i}.app"), i);
+    }
+    assert_eq!(m.len(), 2000);
+    assert_eq!(m.get("/Applications/App 1234.app"), Some(&1234));
+    assert_eq!(m.get("/Applications/App 1234.ap"), None);
+    // Keys that differ only in length, or by a trailing zero byte, stay apart.
+    let mut short: FastMap<&str, u8> = FastMap::default();
+    short.insert("a", 1);
+    short.insert("a\0", 2);
+    short.insert("", 3);
+    assert_eq!((short["a"], short["a\0"], short[""]), (1, 2, 3));
+}
+
+#[test]
+fn only_the_sensors_page_reads_every_sensor() {
+    use velm_core::sensors::SensorScope;
+    for g in SensorGroup::ALL {
+        assert!(SensorScope::All.reads(g));
+    }
+    // What the sidebar, menu bar, history and heat alert need: the chip, and the battery for
+    // when its gauge reports no temperature.
+    assert!(SensorScope::Chip.reads(SensorGroup::Cpu));
+    assert!(SensorScope::Chip.reads(SensorGroup::Gpu));
+    assert!(SensorScope::Chip.reads(SensorGroup::Battery));
+    for g in [SensorGroup::Storage, SensorGroup::Wireless, SensorGroup::Charger, SensorGroup::Enclosure, SensorGroup::Other] {
+        assert!(!SensorScope::Chip.reads(g), "{g:?}");
+    }
+}
+
 // MARK: - Live system
 
 /// These read the real machine, so they check shape and sanity rather than exact values. A
@@ -889,4 +922,7 @@ fn a_sample_looks_like_a_mac() {
     // Every process belongs to exactly one group.
     assert_eq!(s.processes.apps.iter().map(|a| a.pids.len()).sum::<usize>(), s.processes.processes.len());
     assert!(s.processes.process(std::process::id() as i32).is_some());
+    // Throughput is a rate over the gap between the two samples, never negative.
+    assert!(s.network.down_rate.is_finite() && s.network.down_rate >= 0.0);
+    assert!(s.network.up_rate.is_finite() && s.network.up_rate >= 0.0);
 }

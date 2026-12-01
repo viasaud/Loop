@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage};
 use velm_core::background::{self, BackgroundItem};
+use velm_core::sensors::SensorScope;
 use velm_core::link::PageId as Page;
 use velm_core::discharge::{self, DischargeSession, Origin};
 use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord, RingBuffer, TimedValue};
@@ -573,6 +574,7 @@ impl Store {
             // them every few seconds, everything else twice a minute.
             smc_interval: if self.window_visible && self.page == Page::Sensors { 3.0 } else { 30.0 },
             chip: self.window_visible && (self.page == Page::Cpu || self.page == Page::Gpu),
+            sensors: if self.window_visible && self.page == Page::Sensors { SensorScope::All } else { SensorScope::Chip },
         };
         let interval = self.interval();
         let mut cfg = self.shared.config.lock().unwrap();
