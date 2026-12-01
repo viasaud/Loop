@@ -26,8 +26,8 @@ mod mark;
 #[allow(dead_code)]
 #[path = "../app_icon.rs"]
 mod app_icon;
-use app_icon::{Variant, SCALE, STROKE, VARIANTS};
-use mark::{RAYS, TURN_DEGREES, ZIGZAGS};
+use app_icon::{Variant, SCALE, VARIANTS};
+use mark::{RAYS, RAY_STROKE, STROKE, TURN_DEGREES, ZIGZAGS};
 
 /// The tile within an icon's 1024-point canvas, as macOS lays icons out.
 const TILE: f64 = 824.0;
@@ -46,9 +46,9 @@ fn color(hex: u32) -> objc2::rc::Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
 }
 
-/// The icon's three layers, top zigzag, bottom zigzag and rays, with their colours.
-fn layers(v: &Variant) -> [(&'static str, Vec<&'static str>, u32); 3] {
-    [("top", vec![ZIGZAGS[0]], v.top), ("bottom", vec![ZIGZAGS[1]], v.bottom), ("rays", RAYS.to_vec(), v.rays)]
+/// The icon's three layers, top zigzag, bottom zigzag and rays, with their colours and strokes.
+fn layers(v: &Variant) -> [(&'static str, Vec<&'static str>, u32, f64); 3] {
+    [("top", vec![ZIGZAGS[0]], v.top, STROKE), ("bottom", vec![ZIGZAGS[1]], v.bottom, STROKE), ("rays", RAYS.to_vec(), v.rays, RAY_STROKE)]
 }
 
 /// Writes the layered icon document Icon Composer and `actool` read.
@@ -58,11 +58,11 @@ fn document(folder: &Path, v: &Variant) {
     std::fs::create_dir_all(&assets).unwrap_or_else(|e| fail(&format!("could not write {}: {e}", folder.display())));
     let header = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">"#;
     let mut entries = Vec::new();
-    for (name, paths, hex) in layers(v) {
+    for (name, paths, hex, width) in layers(v) {
         let paths: String = paths.iter().map(|p| format!("<path d=\"{p}\"/>")).collect();
         let svg = format!(
             "{header}<g transform=\"rotate({} 512 512)\" fill=\"none\" stroke=\"#{hex:06x}\" stroke-width=\"{}\" stroke-linecap=\"square\" stroke-linejoin=\"miter\">{paths}</g></svg>\n",
-            TURN_DEGREES as i64, STROKE as i64
+            TURN_DEGREES as i64, width as i64
         );
         std::fs::write(assets.join(format!("{name}.svg")), svg).unwrap_or_else(|e| fail(&e.to_string()));
         entries.push(serde_json::json!({
@@ -176,12 +176,12 @@ fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
         m.rotateByDegrees(TURN_DEGREES);
         m.translateXBy_yBy(-512.0, -512.0);
         m.concat();
-        for (_, paths, hex) in layers(v) {
+        for (_, paths, hex, width) in layers(v) {
             color(hex).setStroke();
             for p in paths {
                 let pts = mark_points(p);
                 let path = NSBezierPath::bezierPath();
-                path.setLineWidth(STROKE);
+                path.setLineWidth(width);
                 path.setLineCapStyle(NSLineCapStyle::Square);
                 path.setLineJoinStyle(NSLineJoinStyle::Miter);
                 path.moveToPoint(NSPoint::new(pts[0].0, pts[0].1));

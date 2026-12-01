@@ -39,9 +39,6 @@ pub const VARIANTS: [Variant; 6] = [
     Variant { key: "ink", name: "White on ink", tile: INK, top: WHITE, bottom: WHITE, rays: WHITE },
 ];
 
-/// The icon's stroke on the mark's 1024-point grid, the mark's own.
-#[allow(dead_code)]
-pub const STROKE: f64 = crate::mark::STROKE;
 /// How much larger than the mark's grid the icon draws the spark.
 #[allow(dead_code)]
 pub const SCALE: f64 = 1.1;

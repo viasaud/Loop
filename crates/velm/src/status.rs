@@ -238,13 +238,13 @@ pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
                         let (dx, dy) = (x - 512.0, y - 512.0);
                         Point::new(cx + (dx * cos - dy * sin) * scale, cy - (dx * sin + dy * cos) * scale)
                     };
-                    for stroke in mark::strokes() {
+                    for (stroke, width) in mark::strokes() {
                         let path = Path::new();
                         path.move_to(place(stroke[0]));
                         for &corner in &stroke[1..] {
                             path.line_to(place(corner));
                         }
-                        p.stroke_square(&path, line, mark::STROKE * scale);
+                        p.stroke_square(&path, line, width * scale);
                     }
                 }
                 Piece::Space(_) => {}
