@@ -1,0 +1,120 @@
+//! The window's pages, and the `velm://` links that open them.
+
+/// The window's pages, by the names used in `velm://` links and `--tab`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageId {
+    Overview,
+    Apps,
+    Cpu,
+    Memory,
+    Gpu,
+    Disk,
+    Network,
+    Battery,
+    Sensors,
+    Specs,
+    Developer,
+    Background,
+    Mole,
+    Settings,
+}
+
+impl PageId {
+    pub const ALL: [PageId; 14] = [
+        PageId::Overview,
+        PageId::Apps,
+        PageId::Cpu,
+        PageId::Memory,
+        PageId::Gpu,
+        PageId::Disk,
+        PageId::Network,
+        PageId::Battery,
+        PageId::Sensors,
+        PageId::Specs,
+        PageId::Developer,
+        PageId::Background,
+        PageId::Mole,
+        PageId::Settings,
+    ];
+
+    pub fn raw(self) -> &'static str {
+        match self {
+            PageId::Overview => "overview",
+            PageId::Apps => "apps",
+            PageId::Cpu => "cpu",
+            PageId::Memory => "memory",
+            PageId::Gpu => "gpu",
+            PageId::Disk => "disk",
+            PageId::Network => "network",
+            PageId::Battery => "battery",
+            PageId::Sensors => "sensors",
+            PageId::Specs => "specs",
+            PageId::Developer => "developer",
+            PageId::Background => "background",
+            PageId::Mole => "mole",
+            PageId::Settings => "settings",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PageId> {
+        // History has moved into the hardware pages and the Overview; old links land there.
+        if s == "history" {
+            return Some(PageId::Overview);
+        }
+        PageId::ALL.iter().copied().find(|p| p.raw() == s)
+    }
+}
+
+/// What a `velm://` link asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VelmLink {
+    Open { page: Option<PageId>, filter: Option<String>, select_top: bool },
+}
+
+pub(crate) fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        // Read as bytes: the two after a % need not be characters on their own.
+        if bytes[i] == b'%' && i + 2 < bytes.len() && bytes[i + 1].is_ascii_hexdigit() && bytes[i + 2].is_ascii_hexdigit() {
+            let hex = |b: u8| (b as char).to_digit(16).unwrap_or(0) as u8;
+            out.push(hex(bytes[i + 1]) << 4 | hex(bytes[i + 2]));
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl VelmLink {
+    pub fn parse(url: &str) -> Option<VelmLink> {
+        let rest = url.strip_prefix("velm://")?;
+        let (host, query) = match rest.find(['/', '?']) {
+            Some(i) => {
+                let q = rest[i..].find('?').map(|j| &rest[i + j + 1..]).unwrap_or("");
+                (&rest[..i], q)
+            }
+            None => (rest, ""),
+        };
+        if host != "open" {
+            return None;
+        }
+        let items: Vec<(String, String)> = query
+            .split('&')
+            .filter(|p| !p.is_empty())
+            .map(|p| match p.split_once('=') {
+                Some((k, v)) => (percent_decode(k), percent_decode(v)),
+                None => (percent_decode(p), String::new()),
+            })
+            .collect();
+        let value = |name: &str| items.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        Some(VelmLink::Open {
+            page: value("tab").and_then(|t| PageId::parse(&t)),
+            filter: value("filter"),
+            select_top: value("select").as_deref() == Some("top"),
+        })
+    }
+}

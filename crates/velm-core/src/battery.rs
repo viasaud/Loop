@@ -1,0 +1,210 @@
+//! The battery: charge, health, power flowing in and out, and the time left.
+
+use crate::cf::{self, Dict, DictExt, Value};
+use crate::models::BatterySnapshot;
+use crate::sys::{self, ioreg, Date, DISTANT_PAST};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct Profiler {
+    health: Option<i64>,
+    condition: Option<String>,
+    requested: Option<Date>,
+}
+
+pub struct BatterySampler {
+    cached: BatterySnapshot,
+    refreshed: Date,
+    profiler: Arc<Mutex<Profiler>>,
+}
+
+impl Default for BatterySampler {
+    fn default() -> Self {
+        BatterySampler { cached: BatterySnapshot::default(), refreshed: DISTANT_PAST, profiler: Arc::default() }
+    }
+}
+
+/// A number the registry reports as an unsigned 64-bit two's-complement value, read as signed.
+fn signed(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Int(i) => Some(*i),
+        Value::Float(f) => Some(*f as i64),
+        _ => None,
+    }
+}
+
+impl BatterySampler {
+    pub fn sample(&mut self, now: Date) -> BatterySnapshot {
+        if now - self.refreshed < 5.0 {
+            return self.cached.clone();
+        }
+        self.refreshed = now;
+        self.cached = self.read(now);
+        self.cached.clone()
+    }
+
+    fn read(&self, now: Date) -> BatterySnapshot {
+        let mut s = BatterySnapshot::default();
+        let service = ioreg::service("AppleSmartBattery");
+        if service == 0 {
+            return s;
+        }
+        let props = ioreg::properties(service);
+        ioreg::release(service);
+        if !props.bool("BatteryInstalled").unwrap_or(!props.is_empty()) {
+            return s;
+        }
+
+        s.present = true;
+        let current = props.i64("CurrentCapacity").unwrap_or(0);
+        let max_capacity = props.i64("MaxCapacity").unwrap_or(100);
+        s.percent = if max_capacity > 0 {
+            ((current as f64 / max_capacity as f64 * 100.0).round() as i64).min(100)
+        } else {
+            current
+        };
+        s.is_charging = props.bool("IsCharging").unwrap_or(false);
+        s.on_ac = props.bool("ExternalConnected").unwrap_or(false);
+        s.fully_charged = props.bool("FullyCharged").unwrap_or(false);
+        s.cycle_count = props.i64("CycleCount");
+        s.design_cycles = props.i64("DesignCycleCount9C");
+        s.voltage = props.i64("Voltage").unwrap_or(0) as f64 / 1000.0;
+        s.amperage = signed(props.get("InstantAmperage")).or(signed(props.get("Amperage"))).unwrap_or(0) as f64 / 1000.0;
+
+        let minutes = if s.is_charging {
+            props.i64("AvgTimeToFull")
+        } else if !s.on_ac {
+            props.i64("AvgTimeToEmpty")
+        } else {
+            None
+        };
+        if let Some(m) = minutes.filter(|&m| m > 0 && m < 6000) {
+            s.minutes_remaining = Some(m);
+        }
+        // Hundredths of a degree Celsius (2919 is 29.19 °C), not the smart battery's tenths of a kelvin.
+        if let Some(c) = props.f64("Temperature").filter(|&c| c > 0.0) {
+            s.temperature = Some(c / 100.0);
+        }
+        s.health_percent = health(&props);
+
+        if let Some(t) = props.dict("PowerTelemetryData") {
+            let power_in = signed(t.get("SystemPowerIn")).unwrap_or(0) as f64 / 1000.0;
+            let load = signed(t.get("SystemLoad")).unwrap_or(0) as f64 / 1000.0;
+            // What the Mac itself uses. Power coming in from the adapter also covers whatever
+            // is going into the battery, which is not the Mac's draw and is reported separately.
+            if load > 0.0 {
+                s.system_power = Some(load);
+            } else if s.on_ac && power_in > 0.0 {
+                s.system_power = Some((power_in - s.battery_power().max(0.0)).max(0.0));
+            }
+        }
+        if !s.on_ac && s.battery_power() < 0.0 {
+            // On battery, what leaves the pack is what the Mac is using.
+            s.system_power = Some(-s.battery_power());
+        }
+        if let Some(w) = props.dict("AdapterDetails").and_then(|a| a.i64("Watts")).filter(|&w| w > 0) {
+            s.adapter_watts = Some(w);
+        }
+
+        merge_power_source_info(&mut s);
+        self.merge_profiler(&mut s, now);
+        s
+    }
+
+    /// `system_profiler` is the one unprivileged place that reports the battery's condition and
+    /// the maximum capacity exactly as System Settings shows them.
+    fn merge_profiler(&self, s: &mut BatterySnapshot, now: Date) {
+        let should_request = {
+            let mut p = self.profiler.lock().unwrap();
+            if let Some(h) = p.health {
+                s.health_percent = Some(h);
+            }
+            if let Some(c) = &p.condition {
+                s.condition = Some(c.clone());
+            }
+            let should = p.requested.is_none_or(|r| now - r > 3600.0);
+            if should {
+                p.requested = Some(now);
+            }
+            should
+        };
+        if !should_request {
+            return;
+        }
+        let profiler = Arc::downgrade(&self.profiler);
+        std::thread::spawn(move || {
+            let (health, condition) = run_profiler();
+            if let Some(p) = profiler.upgrade() {
+                let mut p = p.lock().unwrap();
+                p.health = health;
+                p.condition = condition;
+            }
+        });
+    }
+}
+
+/// Maximum capacity against design, read straight from the battery. Current macOS keeps the
+/// capacities in a `BatteryData` dictionary; older releases put them at the top level.
+///
+/// The nominal capacity comes closest to the figure System Settings shows (the raw maximum is a
+/// few points lower), but it moves from hour to hour while Apple's is smoothed, so the two can
+/// differ by a point. Apple's own, from `system_profiler`, replaces it once known.
+pub fn health(props: &Dict) -> Option<i64> {
+    let empty = Dict::new();
+    let data = props.dict("BatteryData").unwrap_or(&empty);
+    let number = |key: &str| data.get(key).or(props.get(key)).and_then(Value::as_f64);
+    let design = number("DesignCapacity").filter(|&d| d > 0.0)?;
+    let capacity = number("NominalChargeCapacity").or(number("AppleRawMaxCapacity")).filter(|&c| c > 0.0)?;
+    Some(((capacity / design * 100.0).round() as i64).min(100))
+}
+
+fn merge_power_source_info(s: &mut BatterySnapshot) {
+    unsafe {
+        let Some(blob) = cf::Owned::new(sys::IOPSCopyPowerSourcesInfo()) else { return };
+        let Some(list) = cf::Owned::new(sys::IOPSCopyPowerSourcesList(blob.0)) else { return };
+        for i in 0..cf::CFArrayGetCount(list.0) {
+            let source = cf::CFArrayGetValueAtIndex(list.0, i);
+            let desc = Value::from_cf(sys::IOPSGetPowerSourceDescription(blob.0, source));
+            let Some(d) = desc.as_dict() else { continue };
+            if d.str("Type") != Some("InternalBattery") {
+                continue;
+            }
+            if let Some(h) = d.str("BatteryHealth") && s.condition.is_none() {
+                s.condition = Some(h.to_string());
+            }
+            if let (Some(c), Some(m)) = (d.i64("Current Capacity"), d.i64("Max Capacity")) && m > 0 {
+                s.percent = ((c as f64 / m as f64 * 100.0).round() as i64).min(100);
+            }
+            // The same estimate the system battery menu shows, so the two never disagree.
+            let key = if s.is_charging { "Time to Full Charge" } else { "Time to Empty" };
+            if let Some(m) = d.i64(key) {
+                s.minutes_remaining = if m > 0 { Some(m) } else { None };
+            }
+            if s.on_ac && !s.is_charging {
+                s.minutes_remaining = None;
+            }
+        }
+    }
+}
+
+fn run_profiler() -> (Option<i64>, Option<String>) {
+    match sys::run_tool("/usr/sbin/system_profiler", &["SPPowerDataType", "-json"], Duration::from_secs(15)) {
+        Some(data) => parse_profiler(&data),
+        None => (None, None),
+    }
+}
+
+pub fn parse_profiler(data: &[u8]) -> (Option<i64>, Option<String>) {
+    let Ok(root) = serde_json::from_slice::<serde_json::Value>(data) else { return (None, None) };
+    let Some(items) = root.get("SPPowerDataType").and_then(|v| v.as_array()) else { return (None, None) };
+    for item in items {
+        let Some(h) = item.get("sppower_battery_health_info").and_then(|v| v.as_object()) else { continue };
+        let percent = h
+            .get("sppower_battery_health_maximum_capacity")
+            .and_then(|v| v.as_str())
+            .and_then(|t| t.trim_matches(|c| c == '%' || c == ' ').parse().ok());
+        return (percent, h.get("sppower_battery_health").and_then(|v| v.as_str()).map(str::to_owned));
+    }
+    (None, None)
+}

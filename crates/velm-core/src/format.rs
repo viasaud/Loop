@@ -1,0 +1,319 @@
+//! Human-readable formatting for every reading Velm shows.
+
+use crate::sys::Date;
+
+fn fixed(value: f64, decimals: usize) -> String {
+    format!("{:.*}", decimals, value)
+}
+
+/// Memory-style sizes (binary, 1024-based), with Activity Monitor's precision: whole kilobytes,
+/// one decimal for megabytes, two for gigabytes. Each unit always shows the same number of
+/// decimals, so a live figure never changes width or jumps between formats.
+pub fn bytes(value: u64) -> String {
+    bytes_f(value as f64)
+}
+
+pub fn bytes_f(value: f64) -> String {
+    scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"], &[0, 0, 1, 2, 2, 2])
+}
+
+/// A fixed capacity such as installed memory: a round number is shown round ("24 GB").
+pub fn capacity(value: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let mut v = value as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < units.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    format!("{} {}", trimmed(v), units[i])
+}
+
+/// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
+pub fn storage(value: u64) -> String {
+    let units = ["B", "KB", "MB", "GB", "TB", "PB"];
+    let mut v = value as f64;
+    let mut i = 0;
+    while v >= 1000.0 && i < units.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i >= 4 {
+        return format!("{:.2} {}", v, units[i]);
+    }
+    format!("{} {}", v.round() as i64, units[i])
+}
+
+/// Transfer rate in bytes per second.
+pub fn rate(bytes_per_second: f64) -> String {
+    // Never bytes: under a kilobyte a second is said as that, so one row never mixes units.
+    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
+        return "0 KB/s".into();
+    }
+    if bytes_per_second < 1024.0 {
+        return "<1 KB/s".into();
+    }
+    scaled(bytes_per_second.max(0.0), 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"], &[0, 0, 1, 2, 2])
+}
+
+/// Two rates and their total, rounded so that the total shown is exactly the sum of the two
+/// parts shown beside it. All three share the unit the total calls for.
+pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
+    parts(first, second, 1.0, 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"])
+}
+
+fn parts(first: f64, second: f64, factor: f64, base: f64, units: &[&str; 5]) -> (String, String, String) {
+    let decimals = [0usize, 0, 1, 2, 2];
+    let clean = |v: f64| if v.is_finite() { v.max(0.0) * factor } else { 0.0 };
+    let (a, b) = (clean(first), clean(second));
+    let mut divisor = 1.0;
+    let mut i = 0;
+    while i < units.len() - 1 {
+        let scale = 10f64.powi(decimals[i] as i32);
+        let shown = (a / divisor * scale).round() / scale + (b / divisor * scale).round() / scale;
+        if shown < 1000.0 {
+            break;
+        }
+        divisor *= base;
+        i += 1;
+    }
+    let scale = 10f64.powi(decimals[i] as i32);
+    let ra = (a / divisor * scale).round() / scale;
+    let rb = (b / divisor * scale).round() / scale;
+    let text = |v: f64| format!("{} {}", fixed(v, decimals[i]), units[i]);
+    (text(ra + rb), text(ra), text(rb))
+}
+
+static NETWORK_BITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Network speeds in bits a second (Mbps), the way internet plans are sold, rather than bytes.
+pub fn set_network_bits(bits: bool) {
+    NETWORK_BITS.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn network_bits() -> bool {
+    NETWORK_BITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+const BIT_UNITS: [&str; 5] = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+
+/// A network rate, given in bytes a second, in the unit chosen for the network.
+pub fn net_rate(bytes_per_second: f64) -> String {
+    if !network_bits() {
+        return rate(bytes_per_second);
+    }
+    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
+        return "0 Kbps".into();
+    }
+    let bits = bytes_per_second * 8.0;
+    if bits < 1000.0 {
+        return "<1 Kbps".into();
+    }
+    scaled(bits, 1000.0, &BIT_UNITS, &[0, 0, 1, 2, 2])
+}
+
+/// `rate_parts` for the network, in the unit chosen for it.
+pub fn net_rate_parts(first: f64, second: f64) -> (String, String, String) {
+    if network_bits() { parts(first, second, 8.0, 1000.0, &BIT_UNITS) } else { rate_parts(first, second) }
+}
+
+fn scaled(value: f64, base: f64, units: &[&str], decimals: &[usize]) -> String {
+    let mut v = if value.is_finite() { value.max(0.0) } else { 0.0 };
+    let mut i = 0;
+    let dec = |i: usize| decimals[i.min(decimals.len() - 1)];
+    // Step up a unit before a figure needs four digits: 0.99 GB reads better than 1010 MB. The
+    // test is on the figure as it will be printed, so 999.96 MB never comes out as "1000.0 MB".
+    while i < units.len() - 1 {
+        let scale = 10f64.powi(dec(i) as i32);
+        if (v * scale).round() / scale < 1000.0 {
+            break;
+        }
+        v /= base;
+        i += 1;
+    }
+    format!("{} {}", fixed(v, dec(i)), units[i])
+}
+
+/// Up to three significant figures with no trailing zeros: 24, 9.5, 1.37.
+pub fn trimmed(value: f64) -> String {
+    let mut text = if value >= 100.0 {
+        format!("{:.0}", value)
+    } else if value >= 10.0 {
+        format!("{:.1}", value)
+    } else {
+        format!("{:.2}", value)
+    };
+    if text.contains('.') {
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+    text
+}
+
+/// A 0...1 fraction as a whole percentage.
+pub fn percent(fraction: f64) -> String {
+    if !fraction.is_finite() {
+        return "—".into();
+    }
+    format!("{}%", (fraction * 100.0).round() as i64)
+}
+
+/// Shares of a whole as whole percentages that always add up to `total` (largest remainders
+/// get the spare points), so a breakdown never reads 101%.
+pub fn shares(values: &[f64], total: i64) -> Vec<i64> {
+    let clean: Vec<f64> = values.iter().map(|&v| if v.is_finite() { v.max(0.0) } else { 0.0 }).collect();
+    let sum: f64 = clean.iter().sum();
+    if sum <= 0.0 || total <= 0 {
+        return vec![0; clean.len()];
+    }
+    let exact: Vec<f64> = clean.iter().map(|v| v / sum * total as f64).collect();
+    let mut result: Vec<i64> = exact.iter().map(|v| v.floor() as i64).collect();
+    let spare = total - result.iter().sum::<i64>();
+    let mut order: Vec<usize> = (0..exact.len()).collect();
+    // Largest remainder first; ties go to the earlier value.
+    order.sort_by(|&x, &y| {
+        let rx = exact[x] - exact[x].floor();
+        let ry = exact[y] - exact[y].floor();
+        ry.total_cmp(&rx).then(x.cmp(&y))
+    });
+    for &index in order.iter().take(spare.max(0) as usize) {
+        result[index] += 1;
+    }
+    result
+}
+
+/// CPU usage where 100 means one full core.
+pub fn cpu(percent_of_core: f64) -> String {
+    if !percent_of_core.is_finite() {
+        return "—".into();
+    }
+    if percent_of_core < 0.05 {
+        return "0.0%".into();
+    }
+    if percent_of_core < 100.0 {
+        return format!("{:.1}%", percent_of_core);
+    }
+    format!("{:.0}%", percent_of_core)
+}
+
+/// When something happened, the same way everywhere: the clock time to the second today, and
+/// the full date before it (2026-11-29 20:31:05). Never "yesterday" or a weekday.
+pub fn when(date: Date, now: Date) -> String {
+    if crate::time::same_day(date, now) {
+        return crate::time::format(date, "%H:%M:%S");
+    }
+    crate::time::format(date, "%Y-%m-%d %H:%M:%S")
+}
+
+/// The same, to the minute, for times that are only known to the minute.
+pub fn when_minute(date: Date, now: Date) -> String {
+    if crate::time::same_day(date, now) {
+        return crate::time::format(date, "%H:%M");
+    }
+    crate::time::format(date, "%Y-%m-%d %H:%M")
+}
+
+pub fn duration(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return "—".into();
+    }
+    let s = seconds.clamp(0.0, 1e12) as i64;
+    let (d, h, m) = (s / 86400, (s % 86400) / 3600, (s % 3600) / 60);
+    if d > 0 {
+        return format!("{d}d {h}h");
+    }
+    if h > 0 {
+        return format!("{h}h {m}m");
+    }
+    if m > 0 {
+        return format!("{m}m");
+    }
+    format!("{s}s")
+}
+
+/// CPU time the way `ps` shows it: 1:02:03 or 2:03.45.
+pub fn cpu_time(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 || seconds >= 1e12 {
+        return "—".into();
+    }
+    let total = seconds as i64;
+    let (h, m) = (total / 3600, (total % 3600) / 60);
+    let s = seconds - (h * 3600 + m * 60) as f64;
+    if h > 0 {
+        return format!("{}:{:02}:{:02}", h, m, s as i64);
+    }
+    format!("{}:{:05.2}", m, s)
+}
+
+pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
+    if !celsius.is_finite() {
+        return "—".into();
+    }
+    if fahrenheit {
+        return format!("{}°F", (celsius * 9.0 / 5.0 + 32.0).round() as i64);
+    }
+    format!("{}°C", celsius.round() as i64)
+}
+
+/// Power in watts: two decimals below ten, one above. People compare these with the charger's
+/// wattage, so milliwatts are never used.
+pub fn power(watts: f64) -> String {
+    if !watts.is_finite() {
+        return "—".into();
+    }
+    let w = watts.max(0.0);
+    // 9.996 W prints as "10.0 W", never as "10.00 W".
+    if (w * 100.0).round() / 100.0 < 10.0 { format!("{:.2} W", w) } else { format!("{:.1} W", w) }
+}
+
+/// A clock speed: gigahertz to two decimals from 1 GHz up, whole megahertz below.
+pub fn clock(mhz: f64) -> String {
+    if !mhz.is_finite() || mhz <= 0.0 {
+        return "—".into();
+    }
+    if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", mhz.round() as i64) }
+}
+
+/// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
+/// one above.
+pub fn energy(joules: f64) -> String {
+    if !joules.is_finite() {
+        return "—".into();
+    }
+    let wh = joules.max(0.0) / 3600.0;
+    if (wh * 100.0).round() / 100.0 < 10.0 { format!("{:.2} Wh", wh) } else { format!("{:.1} Wh", wh) }
+}
+
+/// A whole number of revolutions per minute, or of anything else that arrives as a float.
+pub fn whole(value: f64) -> i64 {
+    if value.is_finite() { value.clamp(-1e15, 1e15).round() as i64 } else { 0 }
+}
+
+/// A count with thousands grouped: 12,345.
+pub fn count(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if value < 0 { format!("-{out}") } else { out }
+}
+
+/// A path with the home folder written as `~`.
+pub fn abbreviate_home(path: &str) -> String {
+    let home = crate::sys::home_dir();
+    if path == home {
+        "~".into()
+    } else if let Some(rest) = path.strip_prefix(&format!("{home}/")) {
+        format!("~/{rest}")
+    } else {
+        path.into()
+    }
+}

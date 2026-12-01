@@ -1,0 +1,19 @@
+//! Velm: a system monitor for Mac.
+
+// Views are functions of where they draw (x, y, width, and the like) and of what they draw, so
+// many take more arguments than Clippy likes, and some keep closures in their state.
+#![allow(clippy::too_many_arguments, clippy::type_complexity)]
+
+mod app;
+mod hotkey;
+mod mark;
+mod notify;
+mod pages;
+mod settings;
+mod status;
+mod store;
+mod ui;
+
+fn main() {
+    app::run();
+}

@@ -1,0 +1,382 @@
+//! The one custom view everything is drawn in: a flipped NSView that hands its drawing, mouse and
+//! key events to the app, tagged with which surface it is.
+
+use super::geom::{Point, Rect};
+use objc2::rc::Retained;
+use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSEvent, NSGraphicsContext, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
+use std::ffi::c_void;
+use std::cell::{Cell, RefCell};
+
+/// Which of the app's drawing surfaces a canvas is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Surface {
+    Sidebar,
+    Page,
+    Panel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseKind {
+    Down,
+    Up,
+    Drag,
+    Move,
+    Exit,
+    Right,
+}
+
+pub struct CanvasIvars {
+    pub surface: Cell<Surface>,
+    tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+    /// The regions that have a tooltip, as last handed to AppKit.
+    tip_rects: RefCell<Vec<Rect>>,
+    /// The pixel buffers the view paints into and the layer shows: one on screen, one to paint.
+    buffers: RefCell<Vec<bitmap::Buffer>>,
+}
+
+define_class!(
+    #[unsafe(super(NSView, NSResponder))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = CanvasIvars]
+    pub struct CanvasView;
+
+    impl CanvasView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        /// Only for drawing into something other than the layer (a snapshot of the view):
+        /// on screen the view paints its own bitmap in `updateLayer`.
+        #[unsafe(method(drawRect:))]
+        fn draw_rect(&self, _dirty: NSRect) {
+            let bounds = Rect::from_ns(self.bounds());
+            crate::app::draw(self.ivars().surface.get(), bounds);
+        }
+
+        #[unsafe(method(wantsUpdateLayer))]
+        fn wants_update_layer(&self) -> bool {
+            true
+        }
+
+        /// Paints the view into an 8-bit bitmap of exactly its size and hands that to the layer.
+        /// Left to AppKit, a view on a wide-colour display is drawn through Core Animation's GPU
+        /// path into half-float surfaces, two of them, plus caches: tens of megabytes a window.
+        #[unsafe(method(updateLayer))]
+        fn update_layer(&self) {
+            self.paint_layer();
+        }
+
+        /// Moved to a screen of another resolution: painted again at the new one.
+        #[unsafe(method(viewDidChangeBackingProperties))]
+        fn view_did_change_backing_properties(&self) {
+            unsafe { msg_send![super(self), viewDidChangeBackingProperties] }
+            self.setNeedsDisplay(true);
+        }
+
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            if let Some(old) = self.ivars().tracking.borrow_mut().take() {
+                self.removeTrackingArea(&old);
+            }
+            let options = NSTrackingAreaOptions::MouseMoved
+                | NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect;
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    <NSTrackingArea as objc2::AnyThread>::alloc(),
+                    NSRect::ZERO,
+                    options,
+                    Some(self),
+                    None,
+                )
+            };
+            self.addTrackingArea(&area);
+            *self.ivars().tracking.borrow_mut() = Some(area);
+            unsafe { msg_send![super(self), updateTrackingAreas] }
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            // A click in the window's sidebar or page takes the keyboard there, out of any field.
+            if self.ivars().surface.get() != Surface::Panel && let Some(w) = self.window() {
+                w.makeFirstResponder(Some(self));
+            }
+            self.mouse(MouseKind::Down, event);
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Up, event);
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Drag, event);
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Move, event);
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Move, event);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Exit, event);
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.mouse(MouseKind::Right, event);
+        }
+
+        /// The text of the tooltip AppKit is about to show: whatever the region under the
+        /// pointer says now, so a tooltip is never one drawn passes ago.
+        #[unsafe(method_id(view:stringForToolTip:point:userData:))]
+        fn string_for_tool_tip(&self, _view: &NSView, _tag: isize, point: NSPoint, _data: *mut c_void) -> Retained<NSString> {
+            let text = crate::app::tip_at(self.ivars().surface.get(), Point::new(point.x, point.y));
+            NSString::from_str(text.as_deref().unwrap_or(""))
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if !crate::app::key(self.ivars().surface.get(), event) {
+                unsafe { msg_send![super(self), keyDown: event] }
+            }
+        }
+    }
+);
+
+impl CanvasView {
+    pub fn new(mtm: MainThreadMarker, surface: Surface) -> Retained<CanvasView> {
+        let this = Self::alloc(mtm).set_ivars(CanvasIvars { surface: Cell::new(surface), tracking: RefCell::new(None), tip_rects: RefCell::new(Vec::new()), buffers: RefCell::new(Vec::new()) });
+        let view: Retained<CanvasView> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        // Painted again as the window is resized, never shown stretched.
+        view.setLayerContentsRedrawPolicy(objc2_app_kit::NSViewLayerContentsRedrawPolicy::DuringViewResize);
+        view
+    }
+
+    /// Gives each region with a tooltip a tooltip rectangle of its own, so AppKit hides the
+    /// bubble when the pointer leaves the region and shows the next region's after its usual
+    /// delay. One tooltip for the whole view would stay up, saying the wrong thing, as the
+    /// pointer moved from row to row. Re-registered only when the regions move.
+    pub fn set_tip_rects(&self, rects: Vec<Rect>) {
+        if *self.ivars().tip_rects.borrow() == rects {
+            return;
+        }
+        self.removeAllToolTips();
+        for r in &rects {
+            let frame = NSRect::new(NSPoint::new(r.x, r.y), NSSize::new(r.w.max(0.0), r.h.max(0.0)));
+            unsafe { self.addToolTipRect_owner_userData(frame, self, std::ptr::null_mut()) };
+        }
+        *self.ivars().tip_rects.borrow_mut() = rects;
+    }
+
+    fn paint_layer(&self) {
+        let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
+        if layer.is_null() {
+            return;
+        }
+        let bounds = self.bounds();
+        let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
+        let (w, h) = ((bounds.size.width * scale).round().max(1.0) as usize, (bounds.size.height * scale).round().max(1.0) as usize);
+        let mut buffers = self.ivars().buffers.borrow_mut();
+        buffers.retain(|b| b.width == w && b.height == h);
+        // The buffer on screen stays untouched while the next frame is painted into the other,
+        // so a frame is never seen half drawn.
+        let index = match buffers.iter().position(|b| !b.in_use()) {
+            Some(i) => i,
+            None if buffers.len() < 2 => match bitmap::Buffer::new(w, h) {
+                Some(b) => {
+                    buffers.push(b);
+                    buffers.len() - 1
+                }
+                None => return,
+            },
+            None => 0,
+        };
+        let buffer = &buffers[index];
+        // The window's sidebar and page paint every pixel with their opaque background, so
+        // theirs are neither cleared first nor blended over what is behind them.
+        let opaque = self.ivars().surface.get() != Surface::Panel;
+        buffer.paint(!opaque, |ctx| unsafe {
+            // Flipped, in points: the top-left of the view's bounds at the top-left pixel.
+            bitmap::CGContextTranslateCTM(ctx, 0.0, h as f64);
+            bitmap::CGContextScaleCTM(ctx, scale, -scale);
+            bitmap::CGContextTranslateCTM(ctx, -bounds.origin.x, -bounds.origin.y);
+            let ns: Option<Retained<NSGraphicsContext>> =
+                msg_send![objc2::class!(NSGraphicsContext), graphicsContextWithCGContext: ctx.cast::<bitmap::CGContext>(), flipped: true];
+            if let Some(ns) = ns {
+                NSGraphicsContext::saveGraphicsState_class();
+                NSGraphicsContext::setCurrentContext(Some(&ns));
+                crate::app::draw(self.ivars().surface.get(), Rect::from_ns(bounds));
+                NSGraphicsContext::restoreGraphicsState_class();
+            }
+        });
+        unsafe {
+            let _: () = msg_send![layer, setContentsScale: scale];
+            let _: () = msg_send![layer, setOpaque: opaque];
+            let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
+        }
+        // The one now off screen may be reclaimed by macOS until it is next painted into.
+        for (i, b) in buffers.iter().enumerate() {
+            if i != index {
+                b.set_volatile(true);
+            }
+        }
+    }
+
+    /// Lets go of the view's pixels while it is out of sight; it paints afresh when next shown.
+    pub fn release_buffers(&self) {
+        self.ivars().buffers.borrow_mut().clear();
+        let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
+        if !layer.is_null() {
+            let _: () = unsafe { msg_send![layer, setContents: std::ptr::null_mut::<AnyObject>()] };
+        }
+    }
+
+    fn mouse(&self, kind: MouseKind, event: &NSEvent) {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        crate::app::mouse(self.ivars().surface.get(), kind, Point::new(p.x, p.y));
+    }
+}
+
+/// A view's pixels: an IOSurface, which Core Animation shows as it is, without copying, painted
+/// through Core Graphics as 8-bit premultiplied BGRA, the format the display takes as it is.
+mod bitmap {
+    use objc2_foundation::{NSDictionary, NSNumber, NSString};
+    use std::ffi::c_void;
+
+    pub type Ref = *mut c_void;
+
+    /// Core Graphics' context, opaque, typed only so the Objective-C runtime accepts it.
+    #[repr(C)]
+    pub struct CGContext {
+        _private: [u8; 0],
+    }
+
+    unsafe impl objc2::encode::RefEncode for CGContext {
+        const ENCODING_REF: objc2::encode::Encoding = objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGContext", &[]));
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        static kCGColorSpaceSRGB: *const c_void;
+        fn CGColorSpaceCreateWithName(name: *const c_void) -> Ref;
+        fn CGBitmapContextCreate(data: *mut c_void, w: usize, h: usize, bits: usize, row: usize, space: Ref, info: u32) -> Ref;
+        fn CGContextClearRect(ctx: Ref, rect: objc2_foundation::NSRect);
+        pub fn CGContextTranslateCTM(ctx: Ref, x: f64, y: f64);
+        pub fn CGContextScaleCTM(ctx: Ref, x: f64, y: f64);
+        fn CGContextRelease(ctx: Ref);
+    }
+
+    #[link(name = "IOSurface", kind = "framework")]
+    unsafe extern "C" {
+        fn IOSurfaceCreate(properties: *const c_void) -> Ref;
+        fn IOSurfaceLock(surface: Ref, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceUnlock(surface: Ref, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceGetBaseAddress(surface: Ref) -> *mut c_void;
+        fn IOSurfaceGetBytesPerRow(surface: Ref) -> usize;
+        fn IOSurfaceIsInUse(surface: Ref) -> bool;
+        fn IOSurfaceSetPurgeable(surface: Ref, state: u32, old: *mut u32) -> i32;
+        fn IOSurfaceSetValue(surface: Ref, key: *const c_void, value: *const c_void);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(object: *const c_void);
+    }
+
+    thread_local! {
+        static SRGB: Ref = unsafe { CGColorSpaceCreateWithName(kCGColorSpaceSRGB) };
+    }
+
+    pub struct Buffer {
+        pub surface: Ref,
+        pub width: usize,
+        pub height: usize,
+    }
+
+    impl Buffer {
+        pub fn new(width: usize, height: usize) -> Option<Buffer> {
+            let n = |v: usize| NSNumber::numberWithUnsignedInteger(v);
+            let keys = ["IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement", "IOSurfaceBytesPerRow", "IOSurfacePixelFormat"].map(NSString::from_str);
+            // Rows on 64-byte boundaries, as the GPU reads them.
+            let row = (width * 4).div_ceil(64) * 64;
+            let values = [n(width), n(height), n(4), n(row), n(u32::from_be_bytes(*b"BGRA") as usize)];
+            let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
+            let properties = NSDictionary::from_retained_objects(&keys, &values);
+            let surface = unsafe { IOSurfaceCreate(&*properties as *const _ as *const c_void) };
+            if surface.is_null() {
+                return None;
+            }
+            // Tagged, so the pixels are colour-matched to the display like everything else.
+            unsafe { IOSurfaceSetValue(surface, &*NSString::from_str("IOSurfaceColorSpace") as *const _ as *const c_void, kCGColorSpaceSRGB) };
+            Some(Buffer { surface, width, height })
+        }
+
+        pub fn in_use(&self) -> bool {
+            unsafe { IOSurfaceIsInUse(self.surface) }
+        }
+
+        pub fn set_volatile(&self, volatile: bool) {
+            unsafe { IOSurfaceSetPurgeable(self.surface, if volatile { 1 } else { 0 }, std::ptr::null_mut()) };
+        }
+
+        /// Paints the buffer, clearing it first when asked.
+        pub fn paint(&self, clear: bool, f: impl FnOnce(Ref)) {
+            self.set_volatile(false);
+            unsafe {
+                if IOSurfaceLock(self.surface, 0, std::ptr::null_mut()) != 0 {
+                    return;
+                }
+                const PREMULTIPLIED_FIRST: u32 = 2;
+                const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
+                let ctx = SRGB.with(|space| {
+                    CGBitmapContextCreate(
+                        IOSurfaceGetBaseAddress(self.surface),
+                        self.width,
+                        self.height,
+                        8,
+                        IOSurfaceGetBytesPerRow(self.surface),
+                        *space,
+                        PREMULTIPLIED_FIRST | BYTE_ORDER_32_LITTLE,
+                    )
+                });
+                if !ctx.is_null() {
+                    if clear {
+                        CGContextClearRect(ctx, objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, objc2_foundation::NSSize::new(self.width as f64, self.height as f64)));
+                    }
+                    f(ctx);
+                    CGContextRelease(ctx);
+                }
+                IOSurfaceUnlock(self.surface, 0, std::ptr::null_mut());
+            }
+        }
+    }
+
+    impl Drop for Buffer {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.surface) };
+        }
+    }
+}
