@@ -464,13 +464,17 @@ impl Store {
                 {
                     let options = shared.config.lock().unwrap().options.clone();
                     sampler.sample(&options);
+                    crate::perf::mark("sampler primed");
                 }
                 loop {
                     let (options, thresholds) = {
                         let mut cfg = shared.config.lock().unwrap();
                         let started = cfg.generation;
+                        // The first reading follows the priming one closely: rates need a gap
+                        // between two readings, and 0.4 s (plus the priming reading's own tenth
+                        // of a second) is enough for them while the window waits on nothing.
                         let mut deadline = std::time::Instant::now()
-                            + Duration::from_secs_f64(if first { 0.7 } else { cfg.interval });
+                            + Duration::from_secs_f64(if first { 0.4 } else { cfg.interval });
                         loop {
                             let now = std::time::Instant::now();
                             let wait = match cfg.mode {

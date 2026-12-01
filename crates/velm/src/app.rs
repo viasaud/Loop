@@ -265,6 +265,7 @@ impl App {
     pub fn ingest(&mut self, snapshot: Snapshot, health: Health, insights: Vec<Insight>, minute_finished: bool) {
         self.store.ingest(snapshot, health, insights, minute_finished);
         self.refresh();
+        crate::perf::mark("first reading on show");
     }
 
     /// Brings everything on show up to date with the store.
@@ -1093,6 +1094,7 @@ fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn launched() {
+    crate::perf::mark("AppKit finished launching");
     let mtm = MainThreadMarker::new().unwrap();
     let settings = Settings::load();
     // Velm is built from shades of black, whatever the system appearance.
@@ -1135,6 +1137,7 @@ fn launched() {
             app.show_window();
         }
         crate::notify::setup();
+        crate::perf::mark("menu bar item and window set up");
         // Development aid: `velm --snapshot <folder> [--size 1180x900] [--only overview,cpu] [--wait 10]
         // [--range 1m] [--mouse 600,300]` in a debug build saves every page (or the ones named) as a
         // PNG, at that window size, once it has been measuring for that many seconds; with the

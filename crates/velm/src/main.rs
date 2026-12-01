@@ -19,5 +19,6 @@ mod store;
 mod ui;
 
 fn main() {
+    perf::started();
     app::run();
 }

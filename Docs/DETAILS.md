@@ -132,7 +132,7 @@ Three tools, so a change to Velm's speed is judged by numbers:
 
 ```sh
 cargo run --release -p velm-core --example bench    # what each reading costs, one at a time
-VELM_PERF=1 target/release/velm --tab apps          # every 10 s: each page's measuring and painting passes
+VELM_PERF=1 target/release/velm --tab apps          # startup's stages, then every 10 s each page's passes
 cargo build --profile perf                           # a release build with symbols, for `sample` or Instruments
 ```
 

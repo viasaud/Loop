@@ -1,7 +1,7 @@
-//! Frame timings, for working on Velm's speed: run any build with `VELM_PERF=1` and every ten
-//! seconds it prints, per surface and page, how many passes it made and what they cost (the
-//! measuring pass and the painting pass apart), and how tall the surface was. Off, it costs one
-//! check of a flag per pass.
+//! Timings, for working on Velm's speed: run any build with `VELM_PERF=1` and it prints how long
+//! startup took to reach each stage, then every ten seconds, per surface and page, how many
+//! passes it made and what they cost (the measuring pass and the painting pass apart), and how
+//! tall the surface was. Off, it costs one check of a flag per pass.
 
 use crate::ui::canvas::Surface;
 use std::cell::RefCell;
@@ -14,6 +14,25 @@ use velm_core::link::PageId as Page;
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VELM_PERF").is_some())
+}
+
+/// When the process started, as near as Velm can tell: the first thing `main` does is ask.
+pub fn started() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+/// Prints how long after starting Velm reached a stage, the first time it does.
+pub fn mark(stage: &'static str) {
+    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    if !enabled() {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !seen.contains(&stage) {
+        seen.push(stage);
+        eprintln!("velm perf: {:>7.1} ms  {stage}", started().elapsed().as_secs_f64() * 1000.0);
+    }
 }
 
 #[derive(Default)]
