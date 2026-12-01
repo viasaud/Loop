@@ -164,6 +164,8 @@ pub struct Settings {
     /// Notify once the battery charges to this percent on power (0 for never).
     pub charge_alert: i64,
     pub typeface: TypeOptions,
+    /// The icon Velm shows in the Dock, a key in `app_icon::VARIANTS`.
+    pub app_icon: String,
 }
 
 impl Settings {
@@ -205,6 +207,7 @@ impl Settings {
                 crossed_seven: get_bool("typeCrossedSeven", false),
                 straight_six_nine: get_bool("typeStraightSixNine", false),
             },
+            app_icon: get_string("appIcon").filter(|k| crate::app_icon::variant(k).is_some()).unwrap_or_else(|| crate::app_icon::DEFAULT.to_string()),
         };
         font::set_options(s.typeface);
         velm_core::format::set_network_bits(s.network_bits);
@@ -243,6 +246,7 @@ impl Settings {
         set_bool("typeRoundA", self.typeface.round_a);
         set_bool("typeCrossedSeven", self.typeface.crossed_seven);
         set_bool("typeStraightSixNine", self.typeface.straight_six_nine);
+        set_string("appIcon", &self.app_icon);
         font::set_options(self.typeface);
     }
 

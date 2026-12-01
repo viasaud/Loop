@@ -229,7 +229,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let mut cy = y + page_title(ui, "Background", x, y, w);
 
-    let Some(items) = st.background_items.as_deref() else {
+    let Some(items) = st.background_items.get() else {
         cy += verdict(ui, "Reading the background task database", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
         return cy - y;
     };
@@ -476,7 +476,8 @@ fn finish(id: String, failure: Option<String>) {
     let items = with_turned_off(bg::read());
     let complete = bg::can_read_store();
     crate::app::post_send(move |app| {
-        app.store.background_items = Some(items);
+        // Replaces the list outright: a read that began before the change would undo it.
+        app.store.background_items.replace(items);
         app.store.background_complete = complete;
         app.store.background_busy.remove(&id);
         app.refresh();

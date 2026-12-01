@@ -1,6 +1,7 @@
 //! The single source of truth for the interface. Lives on the main thread; a sampling thread
 //! takes the readings and hands each one over.
 
+use crate::fetch::Fetch;
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -182,17 +183,90 @@ pub enum AppSection {
     System,
 }
 
+/// Where a logged alert stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    /// Still going on.
+    Open,
+    /// Cleared at this moment.
+    Cleared(Date),
+    /// Still going on when Velm quit (or crashed) at this moment: it didn't clear, Velm stopped
+    /// watching. Taken up again if it is still true just after the next launch.
+    Quit(Date),
+}
+
+/// One alert in the log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedEvent", into = "SavedEvent")]
 pub struct InsightEvent {
     pub id: String,
-    #[serde(with = "velm_core::time::swift_date")]
     pub date: Date,
     pub insight: Insight,
+    pub status: Status,
+}
+
+impl InsightEvent {
+    pub fn is_open(&self) -> bool {
+        self.status == Status::Open
+    }
+    /// When it stopped being watched: cleared, or Velm quit.
+    pub fn ended(&self) -> Option<Date> {
+        match self.status {
+            Status::Open => None,
+            Status::Cleared(at) | Status::Quit(at) => Some(at),
+        }
+    }
+    /// When Velm quit while it was going on.
+    fn quit_at(&self) -> Option<Date> {
+        if let Status::Quit(at) = self.status { Some(at) } else { None }
+    }
+}
+
+/// An alert as `alerts.json` keeps it, the way the Swift version of Velm wrote it.
+#[derive(Clone, Serialize, Deserialize)]
+struct SavedEvent {
+    id: String,
+    #[serde(with = "velm_core::time::swift_date")]
+    date: Date,
+    insight: Insight,
     #[serde(default, with = "velm_core::time::swift_date::option", skip_serializing_if = "Option::is_none")]
-    pub resolved: Option<Date>,
-    /// True when the alert was still going on when Velm quit: it did not clear, Velm stopped watching.
+    resolved: Option<Date>,
     #[serde(rename = "endedByQuit", default, skip_serializing_if = "Option::is_none")]
-    pub ended_by_quit: Option<bool>,
+    ended_by_quit: Option<bool>,
+}
+
+impl From<SavedEvent> for InsightEvent {
+    fn from(e: SavedEvent) -> InsightEvent {
+        let status = match (e.resolved, e.ended_by_quit) {
+            (None, _) => Status::Open,
+            (Some(at), Some(true)) => Status::Quit(at),
+            (Some(at), _) => Status::Cleared(at),
+        };
+        InsightEvent { id: e.id, date: e.date, insight: e.insight, status }
+    }
+}
+
+impl From<InsightEvent> for SavedEvent {
+    fn from(e: InsightEvent) -> SavedEvent {
+        let (resolved, ended_by_quit) = match e.status {
+            Status::Open => (None, None),
+            Status::Cleared(at) => (Some(at), None),
+            Status::Quit(at) => (Some(at), Some(true)),
+        };
+        SavedEvent { id: e.id, date: e.date, insight: e.insight, resolved, ended_by_quit }
+    }
+}
+
+/// One-off requests to the Apps page, made from anywhere (a link, a menu, another page's row).
+/// Each is carried out once, on the page's next pass, then cleared.
+#[derive(Default, Debug)]
+pub struct AppsRequests {
+    /// Show the selected row: clear the search and open its section. Leads on to `scroll`.
+    pub reveal: bool,
+    /// Put the keyboard in the search field once it is placed.
+    pub focus_search: bool,
+    /// Scroll the open row into view once the page is laid out.
+    pub scroll: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -214,9 +288,18 @@ pub struct SamplerConfig {
     pub options: SamplerOptions,
     pub thresholds: InsightThresholds,
     pub interval: f64,
-    pub paused: bool,
+    pub mode: SamplerMode,
+    /// Bumped when the pace or the mode changes, so a waiting thread works out its deadline again.
     pub generation: u64,
-    pub stop: bool,
+}
+
+/// Whether the sampling thread takes readings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplerMode {
+    Sampling,
+    Paused,
+    /// Velm is quitting: the thread returns at its next look.
+    Stopping,
 }
 
 pub struct Shared {
@@ -230,6 +313,19 @@ fn bundled() -> bool {
 
 type HistoryCache = (f64, Vec<TimedValue>);
 
+/// Each app's share of a stretch on battery, as last summed: for which stretch (`start`), up to
+/// when (`end`), in which minute, and weighed by which read of the power log.
+#[derive(Clone)]
+struct DischargeUsage {
+    start: Date,
+    end: Date,
+    minute: f64,
+    log: f64,
+    usage: Vec<AppUsage>,
+    /// The first minute of the app history.
+    since: Option<Date>,
+}
+
 pub struct Store {
     pub snapshot: Snapshot,
     pub health: Health,
@@ -237,7 +333,7 @@ pub struct Store {
     pub events: Vec<InsightEvent>,
     pub minute_records: Arc<Vec<MinuteRecord>>,
     pub has_data: bool,
-    pub per_app_network_ready: bool,
+    /// Readings taken in a row with per-app traffic on: see `per_app_network_ready`.
     pub per_app_network_ticks: u32,
     pub page: Page,
     /// What the Mac is made of, read when the Specs page opens.
@@ -245,7 +341,7 @@ pub struct Store {
     pending_page: Option<Page>,
     per_app_network_linger: Date,
     pub show_filter_help: bool,
-    pub search_focus_pending: bool,
+    pub apps_requests: AppsRequests,
     pub selection: Option<Selection>,
     pub search: String,
     pub apps_metric: AppMetric,
@@ -253,7 +349,6 @@ pub struct Store {
     pub apps_expanded: HashSet<String>,
     pub apps_collapsed: HashSet<AppSection>,
     pub ranges: HashMap<Page, ChartRange>,
-    pub pending_reveal: bool,
     pub notifications_denied: bool,
     pub window_visible: bool,
     pub paused: bool,
@@ -276,21 +371,19 @@ pub struct Store {
     app_trails: HashMap<String, RingBuffer<AppReading>>,
     history_cache: RefCell<HashMap<String, HistoryCache>>,
 
-    pub app_usage_cache: RefCell<BTreeMap<ChartRange, (f64, Vec<AppUsage>)>>,
+    /// Each range's app totals, and the minute they were summed in.
+    app_usage_cache: RefCell<BTreeMap<ChartRange, (f64, Vec<AppUsage>)>>,
     app_usage_pending: RefCell<HashSet<ChartRange>>,
 
     pub discharge: Option<DischargeSession>,
     last_on_ac: Option<bool>,
     discharge_log_seen: Option<Date>,
-    discharge_usage_pending: RefCell<bool>,
-    pub discharge_usage_cache: RefCell<Option<(Date, f64, f64, Vec<AppUsage>, Option<Date>, f64)>>,
+    discharge_usage_pending: std::cell::Cell<bool>,
+    discharge_usage_cache: RefCell<Option<DischargeUsage>>,
 
-    pub sleep_events: Vec<PowerEvent>,
-    pub sleep_log_read: Option<Date>,
-    pub sleep_log_reading: bool,
-    pub background_items: Option<Vec<BackgroundItem>>,
-    background_items_read: Option<Date>,
-    pub background_items_reading: bool,
+    /// The last week of sleeps and wakes, from macOS's power log.
+    pub sleep_log: Fetch<Vec<PowerEvent>>,
+    pub background_items: Fetch<Vec<BackgroundItem>>,
     /// Items being switched or removed, and whether each should end up on: shown that way until
     /// macOS's list says so.
     pub background_busy: HashMap<String, bool>,
@@ -316,9 +409,8 @@ impl Store {
                 options: SamplerOptions::default(),
                 thresholds: settings.thresholds(),
                 interval: settings.update_interval.max(1.0),
-                paused: false,
+                mode: SamplerMode::Sampling,
                 generation: 0,
-                stop: false,
             }),
             wake: Condvar::new(),
         });
@@ -330,14 +422,13 @@ impl Store {
             events: Vec::new(),
             minute_records: history.snapshot(),
             has_data: false,
-            per_app_network_ready: false,
             per_app_network_ticks: 0,
             page: Page::Overview,
             specs: None,
             pending_page: None,
             per_app_network_linger: DISTANT_PAST,
             show_filter_help: false,
-            search_focus_pending: false,
+            apps_requests: AppsRequests::default(),
             selection: None,
             search: String::new(),
             apps_metric: AppMetric::Cpu,
@@ -345,7 +436,6 @@ impl Store {
             apps_expanded: HashSet::new(),
             apps_collapsed: HashSet::from([AppSection::Background, AppSection::System]),
             ranges: HashMap::new(),
-            pending_reveal: false,
             notifications_denied: false,
             window_visible: false,
             paused: false,
@@ -368,14 +458,10 @@ impl Store {
             discharge: None,
             last_on_ac: None,
             discharge_log_seen: None,
-            discharge_usage_pending: RefCell::new(false),
+            discharge_usage_pending: std::cell::Cell::new(false),
             discharge_usage_cache: RefCell::new(None),
-            sleep_events: Vec::new(),
-            sleep_log_read: None,
-            sleep_log_reading: false,
-            background_items: None,
-            background_items_read: None,
-            background_items_reading: false,
+            sleep_log: Fetch::default(),
+            background_items: Fetch::default(),
             background_busy: HashMap::new(),
             background_complete: true,
             mole: crate::pages::mole::MoleModel::default(),
@@ -410,18 +496,21 @@ impl Store {
                         let mut deadline = std::time::Instant::now()
                             + Duration::from_secs_f64(if first { 0.7 } else { cfg.interval });
                         loop {
-                            if cfg.stop {
-                                return;
-                            }
                             let now = std::time::Instant::now();
-                            if !cfg.paused && now >= deadline {
-                                break;
-                            }
-                            // A new pace takes effect from now, not from the last reading.
-                            if cfg.generation != started && !cfg.paused {
-                                deadline = deadline.min(now + Duration::from_secs_f64(cfg.interval));
-                            }
-                            let wait = if cfg.paused { Duration::from_secs(3600) } else { deadline.saturating_duration_since(now) };
+                            let wait = match cfg.mode {
+                                SamplerMode::Stopping => return,
+                                SamplerMode::Paused => Duration::from_secs(3600),
+                                SamplerMode::Sampling => {
+                                    if now >= deadline {
+                                        break;
+                                    }
+                                    // A new pace takes effect from now, not from the last reading.
+                                    if cfg.generation != started {
+                                        deadline = deadline.min(now + Duration::from_secs_f64(cfg.interval));
+                                    }
+                                    deadline.saturating_duration_since(now)
+                                }
+                            };
                             cfg = shared.wake.wait_timeout(cfg, wait).unwrap().0;
                         }
                         (cfg.options.clone(), cfg.thresholds.clone())
@@ -440,15 +529,14 @@ impl Store {
 
     pub fn stop(&mut self) {
         let now = sys::now();
-        for e in self.events.iter_mut().filter(|e| e.resolved.is_none()) {
-            e.resolved = Some(now);
-            e.ended_by_quit = Some(true);
+        for e in self.events.iter_mut().filter(|e| e.is_open()) {
+            e.status = Status::Quit(now);
         }
         self.save_events();
         self.save_discharge();
         {
             let mut cfg = self.shared.config.lock().unwrap();
-            cfg.stop = true;
+            cfg.mode = SamplerMode::Stopping;
         }
         self.shared.wake.notify_all();
         self.history.flush();
@@ -457,6 +545,17 @@ impl Store {
 
     pub fn is_visible(&self) -> bool {
         self.window_visible
+    }
+
+    /// Per-app traffic needs two polls a few seconds apart before it means anything: it counts
+    /// as ready from the fourth reading in a row taken with it on.
+    pub fn per_app_network_ready(&self) -> bool {
+        self.per_app_network_ticks >= 4
+    }
+
+    /// The power log's events, or none before it has been read.
+    pub fn sleep_events(&self) -> &[PowerEvent] {
+        self.sleep_log.get().map_or(&[], Vec::as_slice)
     }
 
     fn interval(&self) -> f64 {
@@ -502,11 +601,15 @@ impl Store {
         };
         let interval = self.interval();
         let mut cfg = self.shared.config.lock().unwrap();
-        let pace_changed = cfg.interval != interval || cfg.paused != self.paused;
+        let mode = if self.paused { SamplerMode::Paused } else { SamplerMode::Sampling };
+        let pace_changed = cfg.interval != interval || cfg.mode != mode;
         cfg.options = o;
         cfg.thresholds = self.settings.thresholds();
         cfg.interval = interval;
-        cfg.paused = self.paused;
+        // Nothing restarts a thread that has been told to stop.
+        if cfg.mode != SamplerMode::Stopping {
+            cfg.mode = mode;
+        }
         if pace_changed {
             cfg.generation += 1;
             drop(cfg);
@@ -569,7 +672,6 @@ impl Store {
         // Per-app traffic needs two polls a few seconds apart before it means anything.
         let per_app = self.shared.config.lock().unwrap().options.per_app_network;
         self.per_app_network_ticks = if per_app { self.per_app_network_ticks + 1 } else { 0 };
-        self.per_app_network_ready = self.per_app_network_ticks >= 4;
         if per_app && self.page != Page::Network && self.page != Page::Apps && date >= self.per_app_network_linger {
             self.update_options();
         }
@@ -595,24 +697,23 @@ impl Store {
             // Still true from before the relaunch: the old entry carries on, and nobody is
             // notified a second time.
             if self.carried_over.contains(&insight.id)
-                && let Some(i) = self.events.iter().position(|e| e.insight.id == insight.id && e.ended_by_quit == Some(true))
-                && date - self.events[i].resolved.unwrap_or(date) < 1800.0
+                && let Some(i) = self.events.iter().position(|e| e.insight.id == insight.id && e.quit_at().is_some())
+                && self.events[i].quit_at().is_some_and(|quit| date - quit < 1800.0)
             {
-                self.events[i].resolved = None;
-                self.events[i].ended_by_quit = None;
+                self.events[i].status = Status::Open;
                 self.events[i].insight = (*insight).clone();
                 self.events_dirty = true;
                 self.carried_over.remove(&insight.id);
                 continue;
             }
-            self.events.insert(0, InsightEvent { id: sys::new_uuid(), date, insight: (*insight).clone(), resolved: None, ended_by_quit: None });
+            self.events.insert(0, InsightEvent { id: sys::new_uuid(), date, insight: (*insight).clone(), status: Status::Open });
             self.events_dirty = true;
             self.notify(insight, date);
         }
         let by_id: HashMap<&str, &Insight> = current.iter().map(|i| (i.id.as_str(), *i)).collect();
         let mut withdraw = Vec::new();
         let mut renotify = Vec::new();
-        for e in self.events.iter_mut().filter(|e| e.resolved.is_none()) {
+        for e in self.events.iter_mut().filter(|e| e.is_open()) {
             if let Some(latest) = by_id.get(e.insight.id.as_str()) {
                 // Getting worse is news in its own right.
                 if latest.severity > e.insight.severity {
@@ -623,7 +724,7 @@ impl Store {
                     self.events_dirty = true;
                 }
             } else {
-                e.resolved = Some(date);
+                e.status = Status::Cleared(date);
                 self.events_dirty = true;
                 withdraw.push(e.insight.id.clone());
             }
@@ -740,16 +841,13 @@ impl Store {
             .ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(sys::now(), |d| d.as_secs_f64());
-        for e in loaded.iter_mut().filter(|e| e.resolved.is_none()) {
-            e.resolved = Some(e.date.max(written));
-            e.ended_by_quit = Some(true);
+        for e in loaded.iter_mut().filter(|e| e.is_open()) {
+            e.status = Status::Quit(e.date.max(written));
         }
         // Only what was going on at the last quit, and only if that was minutes ago.
-        let last_quit = loaded.iter().filter(|e| e.ended_by_quit == Some(true)).filter_map(|e| e.resolved).fold(None, |m: Option<f64>, v| {
-            Some(m.map_or(v, |m| m.max(v)))
-        });
+        let last_quit = loaded.iter().filter_map(InsightEvent::quit_at).reduce(f64::max);
         if let Some(lq) = last_quit && sys::now() - lq < 600.0 {
-            for e in loaded.iter().filter(|e| e.ended_by_quit == Some(true) && e.resolved == Some(lq)) {
+            for e in loaded.iter().filter(|e| e.quit_at() == Some(lq)) {
                 self.carried_over.insert(e.insight.id.clone());
             }
         }
@@ -963,13 +1061,13 @@ impl Store {
 
     pub fn reveal_app(&mut self, id: &str) {
         self.selection = Some(Selection::App(id.to_string()));
-        self.pending_reveal = true;
+        self.apps_requests.reveal = true;
         self.go(Page::Apps);
     }
 
     pub fn reveal_process(&mut self, pid: Pid) {
         self.selection = Some(Selection::Process(pid));
-        self.pending_reveal = true;
+        self.apps_requests.reveal = true;
         self.go(Page::Apps);
     }
 
@@ -1055,16 +1153,17 @@ impl Store {
     fn track_discharge(&mut self, snapshot: &Snapshot, minute_finished: bool) {
         let battery = &snapshot.battery;
         let before = self.discharge.clone();
-        let fresh = self.last_on_ac.is_none() || minute_finished || self.sleep_log_read != self.discharge_log_seen;
-        self.discharge_log_seen = self.sleep_log_read;
+        let log_read = self.sleep_log.read_at();
+        let fresh = self.last_on_ac.is_none() || minute_finished || log_read != self.discharge_log_seen;
+        self.discharge_log_seen = log_read;
         let records = self.minute_records.clone();
         let after = discharge::update(
             before.clone(),
             battery,
             snapshot.date,
             self.last_on_ac == Some(true),
-            if fresh { &self.sleep_events } else { &[] },
-            if fresh { self.sleep_log_read } else { None },
+            if fresh { self.sleep_events() } else { &[] },
+            if fresh { log_read } else { None },
             if fresh { Some(&records) } else { None },
         );
         if battery.present {
@@ -1074,12 +1173,11 @@ impl Store {
             return;
         }
         self.discharge.clone_from(&after);
-        let changed = after.as_ref().map(|a| (a.start, a.ended, a.origin, a.unchecked))
-            != before.as_ref().map(|b| (b.start, b.ended, b.origin, b.unchecked));
+        let changed = after.as_ref().map(|a| (a.start, a.stage, a.origin)) != before.as_ref().map(|b| (b.start, b.stage, b.origin));
         if changed || minute_finished {
             self.save_discharge();
         }
-        if let Some(a) = &after && !a.ended && (a.unchecked.is_some() || (a.origin == Origin::Launch && self.sleep_log_read.is_none())) {
+        if let Some(a) = &after && !a.ended() && (a.unchecked().is_some() || (a.origin == Origin::Launch && log_read.is_none())) {
             self.refresh_sleep_log(false);
         }
     }
@@ -1105,14 +1203,15 @@ impl Store {
         let stamp = (self.snapshot.date / 60.0).floor();
         let end = session.last_seen;
         // Summed again when the power log has been read since: its sleeps weigh each minute.
-        let log = self.sleep_log_read.unwrap_or(0.0);
-        let cached = self.discharge_usage_cache.borrow().clone().filter(|c| c.0 == session.start && c.5 == log);
-        let fresh = cached.as_ref().is_some_and(|c| if session.ended { c.1 == end } else { c.2 == stamp });
-        if !fresh && !*self.discharge_usage_pending.borrow() {
-            *self.discharge_usage_pending.borrow_mut() = true;
+        let log = self.sleep_log.read_at().unwrap_or(0.0);
+        let cached = self.discharge_usage_cache.borrow().clone().filter(|c| c.start == session.start && c.log == log);
+        // A finished stretch is summed once; one going on, once a minute.
+        let fresh = cached.as_ref().is_some_and(|c| if session.ended() { c.end == end } else { c.minute == stamp });
+        if !fresh && !self.discharge_usage_pending.get() {
+            self.discharge_usage_pending.set(true);
             let store = self.app_history.clone();
             let start = session.start;
-            let asleep = sleep::asleep_intervals(&self.sleep_events);
+            let asleep = sleep::asleep_intervals(self.sleep_events());
             let records = self.minute_records.clone();
             crate::app::job(move || {
                 // Every measured app's watts in a minute, from the saved minutes.
@@ -1123,32 +1222,25 @@ impl Store {
                 let usage = store.usage_awake(start - 30.0, end, &asleep, &all_apps);
                 let since = store.first_minute();
                 crate::app::post_send(move |app| {
-                    *app.store.discharge_usage_pending.borrow_mut() = false;
-                    *app.store.discharge_usage_cache.borrow_mut() = Some((start, end, stamp, usage, since, log));
+                    app.store.discharge_usage_pending.set(false);
+                    *app.store.discharge_usage_cache.borrow_mut() = Some(DischargeUsage { start, end, minute: stamp, log, usage, since });
                     app.refresh();
                 });
             });
         }
-        cached.map(|c| (c.3, c.4))
+        cached.map(|c| (c.usage, c.since))
     }
 
     // MARK: Sleep and background items
 
     /// Reads the power log again if it has not been read for a minute.
     pub fn refresh_sleep_log(&mut self, force: bool) {
-        if self.sleep_log_reading {
-            return;
-        }
-        if !force && self.sleep_log_read.is_some_and(|r| sys::now() - r < 60.0) {
-            return;
-        }
-        self.sleep_log_reading = true;
+        let ticket = if force { self.sleep_log.begin() } else { self.sleep_log.begin_if_due(60.0) };
+        let Some(ticket) = ticket else { return };
         crate::app::job(|| {
             let events = sleep::read_sleep_log(7, sys::now());
             crate::app::post_send(move |app| {
-                app.store.sleep_events = events;
-                app.store.sleep_log_read = Some(sys::now());
-                app.store.sleep_log_reading = false;
+                app.store.sleep_log.finish(ticket, events);
                 app.refresh();
             });
         });
@@ -1157,33 +1249,61 @@ impl Store {
     /// Checks what is set to open at login or run in the background. While nothing in macOS's
     /// list has changed it costs a few `stat` calls.
     pub fn refresh_background_items(&mut self, force: bool) {
-        if self.background_items_reading {
-            return;
-        }
-        if !force && self.background_items_read.is_some_and(|r| sys::now() - r < 3.0) {
-            return;
-        }
-        self.background_items_reading = true;
-        let show_cached = self.background_items.is_none();
+        let ticket = if force { self.background_items.begin() } else { self.background_items.begin_if_due(3.0) };
+        let Some(ticket) = ticket else { return };
+        let show_cached = self.background_items.get().is_none();
         crate::app::job(move || {
             let merged = crate::pages::background::with_turned_off;
             if show_cached && let Some(cached) = background::cached().map(merged) {
                 crate::app::post_send(move |app| {
-                    if app.store.background_items.is_none() {
-                        app.store.background_items = Some(cached);
-                        app.refresh();
-                    }
+                    app.store.background_items.preview(cached);
+                    app.refresh();
                 });
             }
             let items = merged(background::read());
             let complete = background::can_read_store();
             crate::app::post_send(move |app| {
-                app.store.background_items = Some(items);
-                app.store.background_complete = complete;
-                app.store.background_items_read = Some(sys::now());
-                app.store.background_items_reading = false;
+                // A switch Velm made since this read began has already put in a newer list.
+                if app.store.background_items.finish(ticket, items) {
+                    app.store.background_complete = complete;
+                }
                 app.refresh();
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(resolved: Option<Date>, ended_by_quit: Option<bool>) -> SavedEvent {
+        let insight = Insight {
+            id: "thermal".into(),
+            severity: Severity::Warning,
+            title: "Hot".into(),
+            detail: String::new(),
+            symbol: "thermometer.high".into(),
+            since: 800_000_000.0,
+            app_id: None,
+        };
+        SavedEvent { id: "A1".into(), date: 800_000_000.0, insight, resolved, ended_by_quit }
+    }
+
+    #[test]
+    fn the_alert_log_reads_and_writes_as_before() {
+        for (old, status) in [
+            (saved(None, None), Status::Open),
+            (saved(Some(800_000_060.0), None), Status::Cleared(800_000_060.0)),
+            (saved(Some(800_000_090.0), Some(true)), Status::Quit(800_000_090.0)),
+        ] {
+            let json = serde_json::to_string(&old).unwrap();
+            let event: InsightEvent = serde_json::from_str(&json).unwrap();
+            assert_eq!(event.status, status);
+            assert_eq!(serde_json::to_string(&event).unwrap(), json, "written back byte for byte");
+        }
+        // Open with a stray quit mark (never written, but readable) is open.
+        let odd: InsightEvent = serde_json::from_str(&serde_json::to_string(&saved(None, Some(true))).unwrap()).unwrap();
+        assert!(odd.is_open());
     }
 }

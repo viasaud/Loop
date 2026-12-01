@@ -26,7 +26,6 @@ pub struct AppsState {
     pub order: Vec<String>,
     /// Where the open row sits on the page, for bringing it into view.
     pub open_y: Option<(f64, f64)>,
-    pub scroll_pending: bool,
     pub show_all: HashSet<String>,
 }
 
@@ -204,8 +203,8 @@ fn listing(app: &App, held: Option<&Vec<String>>) -> Listing {
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Showing a row another page asked for: clear what could hide it, open its section.
-    if app.store.pending_reveal && ui.dry() {
-        app.store.pending_reveal = false;
+    if app.store.apps_requests.reveal && ui.dry() {
+        app.store.apps_requests.reveal = false;
         app.store.search.clear();
         if let Some(f) = app.fields.get("apps.search") {
             f.setStringValue(&objc2_foundation::NSString::from_str(""));
@@ -218,7 +217,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 app.store.apps_expanded.insert(t.id);
             }
         }
-        app.page_state.apps.scroll_pending = true;
+        app.store.apps_requests.scroll = true;
     }
     // An app that is down to one process has no list of them left to show.
     let single: Vec<String> = app.store.snapshot.processes.apps.iter().filter(|a| a.process_count() <= 1).map(|a| a.id.clone()).collect();
@@ -357,7 +356,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if let Some(o) = open_y.filter(|_| !ui.dry()) {
         crate::app::post(move |app| {
             app.page_state.apps.open_y = Some(o);
-            if app.page_state.apps.scroll_pending {
+            if app.store.apps_requests.scroll {
                 app.layout();
             }
         });
@@ -660,7 +659,7 @@ fn add_term(app: &mut App, term: &str) {
     if let Some(f) = app.fields.get("apps.search") {
         f.setStringValue(&objc2_foundation::NSString::from_str(&app.store.search));
     }
-    app.store.search_focus_pending = true;
+    app.store.apps_requests.focus_search = true;
     app.store.show_filter_help = false;
 }
 
@@ -681,11 +680,11 @@ pub fn key(app: &mut App, code: u16) -> bool {
             };
             if next < 0 {
                 app.store.selection = None;
-                app.store.search_focus_pending = true;
+                app.store.apps_requests.focus_search = true;
                 super::place_native(app);
             } else if (next as usize) < order.len() {
                 app.store.selection = Some(Selection::App(order[next as usize].clone()));
-                app.page_state.apps.scroll_pending = true;
+                app.store.apps_requests.scroll = true;
             }
             app.refresh();
             true

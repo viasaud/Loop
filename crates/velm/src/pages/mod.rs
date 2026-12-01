@@ -30,9 +30,7 @@ pub struct PageState {
     /// Small on/off view choices, by name: a group of sensors listed in full, and the like.
     pub flags: std::collections::HashSet<String>,
     /// What is keeping the Mac awake, read every few seconds while it is on show.
-    pub blockers: Option<Vec<velm_core::sleep::SleepBlocker>>,
-    pub blockers_read: f64,
-    pub blockers_reading: bool,
+    pub blockers: crate::fetch::Fetch<Vec<velm_core::sleep::SleepBlocker>>,
     /// Each screen's facts for the Specs page, by name, read as the page opens.
     pub displays: Vec<(String, Vec<(String, String)>)>,
 }
@@ -108,10 +106,10 @@ pub fn place_native(app: &mut App) {
         let rect = wanted.get(name).copied();
         let field = app.fields.entry(name).or_insert_with(|| crate::app::make_search_field(placeholder, tag)).clone();
         crate::app::place_in_page(app, &field, rect);
-        if name == "apps.search" && rect.is_some() && app.store.search_focus_pending {
-            app.store.search_focus_pending = false;
+        if name == "apps.search" && rect.is_some() && app.store.apps_requests.focus_search {
+            app.store.apps_requests.focus_search = false;
             if let Some(w) = &app.window {
-                w.makeFirstResponder(Some(&field));
+                w.window.makeFirstResponder(Some(&field));
             }
         }
     }

@@ -19,6 +19,7 @@ pub mod hugeicons;
 pub mod insights;
 pub mod inspector;
 pub mod ioreport;
+pub mod latch;
 pub mod link;
 pub mod memory;
 pub mod models;

@@ -21,7 +21,6 @@ use velm_core::history::{MetricKey, TimedValue};
 use velm_core::link::PageId as Page;
 use velm_core::models::BatterySnapshot;
 use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
-use velm_core::sys;
 
 
 /// The colours of where the charge went, as the memory page colours its kinds.
@@ -169,7 +168,7 @@ fn battery_facts(b: &BatterySnapshot) -> Vec<(String, String)> {
 // MARK: Since unplugged
 
 fn is_shown(s: &DischargeSession, now: f64) -> bool {
-    !s.ended || (s.duration() >= 300.0 && now - s.last_seen < 86400.0)
+    !s.ended() || (s.duration() >= 300.0 && now - s.last_seen < 86400.0)
 }
 
 /// Points of charge, always to one decimal, so the rows can be added up against the total.
@@ -194,9 +193,9 @@ fn discharge(app: &App, ui: &mut Ui, session: &DischargeSession, x: f64, y: f64,
     let st = &app.store;
     let usage = st.discharge_usage(session);
     let apps_since = usage.as_ref().and_then(|u| u.1).filter(|s| *s > session.start);
-    let b = DrainBreakdown::new(session, &st.power_minutes(session.start, session.last_seen), usage.as_ref().map_or(&[][..], |u| &u.0), apps_since, &st.sleep_events);
+    let b = DrainBreakdown::new(session, &st.power_minutes(session.start, session.last_seen), usage.as_ref().map_or(&[][..], |u| &u.0), apps_since, st.sleep_events());
     let ready = b.measured >= 60.0 && usage.is_some();
-    let pending = if session.duration() < 120.0 && !session.ended {
+    let pending = if session.duration() < 120.0 && !session.ended() {
         "Under 2m on battery: no saved minute yet"
     } else if usage.is_none() {
         "Summing saved minutes"
@@ -220,7 +219,7 @@ fn discharge(app: &App, ui: &mut Ui, session: &DischargeSession, x: f64, y: f64,
         kinds.push(kind("Asleep", fmt::duration(b.asleep), b.asleep_points as f64, ASLEEP, "Charge lost between Sleep and Wake entries in the power log"));
     }
     let now = st.snapshot.date;
-    let title = if session.ended {
+    let title = if session.ended() {
         format!("On battery {} to {}", fmt::when_minute(session.start, now), fmt::when_minute(session.last_seen, now))
     } else {
         format!("On battery since {}", fmt::when_minute(session.start, now))
@@ -294,17 +293,11 @@ fn drain_apps(app: &App, ui: &mut Ui, b: &DrainBreakdown, count: usize, x: f64, 
 // MARK: Keeping the Mac awake
 
 fn refresh_blockers(app: &mut App) {
-    let ps = &mut app.page_state;
-    if ps.blockers_reading || sys::now() - ps.blockers_read < 5.0 {
-        return;
-    }
-    ps.blockers_reading = true;
+    let Some(ticket) = app.page_state.blockers.begin_if_due(5.0) else { return };
     crate::app::job(|| {
         let current = sleep::current_blockers();
         crate::app::post_send(move |app| {
-            app.page_state.blockers = Some(current);
-            app.page_state.blockers_read = sys::now();
-            app.page_state.blockers_reading = false;
+            app.page_state.blockers.finish(ticket, current);
             app.refresh();
         });
     });
@@ -365,7 +358,7 @@ fn holders(list: &[SleepBlocker]) -> Vec<Holder<'_>> {
 /// it, and how long it has held on. A row opens the process in the Apps page. Nothing at all
 /// when nothing is.
 fn blockers(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let Some(list) = app.page_state.blockers.as_ref().filter(|l| !l.is_empty()) else { return 0.0 };
+    let Some(list) = app.page_state.blockers.get().filter(|l| !l.is_empty()) else { return 0.0 };
     let holders = holders(list);
     let head = table_head_with(ui, "Power assertions", &holders.len().to_string(), Some("Held for"), x, y, w).0;
     let now = app.store.snapshot.date;
@@ -398,10 +391,10 @@ fn blockers(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Nothing until the power log has been read, or when the Mac hasn't slept.
 fn sleep_table(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
-    let Some(now) = st.sleep_log_read else { return 0.0 };
+    let Some(now) = st.sleep_log.read_at() else { return 0.0 };
     let since = now - 86400.0;
     // Every event is passed, so a sleep already going on at `since` counts from then.
-    let s = SleepSummary::new(&st.sleep_events, since);
+    let s = SleepSummary::new(st.sleep_events(), since);
     if s.sleeps == 0 && s.wakes_by_person + s.wakes_on_its_own == 0 {
         return 0.0;
     }

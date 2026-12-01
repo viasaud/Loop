@@ -211,15 +211,32 @@ pub struct SurfaceState {
     pub top: Option<u64>,
 }
 
+/// What just happened to the window, as AppKit tells it: see `App::window_changed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowChange {
+    Shown,
+    Closed,
+    Minimized,
+    Restored,
+    /// Covered or uncovered by other windows, the app hidden or shown, the screen locked.
+    Occlusion,
+}
+
+/// The window and the views in it, built together and let go together.
+pub struct MainWindow {
+    pub window: Retained<NSWindow>,
+    sidebar: Retained<CanvasView>,
+    page: Retained<CanvasView>,
+    scroll: Retained<NSScrollView>,
+}
+
 pub struct App {
     pub mtm: MainThreadMarker,
     pub store: Store,
     pub views: ViewState,
     pub surfaces: HashMap<Surface, SurfaceState>,
-    pub window: Option<Retained<NSWindow>>,
-    sidebar: Option<Retained<CanvasView>>,
-    page: Option<Retained<CanvasView>>,
-    page_scroll: Option<Retained<NSScrollView>>,
+    /// None until first shown, and again once closed: see `window_closed`.
+    pub window: Option<MainWindow>,
     status_item: Option<Retained<NSStatusItem>>,
     pub fields: HashMap<&'static str, Retained<objc2_app_kit::NSSearchField>>,
     status_drawn: Option<(String, f64, bool)>,
@@ -241,7 +258,7 @@ impl App {
             if self.last_page != Some(self.store.page) {
                 self.last_page = Some(self.store.page);
                 pages::page_changed(self);
-                if let Some(scroll) = &self.page_scroll {
+                if let Some(scroll) = self.window.as_ref().map(|w| &w.scroll) {
                     let clip = scroll.contentView();
                     clip.scrollToPoint(NSPoint::new(0.0, 0.0));
                     scroll.reflectScrolledClipView(&clip);
@@ -268,8 +285,8 @@ impl App {
 
     fn canvas(&self, surface: Surface) -> Option<&CanvasView> {
         match surface {
-            Surface::Sidebar => self.sidebar.as_deref(),
-            Surface::Page => self.page.as_deref(),
+            Surface::Sidebar => self.window.as_ref().map(|w| &*w.sidebar),
+            Surface::Page => self.window.as_ref().map(|w| &*w.page),
         }
     }
 
@@ -300,7 +317,7 @@ impl App {
 
     /// Sizes the page to its content, and places its native fields.
     pub fn layout(&mut self) {
-        let (Some(scroll), Some(page)) = (self.page_scroll.clone(), self.page.clone()) else { return };
+        let Some((scroll, page)) = self.window.as_ref().map(|w| (w.scroll.clone(), w.page.clone())) else { return };
         let size = scroll.contentSize();
         let bounds = Rect::new(0.0, 0.0, size.width, size.height);
         // As tall as what the page shows, not the window: below a short page the scroll view's
@@ -313,8 +330,8 @@ impl App {
             page.setFrameSize(NSSize::new(size.width, h));
         }
         pages::place_native(self);
-        if self.page_state.apps.scroll_pending && let Some((y, h)) = self.page_state.apps.open_y {
-            self.page_state.apps.scroll_pending = false;
+        if self.store.apps_requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
+            self.store.apps_requests.scroll = false;
             let visible = scroll.contentView().bounds();
             let top = visible.origin.y;
             let bottom = top + visible.size.height;
@@ -370,6 +387,7 @@ impl App {
     pub fn settings_changed(&mut self) {
         self.store.settings.save();
         crate::hotkey::apply(self.store.settings.hotkey);
+        crate::app_icon::show(&self.store.settings.app_icon, false);
         self.store.update_options();
         self.status_drawn = None;
         self.refresh();
@@ -432,16 +450,15 @@ impl App {
     pub fn show_window(&mut self) {
         let ns_app = NSApplication::sharedApplication(self.mtm);
         ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        crate::app_icon::show(&self.store.settings.app_icon, true);
         if self.window.is_none() {
             self.build_window();
         }
-        self.store.set_window_visible(true);
+        self.window_changed(WindowChange::Shown);
         self.last_page = None;
         if let Some(w) = &self.window {
-            w.makeKeyAndOrderFront(None);
-            if let Some(s) = &self.sidebar {
-                w.makeFirstResponder(Some(s));
-            }
+            w.window.makeKeyAndOrderFront(None);
+            w.window.makeFirstResponder(Some(&*w.sidebar));
         }
         #[allow(deprecated)]
         ns_app.activateIgnoringOtherApps(true);
@@ -457,10 +474,10 @@ impl App {
             if pages::apps::open_app(self).is_none() {
                 self.store.selection = Some(crate::store::Selection::App(first));
             }
-            self.page_state.apps.scroll_pending = true;
+            self.store.apps_requests.scroll = true;
         }
-        if let (Some(w), Some(p)) = (&self.window, &self.page) {
-            w.makeFirstResponder(Some(&**p));
+        if let Some(w) = &self.window {
+            w.window.makeFirstResponder(Some(&*w.page));
         }
         self.refresh();
     }
@@ -534,38 +551,52 @@ impl App {
             }
         });
 
-        self.sidebar = Some(sidebar);
-        self.page = Some(page);
-        self.page_scroll = Some(scroll);
-        self.window = Some(window);
+        self.window = Some(MainWindow { window, sidebar, page, scroll });
+    }
+
+    /// The one place that decides whether the window is on show, which sets how fast and how
+    /// much Velm samples (`Store::update_options`). Shown and restored count at once: AppKit
+    /// reports the window uncovered only a moment later, and the page has to draw now.
+    fn window_changed(&mut self, change: WindowChange) {
+        let visible = match change {
+            WindowChange::Shown | WindowChange::Restored => true,
+            WindowChange::Closed | WindowChange::Minimized => false,
+            WindowChange::Occlusion => {
+                // A minimized window keeps its own state until it is restored.
+                let Some(w) = self.window.as_ref().map(|w| &w.window).filter(|w| !w.isMiniaturized()) else { return };
+                w.isVisible() && w.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+            }
+        };
+        let uncovered = visible && !self.store.window_visible;
+        self.store.set_window_visible(visible);
+        // `show_window` draws for itself once the window is in front.
+        if (uncovered && change == WindowChange::Occlusion) || change == WindowChange::Restored {
+            self.refresh();
+        }
     }
 
     fn window_closed(&mut self) {
-        self.store.set_window_visible(false);
+        self.window_changed(WindowChange::Closed);
         // A closed window is let go entirely, once it is off screen: the window server holds
         // on to a kept window's last frame, tens of megabytes, for as long as it exists. It is
         // built again, where it was, the next time it is asked for.
         post(|app| {
-            if app.window.as_ref().is_some_and(|w| w.isVisible()) {
+            if app.window.as_ref().is_some_and(|w| w.window.isVisible()) {
                 return;
             }
-            let Some(window) = app.window.take() else { return };
-            window.setDelegate(None);
-            if let Some(scroll) = app.page_scroll.take() {
-                let center = objc2_foundation::NSNotificationCenter::defaultCenter();
-                with_delegate(|d| unsafe {
-                    center.removeObserver_name_object(d, Some(objc2_app_kit::NSViewBoundsDidChangeNotification), Some(&scroll.contentView()));
-                });
-            }
+            let Some(w) = app.window.take() else { return };
+            w.window.setDelegate(None);
+            let center = objc2_foundation::NSNotificationCenter::defaultCenter();
+            with_delegate(|d| unsafe {
+                center.removeObserver_name_object(d, Some(objc2_app_kit::NSViewBoundsDidChangeNotification), Some(&w.scroll.contentView()));
+            });
             for field in app.fields.values() {
                 field.removeFromSuperview();
             }
-            app.sidebar = None;
-            app.page = None;
             if let Some(s) = app.surfaces.get_mut(&Surface::Page) {
                 s.hits.clear();
             }
-            drop(window);
+            drop(w);
         });
         if self.store.settings.hide_dock_icon {
             let ns_app = NSApplication::sharedApplication(self.mtm);
@@ -869,15 +900,12 @@ define_class!(
 
         #[unsafe(method(windowDidMiniaturize:))]
         fn window_did_miniaturize(&self, _n: &NSNotification) {
-            post(|app| app.store.set_window_visible(false));
+            post(|app| app.window_changed(WindowChange::Minimized));
         }
 
         #[unsafe(method(windowDidDeminiaturize:))]
         fn window_did_deminiaturize(&self, _n: &NSNotification) {
-            post(|app| {
-                app.store.set_window_visible(true);
-                app.refresh();
-            });
+            post(|app| app.window_changed(WindowChange::Restored));
         }
 
         #[unsafe(method(windowDidResize:))]
@@ -887,20 +915,8 @@ define_class!(
 
         #[unsafe(method(windowDidChangeOcclusionState:))]
         fn window_occlusion(&self, _n: &NSNotification) {
-            post(|app| {
-                let Some(w) = &app.window else { return };
-                if w.isMiniaturized() {
-                    return;
-                }
-                // A fully covered window does not need second-by-second updates.
-                let visible = w.isVisible() && w.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible);
-                if app.store.window_visible != visible {
-                    app.store.set_window_visible(visible);
-                    if visible {
-                        app.refresh();
-                    }
-                }
-            });
+            // A fully covered window does not need second-by-second updates.
+            post(|app| app.window_changed(WindowChange::Occlusion));
         }
     }
 
@@ -966,7 +982,7 @@ define_class!(
         fn find_app(&self, _sender: Option<&AnyObject>) {
             post(|app| {
                 app.show_page(Page::Apps);
-                app.store.search_focus_pending = true;
+                app.store.apps_requests.focus_search = true;
                 pages::place_native(app);
             });
         }
@@ -992,7 +1008,7 @@ define_class!(
         /// the pointer rests on can change, so the pointer is told it moved over the page.
         #[unsafe(method(pageScrolled:))]
         fn page_scrolled(&self, _n: &NSNotification) {
-            let Some((page, window)) = with(|app| app.page.clone().zip(app.window.clone())).flatten() else { return };
+            let Some((page, window)) = with(|app| app.window.as_ref().map(|w| (w.page.clone(), w.window.clone()))).flatten() else { return };
             let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let p = Point::new(p.x, p.y);
             if Rect::from_ns(page.visibleRect()).contains(p) {
@@ -1078,9 +1094,6 @@ fn launched() {
         views: ViewState::default(),
         surfaces: HashMap::new(),
         window: None,
-        sidebar: None,
-        page: None,
-        page_scroll: None,
         status_item: None,
         fields: HashMap::new(),
         status_drawn: None,
@@ -1092,6 +1105,7 @@ fn launched() {
         app.build_menu();
         app.build_status_item();
         crate::hotkey::apply(app.store.settings.hotkey);
+        crate::app_icon::show(&app.store.settings.app_icon, true);
         if let Some(p) = arg(&launch_args, "--tab").and_then(Page::parse) {
             app.store.go(p);
         } else if app.store.settings.open_last_page && let Some(p) = crate::settings::get_string("lastPage").and_then(|p| Page::parse(&p)) {
@@ -1169,7 +1183,7 @@ impl App {
         }
         self.show_window();
         if let Some(w) = &self.window {
-            w.setContentSize(NSSize::new(size.0, size.1));
+            w.window.setContentSize(NSSize::new(size.0, size.1));
         }
         for p in Page::ALL {
             if !self.store.is_available(p) || only.is_some_and(|o| !o.contains(&p)) {
@@ -1177,7 +1191,7 @@ impl App {
             }
             self.store.go(p);
             self.refresh();
-            let Some(page) = self.page.clone() else { continue };
+            let Some(page) = self.window.as_ref().map(|w| w.page.clone()) else { continue };
             let bounds = page.bounds();
             if let Some(rep) = page.bitmapImageRepForCachingDisplayInRect(bounds) {
                 // Drawing calls back into the app, so it happens with the app free.
@@ -1217,7 +1231,7 @@ impl App {
                 }
             }
             // The whole window too, sidebar and all, on the last page saved.
-            let content = with(|app| app.window.as_ref().and_then(|w| w.contentView())).flatten();
+            let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
             if let Some(view) = content {
                 view.displayIfNeeded();
                 if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
@@ -1268,7 +1282,7 @@ pub fn make_search_field(placeholder: &str, tag: isize) -> Retained<objc2_app_ki
 
 /// Places a native view (a text field) inside the page canvas, at a rectangle in its flipped space.
 pub fn place_in_page(app: &App, view: &NSView, r: Option<Rect>) {
-    let Some(page) = &app.page else { return };
+    let Some(page) = app.window.as_ref().map(|w| &w.page) else { return };
     match r {
         Some(r) => {
             if unsafe { view.superview() }.is_none() {

@@ -112,6 +112,36 @@ read on a thread of its own that hands its memory back when done. Sampling slows
 on show: temperatures, the process list and `ps` are read less often while only the menu bar item
 is visible.
 
+## How state changes
+
+Everything the interface shows lives in one `Store` on the main thread; pages are drawn from it on
+every pass and keep nothing of their own beyond view choices (`PageState`). Anything that moves
+through stages goes through one of a few small types, each with its rules and a diagram in its
+module comment, rather than loose flags:
+
+- **`Fetch<T>`** (`crates/velm/src/fetch.rs`): a value read on a thread of its own (the power log,
+  the background items, what keeps the Mac awake, Mole's install, apps and uninstall plans). It
+  keeps the last answer while a fresher one is read, and a change Velm makes itself retires any
+  read already under way, so a slow read can't undo it.
+- **`Latch`** (`crates/velm-core/src/latch.rs`): how an alert is raised and let go. Each alert's
+  behaviour is one `Rule` (how long it must last, how long until it lets go, whether the band
+  between its two limits keeps counting), declared next to it in `insights.rs`.
+- **The alert log**: each entry's `Status` is open, cleared at a moment, or cut short by Velm
+  quitting (taken up again if still true just after the next launch).
+- **`discharge::update`**: the stretch on battery, worked out afresh from the last one and each
+  reading, so it survives a relaunch. Its `Stage` is on battery (perhaps with a gap still to check
+  against the power log) or ended.
+- **Mole's runs**: one `Option<Run>` at a time (what, the line Mole is on, how to stop it), driven by
+  a `Job` that lists Mole's prompts and the answer to each.
+- **The window**: one `Option<MainWindow>`, built when first shown and let go when closed. Whether
+  it is on show, which sets how much Velm samples, is decided in one place, `App::window_changed`.
+- **The sampling thread**: its `SamplerMode` is sampling, paused or stopping.
+- **Requests to the Apps page** from links, menus and other pages (`AppsRequests`): show a row,
+  focus the search, scroll the open row into view. Each is carried out once on the next pass.
+
+The alert log and the stretch on battery are saved in the format the Swift version of Velm wrote;
+a small adapter beside each type reads and writes that format unchanged.
+
 ## Where things are kept
 
 History is kept in `~/Library/Application Support/Velm/history.velm`: a 16-byte header that says

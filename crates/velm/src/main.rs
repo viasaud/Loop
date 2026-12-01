@@ -5,6 +5,8 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod app;
+mod app_icon;
+mod fetch;
 mod hotkey;
 mod mark;
 mod notify;

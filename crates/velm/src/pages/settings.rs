@@ -146,7 +146,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let top = y + page_title(ui, "Settings", x, y, w);
     // Two columns when each has room, as Specs lays out.
-    let sections: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 5] = [general, menu_bar, alerts, typeface, history];
+    let sections: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 6] = [general, app_icon, menu_bar, alerts, typeface, history];
     let blocks = sections.map(|section| move |ui: &mut Ui, x, y, w| section(app, ui, x, y, w));
     let mut cy = top + flow_columns(ui, x, top, w, 420.0, 620.0, blocks) + metrics::SECTION_GAP;
     let version = format!("Velm {}", velm_core::VERSION);
@@ -188,6 +188,39 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let keys: Vec<&str> = crate::hotkey::CHOICES.iter().map(|c| c.0).collect();
     let values: Vec<i64> = (0..keys.len() as i64).collect();
     cy += choice_row(ui, "Shortcut", Some("Brings the window forward from any app"), "set.hotkey", &keys, &values, s.hotkey, 0, |s, v| s.hotkey = v, x, cy, w);
+    cy - y
+}
+
+/// The icons Velm can show in the Dock, each as it looks there, the one chosen ringed.
+fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    use crate::app_icon::{image, variant, DEFAULT, VARIANTS};
+    let chosen = app.store.settings.app_icon.clone();
+    let mut cy = y;
+    cy += table_head(ui, "App icon", None, x, cy, w);
+    cy += 12.0;
+    let n = VARIANTS.len() as f64;
+    let gap = 14.0;
+    let side = ((w - 8.0 - gap * (n - 1.0)) / n).min(40.0).floor();
+    for (i, v) in VARIANTS.iter().enumerate() {
+        let r = Rect::new(x + 4.0 + i as f64 * (side + gap), cy, side, side);
+        let on = v.key == chosen;
+        let key = v.key;
+        let ring = r.inset(-4.0, -4.0);
+        let (hover, _) = ui.hit(id(&format!("set.icon.{key}")), ring, (!on).then(|| change(move |s| s.app_icon = key.to_string())));
+        ui.tip(v.name);
+        if on || hover {
+            ui.p.stroke_round(ring, side * 0.225 + 4.0, if on { shade::TEXT } else { shade::LINE_STRONG }, 2.0);
+        }
+        if let Some(img) = image(key) {
+            // The picture carries the margin round its tile that icons have.
+            let m = side * 100.0 / 824.0;
+            ui.p.image(&img, r.inset(-m, -m), 1.0);
+        }
+    }
+    cy += side + 14.0;
+    let name = variant(&chosen).map_or("", |v| v.name);
+    let note = if chosen == DEFAULT { name.to_string() } else { format!("{name}, in the Dock while Velm is open. Finder keeps Ink on mint") };
+    cy += ui.p.paragraph(&note, Typo::CAPTION, shade::TEXT3, x, cy, w, 0);
     cy - y
 }
 

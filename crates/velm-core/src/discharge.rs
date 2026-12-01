@@ -40,28 +40,66 @@ impl Interval {
     }
 }
 
+/// Where a stretch on battery stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    /// Still on battery. `unchecked` is a gap in the readings (Velm closed, or the Mac asleep)
+    /// that the power log hasn't yet been read past: the Mac may have been plugged in and
+    /// unplugged again during it.
+    OnBattery { unchecked: Option<Interval> },
+    /// Plugged in again: it ended at its last reading on battery.
+    Ended,
+}
+
 /// One stretch on battery: from unplugging to plugging in again, or to now.
 ///
 /// Velm notes the moment it sees the power adapter go, and keeps the stretch on disk so it
 /// survives a relaunch. When Velm wasn't running at the time, the power log stands in.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "SavedSession", into = "SavedSession")]
 pub struct DischargeSession {
-    #[serde(with = "crate::time::swift_date")]
     pub start: Date,
     pub start_percent: i64,
     pub origin: Origin,
     /// The last reading on battery, and its charge. While the stretch goes on this is the latest
     /// reading; once it has ended, the end.
-    #[serde(with = "crate::time::swift_date")]
     pub last_seen: Date,
     pub last_percent: i64,
-    /// True once the Mac has been plugged in again.
-    pub ended: bool,
-    /// A gap in the readings (Velm closed, or the Mac asleep) that the power log hasn't yet been
-    /// read past. The Mac may have been plugged in and unplugged again during it.
+    pub stage: Stage,
+}
+
+/// A stretch as it is saved, the way the Swift version of Velm wrote it.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedSession {
+    #[serde(with = "crate::time::swift_date")]
+    start: Date,
+    start_percent: i64,
+    origin: Origin,
+    #[serde(with = "crate::time::swift_date")]
+    last_seen: Date,
+    last_percent: i64,
+    ended: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unchecked: Option<Interval>,
+    unchecked: Option<Interval>,
+}
+
+impl From<SavedSession> for DischargeSession {
+    fn from(s: SavedSession) -> DischargeSession {
+        // An ended stretch has nothing left to check.
+        let stage = if s.ended { Stage::Ended } else { Stage::OnBattery { unchecked: s.unchecked } };
+        DischargeSession { start: s.start, start_percent: s.start_percent, origin: s.origin, last_seen: s.last_seen, last_percent: s.last_percent, stage }
+    }
+}
+
+impl From<DischargeSession> for SavedSession {
+    fn from(s: DischargeSession) -> SavedSession {
+        let (ended, unchecked) = match s.stage {
+            Stage::OnBattery { unchecked } => (false, unchecked),
+            Stage::Ended => (true, None),
+        };
+        SavedSession { start: s.start, start_percent: s.start_percent, origin: s.origin, last_seen: s.last_seen, last_percent: s.last_percent, ended, unchecked }
+    }
 }
 
 impl DischargeSession {
@@ -72,8 +110,18 @@ impl DischargeSession {
             origin,
             last_seen: start,
             last_percent: start_percent,
-            ended: false,
-            unchecked: None,
+            stage: Stage::OnBattery { unchecked: None },
+        }
+    }
+    /// True once the Mac has been plugged in again.
+    pub fn ended(&self) -> bool {
+        self.stage == Stage::Ended
+    }
+    /// The gap still to be checked against the power log, while on battery.
+    pub fn unchecked(&self) -> Option<Interval> {
+        match self.stage {
+            Stage::OnBattery { unchecked } => unchecked,
+            Stage::Ended => None,
         }
     }
     pub fn duration(&self) -> f64 {
@@ -111,10 +159,10 @@ pub fn update(
         // The stretch ended at the last reading on battery. One left open by a quit ends at the
         // last reading Velm took, which is as far as its figures reach anyway.
         let mut s = saved?;
-        s.ended = true;
+        s.stage = Stage::Ended;
         return Some(s);
     }
-    if !saw_adapter && let Some(mut s) = saved && !s.ended && still_going(&s, battery, events) {
+    if !saw_adapter && let Some(mut s) = saved && !s.ended() && still_going(&s, battery, events) {
         // A start that was a guess is worked out again as the log and the minutes say
         // more: one counted from Velm's opening may reach further back, an estimate may move.
         if s.origin != Origin::Seen && (events.is_some() || records.is_some())
@@ -126,14 +174,16 @@ pub fn update(
                     s.origin = Origin::Estimated;
                 }
             }
-        if s.unchecked.is_none() && now - s.last_seen > 120.0 {
-            s.unchecked = Some(Interval::new(s.last_seen, now));
+        let mut unchecked = s.unchecked();
+        if unchecked.is_none() && now - s.last_seen > 120.0 {
+            unchecked = Some(Interval::new(s.last_seen, now));
         }
         // Checked against a log read since the gap: nothing more to wait for.
-        if let (Some(gap), Some(read)) = (s.unchecked, log_read)
+        if let (Some(gap), Some(read)) = (unchecked, log_read)
             && read >= gap.end() {
-                s.unchecked = None;
+                unchecked = None;
             }
+        s.stage = Stage::OnBattery { unchecked };
         s.last_seen = now;
         s.last_percent = battery.percent;
         return Some(s);
@@ -157,7 +207,7 @@ pub fn still_going(s: &DischargeSession, battery: &BatterySnapshot, events: Opti
         return false;
     }
     let Some(events) = events else { return true };
-    let since = s.unchecked.map_or(s.last_seen, |u| u.start);
+    let since = s.unchecked().map_or(s.last_seen, |u| u.start);
     !events.iter().any(|e| e.on_battery == Some(false) && e.date > since)
 }
 

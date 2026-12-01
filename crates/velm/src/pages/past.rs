@@ -10,7 +10,7 @@ use crate::ui::chart::time_label;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{ascender, line_height, Align, Path, Truncate};
-use crate::store::InsightEvent;
+use crate::store::{InsightEvent, Status};
 use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
 use crate::ui::theme::{severity_color, shade, status, Typo, Weight};
 use crate::ui::widgets::list_row;
@@ -196,7 +196,7 @@ struct AlertGroup<'a> {
 
 impl AlertGroup<'_> {
     fn active(&self) -> bool {
-        self.events.iter().any(|e| e.resolved.is_none())
+        self.events.iter().any(|e| e.is_open())
     }
     fn latest(&self) -> f64 {
         self.events.iter().map(|e| e.date).fold(f64::NEG_INFINITY, f64::max)
@@ -221,7 +221,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         }
     }
     for g in &mut groups {
-        g.events.sort_by(|a, b| (b.resolved.is_none(), b.date).partial_cmp(&(a.resolved.is_none(), a.date)).unwrap_or(std::cmp::Ordering::Equal));
+        g.events.sort_by(|a, b| (b.is_open(), b.date).partial_cmp(&(a.is_open(), a.date)).unwrap_or(std::cmp::Ordering::Equal));
     }
     groups.sort_by(|a, b| (b.active(), b.latest()).partial_cmp(&(a.active(), a.latest())).unwrap_or(std::cmp::Ordering::Equal).then(a.name.cmp(&b.name)));
 
@@ -242,7 +242,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             }
         })));
         let mid = cy + LIST_ROW / 2.0;
-        let worst = g.events.iter().filter(|e| e.resolved.is_none()).map(|e| e.insight.severity).max();
+        let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
         let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
         // On the app lists' grid: the icon flush with the card's content edge, the name 30 in.
         app_icon(ui, g.icon.as_deref().filter(|i| i.ends_with(".app")), x, mid, 20.0);
@@ -268,7 +268,7 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         let sw = ui.p.text_in(&summary, Typo::BODY, shade::TEXT3, on_name_baseline(ui, cy, Typo::BODY, sx, (text_right - sx - chevron_room).max(0.0)), Align::Left, Truncate::Tail);
         let ink = if hover { shade::TEXT } else { shade::TEXT2 };
         ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, 8.0, Weight::Semibold, ink, Point::new(sx + sw + 10.0, mid));
-        let when = match g.events.iter().filter(|e| e.resolved.is_none()).map(|e| e.date).reduce(f64::min) {
+        let when = match g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min) {
             Some(d) => format!("Active since {}", fmt::when(d, now)),
             None => format!("Last {}", fmt::when(g.latest(), now)),
         };
@@ -286,10 +286,10 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             let (iid, iapp) = (e.insight.id.clone(), e.insight.app_id.clone());
             list_row(ui, &format!("alert.{}", e.id), name_x, cy, x + w - name_x, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
             let began = fmt::when(e.date, now);
-            let lasted = match e.resolved {
-                Some(end) if e.ended_by_quit == Some(true) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
-                Some(end) => format!("{began} to {}, {}", fmt::when(end, now), fmt::duration(end - e.date)),
-                None => format!("Since {began}, {} so far", fmt::duration(now - e.date)),
+            let lasted = match e.status {
+                Status::Quit(end) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
+                Status::Cleared(end) => format!("{began} to {}, {}", fmt::when(end, now), fmt::duration(end - e.date)),
+                Status::Open => format!("Since {began}, {} so far", fmt::duration(now - e.date)),
             };
             ui.tip(&format!("{}\n{lasted}", e.insight.detail));
             // Without the app's name in front, the rest starts the line, so it starts with a capital.
@@ -297,11 +297,11 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
             let mut chars = rest.chars();
             let title: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
             ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, (text_right - name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
-            let when = match e.resolved {
+            let when = match e.ended() {
                 None => format!("Active since {began}"),
                 Some(end) => format!("{began}, {}", fmt::duration(end - e.date)),
             };
-            let ink = if e.resolved.is_none() { active_ink(e.insight.severity) } else { shade::TEXT3 };
+            let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
             ui.p.text_in(&when, Typo::BODY, ink, on_name_baseline(ui, cy, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
             branches.push(cy + LIST_ROW / 2.0);
             cy += LIST_ROW;

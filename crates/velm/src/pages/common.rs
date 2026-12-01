@@ -248,7 +248,7 @@ pub fn empty_text(app: &App, metric: AppMetric) -> String {
     if !store.has_data {
         return "Waiting for the first sample".into();
     }
-    if metric == AppMetric::Network && !store.per_app_network_ready {
+    if metric == AppMetric::Network && !store.per_app_network_ready() {
         // Per-app traffic is a difference between polls, and needs four before it is trusted.
         return format!("Collecting per-app traffic: sample {} of 4", store.per_app_network_ticks.min(4));
     }

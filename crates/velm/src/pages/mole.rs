@@ -7,6 +7,7 @@ use super::common::{app_icon, table_head};
 use super::text::plural;
 use super::tools::{icon_button, name_and_aside, ICON};
 use crate::app::App;
+use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
@@ -79,59 +80,81 @@ fn result_of(work: &Work, outcome: &Outcome) -> Result {
     Result { ok: outcome.ok(), text, tip }
 }
 
+/// What looking for Mole found: where it is (None when it isn't installed), the newer release
+/// its own check found, and its log of past runs.
 #[derive(Default)]
-pub struct MoleModel {
-    pub checked: bool,
+pub struct Probe {
     pub install: Option<Install>,
-    /// The newer release Mole's own check found, if any.
     pub update: Option<String>,
     pub history: Vec<Session>,
-    refreshing: bool,
+}
+
+/// Something running with Mole now: what it is, the line Mole is on, and how to stop it.
+pub struct Run {
+    pub work: Work,
+    pub line: String,
+    stop: StopFlag,
+}
+
+#[derive(Default)]
+pub struct MoleModel {
+    /// None until Velm has looked for Mole once.
+    pub probe: Fetch<Probe>,
     /// What each job's dry run found, and the jobs still being asked.
     pub reports: HashMap<Task, Report>,
     pub pending: HashSet<Task>,
     reported_at: Option<Instant>,
-    /// A job ran since the last dry runs, so their answers are out of date.
+    /// A job ran since the last dry runs began, so their answers are out of date.
     stale: bool,
     /// Jobs opened to show what was found.
     pub open: HashSet<Task>,
-    /// What runs now, the line Mole is on, and how to stop it.
-    pub running: Option<Work>,
-    pub progress: String,
-    stop: StopFlag,
+    /// One run at a time.
+    pub run: Option<Run>,
     pub results: HashMap<Work, Result>,
     /// The last app removed, by name, and how that went.
     pub removed: Option<(String, Result)>,
-    pub apps: Option<Vec<mole::App>>,
-    pub loading_apps: bool,
+    pub apps: Fetch<Vec<mole::App>>,
     pub show_all: bool,
     pub chosen_app: Option<String>,
-    pub plans: HashMap<String, Plan>,
-    pub planning: HashSet<String>,
+    /// What uninstalling each app would remove, by the app's path.
+    pub plans: HashMap<String, Fetch<Plan>>,
     pub filter: String,
 }
 
+impl MoleModel {
+    pub fn install(&self) -> Option<&Install> {
+        self.probe.get().and_then(|p| p.install.as_ref())
+    }
+    fn history(&self) -> &[Session] {
+        self.probe.get().map_or(&[], |p| p.history.as_slice())
+    }
+    pub fn running(&self) -> Option<&Work> {
+        self.run.as_ref().map(|r| &r.work)
+    }
+    pub fn is_running(&self, work: &Work) -> bool {
+        self.running() == Some(work)
+    }
+    pub fn busy(&self) -> bool {
+        self.run.is_some()
+    }
+    /// The line Mole is on, empty before its first.
+    fn progress(&self) -> &str {
+        self.run.as_ref().map_or("", |r| r.line.as_str())
+    }
+}
+
 fn path(app: &App) -> Option<String> {
-    app.store.mole.install.as_ref().map(|i| i.path.clone())
+    app.store.mole.install().map(|i| i.path.clone())
 }
 
 pub fn refresh(app: &mut App) {
-    let m = &mut app.store.mole;
-    if m.refreshing {
-        return;
-    }
-    m.refreshing = true;
+    let Some(ticket) = app.store.mole.probe.begin() else { return };
     crate::app::job(|| {
         let install = mole::detect();
         let update = install.as_ref().and_then(mole::update_available);
         let history = install.as_ref().and_then(|i| mole::history(&i.path, 50)).unwrap_or_default();
         crate::app::post_send(move |app| {
-            let m = &mut app.store.mole;
-            m.install = install;
-            m.update = update;
-            m.history = history;
-            m.checked = true;
-            m.refreshing = false;
+            app.store.mole.probe.finish(ticket, Probe { install, update, history });
             load_apps(app);
             check(app, false);
             app.refresh();
@@ -145,7 +168,7 @@ fn check(app: &mut App, force: bool) {
     let Some(p) = path(app) else { return };
     let m = &mut app.store.mole;
     let fresh = m.reported_at.is_some_and(|t| t.elapsed() < FRESH) && !m.stale;
-    if !m.pending.is_empty() || m.running.is_some() || (fresh && !force) {
+    if !m.pending.is_empty() || m.busy() || (fresh && !force) {
         return;
     }
     m.stale = false;
@@ -170,6 +193,10 @@ fn check(app: &mut App, force: bool) {
                         m.reports.remove(&t);
                     }
                 }
+                // A job finished while these were being asked: ask again, now it's done.
+                if m.pending.is_empty() && m.stale {
+                    check(app, false);
+                }
                 app.refresh();
             });
         }
@@ -179,21 +206,23 @@ fn check(app: &mut App, force: bool) {
 fn load_apps(app: &mut App) {
     let Some(p) = path(app).or_else(mole::locate) else { return };
     let m = &mut app.store.mole;
-    if m.loading_apps || matches!(m.running, Some(Work::Uninstall(_))) {
+    if matches!(m.running(), Some(Work::Uninstall(_))) {
         return;
     }
-    m.loading_apps = true;
+    let Some(ticket) = m.apps.begin() else { return };
     crate::app::job(move || {
         let apps = mole::apps(&p);
         crate::app::post_send(move |app| {
             let me = crate::app::bundle_identifier();
             let m = &mut app.store.mole;
-            // Velm doesn't offer to remove itself.
-            if let Some(a) = apps {
-                m.apps = Some(a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect());
+            match apps {
+                // Velm doesn't offer to remove itself.
+                Some(a) => {
+                    m.apps.finish(ticket, a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect());
+                }
+                None => m.apps.fail(ticket),
             }
-            m.loading_apps = false;
-            if let Some(c) = &m.chosen_app && m.apps.as_ref().is_some_and(|a| !a.iter().any(|x| &x.path == c)) {
+            if let Some(c) = &m.chosen_app && m.apps.get().is_some_and(|a| !a.iter().any(|x| &x.path == c)) {
                 m.chosen_app = None;
             }
             app.refresh();
@@ -208,17 +237,20 @@ fn choose(app: &mut App, a: &mole::App) {
         return;
     }
     m.chosen_app = Some(a.path.clone());
-    let Some(p) = m.install.as_ref().map(|i| i.path.clone()) else { return };
-    if m.plans.contains_key(&a.path) || m.planning.contains(&a.path) {
+    let Some(p) = m.install().map(|i| i.path.clone()) else { return };
+    let plan = m.plans.entry(a.path.clone()).or_default();
+    if plan.get().is_some() {
         return;
     }
-    m.planning.insert(a.path.clone());
+    let Some(ticket) = plan.begin() else { return };
     let a = a.clone();
     crate::app::job(move || {
         let plan = mole::plan(&a, &p).unwrap_or_default();
         crate::app::post_send(move |app| {
-            app.store.mole.plans.insert(a.path.clone(), plan);
-            app.store.mole.planning.remove(&a.path);
+            // Gone when the app was removed meanwhile.
+            if let Some(f) = app.store.mole.plans.get_mut(&a.path) {
+                f.finish(ticket, plan);
+            }
             app.refresh();
         });
     });
@@ -228,14 +260,12 @@ fn choose(app: &mut App, a: &mole::App) {
 /// for in Velm's own dialog, and how it went stays on the page.
 fn start(app: &mut App, work: Work, job: Job) {
     let m = &mut app.store.mole;
-    if m.running.is_some() {
+    if m.busy() {
         return;
     }
-    m.running = Some(work.clone());
-    m.progress.clear();
     m.results.remove(&work);
     let stop = StopFlag::default();
-    m.stop = stop.clone();
+    m.run = Some(Run { work: work.clone(), line: String::new(), stop: stop.clone() });
     app.refresh();
     crate::app::job(move || {
         let why = work.why_admin();
@@ -245,7 +275,9 @@ fn start(app: &mut App, work: Work, job: Job) {
             &mut |line| {
                 let line = line.to_string();
                 crate::app::post_send(move |app| {
-                    app.store.mole.progress = line;
+                    if let Some(r) = &mut app.store.mole.run {
+                        r.line = line;
+                    }
                     app.refresh();
                 });
             },
@@ -257,18 +289,15 @@ fn start(app: &mut App, work: Work, job: Job) {
 
 fn finished(app: &mut App, work: Work, outcome: Outcome) {
     let m = &mut app.store.mole;
-    m.running = None;
-    m.progress.clear();
+    m.run = None;
     let result = result_of(&work, &outcome);
     match &work {
         Work::Uninstall(p) => {
-            let name = m.apps.as_ref().and_then(|l| l.iter().find(|a| &a.path == p)).map_or_else(String::new, |a| a.name.clone());
+            let name = m.apps.get().and_then(|l| l.iter().find(|a| &a.path == p)).map_or_else(String::new, |a| a.name.clone());
             if result.ok {
                 m.plans.remove(p);
                 m.chosen_app = None;
-                if let Some(list) = &mut m.apps {
-                    list.retain(|x| &x.path != p);
-                }
+                m.apps.edit(|list| list.retain(|x| &x.path != p));
                 let text = if result.text.is_empty() { format!("{name} was moved to the Trash") } else { result.text.clone() };
                 m.removed = Some((name, Result { text, ..result }));
             } else {
@@ -289,7 +318,7 @@ fn finished(app: &mut App, work: Work, outcome: Outcome) {
 /// listed, and Mole's own confirmation is checked against that count.
 fn run_job(app: &mut App, t: Task) {
     let Some(p) = path(app).or_else(mole::locate) else { return };
-    if app.store.mole.running.is_some() {
+    if app.store.mole.busy() {
         return;
     }
     let report = app.store.mole.reports.get(&t);
@@ -343,8 +372,8 @@ pub fn run_from_menu(app: &mut App, t: Task) {
 
 /// The menu's words for a job: what it does, or what it is doing.
 pub fn menu_title(app: &App, t: Task) -> (String, bool) {
-    let busy = app.store.mole.running.is_some();
-    let doing = app.store.mole.running == Some(Work::Task(t));
+    let busy = app.store.mole.busy();
+    let doing = app.store.mole.is_running(&Work::Task(t));
     match (t, doing) {
         (Task::Clean, true) => ("Cleaning Mac".into(), false),
         (Task::Optimize, true) => ("Optimizing Mac".into(), false),
@@ -358,11 +387,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y + page_header(ui, "Mole", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
 
-    if !m.checked {
+    if m.probe.get().is_none() {
         cy += verdict(ui, "Looking for Mole", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
         return cy - y;
     }
-    let Some(install) = m.install.clone() else {
+    let Some(install) = m.install().cloned() else {
         return cy - y + not_installed(app, ui, x, cy, w);
     };
     cy += summary(app, ui, x, cy, w);
@@ -396,7 +425,7 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     } else {
         ("Nothing to clean".to_string(), status::GOOD)
     };
-    let freed: Vec<&Session> = m.history.iter().filter(|s| s.bytes() > 0).collect();
+    let freed: Vec<&Session> = m.history().iter().filter(|s| s.bytes() > 0).collect();
     let mut bits = Vec::new();
     if checking && total > 0 {
         bits.push("Still checking".to_string());
@@ -407,7 +436,7 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let sum: u64 = freed.iter().map(|s| s.bytes()).sum();
         bits.push(format!("{} freed over {}", fmt::storage(sum), plural(freed.len(), "run")));
     }
-    if let Some(d) = m.history.first().and_then(Session::date) {
+    if let Some(d) = m.history().first().and_then(Session::date) {
         bits.push(format!("last run {}", fmt::when_minute(d, app.store.snapshot.date)));
     }
     verdict(ui, &headline, &bits.join(" · "), dot, shade::TEXT2, None, x, y, w)
@@ -415,7 +444,7 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// What is running, under its row: Mole's current line.
 fn progress_note(m: &MoleModel, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let line = if m.progress.is_empty() { "Starting" } else { m.progress.as_str() };
+    let line = if m.progress().is_empty() { "Starting" } else { m.progress() };
     ui.p.text_in(line, Typo::BODY, shade::TEXT3, Rect::new(x, y, w, LINE), Align::Left, Truncate::Tail);
     LINE + 6.0
 }
@@ -439,7 +468,7 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y;
     let head = table_head(ui, "Clean up", None, x, cy, w);
-    if m.pending.is_empty() && m.running.is_none() {
+    if m.pending.is_empty() && !m.busy() {
         let label = "Check again";
         let lw = ui.p.text_width(label, Typo::CAPTION_STRONG);
         let ty = cy + (20.0 - line_height(Typo::CAPTION_STRONG)) / 2.0;
@@ -460,8 +489,8 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     let mid = y + LIST_ROW / 2.0;
     let work = Work::Task(t);
     let report = m.reports.get(&t);
-    let running = m.running.as_ref() == Some(&work);
-    let busy = m.running.is_some();
+    let running = m.is_running(&work);
+    let busy = m.busy();
     let opens = report.is_some_and(|r| !r.findings.is_empty());
     let open = opens && m.open.contains(&t);
     let click = opens.then(|| {
@@ -508,7 +537,11 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     // A picker job with nothing found has nothing to run.
     let runnable = !matches!(t, Task::Installer | Task::Slim) || opens;
     if running {
-        icon_button(ui, &format!("mole.stop.{}", t.raw()), slot, "stop.circle", "Stop", action(|app: &mut App| app.store.mole.stop.stop()));
+        icon_button(ui, &format!("mole.stop.{}", t.raw()), slot, "stop.circle", "Stop", action(|app: &mut App| {
+            if let Some(r) = &app.store.mole.run {
+                r.stop.stop();
+            }
+        }));
     } else if !busy && runnable && !m.pending.contains(&t) {
         icon_button(ui, &format!("mole.run.{}", t.raw()), slot, "play.fill", &format!("Run {}", t.title()), action(move |app: &mut App| run_job(app, t)));
     } else {
@@ -571,8 +604,8 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
 fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y;
-    let list = m.apps.as_deref().unwrap_or_default();
-    let title = match &m.apps {
+    let list = m.apps.get().map_or(&[][..], Vec::as_slice);
+    let title = match m.apps.get() {
         Some(a) if !a.is_empty() => format!("Uninstall apps · {} · {}", a.len(), fmt::storage(a.iter().map(velm_core::mole::App::bytes).sum())),
         _ => "Uninstall apps".to_string(),
     };
@@ -586,8 +619,8 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if let Some((_, r)) = &m.removed {
         cy += result_note(ui, "removed", r, x + 30.0, cy, w - 30.0);
     }
-    let Some(apps) = &m.apps else {
-        return cy - y + quiet_row(ui, if m.loading_apps { "Asking Mole for your apps" } else { "Mole didn't list your apps" }, x, cy, w);
+    let Some(apps) = m.apps.get() else {
+        return cy - y + quiet_row(ui, if m.apps.is_reading() { "Asking Mole for your apps" } else { "Mole didn't list your apps" }, x, cy, w);
     };
     let f = m.filter.to_lowercase();
     let mut shown: Vec<&mole::App> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.bundle_id.as_deref().unwrap_or("").to_lowercase().contains(&f)).collect();
@@ -617,7 +650,7 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     let m = &app.store.mole;
     let work = Work::Uninstall(a.path.clone());
     let open = m.chosen_app.as_deref() == Some(a.path.as_str());
-    let busy = m.running.as_ref() == Some(&work);
+    let busy = m.is_running(&work);
     let mid = y + LIST_ROW / 2.0;
     let ac = a.clone();
     list_row(ui, &format!("mole.app.{}", a.path), x, y, w, Some(action(move |app: &mut App| choose(app, &ac))));
@@ -656,7 +689,7 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
         ui.p.text_in(text, Typo::BODY, shade::TEXT3, Rect::new(x, cy, w, LINE), Align::Left, Truncate::Tail);
         LINE
     };
-    let Some(plan) = m.plans.get(&a.path) else {
+    let Some(plan) = m.plans.get(&a.path).and_then(Fetch::get) else {
         return quiet(ui, &format!("Finding what {} leaves behind", a.name), cy) + 12.0;
     };
     let removed = plan.removed();
@@ -688,7 +721,7 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     let bw = pill_width(ui, "Uninstall", true);
     ui.p.text_in(&format!("{items}, {}, go to the Trash", fmt::storage(bytes)), Typo::CAPTION, shade::TEXT3, Rect::new(x, cy, w - bw - 16.0, 24.0), Align::Left, Truncate::Tail);
     let (ac, p) = (a.clone(), path(app).unwrap_or_default());
-    pill(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, 24.0), "Uninstall", true, m.running.is_none(), Some(action(move |_| {
+    pill(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, 24.0), "Uninstall", true, !m.busy(), Some(action(move |_| {
         let (ac, p) = (ac.clone(), p.clone());
         let message = format!("Mole moves {} and {items}, {}, to the Trash. If the app is open, it is quit first.", ac.name, fmt::storage(bytes));
         crate::app::confirm_then(&format!("Uninstall {}?", ac.name), &message, "Move to Trash", move |app| {
@@ -705,12 +738,12 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
 /// with nothing newer the button goes away.
 fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
     let m = &app.store.mole;
-    let updating = m.running == Some(Work::Update);
-    let Some(version) = m.update.clone().filter(|_| m.install.is_some()) else { return };
+    let updating = m.is_running(&Work::Update);
+    let Some(version) = m.probe.get().and_then(|p| p.update.clone()).filter(|_| m.install().is_some()) else { return };
     let label = if updating { "Updating".to_string() } else { format!("Update to {version}") };
     let bw = pill_width(ui, &label, false);
     let r = Rect::new(right - bw, y, bw, metrics::CONTROL_HEIGHT);
-    let click = m.running.is_none().then(|| action(|app: &mut App| {
+    let click = (!m.busy()).then(|| action(|app: &mut App| {
         if let Some(p) = path(app) {
             start(app, Work::Update, Job::update(&p));
         }
@@ -719,7 +752,7 @@ fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
     ui.tip(&format!("Mole {version} is out. Velm updates it here."));
     // Beside it: what Mole is doing, or why the last try failed.
     let (aside, ink) = if updating {
-        (if m.progress.is_empty() { "Starting".to_string() } else { bare(&m.progress) }, shade::TEXT3)
+        (if m.progress().is_empty() { "Starting".to_string() } else { bare(m.progress()) }, shade::TEXT3)
     } else if let Some(res) = m.results.get(&Work::Update).filter(|r| !r.ok) {
         (res.text.clone(), status::SERIOUS)
     } else {
@@ -760,7 +793,7 @@ fn footer(ui: &mut Ui, install: &Install, x: f64, y: f64, w: f64) -> f64 {
 /// Before Mole is installed: what it is, and a button that installs it, here.
 fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
-    let installing = m.running == Some(Work::Install);
+    let installing = m.is_running(&Work::Install);
     let mut cy = y;
     cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", shade::TEXT3, shade::TEXT2, None, x, cy, w);
     cy += metrics::SECTION_GAP;
@@ -768,7 +801,7 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's own installer, from GitHub" };
     let label = if installing { "Installing" } else { "Install Mole" };
     let w1 = pill_width(ui, label, false);
-    pill(ui, "mole.install", Rect::new(ix, cy, w1, metrics::CONTROL_HEIGHT), label, false, m.running.is_none(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
+    pill(ui, "mole.install", Rect::new(ix, cy, w1, metrics::CONTROL_HEIGHT), label, false, !m.busy(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
     ui.tip(how);
     let mut lx = ix + w1 + 16.0;
     let ty = cy + (metrics::CONTROL_HEIGHT - line_height(Typo::BODY)) / 2.0;

@@ -1,8 +1,9 @@
 //! Watches successive snapshots and reports what is worth a look.
 
 use crate::format as fmt;
+use crate::latch::{Latch, Latches, Level, Rule};
 use crate::models::{MemoryPressure, Snapshot, ThermalLevel};
-use crate::sys::{Date, DISTANT_PAST};
+use crate::sys::Date;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -97,24 +98,55 @@ impl Default for InsightThresholds {
     }
 }
 
+/// Whole-Mac CPU: counted from 90%, and only let go after ten seconds below 75%, so a build
+/// swinging between 85% and 100% is one busy stretch, not none.
+const LOAD: Rule = Rule { raise_after: 120.0, release_after: 10.0, band_counts: true };
+/// Memory growth has to last a minute to be raised, and ease well off to be cleared, so an app
+/// that briefly balloons and gives the memory back is not an alert, let alone several.
+const GROWTH: Rule = Rule { raise_after: 60.0, release_after: 0.0, band_counts: false };
+/// Storage: raised below the limit, cleared a point above it, so a disk hovering at the limit
+/// is one alert, not one for every file written and deleted.
+const DISK: Rule = Rule { raise_after: 0.0, release_after: 0.0, band_counts: false };
+
+impl InsightThresholds {
+    /// An app counts as busy from the limit up, and stays counted until it has been well under
+    /// it (below four fifths of it) for ten seconds: one quiet reading does not clear the alert
+    /// and restart it.
+    fn app_cpu_rule(&self) -> Rule {
+        Rule { raise_after: self.app_cpu_seconds, release_after: 10.0, band_counts: true }
+    }
+    /// Heat: a sensor has to stay above the limit for a while to raise the alert, and drop five
+    /// degrees below it to clear it, so a reading hovering at the limit can't raise it again
+    /// and again.
+    fn heat_rule(&self) -> Rule {
+        Rule { raise_after: self.hot_seconds, release_after: 0.0, band_counts: false }
+    }
+}
+
+/// Where a reading sits: at or over `raise`, under `clear`, or between them.
+fn level(value: f64, raise: f64, clear: f64) -> Level {
+    if value >= raise {
+        Level::Over
+    } else if value < clear {
+        Level::Under
+    } else {
+        Level::Band
+    }
+}
+
 #[derive(Default)]
 pub struct InsightEngine {
     pub thresholds: InsightThresholds,
-    busy_since: HashMap<String, Date>,
     memory_trail: HashMap<String, Vec<(Date, u64)>>,
     last_trail_sample: Option<Date>,
     first_seen: HashMap<String, Date>,
-    load_high_since: Option<Date>,
-    last_busy: HashMap<String, Date>,
+    /// The last memory pressure above normal, and when: see `evaluate`.
     pressure_seen: Option<(MemoryPressure, Date)>,
-    disk_low: bool,
-    hot_since: Option<Date>,
-    hot_active: bool,
-    /// When each app's growth was first seen, and which apps' growth alerts are up.
-    growth_since: HashMap<String, Date>,
-    growth_active: HashSet<String>,
-    load_low_since: Option<Date>,
-    load_active: bool,
+    busy: Latches,
+    growth: Latches,
+    load: Latch,
+    hot: Latch,
+    disk_low: Latch,
 }
 
 impl InsightEngine {
@@ -185,23 +217,12 @@ impl InsightEngine {
             MemoryPressure::Normal => {}
         }
 
-        // Sustained CPU per app. An app counts as busy from the limit up, and stays counted
-        // until it has been well under it for ten seconds: one quiet reading does not clear the
-        // alert and restart it.
-        let mut still_busy = HashSet::new();
+        // Sustained CPU per app.
+        let present: HashSet<&str> = apps.iter().map(|a| a.id.as_str()).collect();
+        let cpu_rule = t.app_cpu_rule();
         for app in apps {
             let share = snapshot.cpu.share(app.cpu);
-            if share >= t.app_cpu * 0.8 {
-                self.last_busy.insert(app.id.clone(), now);
-            }
-            let tracked = self.busy_since.contains_key(&app.id);
-            let recent = now - self.last_busy.get(&app.id).copied().unwrap_or(DISTANT_PAST) < 10.0;
-            if !(share >= t.app_cpu || (tracked && recent)) {
-                continue;
-            }
-            still_busy.insert(app.id.clone());
-            let start = *self.busy_since.entry(app.id.clone()).or_insert(now);
-            if now - start >= t.app_cpu_seconds {
+            if let Some(start) = self.busy.step(&app.id, &cpu_rule, level(share, t.app_cpu, t.app_cpu * 0.8), now) {
                 insights.push(Insight {
                     id: format!("cpu.{}", app.id),
                     severity: if share >= 50.0 { Severity::Serious } else { Severity::Warning },
@@ -218,8 +239,7 @@ impl InsightEngine {
                 });
             }
         }
-        self.busy_since.retain(|k, _| still_busy.contains(k));
-        self.last_busy.retain(|_, v| now - *v < 60.0);
+        self.busy.retain_stepped(&present);
 
         // Memory growth per app, sampled once a minute
         if self.last_trail_sample.is_none_or(|l| now - l >= 60.0) {
@@ -233,28 +253,24 @@ impl InsightEngine {
             }
             self.memory_trail.retain(|k, _| alive.contains(k));
         }
-        // Growth has to last a minute to be raised, and ease well off to be cleared, so an app
-        // that briefly balloons and gives the memory back is not an alert, let alone several.
-        let mut growing = HashSet::new();
+        // Raised by growth of the limit and two fifths of where it started; held while it stays
+        // above half the limit and a quarter.
         for app in apps {
-            let Some(trail) = self.memory_trail.get(&app.id) else { continue };
-            let Some(&(bdate, bbytes)) = trail.iter().find(|(d, _)| now - d <= t.growth_window) else { continue };
-            if now - bdate < 120.0 || app.memory <= bbytes {
-                continue;
-            }
-            let growth = app.memory - bbytes;
-            let key = format!("growth.{}", app.id);
-            let raised = growth >= t.growth_bytes && growth as f64 >= bbytes as f64 * 0.4;
-            let held = self.growth_active.contains(&app.id) && growth >= t.growth_bytes / 2 && growth as f64 >= bbytes as f64 * 0.25;
-            if !(raised || held) {
-                continue;
-            }
-            growing.insert(app.id.clone());
-            let start = *self.growth_since.entry(app.id.clone()).or_insert(now);
-            if now - start >= 60.0 {
-                self.growth_active.insert(app.id.clone());
-            }
-            if self.growth_active.contains(&app.id) {
+            // From the earliest minute in the window, once that is two minutes back.
+            let baseline = self.memory_trail.get(&app.id).and_then(|trail| trail.iter().find(|(d, _)| now - d <= t.growth_window)).copied();
+            let (bdate, bbytes) = baseline.unwrap_or((now, u64::MAX));
+            let growth = app.memory.saturating_sub(bbytes);
+            let level = if now - bdate < 120.0 || growth == 0 {
+                Level::Under
+            } else if growth >= t.growth_bytes && growth as f64 >= bbytes as f64 * 0.4 {
+                Level::Over
+            } else if growth >= t.growth_bytes / 2 && growth as f64 >= bbytes as f64 * 0.25 {
+                Level::Band
+            } else {
+                Level::Under
+            };
+            if self.growth.step(&app.id, &GROWTH, level, now).is_some() {
+                let key = format!("growth.{}", app.id);
                 insights.push(Insight {
                     id: key.clone(),
                     severity: Severity::Warning,
@@ -273,65 +289,34 @@ impl InsightEngine {
                 });
             }
         }
-        self.growth_since.retain(|k, _| growing.contains(k));
-        self.growth_active.retain(|k| growing.contains(k));
+        self.growth.retain_stepped(&present);
 
-        // Whole-Mac CPU saturation: counted from 90%, and only let go after ten seconds below
-        // 75%, so a build swinging between 85% and 100% is one busy stretch, not none.
+        // Whole-Mac CPU saturation.
         let total = snapshot.cpu.total();
-        if total >= 0.9 {
-            self.load_high_since.get_or_insert(now);
-            self.load_low_since = None;
-        } else if total < 0.75 {
-            let low = *self.load_low_since.get_or_insert(now);
-            if now - low >= 10.0 {
-                self.load_high_since = None;
-                self.load_active = false;
-            }
-        } else {
-            self.load_low_since = None;
-        }
-        if let Some(start) = self.load_high_since {
-            if now - start >= 120.0 {
-                self.load_active = true;
-            }
-            if self.load_active {
-                let top = top_cpu();
-                insights.push(Insight {
-                    id: "cpu.saturated".into(),
-                    severity: Severity::Warning,
-                    title: "Total CPU at or above 90% for 2m".into(),
-                    detail: format!(
-                        "Total CPU {:.2}%; at or above 90% since {}.{}",
-                        total * 100.0,
-                        crate::time::format(start, "%H:%M:%S"),
-                        top.map(|a| format!(" Top app: {} at {:.2}%.", a.name, snapshot.cpu.share(a.cpu))).unwrap_or_default()
-                    ),
-                    symbol: "gauge.with.dots.needle.100percent".into(),
-                    since: start,
-                    app_id: top.map(|a| a.id.clone()),
-                });
-            }
+        if let Some(start) = self.load.step(&LOAD, level(total, 0.9, 0.75), now) {
+            let top = top_cpu();
+            insights.push(Insight {
+                id: "cpu.saturated".into(),
+                severity: Severity::Warning,
+                title: "Total CPU at or above 90% for 2m".into(),
+                detail: format!(
+                    "Total CPU {:.2}%; at or above 90% since {}.{}",
+                    total * 100.0,
+                    crate::time::format(start, "%H:%M:%S"),
+                    top.map(|a| format!(" Top app: {} at {:.2}%.", a.name, snapshot.cpu.share(a.cpu))).unwrap_or_default()
+                ),
+                symbol: "gauge.with.dots.needle.100percent".into(),
+                since: start,
+                app_id: top.map(|a| a.id.clone()),
+            });
         }
 
-        // Heat. A sensor has to stay above the limit for a while to raise the alert, and drop
-        // well below it to clear it, so a reading hovering at the limit cannot raise it again
-        // and again.
+        // Heat.
         let hottest = snapshot.sensors.hottest();
         let heat = hottest.map_or(0.0, |h| h.celsius);
-        if heat >= t.hot_celsius {
-            let start = *self.hot_since.get_or_insert(now);
-            if now - start >= t.hot_seconds {
-                self.hot_active = true;
-            }
-        } else if heat < t.hot_celsius - 5.0 {
-            self.hot_since = None;
-            self.hot_active = false;
-        } else if !self.hot_active {
-            self.hot_since = None;
-        }
+        let hot = self.hot.step(&t.heat_rule(), level(heat, t.hot_celsius, t.hot_celsius - 5.0), now).is_some();
         let thermal = snapshot.sensors.thermal;
-        if thermal >= ThermalLevel::Serious || self.hot_active {
+        if thermal >= ThermalLevel::Serious || hot {
             // How serious it is comes from macOS's own verdict. A hot sensor on its own is
             // ordinary under load on Apple silicon, and is only worth a warning.
             let severity = if thermal == ThermalLevel::Critical {
@@ -368,14 +353,14 @@ impl InsightEngine {
         // Storage
         if let Some(boot) = snapshot.disk.boot().filter(|b| b.total > 0) {
             let free = boot.available as f64 / boot.total as f64;
-            // Raised below the limit, cleared a point above it: a disk hovering at the limit is
-            // one alert, not one for every file written and deleted.
-            if free < t.low_disk_fraction {
-                self.disk_low = true;
+            let low = if free < t.low_disk_fraction {
+                Level::Over
             } else if free > t.low_disk_fraction + 0.01 {
-                self.disk_low = false;
-            }
-            if self.disk_low {
+                Level::Under
+            } else {
+                Level::Band
+            };
+            if self.disk_low.step(&DISK, low, now).is_some() {
                 insights.push(Insight {
                     id: "disk.low".into(),
                     severity: if free < 0.05 { Severity::Serious } else { Severity::Warning },

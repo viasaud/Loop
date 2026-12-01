@@ -37,12 +37,12 @@ fn an_unplugging_seen_starts_a_stretch_that_ends_when_plugged_in() {
     // Plugged in: the stretch ends at its last reading on battery.
     s = discharge::update(s, &battery(80, true), T0 + 3700.0, false, &[], None, None);
     let ended = s.unwrap();
-    assert!(ended.ended);
+    assert!(ended.ended());
     assert_eq!(ended.last_seen, T0 + 3600.0);
     // Unplugged again: a new stretch.
     let next = discharge::update(Some(ended), &battery(81, false), T0 + 4000.0, true, &[], None, None).unwrap();
     assert_eq!(next.start, T0 + 4000.0);
-    assert!(!next.ended);
+    assert!(!next.ended());
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn a_gap_is_checked_against_the_power_log_once_it_is_read() {
     // Velm opens before the log has been read: the stretch carries on, marked unchecked.
     let s = discharge::update(Some(saved), &battery(80, false), T0 + 7200.0, false, &[], None, None).unwrap();
     assert_eq!(s.start, T0);
-    assert!(s.unchecked.is_some());
+    assert!(s.unchecked().is_some());
     // The log then shows it slept on power during the gap and woke on battery.
     let events = [event(1200.0, PowerEventKind::Sleep, 80, false), event(3600.0, PowerEventKind::Wake, 80, true)];
     let s = discharge::update(Some(s), &battery(80, false), T0 + 7260.0, false, &events, Some(T0 + 7250.0), None).unwrap();
@@ -293,7 +293,17 @@ fn a_discharge_session_reads_as_swift_saved_it() {
     let s: DischargeSession = serde_json::from_str(swift).unwrap();
     assert_eq!(s.start, 786_000_000.0 + 978_307_200.0);
     assert_eq!(s.used(), 10);
-    assert_eq!(s.unchecked.unwrap().end(), 786_000_720.0 + 978_307_200.0);
+    assert_eq!(s.unchecked().unwrap().end(), 786_000_720.0 + 978_307_200.0);
+    // Written back with the same keys and values (Rust writes 786000000.0 where Swift wrote 786000000).
+    let written = serde_json::to_string(&s).unwrap();
+    let keys = |json: &str| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json).unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&written), keys(swift));
+    assert_eq!(serde_json::from_str::<DischargeSession>(&written).unwrap(), s);
+    // An ended stretch has no gap left to check, whatever was saved with it.
+    let ended: DischargeSession = serde_json::from_str(&swift.replace(r#""ended":false"#, r#""ended":true"#)).unwrap();
+    assert_eq!(ended.stage, discharge::Stage::Ended);
+    assert!(ended.unchecked().is_none());
+    assert!(!serde_json::to_string(&ended).unwrap().contains("unchecked"));
 }
 
 // MARK: - Mole
