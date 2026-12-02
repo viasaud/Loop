@@ -4,7 +4,7 @@
 mod control;
 
 use control::Target;
-use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, flip, is_idle, metric_heads, percent_text, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
+use super::common::{app_icon, draw_cells, figure, figures_x, flip, is_idle, metric_heads, percent_text, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
 use super::text::plural;
 use crate::app::App;
 use crate::store::{AppMetric, AppSection, Selection};
@@ -426,7 +426,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     // Three trends side by side.
     let cols = Rect::new(x, cy, w, 60.0).columns(3, 24.0);
     let trends: [(&str, String, Vec<f64>, f64, f64); 3] = [
-        ("CPU", percent_text(cpu_share(a.cpu, s)), trail.iter().map(|t| cpu_share(t.cpu, s)).collect(), 2.0, 100.0),
+        ("CPU", percent_text(s.cpu.share(a.cpu)), trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), 2.0, 100.0),
         ("GPU", percent_text(a.gpu), trail.iter().map(|t| t.gpu).collect(), 2.0, 100.0),
         ("Memory", fmt::bytes(a.memory), trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
     ];
@@ -526,7 +526,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
         if p.is_suspended {
             badge(ui, "Suspended", Tone::Amber, nx, cy + (PROC_ROW - size::TINY) / 2.0);
         }
-        let cpu = cpu_share(p.cpu, s);
+        let cpu = s.cpu.share(p.cpu);
         let cells: Vec<Cell> = [
             (AppMetric::Cpu, percent_text(cpu), is_idle(cpu)),
             (AppMetric::Gpu, percent_text(p.gpu), is_idle(p.gpu)),

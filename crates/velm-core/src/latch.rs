@@ -101,10 +101,6 @@ impl Latches {
         raised
     }
 
-    pub fn raised(&self, key: &str) -> Option<Date> {
-        self.0.get(key).and_then(Latch::raised)
-    }
-
     /// Lets go of every latch that is idle, or whose key was not stepped this reading (an app
     /// that has quit).
     pub fn retain_stepped(&mut self, stepped: &HashSet<&str>) {
@@ -172,7 +168,7 @@ mod tests {
         assert_eq!(m.step("busy", &AT_ONCE, Over, 0.0), Some(0.0));
         assert_eq!(m.0.len(), 1);
         m.retain_stepped(&HashSet::from(["busy"]));
-        assert_eq!(m.raised("busy"), Some(0.0));
+        assert_eq!(m.0.get("busy").and_then(Latch::raised), Some(0.0));
         m.retain_stepped(&HashSet::new());
         assert!(m.0.is_empty(), "a key not stepped is let go");
     }

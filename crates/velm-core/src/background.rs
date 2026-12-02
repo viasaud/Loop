@@ -142,16 +142,19 @@ impl BackgroundItem {
     }
 }
 
+/// The folders launch items are dropped in, the old way, and the kind each holds.
+fn launch_folders() -> [(String, ItemKind); 3] {
+    [
+        (format!("{}/Library/LaunchAgents", sys::home_dir()), ItemKind::Agent),
+        ("/Library/LaunchAgents".into(), ItemKind::Agent),
+        ("/Library/LaunchDaemons".into(), ItemKind::Daemon),
+    ]
+}
+
 /// Where macOS keeps its list, and the folders launch items are dropped in. Any change to what
 /// runs in the background changes one of these.
 pub fn watched() -> Vec<String> {
-    let home = sys::home_dir();
-    vec![
-        "/private/var/db/com.apple.backgroundtaskmanagement".into(),
-        format!("{home}/Library/LaunchAgents"),
-        "/Library/LaunchAgents".into(),
-        "/Library/LaunchDaemons".into(),
-    ]
+    std::iter::once(BTM_STORES.to_string()).chain(launch_folders().into_iter().map(|(f, _)| f)).collect()
 }
 
 /// Where macOS keeps its list of everything that runs in the background: one store per user, as
@@ -500,9 +503,8 @@ pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
 /// inside an app: what removing an item takes away.
 pub fn standalone_plist(item: &BackgroundItem) -> Option<String> {
     let url = item.url.as_deref()?;
-    let home = sys::home_dir();
-    let folders = [format!("{home}/Library/LaunchAgents/"), "/Library/LaunchAgents/".into(), "/Library/LaunchDaemons/".into()];
-    (url.ends_with(".plist") && folders.iter().any(|f| url.starts_with(f.as_str()))).then(|| url.to_string())
+    let in_folder = launch_folders().iter().any(|(f, _)| url.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with('/')));
+    (url.ends_with(".plist") && in_folder).then(|| url.to_string())
 }
 
 /// The `launchctl` commands that switch an item off or on, the one that matters first. Turning
@@ -649,14 +651,8 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
 
 /// Property lists in the LaunchAgents and LaunchDaemons folders that macOS's list leaves out.
 pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
-    let home = sys::home_dir();
-    let folders = [
-        (format!("{home}/Library/LaunchAgents"), ItemKind::Agent),
-        ("/Library/LaunchAgents".to_string(), ItemKind::Agent),
-        ("/Library/LaunchDaemons".to_string(), ItemKind::Daemon),
-    ];
     let mut items = Vec::new();
-    for (folder, kind) in folders {
+    for (folder, kind) in launch_folders() {
         let Ok(rd) = std::fs::read_dir(&folder) else { continue };
         let mut names: Vec<String> = rd.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();

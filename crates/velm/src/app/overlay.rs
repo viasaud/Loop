@@ -99,7 +99,7 @@ fn tip_size(text: &str) -> (f64, f64) {
 }
 
 impl App {
-    /// The window's content, flipped: its height, and a point of it from the window's own.
+    /// The height of the window's content.
     fn content_height(&self) -> Option<f64> {
         let w = self.window.as_ref()?;
         Some(w.window.contentView()?.bounds().size.height)
@@ -187,8 +187,7 @@ impl App {
             }
             Overlay::Tip { text, anchor, .. } => {
                 let (tw, th) = tip_size(text);
-                let (_, above) = tip_place(*anchor, tw, th);
-                let r = tip_panel(*anchor, tw, th, above, self.window_width());
+                let (r, _) = tip_panel(*anchor, tw, th, self.window_width());
                 Some((Rect::new(r.x, r.y - STEM_H, r.w, r.h + STEM_H * 2.0).inset(-TIP_MARGIN, -TIP_MARGIN), true))
             }
         };
@@ -273,20 +272,14 @@ impl App {
     }
 }
 
-/// Whether a tooltip goes above its region (Geist's default) or, without room, below; and the
-/// panel's top.
-fn tip_place(anchor: Rect, _w: f64, h: f64) -> (f64, bool) {
+/// The tooltip's panel in the window's flipped space, centred on its region and kept inside the
+/// window, and whether it sits above the region (Geist's default) or, without room, below.
+fn tip_panel(anchor: Rect, w: f64, h: f64, window_w: f64) -> (Rect, bool) {
     let above_top = anchor.y - TIP_GAP - STEM_H - h;
-    if above_top >= 4.0 { (above_top, true) } else { (anchor.max_y() + TIP_GAP + STEM_H, false) }
-}
-
-/// The tooltip's panel in the window's flipped space: centred on its region, kept inside the
-/// window.
-fn tip_panel(anchor: Rect, w: f64, h: f64, above: bool, window_w: f64) -> Rect {
-    let (top, _) = tip_place(anchor, w, h);
-    let top = if above { top } else { anchor.max_y() + TIP_GAP + STEM_H };
+    let above = above_top >= 4.0;
+    let top = if above { above_top } else { anchor.max_y() + TIP_GAP + STEM_H };
     let x = (anchor.mid_x() - w / 2.0).clamp(8.0, (window_w - w - 8.0).max(8.0));
-    Rect::new(x, top, w, h)
+    (Rect::new(x, top, w, h), above)
 }
 
 /// Draws what floats, in the overlay canvas: its frame's origin is the panel's top-left less the
@@ -297,8 +290,7 @@ pub fn render(app: &App, ui: &mut Ui, _bounds: Rect) -> f64 {
         Overlay::Menu { entries, keyed, .. } => draw_menu(ui, entries, *keyed),
         Overlay::Tip { text, anchor, .. } => {
             let (tw, th) = tip_size(text);
-            let (_, above) = tip_place(*anchor, tw, th);
-            let panel = tip_panel(*anchor, tw, th, above, app.window_width());
+            let (panel, above) = tip_panel(*anchor, tw, th, app.window_width());
             // In the canvas: the panel's offset from the canvas's own top-left.
             let origin = Point::new(panel.x - TIP_MARGIN, panel.y - STEM_H - TIP_MARGIN);
             let local = Rect::new(TIP_MARGIN, TIP_MARGIN + STEM_H, tw, th);

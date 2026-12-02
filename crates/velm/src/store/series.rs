@@ -3,12 +3,14 @@
 
 use super::choices::{AppReading, ChartRange};
 use super::Store;
+use std::collections::HashMap;
 use std::sync::Arc;
 use velm_core::history::{self, MetricKey, MinuteRecord, TimedValue};
 use velm_core::sys::Date;
 
-/// A long range's points, and the stamp they were worked out at (see `Store::stamp`).
-pub(super) type HistoryCache = (f64, Vec<TimedValue>);
+/// A long range's points by metric, range and how many at most, each with the stamp they were
+/// worked out at (see `Store::stamp`).
+pub(super) type HistoryCache = HashMap<(MetricKey, ChartRange, usize), (f64, Vec<TimedValue>)>;
 
 /// At most one point per `step` seconds: each stretch keeps its highest point, at the moment it
 /// was taken, and the last point is always kept.
@@ -97,7 +99,7 @@ impl Store {
     /// have changed.
     pub fn history_points(&self, key: MetricKey, range: ChartRange, max_points: usize) -> Vec<TimedValue> {
         let stamp = self.stamp();
-        let name = format!("{:?}-{}-{}", key, range.raw(), max_points);
+        let name = (key, range, max_points);
         if let Some(c) = self.history_cache.borrow().get(&name) && c.0 == stamp {
             return c.1.clone();
         }

@@ -385,13 +385,13 @@ pub fn run_tool(path: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>>
     }
 }
 
-/// Runs a tool with the default three-second deadline and returns its output as text.
 /// Starts a thread with a name, which `sample`, Instruments and crash reports then show. Like
 /// `std::thread::spawn`, it panics only if the system can't make a thread at all.
 pub fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> std::thread::JoinHandle<T> {
     std::thread::Builder::new().name(name.into()).spawn(f).expect("the system made no thread")
 }
 
+/// Runs a tool with a three-second deadline and returns its output as text.
 pub fn run_text(path: &str, args: &[&str]) -> Option<String> {
     run_tool(path, args, Duration::from_secs(3)).map(|d| String::from_utf8_lossy(&d).into_owned())
 }

@@ -1,5 +1,5 @@
-//! Velm's look is Vercel's Geist design system (vercel.com/geist) in its dark theme, followed
-//! strictly. Every colour, type style, radius and size here is a Geist token under Geist's own
+//! Velm's look is Vercel's Geist design system (vercel.com/geist) in its light and dark themes,
+//! followed strictly. Every colour, type style, radius and size here is a Geist token under Geist's own
 //! name, with the value taken from vercel.com's stylesheets (the documentation pages name the
 //! tokens but don't print them). Nothing outside this file names a colour or a size by its value.
 //!
@@ -10,9 +10,8 @@
 //! - `Typo`: the type classes, `heading-*`, `label-*`, `copy-*` and `button-*`.
 //! - `material`: surfaces, each a radius, a border and a shadow.
 //! - `size`: control heights and Geist's 4-point spacing.
-//! - States use Geist's meanings for colour: green is healthy, amber a warning, red an error, blue
-//!   information and gray neutral. Charts take blue, purple, pink and teal, so no line is ever
-//!   read as a state.
+//! - `role`, `series` and `kind`: one job per hue across the whole app. Green, amber and red are
+//!   states, blue is information, purple, pink and teal a breakdown's kinds, and data is gray.
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;

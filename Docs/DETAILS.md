@@ -62,13 +62,14 @@ opens into a full window.
 ## Not included
 
 Fan control, a per-app volume mixer, Docker and Homebrew management, AI plan limits and costs, an
-MCP server, themes, and localisation. Fan control needs administrator rights, which Velm
+MCP server, themes beyond Geist's light and dark, and localisation. Fan control needs administrator rights, which Velm
 deliberately never asks for.
 
 ## Building
 
-Requires an Apple silicon Mac running macOS 26 or later, Rust 1.88 or later (via
-[rustup](https://rustup.rs)), and the Xcode Command Line Tools for `codesign`.
+Requires an Apple silicon Mac running macOS 26 or later, [rustup](https://rustup.rs) (the first
+build fetches the Rust that `rust-toolchain.toml` pins), and the Xcode Command Line Tools for
+`codesign`.
 
 ```sh
 Scripts/build.sh            # builds build/Velm.app (release)
@@ -99,7 +100,7 @@ crates/velm              The app: store, window, menu bar item, pages, drawn wit
   src/ui                 Drawing: geometry, Geist tokens, type, painter, widgets, charts.
   src/pages              One file per page; each draws itself from the store on every pass.
   src/bin/make-icon.rs   Redraws the app icon.
-Resources                Info.plist, the typeface and the icon (AppIcon.icon is the source; the rest is compiled).
+Resources                Info.plist, the typefaces, and the icons (AppIcon.icon is the source; the rest is drawn by make-icon).
 Scripts                  build.sh, check.sh (the definition of done), perf.sh
 Docs                     This page, DECISIONS.md (what Velm is built on, and why), PITFALLS.md
                          (mistakes already made), and the README's pictures.
@@ -173,8 +174,8 @@ module comment, rather than loose flags:
 - **Requests to the Apps page** from links, menus and other pages (`AppsRequests`): show a row,
   focus the search, scroll the open row into view. Each is carried out once on the next pass.
 
-The alert log and the stretch on battery are saved in the format the Swift version of Velm wrote;
-a small adapter beside each type reads and writes that format unchanged.
+The alert log and the stretch on battery are saved in the format the Swift version of Velm wrote
+(S3 in `DECISIONS.md`); a small adapter beside each type reads and writes that format unchanged.
 
 ## Where things are kept
 

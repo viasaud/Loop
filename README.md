@@ -46,7 +46,7 @@ Velm makes no network connections. Nothing to install alongside it, no administr
 
 ## Install
 
-Apple silicon and macOS 26 or later. Build with Rust 1.88+ and the Xcode Command Line Tools:
+Apple silicon and macOS 26 or later. Build with [rustup](https://rustup.rs) and the Xcode Command Line Tools:
 
 ```sh
 Scripts/build.sh

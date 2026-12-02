@@ -35,6 +35,14 @@ pub fn mark(stage: &'static str) {
     }
 }
 
+fn name(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Sidebar => "sidebar",
+        Surface::Page => "page",
+        Surface::Overlay => "overlay",
+    }
+}
+
 #[derive(Default)]
 struct Totals {
     passes: u32,
@@ -58,12 +66,7 @@ pub fn record(surface: Surface, page: Page, dry: bool, time: Duration, height: f
     REPORT.with(|cell| {
         let mut cell = cell.borrow_mut();
         let report = cell.get_or_insert_with(|| Report { since: Instant::now(), totals: BTreeMap::new() });
-        let surface = match surface {
-            Surface::Sidebar => "sidebar",
-            Surface::Page => "page",
-            Surface::Overlay => "overlay",
-        };
-        let t = report.totals.entry((surface, page.raw(), dry)).or_default();
+        let t = report.totals.entry((name(surface), page.raw(), dry)).or_default();
         t.passes += 1;
         t.time += time;
         t.worst = t.worst.max(time);
@@ -91,11 +94,7 @@ pub fn buffers(surface: Surface, count: usize, bytes: usize) {
     thread_local! {
         static LAST: RefCell<BTreeMap<&'static str, usize>> = const { RefCell::new(BTreeMap::new()) };
     }
-    let name = match surface {
-        Surface::Sidebar => "sidebar",
-        Surface::Page => "page",
-        Surface::Overlay => "overlay",
-    };
+    let name = name(surface);
     LAST.with(|last| {
         if last.borrow_mut().insert(name, count) != Some(count) {
             eprintln!("velm perf: {name} holds {count} buffers, {:.1} MB", bytes as f64 / 1_048_576.0);

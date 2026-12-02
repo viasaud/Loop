@@ -94,6 +94,8 @@ fn get_i64(k: &str, default: i64) -> i64 {
     if has(k) { defaults().integerForKey(&key(k)) as i64 } else { default }
 }
 
+/// A string from the app's defaults, or failing that the global domain (the system's
+/// appearance, say), which the standard defaults search after the app's own.
 pub fn get_string(k: &str) -> Option<String> {
     defaults().stringForKey(&key(k)).map(|s| s.to_string())
 }
@@ -116,12 +118,6 @@ pub fn set_string(k: &str, v: &str) {
 
 pub fn get_data(k: &str) -> Option<Vec<u8>> {
     defaults().dataForKey(&key(k)).map(|d| d.to_vec())
-}
-
-/// A string from the global defaults domain, such as the system's appearance.
-pub fn get_global_string(k: &str) -> Option<String> {
-    // The standard defaults search the global domain after the app's own.
-    NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str(k)).map(|s| s.to_string())
 }
 
 pub fn set_data(k: &str, v: Option<&[u8]>) {
@@ -251,8 +247,6 @@ impl Settings {
         set_bool("openWindowAtLaunch", self.open_window_at_launch);
         set_i64("historyDays", self.history_days);
         set_f64("appCpuAlertShare", self.cpu_alert_percent);
-        // The old limit, in percent of one core, means nothing now.
-        defaults().removeObjectForKey(&key("cpuAlertPercent"));
         set_f64("hotAlertCelsius", self.hot_alert_celsius);
         set_f64("growthAlertMB", self.growth_alert_mb);
         set_f64("lowDiskPercent", self.low_disk_percent);

@@ -1,9 +1,9 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 1180x900]
 //! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300] [--theme light] [--gallery]`
-//! saves every page
-//! (or the ones named) as a PNG, at that window size, once it has been measuring for that many
-//! seconds; with the pages' charts over that range, and the pointer resting at that point of the
-//! page. The menu bar item and the whole window are saved too, then Velm quits.
+//! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
+//! for that many seconds; with the pages' charts over that range, in that Geist theme, and the
+//! pointer resting at that point of the page. The menu bar item and the whole window (also under
+//! a sample menu and tooltip) are saved too, then Velm quits.
 
 use super::delegate::arg;
 use super::{dispatch_after, post, with, App};

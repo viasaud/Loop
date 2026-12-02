@@ -86,7 +86,7 @@ fn processor(s: &MacSpecs) -> Facts {
             parts.push(k.count.to_string());
         }
         if let Some(mhz) = k.max_mhz {
-            parts.push(format!("up to {}", clock(mhz)));
+            parts.push(format!("up to {}", fmt::clock(mhz)));
         }
         if let Some(l2) = k.l2_cache {
             parts.push(format!("{} L2", fmt::capacity(l2)));
@@ -100,11 +100,6 @@ fn processor(s: &MacSpecs) -> Facts {
     f
 }
 
-/// A clock speed, in gigahertz from one up.
-fn clock(mhz: f64) -> String {
-    if mhz >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{mhz:.0} MHz") }
-}
-
 fn graphics(s: &MacSpecs, max_mhz: Option<f64>) -> Facts {
     let mut f = Vec::new();
     if let Some(n) = &s.gpu_name
@@ -116,7 +111,7 @@ fn graphics(s: &MacSpecs, max_mhz: Option<f64>) -> Facts {
         f.push(fact("Cores", c.to_string()));
     }
     if let Some(m) = s.gpu_max_mhz.or(max_mhz).filter(|m| *m > 0.0) {
-        f.push(fact("Top speed", clock(m)));
+        f.push(fact("Top speed", fmt::clock(m)));
     }
     f
 }

@@ -57,10 +57,6 @@ impl PageId {
     }
 
     pub fn parse(s: &str) -> Option<PageId> {
-        // History has moved into the hardware pages and the Overview; old links land there.
-        if s == "history" {
-            return Some(PageId::Overview);
-        }
         PageId::ALL.iter().copied().find(|p| p.raw() == s)
     }
 }

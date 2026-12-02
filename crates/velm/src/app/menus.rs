@@ -1,8 +1,9 @@
-//! Menus: the main menu bar, the menu bar item's menu, and pop-up menus from the pages.
+//! macOS's own menus: the main menu bar and the menu bar item's menu. Menus inside the window are
+//! Geist's, drawn by Velm (`overlay`).
 //!
-//! Items in the main menu call the delegate's selectors. Items Velm builds on the fly carry an
-//! `Action` instead, kept here under the item's tag until the next menu replaces them: only one
-//! such menu is ever open.
+//! Items in the main menu call the delegate's selectors. The menu bar item's menu is built on the
+//! fly: its items carry an `Action` instead, kept here under the item's tag until the next menu
+//! replaces them, as only one is ever open.
 
 use super::delegate::with_delegate;
 use super::{post, run_free, App};
@@ -73,7 +74,6 @@ fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     menu.setAutoenablesItems(false);
     menu
 }
-
 
 impl App {
     /// The menu bar item's menu, shown flush under it.

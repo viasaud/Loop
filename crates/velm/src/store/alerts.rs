@@ -238,11 +238,6 @@ impl Store {
         let Ok(mut loaded) = serde_json::from_slice::<Vec<InsightEvent>>(&data) else { return };
         let cutoff = sys::now() - self.settings.history_seconds();
         loaded.retain(|e| e.date >= cutoff && e.insight.severity >= Severity::Warning);
-        // Entries saved in an earlier version's wording are reworded, and saved so, once.
-        let mut reworded = false;
-        for e in loaded.iter_mut() {
-            reworded |= velm_core::insights::modernize(&mut e.insight);
-        }
         // An entry left open by a crash ended, as far as anyone can know, when the log was last written.
         let written = std::fs::metadata(&path)
             .and_then(|m| m.modified())
@@ -260,9 +255,6 @@ impl Store {
             }
         }
         self.events = loaded;
-        if reworded {
-            self.save_events();
-        }
     }
 
     pub(super) fn save_events(&mut self) {

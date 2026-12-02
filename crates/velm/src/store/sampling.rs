@@ -89,26 +89,23 @@ impl Shared {
 
 /// Takes readings until told to stop, saving each to the history and handing it to the store.
 pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<HistoryStore>, app_history: Arc<AppHistoryStore>) {
-    std::thread::Builder::new()
-        .name("velm.sampler".into())
-        .spawn(move || {
-            let mut engine = InsightEngine::new();
-            // Prime the delta-based readings so the first visible sample already has rates.
-            let options = shared.config.lock().unwrap().options.clone();
-            sampler.sample(&options);
-            crate::perf::mark("sampler primed");
-            let mut first = true;
-            while let Some((options, thresholds)) = shared.next_turn(first) {
-                first = false;
-                let snapshot = sampler.sample(&options);
-                engine.thresholds = thresholds;
-                let (health, insights) = engine.evaluate(&snapshot);
-                let finished = history.add(snapshot.date, &snapshot.metric_values());
-                app_history.add(snapshot.date, &snapshot.processes.apps);
-                crate::app::post_send(move |app| app.ingest(snapshot, health, insights, finished.is_some()));
-            }
-        })
-        .expect("sampler thread");
+    sys::spawn("velm.sampler", move || {
+        let mut engine = InsightEngine::new();
+        // Prime the delta-based readings so the first visible sample already has rates.
+        let options = shared.config.lock().unwrap().options.clone();
+        sampler.sample(&options);
+        crate::perf::mark("sampler primed");
+        let mut first = true;
+        while let Some((options, thresholds)) = shared.next_turn(first) {
+            first = false;
+            let snapshot = sampler.sample(&options);
+            engine.thresholds = thresholds;
+            let (health, insights) = engine.evaluate(&snapshot);
+            let finished = history.add(snapshot.date, &snapshot.metric_values());
+            app_history.add(snapshot.date, &snapshot.processes.apps);
+            crate::app::post_send(move |app| app.ingest(snapshot, health, insights, finished.is_some()));
+        }
+    });
 }
 
 impl Store {

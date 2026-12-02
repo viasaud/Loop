@@ -126,12 +126,12 @@ pub struct TimedValue {
 #[derive(Clone, Copy, Debug)]
 pub struct MinuteRecord {
     pub timestamp: f64,
-    /// Room for every metric, with a little to spare. Unused slots hold NaN.
-    slots: [f32; 16],
+    /// Room for every metric. Unused slots hold NaN.
+    slots: [f32; MinuteRecord::CAPACITY],
 }
 
 impl MinuteRecord {
-    /// How many readings a record can hold. `MetricKey` must never outgrow it.
+    /// How many readings a record can hold. `MetricKey` must never outgrow it (checked below).
     pub const CAPACITY: usize = 16;
     pub const FIELD_COUNT: usize = MetricKey::ALL.len();
     pub const BYTE_SIZE: usize = Self::byte_size(Self::FIELD_COUNT);
@@ -142,7 +142,7 @@ impl MinuteRecord {
 
     /// Readings beyond `values.len()` are recorded as missing.
     pub fn new(timestamp: f64, values: &[f32]) -> MinuteRecord {
-        let mut slots = [f32::NAN; 16];
+        let mut slots = [f32::NAN; Self::CAPACITY];
         for (i, v) in values.iter().take(Self::CAPACITY).enumerate() {
             slots[i] = *v;
         }
@@ -189,6 +189,8 @@ impl MinuteRecord {
     }
 }
 
+const _: () = assert!(MinuteRecord::FIELD_COUNT <= MinuteRecord::CAPACITY);
+
 /// Missing readings compare equal to each other, unlike NaN itself.
 impl PartialEq for MinuteRecord {
     fn eq(&self, other: &Self) -> bool {
@@ -202,9 +204,6 @@ impl PartialEq for MinuteRecord {
 }
 
 pub const MAGIC: &[u8] = b"VELM_H2\n";
-/// The first format: no field count, always fifteen readings per record.
-pub const LEGACY_MAGIC: &[u8] = b"VELM_H1\n";
-pub const LEGACY_FIELD_COUNT: usize = 15;
 pub const HEADER_SIZE: usize = 16;
 
 pub fn header(field_count: usize) -> Vec<u8> {
@@ -214,8 +213,8 @@ pub fn header(field_count: usize) -> Vec<u8> {
     d
 }
 
-/// Reads a history file of either format: the records, and whether the file is current.
-/// None when it is not one.
+/// Reads a history file: the records, and whether the file is current (whole, and with as many
+/// readings a record as this build keeps). None when it is not one.
 pub fn parse(data: &[u8]) -> Option<(Vec<MinuteRecord>, bool)> {
     if data.starts_with(MAGIC) && data.len() >= HEADER_SIZE {
         let stored = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
@@ -229,9 +228,6 @@ pub fn parse(data: &[u8]) -> Option<(Vec<MinuteRecord>, bool)> {
             MinuteRecord::decode(&data[HEADER_SIZE..], stored),
             stored == MinuteRecord::FIELD_COUNT && whole,
         ));
-    }
-    if data.starts_with(LEGACY_MAGIC) {
-        return Some((MinuteRecord::decode(&data[LEGACY_MAGIC.len()..], LEGACY_FIELD_COUNT), false));
     }
     None
 }
@@ -313,7 +309,7 @@ impl HistoryStore {
         let mut records: Vec<MinuteRecord> = parsed.iter().filter(|r| r.timestamp >= cutoff).copied().collect();
         records.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
         // Rewrite when old records were dropped, so the file never grows without bound, and when
-        // the file came from an older format, so appending to it stays valid.
+        // the file is not current, so appending to it stays valid.
         let rewrite = records.len() < parsed.len() || !current;
         inner.records = Arc::new(records);
         if rewrite {

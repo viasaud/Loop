@@ -9,16 +9,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-/// One icon: the spark on a tile, each part in a Vesper colour. The colours are read by `make-icon`.
+/// One icon: the spark in one colour on a tile of another. The colours are read by `make-icon`.
 #[allow(dead_code)]
 pub struct Variant {
     /// Kept in the user defaults, and the name of its picture in Resources/Icons.
     pub key: &'static str,
     pub name: &'static str,
     pub tile: u32,
-    pub top: u32,
-    pub bottom: u32,
-    pub rays: u32,
+    pub spark: u32,
 }
 
 const INK: u32 = 0x101010;
@@ -31,17 +29,13 @@ pub const DEFAULT: &str = "mint";
 
 pub const VARIANTS: [Variant; 6] = [
     // Ink on a light tile, then the same three colours on ink.
-    Variant { key: "mint", name: "Ink on mint", tile: MINT, top: INK, bottom: INK, rays: INK },
-    Variant { key: "peach", name: "Ink on peach", tile: PEACH, top: INK, bottom: INK, rays: INK },
-    Variant { key: "white", name: "Ink on white", tile: WHITE, top: INK, bottom: INK, rays: INK },
-    Variant { key: "ink-mint", name: "Mint on ink", tile: INK, top: MINT, bottom: MINT, rays: MINT },
-    Variant { key: "ink-peach", name: "Peach on ink", tile: INK, top: PEACH, bottom: PEACH, rays: PEACH },
-    Variant { key: "ink", name: "White on ink", tile: INK, top: WHITE, bottom: WHITE, rays: WHITE },
+    Variant { key: "mint", name: "Ink on mint", tile: MINT, spark: INK },
+    Variant { key: "peach", name: "Ink on peach", tile: PEACH, spark: INK },
+    Variant { key: "white", name: "Ink on white", tile: WHITE, spark: INK },
+    Variant { key: "ink-mint", name: "Mint on ink", tile: INK, spark: MINT },
+    Variant { key: "ink-peach", name: "Peach on ink", tile: INK, spark: PEACH },
+    Variant { key: "ink", name: "White on ink", tile: INK, spark: WHITE },
 ];
-
-/// How much larger than the mark's grid the icon draws the spark.
-#[allow(dead_code)]
-pub const SCALE: f64 = 1.1;
 
 pub fn variant(key: &str) -> Option<&'static Variant> {
     VARIANTS.iter().find(|v| v.key == key)

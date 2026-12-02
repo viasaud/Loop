@@ -3,9 +3,10 @@
 //!
 //! - `dispatch`: the one `App`, and how work reaches it from callbacks and other threads.
 //! - `delegate`: what AppKit calls back, and launch.
-//! - `menus`: the main menu, the menu bar item's menu, pop-up menus.
+//! - `menus`: the main menu, and the menu bar item's menu.
 //! - `dialogs`: alerts that confirm, tell, or ask for a password.
 //! - `native`: search fields, opening files and links, the clipboard.
+//! - `overlay`: the menus and tooltips Velm draws over the window.
 //! - `snapshot`: saving pages as pictures, for development.
 
 mod delegate;
@@ -298,7 +299,7 @@ impl App {
         // The system's own setting, read directly: the app's appearance catches up with it only
         // after the change is announced.
         let dark = match choice {
-            ThemeChoice::System => crate::settings::get_global_string("AppleInterfaceStyle").is_some_and(|s| s == "Dark"),
+            ThemeChoice::System => crate::settings::get_string("AppleInterfaceStyle").is_some_and(|s| s == "Dark"),
             ThemeChoice::Light => false,
             ThemeChoice::Dark => true,
         };

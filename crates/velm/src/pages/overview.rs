@@ -9,7 +9,7 @@ use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Path};
-use crate::ui::theme::{ds, material, metrics, severity_color, severity_text, Typo};
+use crate::ui::theme::{ds, material, metrics, pressure_severity, role, severity_color, severity_text, Color, Typo};
 use crate::ui::widgets::{self, card, card_surface, heading, quiet_row, row_button};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -76,7 +76,8 @@ struct Reading {
     trend: Vec<f64>,
     min_span: f64,
     alert: Option<Severity>,
-    full: Option<f64>,
+    /// The line's colours by value, as its page's chart has them.
+    zones: Vec<(f64, Color)>,
 }
 
 /// Four readings on one strip, each over a line of its last minute.
@@ -84,24 +85,30 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let store = &app.store;
     let s = &store.snapshot;
     let n = SLOTS + 2;
-    // A reading against a whole (`full`) is a share of it; the others scale to their own line.
-    let reading = |page, label, value, trend, min_span, alert, full| Reading { page, label, value, aside: None, trend, min_span, alert, full };
+    // A load turns amber and red as it nears full; memory as its pressure does, the way the
+    // Memory page draws it; a rate has no limit and stays data gray.
+    let reading = |page, label, value, trend, min_span, alert, zones| Reading { page, label, value, aside: None, trend, min_span, alert, zones };
     let recent = |k| store.recent(k, n);
+    let calm = || vec![(f64::NEG_INFINITY, role::LINE)];
+    let pressure = match pressure_severity(s.memory.pressure) {
+        Severity::Good => role::LINE,
+        severity => severity_color(severity),
+    };
     let mut items = vec![
-        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), Some(1.0)),
+        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(1.0)),
         Reading {
             aside: Some(fmt::bytes(s.memory.used())),
-            ..reading(Page::Memory, "Memory", common::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), Some(1.0))
+            ..reading(Page::Memory, "Memory", common::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
         },
     ];
     if s.gpu.available {
-        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, Some(1.0)));
+        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(1.0)));
     } else if s.disk.boot().is_some() {
         let trend = sum(recent(MetricKey::DiskRead), recent(MetricKey::DiskWrite));
-        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), None));
+        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), calm()));
     }
     let trend = sum(recent(MetricKey::NetDown), recent(MetricKey::NetUp));
-    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, None));
+    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, calm()));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
     let h = 16.0 + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;
@@ -134,7 +141,7 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             ui.p.text(a, TILE_LABEL, ds::GRAY_900, c.x + pad + vw + 8.0, ty + base);
         }
         ty += line_height(TILE_VALUE) + 12.0;
-        live_line(ui, &format!("overview.line.{}", item.label), &item.trend, item.full, item.min_span, Rect::new(c.x, ty, c.w, line_h));
+        live_line(ui, &format!("overview.line.{}", item.label), &item.trend, &item.zones, item.min_span, Rect::new(c.x, ty, c.w, line_h));
         ui.p.restore();
     }
     ui.p.restore();
@@ -147,9 +154,9 @@ const TILE_LABEL: Typo = Typo::LABEL_14;
 const TILE_VALUE: Typo = Typo::HEADING_24.figure();
 
 /// The last minute and a half as one unbroken stepped line (each reading holds until the next)
-/// over a soft fill, each stretch in the colour of its own load, the latest reading at the
-/// right edge.
-fn live_line(ui: &mut Ui, key: &str, values: &[f64], full: Option<f64>, min_span: f64, r: Rect) {
+/// over a soft fill, each stretch in the colour of its zone, the latest reading at the right
+/// edge.
+fn live_line(ui: &mut Ui, key: &str, values: &[f64], zones: &[(f64, Color)], min_span: f64, r: Rect) {
     let values = &values[values.len().saturating_sub(SLOTS + 1)..];
     let Some((bottom, top)) = settled_bounds(ui, id(key), values, min_span) else { return };
     if ui.dry() || values.len() < 2 || top <= bottom {
@@ -173,11 +180,9 @@ fn live_line(ui: &mut Ui, key: &str, values: &[f64], full: Option<f64>, min_span
         }
     }
     corners.push(Point::new(right, y_of(values[n - 1])));
-    // Each stretch takes the colour of its own reading, so only the part that ran high turns
-    // red. Readings with no limit to measure them against (rates) stay green.
-    let zones = full.map_or_else(|| vec![(f64::NEG_INFINITY, crate::ui::theme::role::LINE)], load_zones);
+    // Each stretch takes the colour of its own reading, so only the part that ran high turns red.
     let xs: Vec<f64> = (0..n).map(x_of).collect();
-    let zs: Vec<usize> = values.iter().map(|v| zone_of(&zones, *v)).collect();
+    let zs: Vec<usize> = values.iter().map(|v| zone_of(zones, *v)).collect();
     for (from, to, z) in zone_runs(&xs, &zs, r.x - 4.0, right + 4.0) {
         let ink = zones[z].1;
         ui.p.save();

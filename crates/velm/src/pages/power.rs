@@ -19,7 +19,6 @@ use velm_core::link::PageId as Page;
 use velm_core::models::BatterySnapshot;
 use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
 
-
 /// The colours of where the charge went, as the memory page colours its kinds.
 const APPS: Color = kind::FIRST;
 const SYSTEM: Color = kind::SECOND;
@@ -47,8 +46,8 @@ pub(super) fn charge_zones() -> Vec<(f64, Color)> {
     charge_zones_to(role::LINE)
 }
 
-/// The charge's state, as its dot shows it: quiet once above low.
-pub(super) fn charge_color(percent: f64) -> Color {
+/// The charge's state, as its dot (and the menu bar's gauge) shows it: quiet once above low.
+pub fn charge_color(percent: f64) -> Color {
     zone_color(&charge_zones_to(role::QUIET), percent / 100.0)
 }
 
@@ -82,7 +81,8 @@ fn energy(points: &[TimedValue]) -> String {
     }
 }
 
-/// A quiet line in place of a table's rows.
+/// The Battery page: the charge over the range, then the time on battery (or, without a stretch
+/// to show, the battery's facts) beside the apps that drew it. Without a battery, the Mac's draw.
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     refresh_blockers(app);
     let app = &*app;

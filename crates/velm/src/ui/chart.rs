@@ -1,4 +1,5 @@
-//! Charts: time series with a hover readout, sparklines, stepped lines and segmented bars.
+//! Charts: time series with a hover readout, and the stepped lines of an app's open row, with the
+//! zones that colour a reading by how high it runs.
 
 use super::ctx::{id, Ui};
 use super::geom::{Point, Rect};
@@ -66,10 +67,6 @@ pub struct TimeChart<'a> {
     pub layered: bool,
 }
 
-fn percent_format(v: f64) -> String {
-    fmt::percent(v)
-}
-
 impl<'a> TimeChart<'a> {
     pub fn new(key: &'a str, series: Vec<Series>, window: f64, end: f64) -> TimeChart<'a> {
         TimeChart {
@@ -80,7 +77,7 @@ impl<'a> TimeChart<'a> {
             scale: Scale::Auto { floor: 0.2, cap: 1.0 },
             baseline: 0.0,
             binary: false,
-            format: &percent_format,
+            format: &fmt::percent,
             empty_text: "No readings yet",
             quiet_text: "",
             height: 170.0,
@@ -91,13 +88,13 @@ impl<'a> TimeChart<'a> {
     }
 }
 
-/// Which zone a value falls in: the last whose start it has reached.
 /// The strength of the wash under a line, at its top.
 pub const WASH: f64 = 0.1;
 
 /// An axis's figures and a chart's series names: Geist's smallest label.
 const AXIS: Typo = Typo::LABEL_12;
 
+/// Which zone a value falls in: the last whose start it has reached.
 pub fn zone_of(zones: &[(f64, Color)], value: f64) -> usize {
     zones.iter().rposition(|z| value >= z.0).unwrap_or(0)
 }

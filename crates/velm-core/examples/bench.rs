@@ -1,6 +1,6 @@
 //! What each of Velm's readings costs, one at a time, on this Mac.
 //!
-//! `cargo run --release -p velm-core --example bench` (or `Scripts/perf.sh`). Each reading is
+//! `cargo run --release -p velm-core --example bench`. Each reading is
 //! taken a few dozen times, a little apart so nothing is measured hot from the last call, and
 //! the median and the slowest are printed in microseconds. The last lines take whole samples the
 //! way the app does: with only the menu bar item on show, and with the window open.

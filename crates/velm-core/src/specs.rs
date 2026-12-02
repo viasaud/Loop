@@ -19,7 +19,7 @@ pub struct CoreKindSpec {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MacSpecs {
-    /// "MacBook Pro (14-inch, M5 Pro)", from the device tree; Intel Macs have none.
+    /// "MacBook Pro (14-inch, M5 Pro)", from the device tree.
     pub model_name: Option<String>,
     /// "Mac17,9" (hw.model).
     pub identifier: Option<String>,

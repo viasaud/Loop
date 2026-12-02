@@ -68,6 +68,13 @@ Colours had been chosen piece by piece, never as one system with one job per hue
 starts from `theme::role`, `series` or `kind`, and the screen it lands on is checked for any hue
 that now means two things.
 
+**The menu bar and the window disagreed about the same reading.** The menu bar item kept
+thresholds of its own (red from 85%, a battery amber under 40%, memory by how full it was) while
+the pages used 90%, 20% and memory pressure, so the gauge could turn red over a page saying all
+was well; the Overview's memory line had drifted the same way. A surface that colours a reading
+takes the colour from the function its page uses (`load_state`, `charge_color`, `sensors_dot`,
+`pressure_severity`), never from limits of its own.
+
 ## Tools on this Mac
 
 **`pkill -f 'cat' -U 501 -x` quit every app in /Applications.** BSD `pkill` stops reading options

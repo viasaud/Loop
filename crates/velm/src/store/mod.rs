@@ -86,7 +86,7 @@ pub struct Store {
     first_reading: Option<Date>,
     process_trail: RingBuffer<f64>,
     app_trails: HashMap<String, RingBuffer<AppReading>>,
-    history_cache: RefCell<HashMap<String, HistoryCache>>,
+    history_cache: RefCell<HistoryCache>,
 
     /// Each range's app totals, and the minute they were summed in.
     app_usage: RefCell<HashMap<ChartRange, Fetch<(f64, Vec<AppUsage>)>>>,
@@ -155,7 +155,7 @@ impl Store {
             first_reading: None,
             process_trail: RingBuffer::new(120),
             app_trails: HashMap::new(),
-            history_cache: RefCell::new(HashMap::new()),
+            history_cache: RefCell::default(),
             app_usage: RefCell::new(HashMap::new()),
             discharge: None,
             last_on_ac: None,

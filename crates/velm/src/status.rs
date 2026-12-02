@@ -8,12 +8,16 @@ use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
-use crate::ui::theme::{role, with_appearance, Appearance, Color, Typo};
+use crate::pages::hardware::sensors_dot;
+use crate::pages::power::charge_color;
+use crate::ui::chart::load_state;
+use crate::ui::theme::{pressure_severity, role, severity_color, with_appearance, Appearance, Color, Typo};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSImage};
 use objc2_foundation::NSSize;
 use velm_core::format as fmt;
+use velm_core::insights::Severity;
 
 const HEIGHT: f64 = 22.0;
 const SIDE: f64 = 18.0;
@@ -111,26 +115,24 @@ fn fraction(r: MenuBarReading, store: &Store) -> f64 {
 }
 
 /// A gauge's fill: the menu bar's own ink while there is nothing to see, as other items in it
-/// are drawn, and Geist's warning amber or error red only when there is.
-fn level(r: MenuBarReading, f: f64, dark: bool) -> Color {
+/// are drawn, and Geist's warning amber or error red at the same points the window turns them:
+/// a load past 60% and 90%, memory under pressure, the chip's heat or macOS's thermal state as
+/// the Sensors page's dot, the battery under 20% and 10%. Rates have no limit, so network and
+/// power stay calm, as their pages do.
+fn level(r: MenuBarReading, store: &Store, f: f64, dark: bool) -> Color {
     let calm = if dark { Color::WHITE } else { Color::BLACK };
-    let (warning, error) = (role::WARNING, role::ERROR);
-    if r == MenuBarReading::Battery {
-        return if f <= 0.2 {
-            error
-        } else if f <= 0.4 {
-            warning
-        } else {
-            calm
-        };
-    }
-    if f >= 0.85 {
-        error
-    } else if f >= 0.6 {
-        warning
-    } else {
-        calm
-    }
+    let s = &store.snapshot;
+    let state = match r {
+        MenuBarReading::Cpu | MenuBarReading::Gpu => load_state(f),
+        MenuBarReading::Memory => match pressure_severity(s.memory.pressure) {
+            Severity::Good => role::QUIET,
+            severity => severity_color(severity),
+        },
+        MenuBarReading::Temperature => sensors_dot(s.sensors.hottest().map_or(f64::NAN, |h| h.celsius), s.sensors.thermal),
+        MenuBarReading::Battery => charge_color(s.battery.percent as f64),
+        MenuBarReading::Network | MenuBarReading::Power => role::QUIET,
+    };
+    if state == role::QUIET { calm } else { state }
 }
 
 pub fn accessibility_label(store: &Store) -> String {
@@ -188,7 +190,7 @@ pub fn look(store: &Store, dark: bool) -> Look {
             pieces.push(Piece::Space(GAP));
         }
         let f = fraction(*r, store);
-        pieces.push(Piece::Tile { letters: letters(*r, store), fraction: f, fill: level(*r, f, dark) });
+        pieces.push(Piece::Tile { letters: letters(*r, store), fraction: f, fill: level(*r, store, f, dark) });
     }
     if pieces.is_empty() {
         pieces.push(Piece::Mark);

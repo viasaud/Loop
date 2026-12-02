@@ -45,8 +45,9 @@ impl Stat {
 /// The top of a hardware page, the Overview's way: the page's name and the range tabs, then a
 /// lit dot and one big figure over a caption, a few supporting figures on the right, and the
 /// figure's stepped line over the range. `read` turns the reading under the pointer (its time
-/// and each series' value), or the latest when nothing is pointed at, into the figure, the dot's colour and
-/// the caption. Its ranges run from the last minute to as far back as the history is kept.
+/// and each series' value), or the latest when nothing is pointed at, into the figure, the dot's
+/// colour and the caption. Its ranges run from the last minute to as far back as the history is
+/// kept.
 /// Returns the height, with the gap under it, and the moment under the pointer when the line is
 /// pointed at.
 pub fn lead(ui: &mut Ui, st: &Store, page: Page, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
@@ -79,10 +80,9 @@ pub fn lead_over(
     // then show the reading under the pointer.
     let dh = line_height(FIGURE);
     let caption_h = line_height(CAPTION);
-    // Under the figure's own line, not tucked into it: the caption reads as its own line.
-    let tuck = 0.0;
+    // The caption is a line of its own under the figure's.
     let head_y = cy;
-    let head_h = dh - tuck + caption_h;
+    let head_h = dh + caption_h;
     cy += head_h + size::GAP;
 
     chart.height = 200.0;
@@ -100,7 +100,7 @@ pub fn lead_over(
     let digits_mid = head_y + baseline(FIGURE) - FIGURE.size * 0.36;
     crate::ui::widgets::dot(ui, Point::new(x + DOT, digits_mid), Some(dot));
     ui.p.text(&value, FIGURE, ds::GRAY_1000, x + indent - 2.0, head_y);
-    ui.p.text(&caption, CAPTION, ds::GRAY_900, x + indent, head_y + dh - tuck);
+    ui.p.text(&caption, CAPTION, ds::GRAY_900, x + indent, head_y + dh);
 
     // The supporting figures, on the right, level with the bottom of the headline; the last
     // listed at the far right.

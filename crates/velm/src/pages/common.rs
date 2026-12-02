@@ -1,5 +1,5 @@
-//! Pieces several pages share: how heavy a load is, app icons, the busiest-apps list, the lead
-//! card of a hardware page.
+//! Pieces several pages share: how heavy a load is, app icons, the busiest-apps list, and the
+//! rows, heads and breakdowns their tables are made of.
 
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
@@ -24,12 +24,6 @@ pub fn cpu_capacity(s: &Snapshot) -> f64 {
     s.cpu.core_count() as f64 * 100.0
 }
 
-/// A process's CPU as a percent of the whole processor, rather than of one core.
-pub fn cpu_share(percent_of_core: f64, s: &Snapshot) -> f64 {
-    percent_of_core / cpu_capacity(s) * 100.0
-}
-
-/// A share of the Mac, always with two decimals.
 /// Puts `item` in the set, or takes it out when it is there: what a click on something that
 /// opens and closes does.
 pub fn flip<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, item: T) {
@@ -38,6 +32,7 @@ pub fn flip<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, ite
     }
 }
 
+/// A share of the Mac, always with two decimals.
 pub fn percent_text(share: f64) -> String {
     format!("{:.2}%", if share.is_finite() { share.max(0.0) } else { 0.0 })
 }
@@ -68,7 +63,6 @@ fn is_rate(column: AppMetric) -> bool {
     matches!(column, AppMetric::Disk | AppMetric::Network | AppMetric::Power)
 }
 
-
 /// One of an app's figures as a list shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Figure {
@@ -88,7 +82,6 @@ pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     }
     Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_meter(fraction) }
 }
-
 
 /// Two apps in the order of their names, ignoring case, then of their ids: without making a
 /// lowercase copy of each name, as a sort compares the same rows many times.

@@ -126,21 +126,6 @@ fn a_file_from_before_a_metric_was_added_still_reads() {
 }
 
 #[test]
-fn the_first_file_format_is_still_read() {
-    let timestamp = (sys::now() / 60.0).floor() * 60.0 - 600.0;
-    let mut data = history::LEGACY_MAGIC.to_vec();
-    data.extend(timestamp.to_bits().to_le_bytes());
-    for i in 0..history::LEGACY_FIELD_COUNT {
-        data.extend((i as f32).to_bits().to_le_bytes());
-    }
-    let (records, current) = history::parse(&data).unwrap();
-    assert!(!current);
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].value(MetricKey::Memory), 3.0);
-    assert!(history::parse(b"not a history file").is_none());
-}
-
-#[test]
 fn only_one_store_writes_a_file() {
     let path = temp("one.velm");
     let start = (sys::now() / 60.0).floor() * 60.0 - 600.0;

@@ -29,11 +29,13 @@ mod mark;
 #[allow(dead_code)]
 #[path = "../app_icon.rs"]
 mod app_icon;
-use app_icon::{Variant, SCALE, VARIANTS};
+use app_icon::{Variant, VARIANTS};
 use mark::{RAYS, RAY_STROKE, STROKE, TURN_DEGREES, ZIGZAGS};
 
 /// The tile within an icon's 1024-point canvas, as macOS lays icons out.
 const TILE: f64 = 824.0;
+/// How much larger than the mark's grid the icon draws the spark.
+const SCALE: f64 = 1.1;
 
 fn fail(message: &str) -> ! {
     eprintln!("make-icon: {message}");
@@ -51,7 +53,7 @@ fn color(hex: u32) -> objc2::rc::Retained<NSColor> {
 
 /// The icon's three layers, top zigzag, bottom zigzag and rays, with their colours and strokes.
 fn layers(v: &Variant) -> [(&'static str, Vec<&'static str>, u32, f64); 3] {
-    [("top", vec![ZIGZAGS[0]], v.top, STROKE), ("bottom", vec![ZIGZAGS[1]], v.bottom, STROKE), ("rays", RAYS.to_vec(), v.rays, RAY_STROKE)]
+    [("top", vec![ZIGZAGS[0]], v.spark, STROKE), ("bottom", vec![ZIGZAGS[1]], v.spark, STROKE), ("rays", RAYS.to_vec(), v.spark, RAY_STROKE)]
 }
 
 /// Writes the layered icon document Icon Composer and `actool` read.

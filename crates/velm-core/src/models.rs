@@ -7,7 +7,7 @@ pub type Uid = u32;
 
 // MARK: - CPU
 
-/// In order of speed, slowest first: the fastest cores are listed first.
+/// In order of speed, slowest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CoreKind {
     Efficiency,

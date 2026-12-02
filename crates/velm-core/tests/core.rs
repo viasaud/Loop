@@ -782,48 +782,6 @@ fn alerts_use_the_chosen_temperature_unit() {
 }
 
 #[test]
-fn alerts_saved_in_old_wording_are_reworded() {
-    use velm_core::insights::{modernize, Insight};
-    let old = |id: &str, severity: Severity, title: &str, detail: &str| Insight {
-        id: id.into(),
-        severity,
-        title: title.into(),
-        detail: detail.into(),
-        symbol: String::new(),
-        since: 0.0,
-        app_id: None,
-    };
-    let cases = [
-        (old("cpu./x/cloudd", Severity::Warning, "cloudd is working hard", "Using 97.1% of one core."), "cloudd: CPU above the alert limit for 2m", "97.1% of one core when raised."),
-        (
-            old("cpu.saturated", Severity::Warning, "Every core is busy", "The processor has been above 90%. T3 Code (Beta) leads at 1532% of one core."),
-            "Total CPU at or above 90% for 2m",
-            "Total CPU at or above 90% for 2m. Top app: T3 Code (Beta) at 1532% of one core.",
-        ),
-        (old("growth./a/Ardia.app", Severity::Warning, "Ardia is growing fast", "Up 1.52 GB in 3m, now 2.78 GB."), "Ardia: memory up 1 GB or more in 15m", "+1.52 GB in 3m, then 2.78 GB."),
-        (
-            old("memory.pressure", Severity::Warning, "Memory is under pressure", "76% of memory is in use with 2.09 GB swapped. T3 Code (Beta) is using 1.64 GB."),
-            "Memory pressure: warning",
-            "76% used, swap 2.09 GB. Largest app: T3 Code (Beta) at 1.64 GB.",
-        ),
-        (
-            old("memory.pressure", Severity::Critical, "Memory is critically low", "macOS is compressing and swapping heavily (4.00 GB of swap in use). Xcode is using 9.00 GB."),
-            "Memory pressure: critical",
-            "Swap 4.00 GB in use. Largest app: Xcode at 9.00 GB.",
-        ),
-        (old("thermal", Severity::Warning, "Your Mac is running hot", "Chip die 1 is at 106°C. Xcode is the busiest app."), "Hottest sensor above the alert limit for 30s", "Chip die 1 at 106°C. Top app: Xcode."),
-        (old("disk.low", Severity::Warning, "Startup disk is nearly full", "40 GB free of 500 GB."), "Startup disk below 10% free", "40 GB free of 500 GB."),
-    ];
-    for (mut insight, title, detail) in cases {
-        assert!(modernize(&mut insight));
-        assert_eq!(insight.title, title);
-        assert_eq!(insight.detail, detail);
-        // Already current: left alone.
-        assert!(!modernize(&mut insight));
-    }
-}
-
-#[test]
 fn alert_text_does_not_go_stale() {
     // The wording carries no running duration, only the clock time it began, so a logged alert
     // never reads "for 2m" an hour on.
