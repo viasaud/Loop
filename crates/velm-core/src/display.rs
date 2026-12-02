@@ -56,7 +56,8 @@ impl Panel {
 
 pub fn panel(display: u32) -> Option<Panel> {
     unsafe {
-        let options = cf::Owned::new(cf::CFDictionaryCreateMutable(cf::kCFAllocatorDefault, 0, &cf::kCFTypeDictionaryKeyCallBacks as *const c_void, &cf::kCFTypeDictionaryValueCallBacks as *const c_void) as CFTypeRef)?;
+        let (keys, values) = (&cf::kCFTypeDictionaryKeyCallBacks as *const c_void, &cf::kCFTypeDictionaryValueCallBacks as *const c_void);
+        let options = cf::Owned::new(cf::CFDictionaryCreateMutable(cf::kCFAllocatorDefault, 0, keys, values) as CFTypeRef)?;
         cf::CFDictionarySetValue(options.0 as cf::CFMutableDictionaryRef, kCGDisplayShowDuplicateLowResolutionModes, kCFBooleanTrue);
         let modes = cf::Owned::new(CGDisplayCopyAllDisplayModes(display, options.0))?;
         let current = cf::Owned::new(CGDisplayCopyDisplayMode(display))?;

@@ -1,16 +1,17 @@
 //! The menu bar item, drawn as an image: three letters and a gauge per reading, or the app's
 //! mark.
 
+use crate::pages::text::capitalized;
 use crate::settings::MenuBarReading;
 use crate::store::Store;
 use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{attributed, Align, Painter, Path};
+use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
 use crate::ui::theme::{Color, Typo, Weight};
 use objc2::rc::Retained;
 use objc2::AnyThread;
-use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage};
+use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSImage};
 use objc2_foundation::NSSize;
 use velm_core::format as fmt;
 
@@ -140,12 +141,10 @@ fn level(r: MenuBarReading, f: f64, dark: bool) -> Color {
 pub fn accessibility_label(store: &Store) -> String {
     let paused = if store.paused { ", paused" } else { "" };
     let spoken: Vec<String> = if store.has_data { readings(store).into_iter().map(|r| r.1).collect() } else { Vec::new() };
-    let Some(first) = spoken.first() else { return format!("Velm{paused}. {}.", store.health.headline) };
-    let mut c = first.chars();
-    let lead: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
-    let mut all = vec![lead];
-    all.extend(spoken[1..].iter().cloned());
-    format!("Velm{paused}. {}. {}.", all.join(", "), store.health.headline)
+    if spoken.is_empty() {
+        return format!("Velm{paused}. {}.", store.health.headline);
+    }
+    format!("Velm{paused}. {}. {}.", capitalized(&spoken.join(", ")), store.health.headline)
 }
 
 /// What the item shows for a menu bar of one shade: worked out once, then compared by its key
@@ -209,93 +208,77 @@ pub fn look(store: &Store, dark: bool) -> Look {
     Look { pieces, paused, faint_from, dark }
 }
 
-/// Draws a look.
+/// Draws a look, at 1x and 2x.
 pub fn image(look: &Look) -> Retained<NSImage> {
-    let Look { pieces, paused, faint_from, dark } = look;
-    let (paused, faint_from) = (*paused, *faint_from);
-    let ink = if *dark { Color::WHITE } else { Color::BLACK };
-    let total: f64 = pieces.iter().map(Piece::width).sum();
-    let size = NSSize::new(total.ceil(), HEIGHT);
+    let ink = if look.dark { Color::WHITE } else { Color::BLACK };
+    let size = NSSize::new(look.pieces.iter().map(Piece::width).sum::<f64>().ceil(), HEIGHT);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
-    let label_typo = Typo::new(7.0, Weight::Bold);
-    let label_font = font(label_typo);
     for scale in [1.0, 2.0] {
-        let Some(rep) = (unsafe {
-            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-                NSBitmapImageRep::alloc(),
-                std::ptr::null_mut(),
-                (size.width * scale) as isize,
-                (size.height * scale) as isize,
-                8,
-                4,
-                true,
-                false,
-                NSDeviceRGBColorSpace,
-                0,
-                0,
-            )
-        }) else {
-            continue;
-        };
-        rep.setSize(size);
-        let Some(ctx) = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep) else { continue };
-        NSGraphicsContext::saveGraphicsState_class();
-        NSGraphicsContext::setCurrentContext(Some(&ctx));
-        // Drawn upside down to the canvas convention: this context's origin is bottom-left.
-        let p = Painter::new(false);
-        let mut cursor = 0.0;
-        for (i, piece) in pieces.iter().enumerate() {
-            let alpha = if paused && i >= faint_from { 0.45 } else { 1.0 };
-            let line = ink.alpha(alpha);
-            match piece {
-                Piece::Pause => {
-                    let y = (HEIGHT - 8.0) / 2.0;
-                    p.fill_round(Rect::new(cursor + 1.0, y, 2.5, 8.0), 1.0, line);
-                    p.fill_round(Rect::new(cursor + 4.5, y, 2.5, 8.0), 1.0, line);
-                }
-                Piece::Tile { letters, fraction, fill } => {
-                    let bottom = (HEIGHT - GAUGE_H) / 2.0;
-                    let column = SIDE - GAUGE_W - 3.0;
-                    let pitch = (GAUGE_H - label_font.capHeight()) / 2.0;
-                    for (li, ch) in letters.chars().take(3).enumerate() {
-                        let s = attributed(&ch.to_string(), label_typo, line, None, Align::Left);
-                        let w = s.size().width;
-                        let baseline = bottom + (2 - li) as f64 * pitch;
-                        s.drawAtPoint(objc2_foundation::NSPoint::new(cursor + (column - w) / 2.0, baseline + label_font.descender()));
+        let rep = bitmap((size.width * scale) as isize, (size.height * scale) as isize, Some(size), |_| {
+            // Drawn upside down to the canvas convention: this context's origin is bottom-left.
+            let p = Painter::new(false);
+            let mut cursor = 0.0;
+            for (i, piece) in look.pieces.iter().enumerate() {
+                // While paused, everything after the pause bars is drawn faint.
+                let alpha = if look.paused && i >= look.faint_from { 0.45 } else { 1.0 };
+                let line = ink.alpha(alpha);
+                match piece {
+                    Piece::Pause => {
+                        let y = (HEIGHT - 8.0) / 2.0;
+                        p.fill_round(Rect::new(cursor + 1.0, y, 2.5, 8.0), 1.0, line);
+                        p.fill_round(Rect::new(cursor + 4.5, y, 2.5, 8.0), 1.0, line);
                     }
-                    let outline = Rect::new(cursor + SIDE - GAUGE_W, bottom, GAUGE_W, GAUGE_H).inset(0.5, 0.5);
-                    let border = Path::round(outline, 2.5);
-                    p.stroke(&border, line, 1.0);
-                    let room = outline.inset(1.5, 1.5);
-                    let filled = filled(*fraction);
-                    if filled > 0.0 {
-                        p.fill_round(Rect::new(room.x, room.y, room.w, filled.max(1.0)), 1.0, fill.alpha(alpha));
-                    }
+                    Piece::Tile { letters, fraction, fill } => draw_tile(&p, cursor, letters, *fraction, line, fill.alpha(alpha)),
+                    Piece::Mark => draw_mark(&p, cursor, line),
+                    Piece::Space(_) => {}
                 }
-                Piece::Mark => {
-                    // The app icon's spark, 16 points across. This context's y grows upwards.
-                    let (cx, cy) = (cursor + 8.0, HEIGHT / 2.0);
-                    let scale = 8.0 / mark::REACH;
-                    let (sin, cos) = mark::TURN_DEGREES.to_radians().sin_cos();
-                    let place = |(x, y): (f64, f64)| {
-                        let (dx, dy) = (x - 512.0, y - 512.0);
-                        Point::new(cx + (dx * cos - dy * sin) * scale, cy - (dx * sin + dy * cos) * scale)
-                    };
-                    for (stroke, width) in mark::strokes() {
-                        let path = Path::new();
-                        path.move_to(place(stroke[0]));
-                        for &corner in &stroke[1..] {
-                            path.line_to(place(corner));
-                        }
-                        p.stroke_square(&path, line, width * scale);
-                    }
-                }
-                Piece::Space(_) => {}
+                cursor += piece.width();
             }
-            cursor += piece.width();
+        });
+        if let Some(rep) = rep {
+            image.addRepresentation(&rep);
         }
-        NSGraphicsContext::restoreGraphicsState_class();
-        image.addRepresentation(&rep);
     }
     image
+}
+
+/// A reading's tile: up to three letters stacked down its left, and a gauge filled to its
+/// fraction on the right.
+fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fill: Color) {
+    let typo = Typo::new(7.0, Weight::Bold);
+    let label_font = font(typo);
+    let bottom = (HEIGHT - GAUGE_H) / 2.0;
+    let column = SIDE - GAUGE_W - 3.0;
+    let pitch = (GAUGE_H - label_font.capHeight()) / 2.0;
+    for (li, ch) in letters.chars().take(3).enumerate() {
+        let s = attributed(&ch.to_string(), typo, line, None, Align::Left);
+        let baseline = bottom + (2 - li) as f64 * pitch;
+        s.drawAtPoint(objc2_foundation::NSPoint::new(x + (column - s.size().width) / 2.0, baseline + label_font.descender()));
+    }
+    let outline = Rect::new(x + SIDE - GAUGE_W, bottom, GAUGE_W, GAUGE_H).inset(0.5, 0.5);
+    p.stroke(&Path::round(outline, 2.5), line, 1.0);
+    let room = outline.inset(1.5, 1.5);
+    let height = filled(fraction);
+    if height > 0.0 {
+        p.fill_round(Rect::new(room.x, room.y, room.w, height.max(1.0)), 1.0, fill);
+    }
+}
+
+/// The app icon's spark, 16 points across. This context's y grows upwards.
+fn draw_mark(p: &Painter, x: f64, line: Color) {
+    let (cx, cy) = (x + 8.0, HEIGHT / 2.0);
+    let scale = 8.0 / mark::REACH;
+    let (sin, cos) = mark::TURN_DEGREES.to_radians().sin_cos();
+    let place = |(x, y): (f64, f64)| {
+        let (dx, dy) = (x - 512.0, y - 512.0);
+        Point::new(cx + (dx * cos - dy * sin) * scale, cy - (dx * sin + dy * cos) * scale)
+    };
+    for (stroke, width) in mark::strokes() {
+        let path = Path::new();
+        path.move_to(place(stroke[0]));
+        for &corner in &stroke[1..] {
+            path.line_to(place(corner));
+        }
+        p.stroke_square(&path, line, width * scale);
+    }
 }

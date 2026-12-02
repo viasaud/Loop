@@ -68,7 +68,20 @@ fn switch_row(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, on: bool, 
 
 /// A setting that is one of a few values, each under its label; `set` chooses one. A value
 /// that is none of them shows as the one at `fallback`.
-fn choice_row<T: PartialEq + Copy + 'static>(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, labels: &[&str], values: &[T], current: T, fallback: usize, set: fn(&mut Settings, T), x: f64, y: f64, w: f64) -> f64 {
+fn choice_row<T: PartialEq + Copy + 'static>(
+    ui: &mut Ui,
+    title: &str,
+    tip: Option<&str>,
+    key: &str,
+    labels: &[&str],
+    values: &[T],
+    current: T,
+    fallback: usize,
+    set: fn(&mut Settings, T),
+    x: f64,
+    y: f64,
+    w: f64,
+) -> f64 {
     let selected = values.iter().position(|v| *v == current).unwrap_or(fallback);
     row(ui, title, tip, None, x, y, w, |ui, r, m| {
         segments_at_right(ui, key, r, m, &strings(labels), selected, true, |i| {

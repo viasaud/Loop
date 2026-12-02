@@ -2,8 +2,8 @@
 //! the line named under it, and the apps that used the most over the range or in the minute
 //! under the pointer. Also the alerts as the Overview lists them.
 
-use super::common::{app_row, cpu_capacity, percent_text, table, Figure, Lead};
-use super::text::plural;
+use super::common::{app_row, cpu_capacity, flip, percent_text, table, Figure, Lead};
+use super::text::{capitalized, plural};
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::time_label;
@@ -200,17 +200,11 @@ impl AlertGroup<'_> {
     }
 }
 
-/// The alerts in the kept history, one row per app (and one for the Mac as a whole), each
-/// collapsed until clicked: what is still going on first, then the most recent. Returns the
-/// height, none when there are none.
-pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) -> f64 {
-    let st = &app.store;
-    let now = st.snapshot.date;
-    if st.events.is_empty() {
-        return 0.0;
-    }
+/// The alerts gathered by what they are about (see `alert_owner`): what is still going on
+/// first, then the most recent, both within each group and between groups.
+fn alert_groups(events: &[InsightEvent]) -> Vec<AlertGroup<'_>> {
     let mut groups: Vec<AlertGroup> = Vec::new();
-    for e in &st.events {
+    for e in events {
         let (key, name, icon) = alert_owner(e);
         match groups.iter_mut().find(|g| g.key == key) {
             Some(g) => g.events.push(e),
@@ -218,13 +212,50 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         }
     }
     for g in &mut groups {
-        g.events.sort_by(|a, b| (b.is_open(), b.date).partial_cmp(&(a.is_open(), a.date)).unwrap_or(std::cmp::Ordering::Equal));
+        g.events.sort_by(|a, b| b.is_open().cmp(&a.is_open()).then(b.date.total_cmp(&a.date)));
     }
-    groups.sort_by(|a, b| (b.active(), b.latest()).partial_cmp(&(a.active(), a.latest())).unwrap_or(std::cmp::Ordering::Equal).then(a.name.cmp(&b.name)));
+    groups.sort_by(|a, b| b.active().cmp(&a.active()).then(b.latest().total_cmp(&a.latest())).then(a.name.cmp(&b.name)));
+    groups
+}
 
+/// A group's alerts counted by kind, most frequent first: "3 alerts: CPU ×2, memory growth ×1".
+fn kinds_summary(g: &AlertGroup) -> String {
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for e in &g.events {
+        let k = alert_kind(&e.insight.id);
+        match kinds.iter_mut().find(|c| c.0 == k) {
+            Some(c) => c.1 += 1,
+            None => kinds.push((k, 1)),
+        }
+    }
+    kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+    let counted: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
+    format!("{}: {}", plural(g.events.len(), "alert"), counted.join(", "))
+}
+
+/// Where an alert row's parts go: the names from `name_x`, the times in the last `when_w`.
+struct AlertColumns {
+    name_x: f64,
+    text_right: f64,
+    when_x: f64,
+    when_w: f64,
+}
+
+/// The alerts in the kept history, one row per app (and one for the Mac as a whole), each
+/// collapsed until clicked: what is still going on first, then the most recent. Returns the
+/// height, none when there are none.
+pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) -> f64 {
+    let st = &app.store;
+    if st.events.is_empty() {
+        return 0.0;
+    }
+    let groups = alert_groups(&st.events);
     let all_shown = app.page_state.flags.contains("alerts.all");
     let shown = if all_shown { groups.len() } else { groups.len().min(limit) };
+    // On the app lists' grid: the icon flush with the content edge, the name 30 in; the times
+    // end where the figures of the Overview's app list above end.
     let when_w = 230.0;
+    let cols = AlertColumns { name_x: x + 30.0, text_right: x + w - when_w - 12.0, when_x: x + w - when_w, when_w };
     let mut cy = y;
     for (gi, g) in groups[..shown].iter().enumerate() {
         if gi > 0 {
@@ -232,83 +263,69 @@ pub fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) 
         }
         let flag = format!("alerts.open.{}", g.key);
         let open = app.page_state.flags.contains(&flag);
-        let toggle_flag = flag;
-        list_row(ui, &format!("alertgroup.{}", g.key), x, cy, w, Some(action(move |app: &mut App| {
-            if !app.page_state.flags.remove(&toggle_flag) {
-                app.page_state.flags.insert(toggle_flag.clone());
-            }
-        })));
+        group_row(ui, g, open, flag, st.snapshot.date, &cols, x, cy, w);
         let mid = cy + LIST_ROW / 2.0;
-        let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
-        let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
-        // On the app lists' grid: the icon flush with the card's content edge, the name 30 in.
-        Lead::App(g.icon.as_deref().filter(|i| i.ends_with(".app"))).draw(ui, x, mid);
-        // The kinds, most frequent first: "CPU ×2, memory growth ×1".
-        let mut kinds: Vec<(&str, usize)> = Vec::new();
-        for e in &g.events {
-            let k = alert_kind(&e.insight.id);
-            match kinds.iter_mut().find(|c| c.0 == k) {
-                Some(c) => c.1 += 1,
-                None => kinds.push((k, 1)),
-            }
-        }
-        kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
-        let summary = format!("{}: {}", plural(g.events.len(), "alert"), kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect::<Vec<_>>().join(", "));
-        let name_x = x + 30.0;
-        // The times end where the figures of the Overview's app list above end.
-        let when_x = x + w - when_w;
-        let text_right = when_x - 12.0;
-        let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, ((text_right - name_x) * 0.5).max(60.0), LIST_ROW), Align::Left, Truncate::Middle);
-        // The summary, then the disclosure chevron, as the Apps page heads its sections.
-        let sx = name_x + nw + 10.0;
-        let chevron_room = 18.0;
-        let sw = ui.p.text_in(&summary, Typo::BODY, shade::TEXT3, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, sx, (text_right - sx - chevron_room).max(0.0)), Align::Left, Truncate::Tail);
-        let ink = if hover { shade::TEXT } else { shade::TEXT2 };
-        chevron(ui, open, sx + sw + 10.0, mid, ink);
-        let open_since = g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min);
-        let when = open_since.map_or_else(|| format!("Last {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
-        ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
         cy += LIST_ROW;
         if !open {
             continue;
         }
-        // The group's alerts, under its name, each without the name it would repeat.
-        let prefix = format!("{}: ", g.name);
-        let trunk_top = mid + 10.0 + 4.0;
+        // The group's alerts, under its name, tied to it by lines.
         let mut branches: Vec<f64> = Vec::new();
         for e in &g.events {
             cy += LIST_PITCH - LIST_ROW;
-            let (iid, iapp) = (e.insight.id.clone(), e.insight.app_id.clone());
-            list_row(ui, &format!("alert.{}", e.id), name_x, cy, x + w - name_x, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
-            let began = fmt::when(e.date, now);
-            let lasted = match e.status {
-                Status::Quit(end) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
-                Status::Cleared(end) => format!("{began} to {}, {}", fmt::when(end, now), fmt::duration(end - e.date)),
-                Status::Open => format!("Since {began}, {} so far", fmt::duration(now - e.date)),
-            };
-            ui.tip(&format!("{}\n{lasted}", e.insight.detail));
-            // Without the app's name in front, the rest starts the line, so it starts with a capital.
-            let rest = e.insight.title.strip_prefix(&prefix).unwrap_or(&e.insight.title);
-            let mut chars = rest.chars();
-            let title: String = chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default();
-            ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(name_x, cy, (text_right - name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
-            let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began}, {}", fmt::duration(end - e.date)));
-            let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
-            ui.p.text_in(&when, Typo::BODY, ink, on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, when_x, when_w), Align::Right, Truncate::Tail);
+            event_row(ui, e, &g.name, st.snapshot.date, &cols, x + w, cy);
             branches.push(cy + LIST_ROW / 2.0);
             cy += LIST_ROW;
         }
-        tree_lines(ui, x + 10.0, trunk_top, &branches, name_x - 8.0);
+        tree_lines(ui, x + 10.0, mid + 14.0, &branches, cols.name_x - 8.0);
     }
     if groups.len() > limit {
         cy += 8.0;
-        cy += show_more(ui, "alerts.more", groups.len(), all_shown, x, cy, action(|app: &mut App| {
-            if !app.page_state.flags.remove("alerts.all") {
-                app.page_state.flags.insert("alerts.all".into());
-            }
-        }));
+        cy += show_more(ui, "alerts.more", groups.len(), all_shown, x, cy, action(|app: &mut App| flip(&mut app.page_state.flags, "alerts.all".into())));
     }
     cy - y
+}
+
+/// A group's row: its icon and name, how many alerts of which kinds, a chevron that opens it,
+/// and since when it has been going on, or when it last was.
+fn group_row(ui: &mut Ui, g: &AlertGroup, open: bool, flag: String, now: f64, cols: &AlertColumns, x: f64, cy: f64, w: f64) {
+    list_row(ui, &format!("alertgroup.{}", g.key), x, cy, w, Some(action(move |app: &mut App| flip(&mut app.page_state.flags, flag.clone()))));
+    let mid = cy + LIST_ROW / 2.0;
+    let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
+    Lead::App(g.icon.as_deref().filter(|i| i.ends_with(".app"))).draw(ui, x, mid);
+    let name_w = ((cols.text_right - cols.name_x) * 0.5).max(60.0);
+    let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(cols.name_x, cy, name_w, LIST_ROW), Align::Left, Truncate::Middle);
+    // The summary, then the disclosure chevron, as the Apps page heads its sections.
+    let sx = cols.name_x + nw + 10.0;
+    let summary_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, sx, (cols.text_right - sx - 18.0).max(0.0));
+    let sw = ui.p.text_in(&kinds_summary(g), Typo::BODY, shade::TEXT3, summary_at, Align::Left, Truncate::Tail);
+    chevron(ui, open, sx + sw + 10.0, mid, if hover { shade::TEXT } else { shade::TEXT2 });
+    let open_since = g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min);
+    let when = open_since.map_or_else(|| format!("Last {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
+    let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
+    let when_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, cols.when_x, cols.when_w);
+    ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), when_at, Align::Right, Truncate::Tail);
+}
+
+/// One alert under its group: its title without the group's name it would repeat, and when it
+/// began and how long it lasted. Clicking it goes where the alert leads.
+fn event_row(ui: &mut Ui, e: &InsightEvent, group: &str, now: f64, cols: &AlertColumns, right: f64, cy: f64) {
+    let (iid, iapp) = (e.insight.id.clone(), e.insight.app_id.clone());
+    list_row(ui, &format!("alert.{}", e.id), cols.name_x, cy, right - cols.name_x, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
+    let began = fmt::when(e.date, now);
+    let lasted = match e.status {
+        Status::Quit(end) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
+        Status::Cleared(end) => format!("{began} to {}, {}", fmt::when(end, now), fmt::duration(end - e.date)),
+        Status::Open => format!("Since {began}, {} so far", fmt::duration(now - e.date)),
+    };
+    ui.tip(&format!("{}\n{lasted}", e.insight.detail));
+    // Without the app's name in front, the rest starts the line, so it starts with a capital.
+    let title = capitalized(e.insight.title.strip_prefix(&format!("{group}: ")).unwrap_or(&e.insight.title));
+    ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(cols.name_x, cy, (cols.text_right - cols.name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
+    let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began}, {}", fmt::duration(end - e.date)));
+    let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
+    let when_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, cols.when_x, cols.when_w);
+    ui.p.text_in(&when, Typo::BODY, ink, when_at, Align::Right, Truncate::Tail);
 }
 
 /// The lines that tie a group's alerts to it: a trunk down from under the group's icon
@@ -335,4 +352,43 @@ fn tree_lines(ui: &Ui, trunk_x: f64, top: f64, branches: &[f64], branch_end: f64
 /// The colour an alert that is still going on is timed in: its severity's.
 fn active_ink(s: Severity) -> crate::ui::theme::Color {
     if s >= Severity::Warning { severity_color(s) } else { shade::TEXT2 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velm_core::insights::Insight;
+
+    fn event(id: &str, title: &str, date: f64, status: Status) -> InsightEvent {
+        let insight = Insight { id: id.into(), severity: Severity::Warning, title: title.into(), detail: String::new(), symbol: String::new(), since: date, app_id: None };
+        InsightEvent { id: format!("{id}@{date}"), date, insight, status }
+    }
+
+    #[test]
+    fn alerts_group_by_app_with_what_is_going_on_first() {
+        let events = [
+            event("cpu.a", "Alpha: CPU above 10% for 2m", 100.0, Status::Cleared(150.0)),
+            event("thermal", "Thermal state: serious", 300.0, Status::Cleared(320.0)),
+            event("growth.a", "Alpha: memory up 1 GB or more in 15m", 200.0, Status::Open),
+            event("cpu.a", "Alpha: CPU above 10% for 2m", 250.0, Status::Cleared(260.0)),
+        ];
+        let groups = alert_groups(&events);
+        assert_eq!(groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Alpha", "System"], "a group with an open alert leads");
+        let alpha: Vec<f64> = groups[0].events.iter().map(|e| e.date).collect();
+        assert_eq!(alpha, [200.0, 250.0, 100.0], "open first, then newest");
+        assert_eq!(kinds_summary(&groups[0]), "3 alerts: CPU ×2, memory growth ×1");
+        assert_eq!(kinds_summary(&groups[1]), "1 alert: thermal ×1");
+    }
+
+    #[test]
+    fn without_open_alerts_the_most_recent_group_leads() {
+        let events = [event("disk.low", "Startup disk below 10% free", 100.0, Status::Cleared(110.0)), event("cpu.b", "Beta: CPU above 10% for 2m", 500.0, Status::Quit(510.0))];
+        assert_eq!(alert_groups(&events)[0].name, "Beta");
+    }
+
+    #[test]
+    fn a_title_without_its_app_starts_with_a_capital() {
+        assert_eq!(capitalized("memory up 1 GB"), "Memory up 1 GB");
+        assert_eq!(capitalized(""), "");
+    }
 }

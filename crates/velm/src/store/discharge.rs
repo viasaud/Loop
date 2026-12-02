@@ -14,7 +14,6 @@ const SAVED_KEY: &str = "dischargeSession";
 
 /// Each app's share of a stretch on battery, as last summed: for which stretch (`start`), up to
 /// when (`end`), in which minute, and weighed by which read of the power log.
-#[derive(Clone)]
 pub(super) struct DischargeUsage {
     start: Date,
     end: Date,
@@ -79,11 +78,12 @@ impl Store {
         let end = session.last_seen;
         // Summed again when the power log has been read since: its sleeps weigh each minute.
         let log = self.sleep_log.read_at().unwrap_or(0.0);
-        let cached = self.discharge_usage_cache.borrow().clone().filter(|c| c.start == session.start && c.log == log);
+        let mut fetch = self.discharge_usage.borrow_mut();
+        let cached = fetch.get().filter(|c| c.start == session.start && c.log == log);
         // A finished stretch is summed once; one going on, once a minute.
-        let fresh = cached.as_ref().is_some_and(|c| if session.ended() { c.end == end } else { c.minute == stamp });
-        if !fresh && !self.discharge_usage_pending.get() {
-            self.discharge_usage_pending.set(true);
+        let fresh = cached.is_some_and(|c| if session.ended() { c.end == end } else { c.minute == stamp });
+        let answer = cached.map(|c| (c.usage.clone(), c.since));
+        if !fresh && let Some(ticket) = fetch.begin() {
             let store = self.app_history.clone();
             let start = session.start;
             let asleep = sleep::asleep_intervals(self.sleep_events());
@@ -97,10 +97,9 @@ impl Store {
                 (store.usage_awake(start - 30.0, end, &asleep, &all_apps), store.first_minute())
             };
             crate::app::job_then(work, move |app, (usage, since)| {
-                app.store.discharge_usage_pending.set(false);
-                *app.store.discharge_usage_cache.borrow_mut() = Some(DischargeUsage { start, end, minute: stamp, log, usage, since });
+                app.store.discharge_usage.get_mut().finish(ticket, DischargeUsage { start, end, minute: stamp, log, usage, since });
             });
         }
-        cached.map(|c| (c.usage, c.since))
+        answer
     }
 }

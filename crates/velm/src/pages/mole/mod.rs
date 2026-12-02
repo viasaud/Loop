@@ -3,7 +3,10 @@
 //! every figure is there without asking, and runs the jobs themselves inside its own window:
 //! Mole's questions are answered here, and a password, when one is needed, is asked for here.
 
-use super::common::{table_head, table_row, Cell, Lead, Row};
+mod dry_runs;
+
+use dry_runs::DryRuns;
+use super::common::{flip, table_head, table_row, Cell, Lead, Row};
 use super::text::plural;
 use crate::app::App;
 use crate::fetch::Fetch;
@@ -12,14 +15,14 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{chevron, detail_line, dotted_line, icon_button, icon_slot, icon_slots_width, link, page_header, pill, pill_width, quiet_line, quiet_row, rule, show_more, status_note, verdict, Bit, DETAIL_LINE};
+use crate::ui::widgets::{
+    chevron, detail_line, dotted_line, icon_button, icon_slot, icon_slots_width, link, page_header, pill, pill_width, quiet_line, quiet_row, rule,
+    show_more, status_note, verdict, Bit, DETAIL_LINE,
+};
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
 use velm_core::format as fmt;
 use velm_core::mole::{self, Install, Job, Outcome, Plan, Report, Session, StopFlag, Task};
 
-/// How long a dry run's answer stands before the page asks again.
-const FRESH: Duration = Duration::from_secs(600);
 /// The apps shown before "Show all".
 const FIRST_APPS: usize = 8;
 /// A finding's line, in an opened job.
@@ -61,6 +64,13 @@ fn bare(line: &str) -> String {
     line.trim_start_matches(|c: char| !c.is_alphanumeric()).trim().to_string()
 }
 
+/// The version an update says it moved to: the last word starting with a digit on Mole's last
+/// "Updated to" line.
+fn updated_to(text: &str) -> Option<String> {
+    let line = text.lines().rfind(|l| l.contains("Updated to"))?;
+    line.split([' ', ',']).rev().find(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned)
+}
+
 /// How a run went, in a few words. An update says what it did; anything else, Mole's last line.
 fn result_of(work: &Work, outcome: &Outcome) -> Result {
     let tip = outcome.last_lines(6).lines().map(bare).collect::<Vec<_>>().join("\n");
@@ -69,8 +79,7 @@ fn result_of(work: &Work, outcome: &Outcome) -> Result {
             if outcome.text.contains("Already on latest") {
                 "Up to date".to_string()
             } else {
-                let version = outcome.text.lines().rfind(|l| l.contains("Updated to")).and_then(|l| l.split([' ', ',']).rev().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit())).map(str::to_owned));
-                version.map_or("Updated".to_string(), |v| format!("Updated to {v}"))
+                updated_to(&outcome.text).map_or("Updated".to_string(), |v| format!("Updated to {v}"))
             }
         }
         Work::Update => "Couldn't update".to_string(),
@@ -99,12 +108,8 @@ pub struct Run {
 pub struct MoleModel {
     /// None until Velm has looked for Mole once.
     pub probe: Fetch<Probe>,
-    /// What each job's dry run found, and the jobs still being asked.
-    pub reports: HashMap<Task, Report>,
-    pub pending: HashSet<Task>,
-    reported_at: Option<Instant>,
-    /// A job ran since the last dry runs began, so their answers are out of date.
-    stale: bool,
+    /// What each job's dry run found, and where asking them stands.
+    pub dry_runs: DryRuns,
     /// Jobs opened to show what was found.
     pub open: HashSet<Task>,
     /// One run at a time.
@@ -166,34 +171,22 @@ pub fn refresh(app: &mut App) {
 fn check(app: &mut App, force: bool) {
     let Some(p) = path(app) else { return };
     let m = &mut app.store.mole;
-    let fresh = m.reported_at.is_some_and(|t| t.elapsed() < FRESH) && !m.stale;
-    if !m.pending.is_empty() || m.busy() || (fresh && !force) {
+    if m.busy() || !m.dry_runs.due(force) {
         return;
     }
-    m.stale = false;
-    m.reported_at = Some(Instant::now());
     // The quick ones first: Clean walks every cache and takes longest.
-    let jobs = vec![Task::Purge, Task::Installer, Task::Optimize, Task::Slim, Task::Clean];
-    m.pending.extend(jobs.iter().copied());
+    let jobs = [Task::Purge, Task::Installer, Task::Optimize, Task::Slim, Task::Clean];
+    m.dry_runs.begin(&jobs);
     crate::app::job(move || {
         for t in jobs {
             let report = mole::preview(t, &p).map(|text| mole::parse_report(&text));
             crate::app::post_send(move |app| {
                 let m = &mut app.store.mole;
-                m.pending.remove(&t);
-                match report {
-                    Some(r) => {
-                        if r.findings.is_empty() {
-                            m.open.remove(&t);
-                        }
-                        m.reports.insert(t, r);
-                    }
-                    None => {
-                        m.reports.remove(&t);
-                    }
+                if report.as_ref().is_none_or(|r| r.findings.is_empty()) {
+                    m.open.remove(&t);
                 }
                 // A job finished while these were being asked: ask again, now it's done.
-                if m.pending.is_empty() && m.stale {
+                if m.dry_runs.answer(t, report) {
                     check(app, false);
                 }
                 app.refresh();
@@ -300,7 +293,7 @@ fn finished(app: &mut App, work: Work, outcome: Outcome) {
         }
     }
     // What changed shows: Mole's version and log, and fresh dry runs.
-    m.stale = true;
+    m.dry_runs.outdate();
     refresh(app);
     app.refresh();
 }
@@ -312,7 +305,7 @@ fn run_job(app: &mut App, t: Task) {
     if app.store.mole.busy() {
         return;
     }
-    let report = app.store.mole.reports.get(&t);
+    let report = app.store.mole.dry_runs.report(t);
     let found = report.map_or(0, |r| r.findings.len());
     let size = report.map(|r| r.bytes).filter(|b| *b > 0).map(fmt::storage);
     let (title, message, button) = match t {
@@ -392,9 +385,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// The space the jobs would free together. Clean also looks for project artifacts; when Purge
 /// finds some too, they are counted once.
 fn freeable(m: &MoleModel) -> u64 {
-    let of = |t: Task| m.reports.get(&t).map_or(0, |r| r.bytes);
+    let of = |t: Task| m.dry_runs.report(t).map_or(0, |r| r.bytes);
     let purge = of(Task::Purge);
-    let overlap = if purge > 0 { m.reports.get(&Task::Clean).map_or(0, |r| r.findings.iter().filter(|f| f.group == "Project artifacts").map(|f| f.bytes).sum()) } else { 0 };
+    let overlap = if purge > 0 { m.dry_runs.report(Task::Clean).map_or(0, |r| r.findings.iter().filter(|f| f.group == "Project artifacts").map(|f| f.bytes).sum()) } else { 0 };
     (of(Task::Clean).saturating_sub(overlap)) + purge + of(Task::Installer) + of(Task::Slim)
 }
 
@@ -402,7 +395,7 @@ fn freeable(m: &MoleModel) -> u64 {
 fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let total = freeable(m);
-    let checking = !m.pending.is_empty();
+    let checking = m.dry_runs.asking();
     let (headline, dot) = if total > 0 {
         (format!("{} to free", fmt::storage(total)), if total >= 1_000_000_000 { status::WARNING } else { status::GOOD })
     } else if checking {
@@ -442,7 +435,7 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y;
     let head = table_head(ui, "Clean up", None, x, cy, w);
-    if m.pending.is_empty() && !m.busy() {
+    if !m.dry_runs.asking() && !m.busy() {
         let label = "Check again";
         let lw = ui.p.text_width(label, Typo::CAPTION_STRONG);
         let ty = cy + (20.0 - line_height(Typo::CAPTION_STRONG)) / 2.0;
@@ -462,23 +455,18 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     let mid = y + LIST_ROW / 2.0;
     let work = Work::Task(t);
-    let report = m.reports.get(&t);
+    let report = m.dry_runs.report(t);
     let running = m.is_running(&work);
     let busy = m.busy();
     let opens = report.is_some_and(|r| !r.findings.is_empty());
     let open = opens && m.open.contains(&t);
     let click = opens.then(|| {
-        action(move |app: &mut App| {
-            let o = &mut app.store.mole.open;
-            if !o.remove(&t) {
-                o.insert(t);
-            }
-        })
+        action(move |app: &mut App| flip(&mut app.store.mole.open, t))
     });
     let tip = report.map_or_else(|| t.detail().to_string(), |r| format!("{}\nMole's dry run: {}", t.detail(), r.summary));
     let (figure, ink) = if running {
         ("Running".to_string(), shade::TEXT2)
-    } else if m.pending.contains(&t) {
+    } else if m.dry_runs.is_asking(t) {
         ("Checking".to_string(), shade::TEXT3)
     } else if let Some(r) = report {
         if r.bytes > 0 {
@@ -509,7 +497,7 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
             }
         })));
     } else {
-        let can = !busy && runnable && !m.pending.contains(&t);
+        let can = !busy && runnable && !m.dry_runs.is_asking(t);
         icon_button(ui, &format!("mole.run.{}", t.raw()), slot, "play.fill", &format!("Run {}", t.title()), can.then(|| action(move |app: &mut App| run_job(app, t))));
     }
 
@@ -756,4 +744,16 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         cy += result_note(ui, "install", r, ix, cy, w - 22.0);
     }
     cy - y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::updated_to;
+
+    #[test]
+    fn an_update_names_the_version_it_reached() {
+        assert_eq!(updated_to("Checking…\n✓ Updated to 1.76.0\nDone").as_deref(), Some("1.76.0"));
+        assert_eq!(updated_to("✓ Updated to 1.76.0, restart Mole").as_deref(), Some("1.76.0"));
+        assert_eq!(updated_to("✓ Already on latest version"), None);
+    }
 }

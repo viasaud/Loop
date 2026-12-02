@@ -182,7 +182,7 @@ fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
         for (_, paths, hex, width) in layers(v) {
             color(hex).setStroke();
             for p in paths {
-                let pts = mark_points(p);
+                let pts = mark::points(p);
                 let path = NSBezierPath::bezierPath();
                 path.setLineWidth(width);
                 path.setLineCapStyle(NSLineCapStyle::Square);
@@ -195,11 +195,6 @@ fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
             }
         }
     })
-}
-
-fn mark_points(path: &str) -> Vec<(f64, f64)> {
-    let numbers: Vec<f64> = path.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|s| s.parse().ok()).collect();
-    numbers.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect()
 }
 
 fn write(path: &Path, data: &[u8]) {

@@ -2,10 +2,10 @@
 
 use crate::format as fmt;
 use crate::latch::{Latch, Latches, Level, Rule};
-use crate::models::{MemoryPressure, Snapshot, ThermalLevel};
+use crate::models::{AppGroup, MemoryPressure, Snapshot, ThermalLevel};
 use crate::sys::Date;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(from = "i64", into = "i64")]
@@ -155,245 +155,207 @@ impl InsightEngine {
     }
 
     pub fn evaluate(&mut self, snapshot: &Snapshot) -> (Health, Vec<Insight>) {
-        let now = snapshot.date;
-        let mut insights: Vec<Insight> = Vec::new();
-        let first_seen = &mut self.first_seen;
-        let mut since = |id: &str| *first_seen.entry(id.to_string()).or_insert(now);
-        let t = self.thresholds.clone();
-        let apps = &snapshot.processes.apps;
-        let top_cpu = || apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu));
+        let mut found = Found { now: snapshot.date, first_seen: std::mem::take(&mut self.first_seen), list: Vec::new() };
+        self.memory_pressure(snapshot, &mut found);
+        self.busy_apps(snapshot, &mut found);
+        self.memory_growth(snapshot, &mut found);
+        self.cpu_load(snapshot, &mut found);
+        self.heat(snapshot, &mut found);
+        self.low_disk(snapshot, &mut found);
+        battery_health(snapshot, &mut found);
+        let Found { mut first_seen, list: mut insights, .. } = found;
+        // An alert that has cleared starts afresh if it ever comes back.
+        first_seen.retain(|id, _| insights.iter().any(|i| &i.id == id));
+        self.first_seen = first_seen;
+        insights.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.since.total_cmp(&b.since)));
+        (health(snapshot, &insights), insights)
+    }
 
-        // Memory pressure
+    /// Memory pressure as macOS reports it, with the largest app named.
+    fn memory_pressure(&mut self, snapshot: &Snapshot, found: &mut Found) {
         let memory = &snapshot.memory;
-        let biggest = apps.iter().max_by_key(|a| a.memory);
-        let biggest_text = biggest.map(|b| format!(" Largest app: {} at {}.", b.name, fmt::bytes(b.memory))).unwrap_or_default();
-        let swap_text = if memory.swap_total > 0 {
-            format!("swap {} of {}", fmt::bytes(memory.swap_used), fmt::capacity(memory.swap_total))
-        } else {
-            "no swap".to_string()
-        };
         // Pressure that eases is still reported for half a minute, so it cannot flicker.
         let mut pressure = memory.pressure;
         if pressure != MemoryPressure::Normal {
-            self.pressure_seen = Some((pressure, now));
-        } else if let Some((level, _)) = self.pressure_seen.filter(|(_, at)| now - at < 30.0) {
-            pressure = level;
+            self.pressure_seen = Some((pressure, found.now));
+        } else if let Some((held, _)) = self.pressure_seen.filter(|(_, at)| found.now - at < 30.0) {
+            pressure = held;
         } else {
             self.pressure_seen = None;
         }
-        match pressure {
-            MemoryPressure::Critical => insights.push(Insight {
-                id: "memory.pressure".into(),
-                severity: Severity::Critical,
-                title: "Memory pressure: critical".into(),
-                detail: format!(
-                    "{} used of {}, {} compressed, {}.{}",
-                    fmt::bytes(memory.used()),
-                    fmt::capacity(memory.total),
-                    fmt::bytes(memory.compressed),
-                    swap_text,
-                    biggest_text
-                ),
-                symbol: "memorychip.fill".into(),
-                since: since("memory.pressure"),
-                app_id: biggest.map(|b| b.id.clone()),
-            }),
-            MemoryPressure::Warning => insights.push(Insight {
-                id: "memory.pressure".into(),
-                severity: Severity::Warning,
-                title: "Memory pressure: warning".into(),
-                detail: format!(
-                    "{} used of {} ({:.2}%), {}.{}",
-                    fmt::bytes(memory.used()),
-                    fmt::capacity(memory.total),
-                    memory.used_fraction() * 100.0,
-                    swap_text,
-                    biggest_text
-                ),
-                symbol: "memorychip".into(),
-                since: since("memory.pressure"),
-                app_id: biggest.map(|b| b.id.clone()),
-            }),
-            MemoryPressure::Normal => {}
-        }
+        let (used, total) = (fmt::bytes(memory.used()), fmt::capacity(memory.total));
+        let (severity, level, symbol, used) = match pressure {
+            MemoryPressure::Normal => return,
+            MemoryPressure::Warning => (Severity::Warning, "warning", "memorychip", format!("{used} used of {total} ({:.2}%)", memory.used_fraction() * 100.0)),
+            MemoryPressure::Critical => (Severity::Critical, "critical", "memorychip.fill", format!("{used} used of {total}, {} compressed", fmt::bytes(memory.compressed))),
+        };
+        let swap = if memory.swap_total > 0 { format!("swap {} of {}", fmt::bytes(memory.swap_used), fmt::capacity(memory.swap_total)) } else { "no swap".into() };
+        let biggest = snapshot.processes.apps.iter().max_by_key(|a| a.memory);
+        let largest = biggest.map(|b| format!(" Largest app: {} at {}.", b.name, fmt::bytes(b.memory))).unwrap_or_default();
+        found.ongoing(alert("memory.pressure", severity, symbol, format!("Memory pressure: {level}"), format!("{used}, {swap}.{largest}")).about(biggest));
+    }
 
-        // Sustained CPU per app.
-        let present: HashSet<&str> = apps.iter().map(|a| a.id.as_str()).collect();
-        let cpu_rule = t.app_cpu_rule();
+    /// An app keeping more than its share of the Mac's CPU for a while.
+    fn busy_apps(&mut self, snapshot: &Snapshot, found: &mut Found) {
+        let t = &self.thresholds;
+        let rule = t.app_cpu_rule();
+        let apps = &snapshot.processes.apps;
         for app in apps {
             let share = snapshot.cpu.share(app.cpu);
-            if let Some(start) = self.busy.step(&app.id, &cpu_rule, level(share, t.app_cpu, t.app_cpu * 0.8), now) {
-                insights.push(Insight {
-                    id: format!("cpu.{}", app.id),
-                    severity: if share >= 50.0 { Severity::Serious } else { Severity::Warning },
-                    title: format!("{}: CPU above {}% for {}", app.name, trimmed(t.app_cpu), fmt::duration(t.app_cpu_seconds)),
-                    detail: format!(
-                        "{:.2}% of the Mac's CPU; at or above {}% since {}.",
-                        share,
-                        trimmed(t.app_cpu),
-                        crate::time::format(start, "%H:%M:%S")
-                    ),
-                    symbol: "cpu".into(),
-                    since: start,
-                    app_id: Some(app.id.clone()),
-                });
-            }
+            let Some(start) = self.busy.step(&app.id, &rule, level(share, t.app_cpu, t.app_cpu * 0.8), found.now) else { continue };
+            let limit = trimmed(t.app_cpu);
+            let title = format!("{}: CPU above {limit}% for {}", app.name, fmt::duration(t.app_cpu_seconds));
+            let detail = format!("{share:.2}% of the Mac's CPU; at or above {limit}% since {}.", clock(start));
+            let severity = if share >= 50.0 { Severity::Serious } else { Severity::Warning };
+            found.raise(alert(format!("cpu.{}", app.id), severity, "cpu", title, detail).about(Some(app)), start);
         }
-        self.busy.retain_stepped(&present);
+        self.busy.retain_stepped(&apps.iter().map(|a| a.id.as_str()).collect());
+    }
 
-        // Memory growth per app, sampled once a minute
+    /// An app whose memory grows fast and keeps it. Each large app's memory is noted once a
+    /// minute; growth counts from the earliest note in the window, once that is two minutes
+    /// back. Raised by growth of the limit and two fifths of where it started; held while it
+    /// stays above half the limit and a quarter.
+    fn memory_growth(&mut self, snapshot: &Snapshot, found: &mut Found) {
+        let (now, t, apps) = (found.now, &self.thresholds, &snapshot.processes.apps);
         if self.last_trail_sample.is_none_or(|l| now - l >= 60.0) {
             self.last_trail_sample = Some(now);
-            let mut alive = HashSet::new();
-            for app in apps.iter().filter(|a| a.memory > 200 << 20) {
-                alive.insert(app.id.clone());
+            let large: Vec<_> = apps.iter().filter(|a| a.memory > 200 << 20).collect();
+            for app in &large {
                 let trail = self.memory_trail.entry(app.id.clone()).or_default();
                 trail.push((now, app.memory));
                 trail.retain(|(d, _)| now - d <= t.growth_window * 2.0);
             }
-            self.memory_trail.retain(|k, _| alive.contains(k));
+            self.memory_trail.retain(|id, _| large.iter().any(|a| &a.id == id));
         }
-        // Raised by growth of the limit and two fifths of where it started; held while it stays
-        // above half the limit and a quarter.
         for app in apps {
-            // From the earliest minute in the window, once that is two minutes back.
             let baseline = self.memory_trail.get(&app.id).and_then(|trail| trail.iter().find(|(d, _)| now - d <= t.growth_window)).copied();
-            let (bdate, bbytes) = baseline.unwrap_or((now, u64::MAX));
-            let growth = app.memory.saturating_sub(bbytes);
-            let level = if now - bdate < 120.0 || growth == 0 {
+            let (since, from) = baseline.unwrap_or((now, u64::MAX));
+            let growth = app.memory.saturating_sub(from);
+            let grown = |bytes: u64, share: f64| growth >= bytes && growth as f64 >= from as f64 * share;
+            let level = if now - since < 120.0 || growth == 0 {
                 Level::Under
-            } else if growth >= t.growth_bytes && growth as f64 >= bbytes as f64 * 0.4 {
+            } else if grown(t.growth_bytes, 0.4) {
                 Level::Over
-            } else if growth >= t.growth_bytes / 2 && growth as f64 >= bbytes as f64 * 0.25 {
+            } else if grown(t.growth_bytes / 2, 0.25) {
                 Level::Band
             } else {
                 Level::Under
             };
-            if self.growth.step(&app.id, &GROWTH, level, now).is_some() {
-                let key = format!("growth.{}", app.id);
-                insights.push(Insight {
-                    id: key.clone(),
-                    severity: Severity::Warning,
-                    title: format!("{}: memory up {} or more in {}", app.name, fmt::capacity(t.growth_bytes), fmt::duration(t.growth_window)),
-                    detail: format!(
-                        "+{} in {}: {} at {}, then {}.",
-                        fmt::bytes(growth),
-                        fmt::duration(now - bdate),
-                        fmt::bytes(bbytes),
-                        crate::time::format(bdate, "%H:%M:%S"),
-                        fmt::bytes(app.memory)
-                    ),
-                    symbol: "chart.line.uptrend.xyaxis".into(),
-                    since: since(&key),
-                    app_id: Some(app.id.clone()),
-                });
+            if self.growth.step(&app.id, &GROWTH, level, now).is_none() {
+                continue;
             }
+            let title = format!("{}: memory up {} or more in {}", app.name, fmt::capacity(t.growth_bytes), fmt::duration(t.growth_window));
+            let detail = format!("+{} in {}: {} at {}, then {}.", fmt::bytes(growth), fmt::duration(now - since), fmt::bytes(from), clock(since), fmt::bytes(app.memory));
+            found.ongoing(alert(format!("growth.{}", app.id), Severity::Warning, "chart.line.uptrend.xyaxis", title, detail).about(Some(app)));
         }
-        self.growth.retain_stepped(&present);
+        self.growth.retain_stepped(&apps.iter().map(|a| a.id.as_str()).collect());
+    }
 
-        // Whole-Mac CPU saturation.
+    /// The whole Mac's CPU near full for a while.
+    fn cpu_load(&mut self, snapshot: &Snapshot, found: &mut Found) {
         let total = snapshot.cpu.total();
-        if let Some(start) = self.load.step(&LOAD, level(total, 0.9, 0.75), now) {
-            let top = top_cpu();
-            insights.push(Insight {
-                id: "cpu.saturated".into(),
-                severity: Severity::Warning,
-                title: "Total CPU at or above 90% for 2m".into(),
-                detail: format!(
-                    "Total CPU {:.2}%; at or above 90% since {}.{}",
-                    total * 100.0,
-                    crate::time::format(start, "%H:%M:%S"),
-                    top.map(|a| format!(" Top app: {} at {:.2}%.", a.name, snapshot.cpu.share(a.cpu))).unwrap_or_default()
-                ),
-                symbol: "gauge.with.dots.needle.100percent".into(),
-                since: start,
-                app_id: top.map(|a| a.id.clone()),
-            });
-        }
+        let Some(start) = self.load.step(&LOAD, level(total, 0.9, 0.75), found.now) else { return };
+        let top = busiest(snapshot);
+        let top_text = top.map(|a| format!(" Top app: {} at {:.2}%.", a.name, snapshot.cpu.share(a.cpu))).unwrap_or_default();
+        let detail = format!("Total CPU {:.2}%; at or above 90% since {}.{top_text}", total * 100.0, clock(start));
+        found.raise(alert("cpu.saturated", Severity::Warning, "gauge.with.dots.needle.100percent", "Total CPU at or above 90% for 2m".into(), detail).about(top), start);
+    }
 
-        // Heat.
+    /// macOS's own thermal state, or the hottest sensor above the limit for a while.
+    fn heat(&mut self, snapshot: &Snapshot, found: &mut Found) {
+        let t = &self.thresholds;
         let hottest = snapshot.sensors.hottest();
         let heat = hottest.map_or(0.0, |h| h.celsius);
-        let hot = self.hot.step(&t.heat_rule(), level(heat, t.hot_celsius, t.hot_celsius - 5.0), now).is_some();
+        let hot = self.hot.step(&t.heat_rule(), level(heat, t.hot_celsius, t.hot_celsius - 5.0), found.now).is_some();
         let thermal = snapshot.sensors.thermal;
-        if thermal >= ThermalLevel::Serious || hot {
-            // How serious it is comes from macOS's own verdict. A hot sensor on its own is
-            // ordinary under load on Apple silicon, and is only worth a warning.
-            let severity = if thermal == ThermalLevel::Critical {
-                Severity::Critical
-            } else if thermal >= ThermalLevel::Serious {
-                Severity::Serious
-            } else {
-                Severity::Warning
-            };
-            let top = top_cpu();
-            let state = thermal.label().to_lowercase();
-            let mut detail = hottest.map_or_else(|| format!("Thermal state {state}."), |h| format!("{} at {}; thermal state {state}.", h.name, fmt::temperature(h.celsius, t.fahrenheit)));
-            if let Some(top) = top.filter(|a| a.cpu > 50.0) {
-                detail.push_str(&format!(" Top app: {} at {:.2}%.", top.name, snapshot.cpu.share(top.cpu)));
-            }
-            let title = if thermal >= ThermalLevel::Serious {
-                format!("Thermal state: {}", thermal.label().to_lowercase())
-            } else {
-                format!("Hottest sensor above {} for {}", fmt::temperature(t.hot_celsius, t.fahrenheit), fmt::duration(t.hot_seconds))
-            };
-            insights.push(Insight {
-                id: "thermal".into(),
-                severity,
-                title,
-                detail,
-                symbol: "thermometer.high".into(),
-                since: since("thermal"),
-                app_id: top.map(|a| a.id.clone()),
-            });
+        // How serious it is comes from macOS's own verdict. A hot sensor on its own is ordinary
+        // under load on Apple silicon, and is only worth a warning.
+        let (severity, title) = match thermal {
+            ThermalLevel::Critical => (Severity::Critical, format!("Thermal state: {}", thermal.label().to_lowercase())),
+            _ if thermal >= ThermalLevel::Serious => (Severity::Serious, format!("Thermal state: {}", thermal.label().to_lowercase())),
+            _ if hot => (Severity::Warning, format!("Hottest sensor above {} for {}", fmt::temperature(t.hot_celsius, t.fahrenheit), fmt::duration(t.hot_seconds))),
+            _ => return,
+        };
+        let state = thermal.label().to_lowercase();
+        let mut detail = hottest.map_or_else(|| format!("Thermal state {state}."), |h| format!("{} at {}; thermal state {state}.", h.name, fmt::temperature(h.celsius, t.fahrenheit)));
+        let top = busiest(snapshot);
+        if let Some(top) = top.filter(|a| a.cpu > 50.0) {
+            detail.push_str(&format!(" Top app: {} at {:.2}%.", top.name, snapshot.cpu.share(top.cpu)));
         }
-
-        // Storage
-        if let Some(boot) = snapshot.disk.boot().filter(|b| b.total > 0) {
-            let free = boot.available as f64 / boot.total as f64;
-            let low = if free < t.low_disk_fraction {
-                Level::Over
-            } else if free > t.low_disk_fraction + 0.01 {
-                Level::Under
-            } else {
-                Level::Band
-            };
-            if self.disk_low.step(&DISK, low, now).is_some() {
-                insights.push(Insight {
-                    id: "disk.low".into(),
-                    severity: if free < 0.05 { Severity::Serious } else { Severity::Warning },
-                    title: format!("Startup disk below {}% free", (t.low_disk_fraction * 100.0).round() as i64),
-                    detail: format!("{}: {} free of {} ({:.1}%).", boot.name, fmt::storage(boot.available), fmt::storage(boot.total), free * 100.0),
-                    symbol: "internaldrive".into(),
-                    since: since("disk.low"),
-                    app_id: None,
-                });
-            }
-        }
-
-        // Battery. A low charge is left to macOS, which already warns about it.
-        let battery = &snapshot.battery;
-        if battery.present && let Some(h) = battery.health_percent.filter(|&h| h < 80) {
-            insights.push(Insight {
-                id: "battery.health".into(),
-                severity: Severity::Info,
-                title: format!("Battery maximum capacity {h}%"),
-                detail: format!(
-                    "{h}% of design capacity (alert below 80%).{}",
-                    battery.cycle_count.map(|c| format!(" Cycle count {}.", fmt::count(c))).unwrap_or_default()
-                ),
-                symbol: "battery.50percent".into(),
-                since: since("battery.health"),
-                app_id: None,
-            });
-        }
-
-        // An alert that has cleared starts afresh if it ever comes back.
-        let live: HashSet<String> = insights.iter().map(|i| i.id.clone()).collect();
-        self.first_seen.retain(|k, _| live.contains(k));
-        insights.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.since.total_cmp(&b.since)));
-        (health(snapshot, &insights), insights)
+        found.ongoing(alert("thermal", severity, "thermometer.high", title, detail).about(top));
     }
+
+    /// The startup disk nearly full.
+    fn low_disk(&mut self, snapshot: &Snapshot, found: &mut Found) {
+        let Some(boot) = snapshot.disk.boot().filter(|b| b.total > 0) else { return };
+        let limit = self.thresholds.low_disk_fraction;
+        let free = boot.available as f64 / boot.total as f64;
+        let low = if free < limit {
+            Level::Over
+        } else if free > limit + 0.01 {
+            Level::Under
+        } else {
+            Level::Band
+        };
+        if self.disk_low.step(&DISK, low, found.now).is_none() {
+            return;
+        }
+        let severity = if free < 0.05 { Severity::Serious } else { Severity::Warning };
+        let title = format!("Startup disk below {}% free", (limit * 100.0).round() as i64);
+        let detail = format!("{}: {} free of {} ({:.1}%).", boot.name, fmt::storage(boot.available), fmt::storage(boot.total), free * 100.0);
+        found.ongoing(alert("disk.low", severity, "internaldrive", title, detail));
+    }
+}
+
+/// The alerts one evaluation raises, as they are found, and when each was first raised in a row.
+struct Found {
+    now: Date,
+    first_seen: HashMap<String, Date>,
+    list: Vec<Insight>,
+}
+
+impl Found {
+    /// Raises an alert that began at `start`, as its latch says.
+    fn raise(&mut self, insight: Insight, start: Date) {
+        self.list.push(Insight { since: start, ..insight });
+    }
+    /// Raises an alert dated from the first evaluation in a row that raised it.
+    fn ongoing(&mut self, insight: Insight) {
+        let since = *self.first_seen.entry(insight.id.clone()).or_insert(self.now);
+        self.list.push(Insight { since, ..insight });
+    }
+}
+
+/// An alert about no app in particular, not yet dated: see `Found`.
+fn alert(id: impl Into<String>, severity: Severity, symbol: &str, title: String, detail: String) -> Insight {
+    Insight { id: id.into(), severity, title, detail, symbol: symbol.into(), since: 0.0, app_id: None }
+}
+
+impl Insight {
+    /// The same alert, about this app.
+    fn about(self, app: Option<&AppGroup>) -> Insight {
+        Insight { app_id: app.map(|a| a.id.clone()), ..self }
+    }
+}
+
+/// The app using the most CPU.
+fn busiest(snapshot: &Snapshot) -> Option<&AppGroup> {
+    snapshot.processes.apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu))
+}
+
+/// A moment as alert text gives it: the clock time, so a logged alert never goes stale.
+fn clock(at: Date) -> String {
+    crate::time::format(at, "%H:%M:%S")
+}
+
+/// The battery worn below 80% of what it was made to hold. A low charge is left to macOS,
+/// which already warns about it.
+fn battery_health(snapshot: &Snapshot, found: &mut Found) {
+    let battery = &snapshot.battery;
+    let Some(h) = battery.health_percent.filter(|&h| battery.present && h < 80) else { return };
+    let cycles = battery.cycle_count.map(|c| format!(" Cycle count {}.", fmt::count(c))).unwrap_or_default();
+    found.ongoing(alert("battery.health", Severity::Info, "battery.50percent", format!("Battery maximum capacity {h}%"), format!("{h}% of design capacity (alert below 80%).{cycles}")));
 }
 
 /// A limit as written in an alert: whole when it is, else to one decimal ("10", "2.5").

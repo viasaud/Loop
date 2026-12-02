@@ -127,18 +127,31 @@ fn gpu_memory(ui: &mut Ui, g: &velm_core::models::GpuSnapshot, mac_total: u64, x
 /// page lists an app, its tick meter and share in the bar's colour.
 fn memory_breakdown(ui: &mut Ui, m: &velm_core::models::MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
     let total = m.total.max(1) as f64;
-    let kinds: [(&str, u64, Color, &str); 5] = [
+    let kinds = [
         ("App memory", m.app, memory_hue::APP, "Anonymous pages: internal − purgeable (host_statistics64)"),
         ("Wired", m.wired, memory_hue::WIRED, "wire_count: kernel memory that cannot be paged out or compressed"),
         ("Compressed", m.compressed, memory_hue::COMPRESSED, "compressor_page_count: pages the compressor occupies"),
         ("Cached files", m.cached, memory_hue::CACHED, "File-backed pages: external + purgeable; reclaimable on demand"),
         ("Free", m.free, memory_hue::FREE, "Total − (app + wired + compressed + cached)"),
     ];
-    // Under the kinds, in a sixth row, the whole of memory as one long tick meter across the
-    // column: each tick in the colour of the kind it falls in, free memory left unlit.
-    let parts: Vec<(f64, Color)> = kinds[..4].iter().map(|k| (k.1 as f64 / total, k.2)).collect();
-    let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind { dot: (*name != "Free").then_some(*color), ..Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total) }).collect();
+    let (kinds, parts) = breakdown(kinds.map(|(name, bytes, color, tip)| (name, bytes, color, tip.to_string())), total, fmt::bytes);
     kind_table(ui, "memory.kind", "Breakdown", Some("Of RAM"), "", &kinds, Some(&parts), x, y, w)
+}
+
+/// A breakdown's rows, each kind with its share of `total` and a dot in its colour, and under
+/// them, the whole as one long tick meter: each tick in the colour of the kind it falls in, the
+/// free space (the kind named "Free") left unlit.
+fn breakdown(kinds: impl IntoIterator<Item = (&'static str, u64, Color, String)>, total: f64, amount: fn(u64) -> String) -> (Vec<Kind>, Vec<(f64, Color)>) {
+    let mut rows = Vec::new();
+    let mut parts = Vec::new();
+    for (name, bytes, color, tip) in kinds {
+        let free = name == "Free";
+        if !free {
+            parts.push((bytes as f64 / total, color));
+        }
+        rows.push(Kind { dot: (!free).then_some(color), ..Kind::share(name, amount(bytes), tip, color, bytes as f64, total) });
+    }
+    (rows, parts)
 }
 
 /// The value of a series at a moment: the reading nearest it.
@@ -224,7 +237,7 @@ fn storage_breakdown(ui: &mut Ui, v: &velm_core::models::VolumeInfo, layout: Opt
     let purgeable = v.purgeable();
     // Free outright; purgeable space is shown on its own.
     let free = v.available - purgeable;
-    let mut kinds: Vec<(&str, u64, Color, String)> = match layout {
+    let mut kinds: Vec<(&'static str, u64, Color, String)> = match layout {
         Some(l) => {
             let support = l.support(v.total, free);
             vec![
@@ -245,9 +258,7 @@ fn storage_breakdown(ui: &mut Ui, v: &velm_core::models::VolumeInfo, layout: Opt
     }
     kinds.push(("Free", free, memory_hue::FREE, format!("kCFURLVolumeAvailableCapacityKey · {} available for important use, with purgeable", fmt::storage(v.available))));
 
-    // The whole disk in a row of its own: each tick in its kind's colour, free space unlit.
-    let parts: Vec<(f64, Color)> = kinds.iter().filter(|k| k.0 != "Free").map(|k| (k.1 as f64 / total, k.2)).collect();
-    let kinds: Vec<Kind> = kinds.into_iter().map(|(name, bytes, color, tip)| Kind { dot: (name != "Free").then_some(color), ..Kind::share(name, fmt::storage(bytes), tip, color, bytes as f64, total) }).collect();
+    let (kinds, parts) = breakdown(kinds, total, fmt::storage);
     kind_table(ui, "disk.kind", &v.name, Some("Of disk"), "", &kinds, Some(&parts), x, y, w)
 }
 
@@ -444,7 +455,10 @@ fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
             (
                 format!("{:.2} V", port.volts),
                 fmt::power(watts),
-                format!("Port {} (SMC D{}): {}{:.2} V × {:.3} A = {}", port.id, port.id, port.partner.as_ref().map(|p| format!("{p} · ")).unwrap_or_default(), port.volts, port.amps, fmt::power(watts)),
+                {
+                    let partner = port.partner.as_ref().map(|p| format!("{p} · ")).unwrap_or_default();
+                    format!("Port {} (SMC D{}): {partner}{:.2} V × {:.3} A = {}", port.id, port.id, port.volts, port.amps, fmt::power(watts))
+                },
             )
         } else {
             ("No power".to_string(), "—".to_string(), format!("Port {} (SMC D{}): no voltage on the bus", port.id, port.id))

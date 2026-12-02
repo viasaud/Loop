@@ -6,15 +6,18 @@
 //! - `alerts`: the alert log and its notifications.
 //! - `series`: chart points from live readings and saved minutes.
 //! - `discharge`: the stretch on battery and each app's share of it.
+//! - `traffic`: when per-app traffic is measured, and when it means something.
 
 mod alerts;
 mod choices;
 mod discharge;
 mod sampling;
 mod series;
+mod traffic;
 
 pub use alerts::{InsightEvent, Status};
 pub use choices::{page_symbol, page_title, AppMetric, AppReading, AppSection, AppsRequests, ChartRange, Selection};
+pub use traffic::AppTraffic;
 
 use crate::fetch::Fetch;
 use crate::settings::Settings;
@@ -22,8 +25,8 @@ use choices::shows_app_traffic;
 use discharge::DischargeUsage;
 use sampling::Shared;
 use series::HistoryCache;
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage};
 use velm_core::background::{self, BackgroundItem};
@@ -34,7 +37,7 @@ use velm_core::link::PageId as Page;
 use velm_core::models::{AppGroup, Pid, ProcessSample, Snapshot};
 use velm_core::sampler::Sampler;
 use velm_core::sleep::{self, PowerEvent};
-use velm_core::sys::{self, Date, DISTANT_PAST};
+use velm_core::sys::{self, Date};
 
 /// Whether this is the installed app rather than a build run straight from Cargo. Only the
 /// installed app writes the history, saves alerts and posts notifications.
@@ -48,13 +51,12 @@ pub struct Store {
     pub insights: Vec<Insight>,
     pub events: Vec<InsightEvent>,
     pub has_data: bool,
-    /// Readings taken in a row with per-app traffic on: see `per_app_network_ready`.
-    pub per_app_network_ticks: u32,
+    /// When per-app traffic is measured, and whether it means anything yet.
+    pub app_traffic: AppTraffic,
     pub page: Page,
     /// What the Mac is made of, read when the Specs page opens.
     pub specs: Option<velm_core::specs::MacSpecs>,
     pending_page: Option<Page>,
-    per_app_network_linger: Date,
     pub show_filter_help: bool,
     pub apps_requests: AppsRequests,
     pub selection: Option<Selection>,
@@ -87,14 +89,12 @@ pub struct Store {
     history_cache: RefCell<HashMap<String, HistoryCache>>,
 
     /// Each range's app totals, and the minute they were summed in.
-    app_usage_cache: RefCell<BTreeMap<ChartRange, (f64, Vec<AppUsage>)>>,
-    app_usage_pending: RefCell<HashSet<ChartRange>>,
+    app_usage: RefCell<HashMap<ChartRange, Fetch<(f64, Vec<AppUsage>)>>>,
 
     pub discharge: Option<DischargeSession>,
     last_on_ac: Option<bool>,
     discharge_log_seen: Option<Date>,
-    discharge_usage_pending: Cell<bool>,
-    discharge_usage_cache: RefCell<Option<DischargeUsage>>,
+    discharge_usage: RefCell<Fetch<DischargeUsage>>,
 
     /// The last week of sleeps and wakes, from macOS's power log.
     pub sleep_log: Fetch<Vec<PowerEvent>>,
@@ -126,11 +126,10 @@ impl Store {
             insights: Vec::new(),
             events: Vec::new(),
             has_data: false,
-            per_app_network_ticks: 0,
+            app_traffic: AppTraffic::default(),
             page: Page::Overview,
             specs: None,
             pending_page: None,
-            per_app_network_linger: DISTANT_PAST,
             show_filter_help: false,
             apps_requests: AppsRequests::default(),
             selection: None,
@@ -157,13 +156,11 @@ impl Store {
             process_trail: RingBuffer::new(120),
             app_trails: HashMap::new(),
             history_cache: RefCell::new(HashMap::new()),
-            app_usage_cache: RefCell::new(BTreeMap::new()),
-            app_usage_pending: RefCell::new(HashSet::new()),
+            app_usage: RefCell::new(HashMap::new()),
             discharge: None,
             last_on_ac: None,
             discharge_log_seen: None,
-            discharge_usage_pending: Cell::new(false),
-            discharge_usage_cache: RefCell::new(None),
+            discharge_usage: RefCell::new(Fetch::default()),
             sleep_log: Fetch::default(),
             background_items: Fetch::default(),
             background_busy: HashMap::new(),
@@ -184,12 +181,6 @@ impl Store {
         self.stop_sampler();
         self.history.flush();
         self.app_history.flush();
-    }
-
-    /// Per-app traffic needs two polls a few seconds apart before it means anything: it counts
-    /// as ready from the fourth reading in a row taken with it on.
-    pub fn per_app_network_ready(&self) -> bool {
-        self.per_app_network_ticks >= 4
     }
 
     /// The power log's events, or none before it has been read.
@@ -238,11 +229,10 @@ impl Store {
         let snap = std::mem::take(&mut self.snapshot);
         self.track_discharge(&snap, minute_finished);
         self.snapshot = snap;
-        // Per-app traffic needs two polls a few seconds apart before it means anything.
         let per_app = self.per_app_network_on();
-        self.per_app_network_ticks = if per_app { self.per_app_network_ticks + 1 } else { 0 };
+        self.app_traffic.reading(per_app);
         // Its linger after leaving its pages is over: stop measuring it.
-        if per_app && !shows_app_traffic(self.page) && date >= self.per_app_network_linger {
+        if per_app && !self.app_traffic.wanted(shows_app_traffic(self.page), date) {
             self.update_options();
         }
         self.has_data = true;
@@ -273,18 +263,24 @@ impl Store {
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.app_history.clear();
-        self.app_usage_cache.borrow_mut().clear();
-        self.history_cache.borrow_mut().clear();
+        self.forget_saved_sums();
         self.events.clear();
         self.save_events();
+    }
+
+    /// Drops what was summed from the saved history, once it has changed under it: a sum begun
+    /// before can't land after and bring back what was deleted.
+    fn forget_saved_sums(&mut self) {
+        self.history_cache.get_mut().clear();
+        self.app_usage.get_mut().values_mut().for_each(Fetch::forget);
+        self.discharge_usage.get_mut().forget();
     }
 
     /// Keeps history for a different length of time, from now.
     pub fn set_history_retention(&mut self, days: i64) {
         self.history.set_retention(days);
         self.app_history.set_retention(days);
-        self.app_usage_cache.borrow_mut().clear();
-        self.history_cache.borrow_mut().clear();
+        self.forget_saved_sums();
         let cutoff = sys::now() - days as f64 * 86400.0;
         self.events.retain(|e| e.date >= cutoff);
         self.save_events();
@@ -326,7 +322,7 @@ impl Store {
         crate::settings::set_string("lastPage", destination.raw());
         // Per-app traffic keeps being measured for a little while after its pages are left.
         if shows_app_traffic(old) {
-            self.per_app_network_linger = sys::now() + 30.0;
+            self.app_traffic.left_page(sys::now());
         }
         self.update_options();
     }
@@ -419,16 +415,18 @@ impl Store {
     /// first time; after that, the last answer while a fresher one is found.
     pub fn app_usage(&self, range: ChartRange) -> Option<Vec<AppUsage>> {
         let stamp = (self.snapshot.date / 60.0).floor();
-        let cached = self.app_usage_cache.borrow().get(&range).cloned();
-        if cached.as_ref().is_none_or(|c| c.0 != stamp) && self.app_usage_pending.borrow_mut().insert(range) {
+        let mut all = self.app_usage.borrow_mut();
+        let fetch = all.entry(range).or_default();
+        if fetch.get().is_none_or(|c| c.0 != stamp) && let Some(ticket) = fetch.begin() {
             let store = self.app_history.clone();
             let since = self.snapshot.date - range.seconds();
             crate::app::job_then(move || store.usage(since, f64::INFINITY), move |app, usage| {
-                app.store.app_usage_pending.borrow_mut().remove(&range);
-                app.store.app_usage_cache.borrow_mut().insert(range, (stamp, usage));
+                if let Some(f) = app.store.app_usage.get_mut().get_mut(&range) {
+                    f.finish(ticket, (stamp, usage));
+                }
             });
         }
-        cached.map(|c| c.1)
+        fetch.get().map(|c| c.1.clone())
     }
 
     pub fn apps_at(&self, date: Date) -> Vec<AppMinute> {

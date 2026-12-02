@@ -172,7 +172,14 @@ define_class!(
 
 impl CanvasView {
     pub fn new(mtm: MainThreadMarker, surface: Surface) -> Retained<CanvasView> {
-        let this = Self::alloc(mtm).set_ivars(CanvasIvars { surface: Cell::new(surface), tracking: RefCell::new(None), tip_rects: RefCell::new(Vec::new()), buffers: RefCell::new(Vec::new()), shown: Cell::new(None), settle_pending: Cell::new(false) });
+        let this = Self::alloc(mtm).set_ivars(CanvasIvars {
+            surface: Cell::new(surface),
+            tracking: RefCell::new(None),
+            tip_rects: RefCell::new(Vec::new()),
+            buffers: RefCell::new(Vec::new()),
+            shown: Cell::new(None),
+            settle_pending: Cell::new(false),
+        });
         let view: Retained<CanvasView> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         // Painted again as the window is resized, never shown stretched.
         view.setLayerContentsRedrawPolicy(objc2_app_kit::NSViewLayerContentsRedrawPolicy::DuringViewResize);

@@ -10,8 +10,13 @@ use crate::models::AppGroup;
 use crate::sys::{self, Date, DISTANT_PAST};
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+mod record;
+
+use record::{for_each_entry, is_ours, names_text, offset, renumbered, ts_at, HEADER_SIZE};
+pub use record::{encode, entries, header, Values, RECORD_SIZE, SLOTS};
 
 /// One app's part of one saved minute.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,23 +78,8 @@ impl AppUsage {
     }
 }
 
-pub const SLOTS: usize = 6;
 /// The id of the entry [`AppHistoryStore::usage_awake`] adds for the apps not saved.
 pub const OTHER_APPS: &str = "velm.other-apps";
-const MAGIC: &[u8] = b"VELM_A1\n";
-const HEADER_SIZE: usize = 16;
-/// Per slot: name index, CPU, memory, power, disk.
-const SLOT_SIZE: usize = 4 + 4 * 4;
-pub const RECORD_SIZE: usize = 8 + SLOTS * SLOT_SIZE;
-const EMPTY: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug)]
-pub struct Values {
-    pub cpu: f32,
-    pub memory: f32,
-    pub power: f32,
-    pub disk: f32,
-}
 
 #[derive(Default, Clone)]
 struct Running {
@@ -170,88 +160,6 @@ fn entry<'a>(totals: &'a mut [Option<AppUsage>], names: &[(String, String)], ni:
     Some(totals.get_mut(ni as usize)?.get_or_insert_with(|| AppUsage::new(id, name)))
 }
 
-fn f32_at(b: &[u8], at: usize) -> f32 {
-    f32::from_bits(u32::from_le_bytes(b[at..at + 4].try_into().unwrap()))
-}
-fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
-}
-fn ts_at(b: &[u8], at: usize) -> f64 {
-    f64::from_bits(u64::from_le_bytes(b[at..at + 8].try_into().unwrap()))
-}
-
-/// Each filled slot of the record that starts at `start`, read in place.
-fn for_each_entry(raw: &[u8], start: usize, body: &mut dyn FnMut(u32, Values)) {
-    for slot in 0..SLOTS {
-        let base = start + 8 + slot * SLOT_SIZE;
-        let index = u32_at(raw, base);
-        if index == EMPTY {
-            continue;
-        }
-        body(
-            index,
-            Values {
-                cpu: f32_at(raw, base + 4),
-                memory: f32_at(raw, base + 8),
-                power: f32_at(raw, base + 12),
-                disk: f32_at(raw, base + 16),
-            },
-        );
-    }
-}
-
-pub fn entries(record: &[u8]) -> Vec<(u32, Values)> {
-    let mut v = Vec::new();
-    for_each_entry(record, 0, &mut |i, x| v.push((i, x)));
-    v
-}
-
-pub fn encode(timestamp: f64, entries: &[(u32, AppMinute)]) -> Vec<u8> {
-    let mut d = Vec::with_capacity(RECORD_SIZE);
-    d.extend_from_slice(&timestamp.to_bits().to_le_bytes());
-    for slot in 0..SLOTS {
-        if let Some((index, m)) = entries.get(slot) {
-            d.extend_from_slice(&index.to_le_bytes());
-            for v in [m.cpu, m.memory, m.power, m.disk] {
-                d.extend_from_slice(&(v as f32).to_bits().to_le_bytes());
-            }
-        } else {
-            d.extend_from_slice(&EMPTY.to_le_bytes());
-            d.extend_from_slice(&[0u8; 16]);
-        }
-    }
-    d
-}
-
-fn renumbered(record: &[u8], map: &HashMap<u32, u32>) -> Vec<u8> {
-    let mut copy = record.to_vec();
-    for slot in 0..SLOTS {
-        let base = 8 + slot * SLOT_SIZE;
-        let index = u32_at(&copy, base);
-        if index == EMPTY {
-            continue;
-        }
-        let new = map.get(&index).copied().unwrap_or(EMPTY);
-        copy[base..base + 4].copy_from_slice(&new.to_le_bytes());
-    }
-    copy
-}
-
-pub fn header() -> Vec<u8> {
-    let mut d = MAGIC.to_vec();
-    d.extend_from_slice(&(SLOTS as u32).to_le_bytes());
-    d.extend_from_slice(&[0, 0, 0, 0]);
-    d
-}
-
-fn clean(text: &str) -> String {
-    text.replace(['\t', '\n'], " ")
-}
-
-fn names_text(list: &[(String, String)]) -> String {
-    list.iter().map(|(id, name)| format!("{}\t{}\n", clean(id), clean(name))).collect()
-}
-
 fn is_active(app: &AppGroup) -> bool {
     app.cpu >= 0.1 || (!app.is_restricted() && (app.power >= 0.01 || app.disk_rate >= 4096.0))
 }
@@ -290,7 +198,77 @@ pub fn select(minutes: &[AppMinute]) -> Vec<AppMinute> {
     chosen
 }
 
+/// How the names file changes with a minute: not at all, by new lines at its end, or by a line
+/// rewritten in place for an app renamed by an update, which takes writing it whole.
+enum NameChange {
+    None,
+    Added(Vec<(String, String)>),
+    Renamed,
+}
+
+/// Brings the names file up to date: new lines appended, or the whole file written when a line
+/// changed or appending fails.
+fn save_names(path: &Path, all: &[(String, String)], change: NameChange) {
+    let append = |added: &[(String, String)]| std::fs::OpenOptions::new().append(true).open(path).and_then(|mut f| f.write_all(names_text(added).as_bytes())).is_ok();
+    match change {
+        NameChange::None => {}
+        NameChange::Added(added) if append(&added) => {}
+        NameChange::Added(_) | NameChange::Renamed => {
+            sys::write_atomic(path, names_text(all).as_bytes());
+        }
+    }
+}
+
 impl Inner {
+    /// The minute's averages of every app seen in it, and a fresh start for the next.
+    fn finish_minute(&mut self) -> Vec<AppMinute> {
+        if self.samples == 0 {
+            return Vec::new();
+        }
+        let count = self.samples as f64;
+        self.samples = 0;
+        self.running
+            .drain()
+            .map(|(id, e)| AppMinute {
+                id,
+                cpu: e.cpu / count,
+                memory: e.memory,
+                power: if e.power_samples > 0 { e.power / count } else { f64::NAN },
+                disk: if e.disk_samples > 0 { e.disk / count } else { f64::NAN },
+                name: e.name,
+            })
+            .collect()
+    }
+
+    /// Each app's line in the names file, a new line for an app not seen before. An app renamed
+    /// by an update keeps its line; the newest name is used from now on.
+    fn number(&mut self, minutes: Vec<AppMinute>) -> (Vec<(u32, AppMinute)>, NameChange) {
+        let mut change = NameChange::None;
+        let entries = minutes
+            .into_iter()
+            .map(|m| {
+                if let Some(&i) = self.index_by_id.get(&m.id) {
+                    let name = &mut self.names[i as usize].1;
+                    if *name != m.name {
+                        name.clone_from(&m.name);
+                        change = NameChange::Renamed;
+                    }
+                    return (i, m);
+                }
+                let i = self.names.len() as u32;
+                self.names.push((m.id.clone(), m.name.clone()));
+                self.index_by_id.insert(m.id.clone(), i);
+                match &mut change {
+                    NameChange::None => change = NameChange::Added(vec![(m.id.clone(), m.name.clone())]),
+                    NameChange::Added(added) => added.push((m.id.clone(), m.name.clone())),
+                    NameChange::Renamed => {}
+                }
+                (i, m)
+            })
+            .collect();
+        (entries, change)
+    }
+
     fn saved_count(&self) -> usize {
         let b = self.mapped.bytes();
         if b.is_empty() { 0 } else { (b.len() - HEADER_SIZE) / RECORD_SIZE }
@@ -301,7 +279,7 @@ impl Inner {
     fn record(&self, index: usize) -> Vec<u8> {
         let saved = self.saved_count();
         if index < saved {
-            let s = HEADER_SIZE + index * RECORD_SIZE;
+            let s = offset(index);
             return self.mapped.bytes()[s..s + RECORD_SIZE].to_vec();
         }
         self.pending[index - saved].clone()
@@ -309,7 +287,7 @@ impl Inner {
     fn timestamp(&self, index: usize) -> f64 {
         let saved = self.saved_count();
         if index < saved {
-            return ts_at(self.mapped.bytes(), HEADER_SIZE + index * RECORD_SIZE);
+            return ts_at(self.mapped.bytes(), offset(index));
         }
         ts_at(&self.pending[index - saved], 0)
     }
@@ -337,7 +315,7 @@ impl Inner {
         let saved = self.saved_count();
         let raw = self.mapped.bytes();
         while index < saved {
-            let base = HEADER_SIZE + index * RECORD_SIZE;
+            let base = offset(index);
             let ts = ts_at(raw, base);
             if ts >= to {
                 return;
@@ -527,7 +505,7 @@ impl AppHistoryStore {
         };
         let b = mapped.bytes();
         // A file from a build with a different layout is not read; it is replaced on the next write.
-        if b.len() < HEADER_SIZE || !b.starts_with(MAGIC) || u32_at(b, 8) as usize != SLOTS {
+        if !is_ours(b) {
             return;
         }
         inner.mapped = mapped;
@@ -639,48 +617,11 @@ impl AppHistoryStore {
     }
 
     fn flush_locked(&self, inner: &mut Inner) {
-        if inner.samples == 0 {
-            return;
-        }
-        let count = inner.samples as f64;
-        let minutes: Vec<AppMinute> = inner
-            .running
-            .iter()
-            .map(|(id, e)| AppMinute {
-                id: id.clone(),
-                name: e.name.clone(),
-                cpu: e.cpu / count,
-                memory: e.memory,
-                power: if e.power_samples > 0 { e.power / count } else { f64::NAN },
-                disk: if e.disk_samples > 0 { e.disk / count } else { f64::NAN },
-            })
-            .collect();
-        inner.running.clear();
-        inner.samples = 0;
-        let chosen = select(&minutes);
+        let chosen = select(&inner.finish_minute());
         if chosen.is_empty() {
             return;
         }
-        let mut new_names = Vec::new();
-        let mut renamed = false;
-        let entries: Vec<(u32, AppMinute)> = chosen
-            .into_iter()
-            .map(|m| {
-                if let Some(&i) = inner.index_by_id.get(&m.id) {
-                    // An app renamed by an update keeps its line; the newest name is used from now on.
-                    if inner.names[i as usize].1 != m.name {
-                        inner.names[i as usize].1.clone_from(&m.name);
-                        renamed = true;
-                    }
-                    return (i, m);
-                }
-                let i = inner.names.len() as u32;
-                inner.names.push((m.id.clone(), m.name.clone()));
-                inner.index_by_id.insert(m.id.clone(), i);
-                new_names.push((m.id.clone(), m.name.clone()));
-                (i, m)
-            })
-            .collect();
+        let (entries, names) = inner.number(chosen);
         let record = encode(inner.bucket_start, &entries);
         inner.last_minute = inner.bucket_start;
 
@@ -690,38 +631,26 @@ impl AppHistoryStore {
             self.prune(inner, cutoff);
             return;
         }
-        let (true, Some(rp), Some(np)) = (self.is_writable, &self.records_path, &self.names_path) else {
+        let (true, Some(records_path), Some(names_path)) = (self.is_writable, &self.records_path, &self.names_path) else {
             inner.pending.push(record);
             return;
         };
-        // Names first, so a record never refers to a line that is not on disk. A rename changes a
-        // line in place, so the file is written whole.
-        if renamed {
-            sys::write_atomic(np, names_text(&inner.names).as_bytes());
-        } else if !new_names.is_empty() {
-            let appended = std::fs::OpenOptions::new()
-                .append(true)
-                .open(np)
-                .and_then(|mut f| f.write_all(names_text(&new_names).as_bytes()))
-                .is_ok();
-            if !appended {
-                sys::write_atomic(np, names_text(&inner.names).as_bytes());
-            }
-        }
-        // Appended when the file is whole and holds everything so far; otherwise (no file yet, one
-        // cut short, or minutes that never reached it) written whole.
+        // Names first, so a record never refers to a line that is not on disk.
+        save_names(names_path, &inner.names, names);
+        self.save_record(inner, records_path, record);
+    }
+
+    /// Appends a minute's record when the file is whole and holds everything so far; otherwise
+    /// (no file yet, one cut short, or minutes that never reached it) writes the file whole.
+    fn save_record(&self, inner: &mut Inner, path: &Path, record: Vec<u8>) {
         let mapped_len = inner.mapped.bytes().len();
-        let appended = inner.pending.is_empty()
-            && mapped_len > 0
-            && (|| -> Option<()> {
-                let mut f = std::fs::OpenOptions::new().write(true).open(rp).ok()?;
-                let end = f.seek(SeekFrom::End(0)).ok()? as usize;
-                if end != mapped_len {
-                    return None;
-                }
-                f.write_all(&record).ok()
-            })()
-            .is_some();
+        let append = || -> Option<()> {
+            let mut f = std::fs::OpenOptions::new().write(true).open(path).ok()?;
+            let end = f.seek(SeekFrom::End(0)).ok()? as usize;
+            (end == mapped_len).then_some(())?;
+            f.write_all(&record).ok()
+        };
+        let appended = inner.pending.is_empty() && mapped_len > 0 && append().is_some();
         if !appended {
             let mut data = header();
             for i in 0..inner.record_count() {
@@ -729,7 +658,7 @@ impl AppHistoryStore {
             }
             data.extend_from_slice(&record);
             inner.mapped = Mapped::None;
-            if sys::write_atomic(rp, &data) {
+            if sys::write_atomic(path, &data) {
                 inner.pending.clear();
             } else {
                 inner.pending.push(record);

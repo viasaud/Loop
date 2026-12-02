@@ -9,6 +9,7 @@
 //!   unread ──begin──▶ reading ──finish──▶ read ──begin──▶ reading, last answer kept ──▶ …
 //!                        └──fail──▶ back as it was, last answer kept
 //!   anything ──replace / edit──▶ read; a read already under way is dropped when it lands
+//!   anything ──forget──▶ unread; a read already under way is dropped when it lands
 //! ```
 //!
 //! `begin` hands out a ticket that the reading thread carries; `finish` and `fail` take it back.
@@ -107,6 +108,14 @@ impl<T> Fetch<T> {
         self.reading = None;
     }
 
+    /// Drops the answer and retires any read already under way, say once what it was read from
+    /// is gone: the next read starts from nothing, and one that began before can't bring it back.
+    pub fn forget(&mut self) {
+        self.value = None;
+        self.read_at = None;
+        self.reading = None;
+    }
+
     /// Changes the answer in place, and retires any read already under way: it began before
     /// this change and would undo it.
     pub fn edit(&mut self, f: impl FnOnce(&mut T)) {
@@ -170,6 +179,18 @@ mod tests {
         f.edit(|v| v.retain(|x| *x != "a"));
         assert!(!f.finish(stale, vec!["a", "b"]));
         assert_eq!(f.get(), Some(&vec!["b"]));
+    }
+
+    #[test]
+    fn forgetting_drops_the_answer_and_the_read_under_way() {
+        let mut f = Fetch::default();
+        let t = f.begin().unwrap();
+        assert!(f.finish(t, "old"));
+        let stale = f.begin().unwrap();
+        f.forget();
+        assert!(f.get().is_none() && f.read_at().is_none() && !f.is_reading());
+        assert!(!f.finish(stale, "old"), "a read from before can't bring it back");
+        assert!(f.get().is_none());
     }
 
     #[test]

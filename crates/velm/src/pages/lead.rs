@@ -56,7 +56,19 @@ pub fn lead(ui: &mut Ui, st: &Store, page: Page, mut chart: TimeChart, stats: &[
 }
 
 /// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
-pub fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRange], range: ChartRange, mut chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+pub fn lead_over(
+    ui: &mut Ui,
+    st: &Store,
+    page: Page,
+    ranges: &[ChartRange],
+    range: ChartRange,
+    mut chart: TimeChart,
+    stats: &[Stat],
+    read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String),
+    x: f64,
+    y: f64,
+    w: f64,
+) -> (f64, Option<f64>) {
     let mut cy = y + page_header(ui, st.title(page), x, y, w, |ui, right, ty| {
         if ranges.len() > 1 {
             range_tabs(ui, page, ranges, right, ty, range);
@@ -73,7 +85,6 @@ pub fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRange], ran
     let head_h = dh - tuck + caption_h;
     cy += head_h + 26.0;
 
-    chart.bare = true;
     chart.height = 200.0;
     let (window, end) = (chart.window, chart.end);
     let (chart_h, reading) = chart.render(ui, x, cy, w);
@@ -106,7 +117,19 @@ pub fn lead_over(ui: &mut Ui, st: &Store, page: Page, ranges: &[ChartRange], ran
 /// by side, the app list runs as long as the table so both columns end level. `left` draws the
 /// table at (x, y) across a width and returns its height (none, for no table). Over a range of
 /// hours or days the apps are those that used the most over it, or in the minute at `moment`.
-pub fn beside_top_apps(app: &App, ui: &mut Ui, metric: AppMetric, column: &str, min_col: f64, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+pub fn beside_top_apps(
+    app: &App,
+    ui: &mut Ui,
+    metric: AppMetric,
+    column: &str,
+    min_col: f64,
+    range: ChartRange,
+    moment: Option<f64>,
+    x: f64,
+    y: f64,
+    w: f64,
+    left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64,
+) -> f64 {
     let key = &format!("top.{metric:?}");
     beside_list(ui, min_col, x, y, w, left, |ui, count, x, y, w| {
         if !range.is_live() && past::has_usage(metric) {

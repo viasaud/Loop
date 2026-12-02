@@ -4,7 +4,7 @@ members = ["crates/velm-core", "crates/velm"]
 
 # Velm's one version number: bump it here.
 [workspace.package]
-version = "1.2.20"
+version = "1.2.21"
 rust-version = "1.88"
 
 [profile.release]

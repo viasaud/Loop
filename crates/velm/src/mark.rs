@@ -24,7 +24,8 @@ pub fn strokes() -> Vec<(Vec<(f64, f64)>, f64)> {
     zigzags.chain(RAYS.iter().map(|p| (points(p), RAY_STROKE))).collect()
 }
 
-fn points(path: &str) -> Vec<(f64, f64)> {
+/// The corners of one of the paths above, as (x, y) on the grid.
+pub fn points(path: &str) -> Vec<(f64, f64)> {
     let numbers: Vec<f64> = path.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|s| s.parse().ok()).collect();
     numbers.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect()
 }

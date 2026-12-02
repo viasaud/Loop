@@ -30,6 +30,14 @@ pub fn cpu_share(percent_of_core: f64, s: &Snapshot) -> f64 {
 }
 
 /// A share of the Mac, always with two decimals.
+/// Puts `item` in the set, or takes it out when it is there: what a click on something that
+/// opens and closes does.
+pub fn flip<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, item: T) {
+    if !set.remove(&item) {
+        set.insert(item);
+    }
+}
+
 pub fn percent_text(share: f64) -> String {
     format!("{:.2}%", if share.is_finite() { share.max(0.0) } else { 0.0 })
 }
@@ -165,34 +173,17 @@ pub fn bundle_icon(path: &str, points: f64) -> Option<Retained<NSImage>> {
 /// An icon as one bitmap of `points` at Retina resolution: the rendition the icon itself would
 /// pick at that size, which for a small size is often simpler artwork than the large one.
 fn small_icon(full: &NSImage, points: f64) -> Option<Retained<NSImage>> {
-    use objc2_app_kit::{NSAffineTransformNSAppKitAdditions, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext};
+    use objc2_app_kit::NSAffineTransformNSAppKitAdditions;
     let pixels = (points * 2.0).round().max(1.0) as isize;
-    let rep = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
-            NSBitmapImageRep::alloc(),
-            std::ptr::null_mut(),
-            pixels,
-            pixels,
-            8,
-            4,
-            true,
-            false,
-            NSDeviceRGBColorSpace,
-            0,
-            0,
-        )
-    }?;
-    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
-    NSGraphicsContext::saveGraphicsState_class();
-    NSGraphicsContext::setCurrentContext(Some(&ctx));
-    ctx.setImageInterpolation(objc2_app_kit::NSImageInterpolation::High);
-    // Drawn as a Retina screen would: points scaled to pixels, so the icon picks its 2x rendition.
-    let transform = objc2_foundation::NSAffineTransform::transform();
-    transform.scaleBy(2.0);
-    transform.concat();
-    let r = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(points, points));
-    full.drawInRect_fromRect_operation_fraction(r, NSRect::ZERO, objc2_app_kit::NSCompositingOperation::Copy, 1.0);
-    NSGraphicsContext::restoreGraphicsState_class();
+    let rep = crate::ui::paint::bitmap(pixels, pixels, None, |ctx| {
+        ctx.setImageInterpolation(objc2_app_kit::NSImageInterpolation::High);
+        // Drawn as a Retina screen would: points scaled to pixels, so the icon picks its 2x rendition.
+        let transform = objc2_foundation::NSAffineTransform::transform();
+        transform.scaleBy(2.0);
+        transform.concat();
+        let r = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(points, points));
+        full.drawInRect_fromRect_operation_fraction(r, NSRect::ZERO, objc2_app_kit::NSCompositingOperation::Copy, 1.0);
+    })?;
     rep.setSize(NSSize::new(points, points));
     let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(points, points));
     image.addRepresentation(&rep);
@@ -260,9 +251,10 @@ pub fn empty_text(app: &App, metric: AppMetric) -> String {
     if !store.has_data {
         return "Waiting for the first sample".into();
     }
-    if metric == AppMetric::Network && !store.per_app_network_ready() {
-        // Per-app traffic is a difference between polls, and needs four before it is trusted.
-        return format!("Collecting per-app traffic: sample {} of 4", store.per_app_network_ticks.min(4));
+    if metric == AppMetric::Network && !store.app_traffic.ready() {
+        // Per-app traffic is a difference between polls, and needs a few before it is trusted.
+        let (so_far, needed) = store.app_traffic.progress();
+        return format!("Collecting per-app traffic: sample {so_far} of {needed}");
     }
     metric.empty_text().into()
 }
@@ -390,7 +382,20 @@ pub struct Row<'a> {
 
 impl Default for Row<'_> {
     fn default() -> Self {
-        Row { key: String::new(), lead: Lead::App(None), name: "", name_ink: shade::TEXT, aside: String::new(), aside_ink: shade::TEXT3, cells: Vec::new(), gap: COLUMN_GAP, trailing: 0.0, tip: None, click: None, menu: None }
+        Row {
+            key: String::new(),
+            lead: Lead::App(None),
+            name: "",
+            name_ink: shade::TEXT,
+            aside: String::new(),
+            aside_ink: shade::TEXT3,
+            cells: Vec::new(),
+            gap: COLUMN_GAP,
+            trailing: 0.0,
+            tip: None,
+            click: None,
+            menu: None,
+        }
     }
 }
 

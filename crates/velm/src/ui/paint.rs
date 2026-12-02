@@ -490,3 +490,24 @@ impl Painter {
         }
     }
 }
+
+/// A new bitmap `width` × `height` pixels, drawn into by `draw` with it as the current context.
+/// Given a size in `points`, the drawing is in points, scaled to the pixels; without one, it is
+/// in pixels. None when AppKit can't make one.
+pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSize>, draw: impl FnOnce(&objc2_app_kit::NSGraphicsContext)) -> Option<Retained<objc2_app_kit::NSBitmapImageRep>> {
+    use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext};
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(), std::ptr::null_mut(), width, height, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0,
+        )
+    }?;
+    if let Some(size) = points {
+        rep.setSize(size);
+    }
+    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&ctx));
+    draw(&ctx);
+    NSGraphicsContext::restoreGraphicsState_class();
+    Some(rep)
+}

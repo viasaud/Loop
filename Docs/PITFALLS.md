@@ -33,6 +33,12 @@ to with `make_mut`; ask for it when needed.
 
 ## Drawing and snapshots
 
+**A chart kept two whole drawing styles nobody used.** `TimeChart` had a `mirrored` switch no
+page had turned on since the first Rust version, and a non-`bare` style that `lead_over`, its
+only caller, always switched off: about 160 lines of axes, legends and labels that never ran.
+The compiler flags an unused function, never an option that is always set the same way. When a
+struct has switches, grep for who sets each one; a switch set one way everywhere is a constant.
+
 **A snapshot showed a page without its page-specific readings.** Snapshot mode paints a page right
 after switching to it, before a reading taken with that page's options arrives. Launch with
 `--tab <page>` when checking readings only that page asks for (every sensor, clock speeds).

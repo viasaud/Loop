@@ -491,9 +491,8 @@ pub struct SleepSummary {
     pub wakes_on_its_own: i64,
     /// Darkwakes and full wakes the Mac made by itself, by cause, most frequent first.
     pub causes: Vec<(String, i64)>,
-    /// Battery charge lost while asleep on battery, in percentage points, and over how long.
+    /// Battery charge lost while asleep on battery, in percentage points.
     pub drained: i64,
-    pub drained_over: f64,
 }
 
 impl SleepSummary {
@@ -528,7 +527,6 @@ impl SleepSummary {
                             && before >= after
                         {
                             s.drained += before - after;
-                            s.drained_over += e.date - start.date;
                         }
                     }
                     let cause = e.cause();

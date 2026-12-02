@@ -129,7 +129,7 @@ impl Store {
         let sensors_open = on_page(Page::Sensors);
         SamplerOptions {
             developer: on_page(Page::Developer) || on_page(Page::Apps),
-            per_app_network: visible && (shows_app_traffic(self.page) || sys::now() < self.per_app_network_linger),
+            per_app_network: visible && self.app_traffic.wanted(shows_app_traffic(self.page), sys::now()),
             // With only the menu bar item on show, the list of every process is read less often.
             process_interval: if visible { 0.0 } else { 5.0 },
             restricted_interval: if visible { 3.5 } else { 10.0 },

@@ -12,13 +12,11 @@ pub struct Series {
     pub name: String,
     pub color: Color,
     pub points: Vec<TimedValue>,
-    /// An unfilled series is drawn as a line only.
-    pub filled: bool,
 }
 
 impl Series {
     pub fn new(name: &str, color: Color, points: Vec<TimedValue>) -> Series {
-        Series { name: name.into(), color, points, filled: true }
+        Series { name: name.into(), color, points }
     }
 }
 
@@ -36,7 +34,6 @@ pub struct Hold {
     pub end: f64,
     pub series: Vec<Series>,
     pub top: f64,
-    pub legend: Option<Vec<String>>,
     pub window: f64,
 }
 
@@ -49,21 +46,14 @@ pub struct TimeChart<'a> {
     pub scale: Scale,
     /// The value at the bottom of the plot.
     pub baseline: f64,
-    /// Two series either side of a centre line: the first above it, the second below.
-    pub mirrored: bool,
     /// Byte-style quantities pick axis steps on powers of 1024.
     pub binary: bool,
     pub format: &'a dyn Fn(f64) -> String,
-    /// Values to show in the legend instead of each series' own latest, when they must add up.
-    pub legend: Option<Vec<String>>,
     pub empty_text: &'a str,
     /// Said over the plot when every reading in view sits on the floor, so a resting line is
     /// not taken for a missing one. Empty says nothing.
     pub quiet_text: &'a str,
     pub height: f64,
-    /// Just the line: no legend row, no axis labels but the top one, no time labels. What is
-    /// under the pointer is handed back by `render` for the page to show.
-    pub bare: bool,
     /// Each reading holds level until the next, corners softly rounded, as the Overview draws
     /// its lines.
     pub stepped: bool,
@@ -89,14 +79,11 @@ impl<'a> TimeChart<'a> {
             end,
             scale: Scale::Auto { floor: 0.2, cap: 1.0 },
             baseline: 0.0,
-            mirrored: false,
             binary: false,
             format: &percent_format,
-            legend: None,
             empty_text: "No readings yet",
             quiet_text: "",
             height: 170.0,
-            bare: false,
             stepped: false,
             zones: Vec::new(),
             layered: false,
@@ -167,55 +154,6 @@ pub fn axis_label(text: &str, is_zero: bool) -> String {
     format!("{}{}", number, &text[end..])
 }
 
-/// How many equal parts to split the time axis into so every label is a round number.
-pub fn divisions(window: f64) -> usize {
-    if window >= 360.0 * 86400.0 {
-        return 4;
-    }
-    let round = [
-        5.0, 10.0, 15.0, 20.0, 30.0, 60.0, 120.0, 180.0, 300.0, 600.0, 900.0, 1200.0, 1800.0, 3600.0, 7200.0, 10800.0, 14400.0,
-        21600.0, 43200.0, 86400.0, 2.0 * 86400.0, 5.0 * 86400.0, 10.0 * 86400.0, 30.0 * 86400.0,
-    ];
-    for count in [4usize, 5, 3, 6, 7] {
-        if round.contains(&(window / count as f64)) {
-            return count;
-        }
-    }
-    2
-}
-
-/// A length of time as an axis label, in the unit its whole axis is counted in.
-pub fn span(raw: f64, window: f64) -> String {
-    let seconds = raw.round();
-    if window >= 360.0 * 86400.0 {
-        return format!("{}mo", (seconds / (window / 12.0)).round() as i64);
-    }
-    if window > 0.0 {
-        let step = window / divisions(window) as f64;
-        if step < 60.0 {
-            return format!("{}s", seconds as i64);
-        }
-        if step < 3600.0 {
-            return format!("{}m", (seconds / 60.0).round() as i64);
-        }
-        if step < 86400.0 {
-            return format!("{}h", (seconds / 3600.0).round() as i64);
-        }
-        return format!("{}d", (seconds / 86400.0).round() as i64);
-    }
-    let unit = |v: f64, u: &str| if v == v.round() { format!("{}{u}", v as i64) } else { format!("{:.1}{u}", v) };
-    if seconds >= 86400.0 {
-        return unit(seconds / 86400.0, "d");
-    }
-    if seconds >= 3600.0 {
-        return unit(seconds / 3600.0, "h");
-    }
-    if seconds >= 60.0 {
-        return unit(seconds / 60.0, "m");
-    }
-    format!("{}s", seconds as i64)
-}
-
 /// When a reading was taken: seconds on the short ranges; the date (2026-11-30) too when it was
 /// not today.
 pub fn time_label(date: f64, window: f64) -> String {
@@ -232,10 +170,7 @@ pub fn time_weighted(points: &[TimedValue]) -> Option<(f64, f64)> {
     if points.len() <= 1 {
         return points.first().map(|p| (p.value, 0.0));
     }
-    let mut spacings: Vec<f64> = points.windows(2).map(|w| w[1].date - w[0].date).collect();
-    spacings.sort_by(f64::total_cmp);
-    let median = spacings[spacings.len() / 2];
-    let gap = (median * 3.5).max(150.0);
+    let gap = (median_spacing(points)? * 3.5).max(150.0);
     let (mut area, mut covered) = (0.0, 0.0);
     for w in points.windows(2) {
         let s = w[1].date - w[0].date;
@@ -258,17 +193,55 @@ pub fn temperature_bounds(fahrenheit: bool, peak: Option<f64>) -> (f64, f64) {
     (20.0, (((peak.unwrap_or(0.0) + 5.0) / 10.0).ceil() * 10.0).clamp(40.0, 120.0))
 }
 
-/// The key beside a series' name: a dot for one drawn filled, a short stroke for a bare line.
-pub fn series_key(ui: &Ui, color: Color, filled: bool, x: f64, cy: f64) -> f64 {
-    if filled {
-        ui.p.circle(Point::new(x + 3.0, cy), 3.0, color);
-        6.0
-    } else {
-        ui.p.fill_round(Rect::new(x, cy - 1.0, 10.0, 2.0), 1.0, color);
-        10.0
+/// The key beside a series' name: a dot in its colour. Returns its width.
+fn series_key(ui: &Ui, color: Color, x: f64, cy: f64) -> f64 {
+    ui.p.circle(Point::new(x + 3.0, cy), 3.0, color);
+    6.0
+}
+
+/// The middle spacing between readings, or None for fewer than two.
+fn median_spacing(points: &[TimedValue]) -> Option<f64> {
+    let mut spacings: Vec<f64> = points.windows(2).map(|w| w[1].date - w[0].date).collect();
+    spacings.sort_by(f64::total_cmp);
+    spacings.get(spacings.len() / 2).copied()
+}
+
+/// A horizontal dashed rule across the plot.
+fn dashed_rule(ui: &Ui, plot: Rect, y: f64) {
+    let path = Path::new();
+    path.move_to(Point::new(plot.x, y));
+    path.line_to(Point::new(plot.max_x(), y));
+    ui.p.stroke_dashed(&path, shade::LINE, 1.0, &[2.0, 4.0]);
+}
+
+/// What a pass draws: the chart's own series, or what it held when the pointer came over it.
+struct View {
+    series: Vec<Series>,
+    top: f64,
+    end: f64,
+    held: bool,
+}
+
+/// The plot's rectangle and how readings map onto it.
+struct Frame {
+    plot: Rect,
+    start: f64,
+    window: f64,
+    baseline: f64,
+    top: f64,
+}
+
+impl Frame {
+    fn x(&self, date: f64) -> f64 {
+        self.plot.x + (date - self.start) / self.window * self.plot.w
+    }
+    fn y(&self, value: f64) -> f64 {
+        let f = ((value - self.baseline) / (self.top - self.baseline).max(f64::MIN_POSITIVE)).clamp(0.0, 1.0);
+        self.plot.max_y() - f * self.plot.h
     }
 }
 
+/// The reading under the pointer: where it is, when it was taken, and each series' value.
 struct Reading {
     x: f64,
     date: f64,
@@ -291,311 +264,175 @@ impl TimeChart<'_> {
         }
     }
 
+    /// The longest pause between two readings that the line bridges. Saved minutes, which fill
+    /// in before the live readings, are a minute apart: no range breaks its line between them.
     fn gap_threshold(&self, series: &[Series]) -> f64 {
-        let mut spacings: Vec<f64> = series.first().map(|s| s.points.windows(2).map(|w| w[1].date - w[0].date).collect()).unwrap_or_default();
-        spacings.sort_by(f64::total_cmp);
-        let median = spacings.get(spacings.len() / 2).copied().unwrap_or(2.0);
-        // Saved minutes, which fill in before the live readings, are a minute apart: no range
-        // breaks its line between them.
+        let median = series.first().and_then(|s| median_spacing(&s.points)).unwrap_or(2.0);
         (median * 3.5).max(self.window / 40.0).max(if self.window >= 300.0 { 150.0 } else { 65.0 })
     }
 
-    /// Draws the chart and returns the height used, with the reading under the pointer: its
-    /// time and each series' value.
+    /// Draws the chart, its top figure sitting on the plot's top edge, and returns the height
+    /// used with the reading under the pointer: its time and each series' value.
     pub fn render(&self, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<(f64, Vec<f64>)>) {
-        let bare = self.bare;
-        let caption_h = line_height(Typo::CAPTION);
-        let (legend_h, legend_gap) = if bare { (0.0, 0.0) } else { (14.0, 10.0) };
-        let total = legend_h + legend_gap + self.height;
         if ui.dry() {
-            return (total, None);
+            return (self.height, None);
         }
-        let (gutter, footer, top_pad) = if bare { (0.0, 0.0, caption_h + 6.0) } else { (58.0, 18.0, 4.0) };
-        let area = Rect::new(x, y + legend_h + legend_gap, w, self.height);
-        // A marker is ringed in whatever it sits on: the page for a bare chart, else a card.
-        let halo = if bare { shade::BASE } else { shade::CARD };
-        let plot = Rect::new(area.x, area.y + top_pad, (area.w - gutter).max(1.0), (area.h - footer - top_pad).max(1.0));
+        let area = Rect::new(x, y, w, self.height);
+        let top_pad = line_height(Typo::CAPTION) + 6.0;
+        let plot = Rect::new(x, y + top_pad, w.max(1.0), (self.height - top_pad).max(1.0));
         let key = id(self.key);
         let hovering = ui.hovered(area);
-
-        // While the pointer is over it, the chart holds still.
-        if !hovering {
-            ui.state.charts.remove(&key);
+        let view = self.view(ui, key, hovering);
+        let frame = Frame { plot, start: view.end - self.window, window: self.window, baseline: self.baseline, top: view.top };
+        let threshold = self.gap_threshold(&view.series);
+        let reading = ui.mouse.filter(|_| hovering).and_then(|m| self.reading_at(m.x, &view.series, &frame, threshold));
+        if reading.is_some() && !view.held {
+            ui.state.charts.insert(key, Hold { end: self.end, series: self.series.clone(), top: view.top, window: self.window });
         }
-        let held = ui.state.charts.get(&key).filter(|h| h.window == self.window).cloned();
-        let series: Vec<Series> = held.as_ref().map_or_else(|| self.series.clone(), |h| h.series.clone());
-        let top = held.as_ref().map_or_else(|| self.top_value(&series), |h| h.top);
-        let end = held.as_ref().map_or(self.end, |h| h.end);
-        let legend_values = if held.is_some() { held.as_ref().and_then(|h| h.legend.clone()) } else { self.legend.clone() };
-        let start = end - self.window;
-        let threshold = self.gap_threshold(&series);
-        let fx = |date: f64| plot.x + (date - start) / self.window * plot.w;
-        let baseline = self.baseline;
-        let mirrored = self.mirrored;
-        let fy = |value: f64, index: usize| {
-            let span = (top - baseline).max(f64::MIN_POSITIVE);
-            let f = ((value - baseline) / span).clamp(0.0, 1.0);
-            if !mirrored {
-                plot.max_y() - f * plot.h
-            } else if index == 0 {
-                plot.mid_y() - f * plot.h / 2.0
-            } else {
-                plot.mid_y() + f * plot.h / 2.0
-            }
-        };
-
-        // What is under the pointer.
-        let reading = ui.mouse.filter(|_| hovering).and_then(|m| {
-            let reference = &series.first()?.points;
-            if reference.is_empty() || m.x > plot.max_x() + 6.0 {
-                return None;
-            }
-            let target = start + (m.x - plot.x) / plot.w * self.window;
-            // Off either end of the line there is nothing to read, however near a reading is.
-            let mut spacings: Vec<f64> = reference.windows(2).map(|w| w[1].date - w[0].date).collect();
-            spacings.sort_by(f64::total_cmp);
-            let slack = spacings.get(spacings.len() / 2).copied().unwrap_or(0.0).max(self.window / plot.w * 6.0);
-            if target < reference[0].date - slack || target > reference[reference.len() - 1].date + slack {
-                return None;
-            }
-            let (best, distance) = reference
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (i, (p.date - target).abs()))
-                .min_by(|a, b| a.1.total_cmp(&b.1))?;
-            if distance > threshold {
-                return None;
-            }
-            let date = reference[best].date;
-            let values = series
-                .iter()
-                .map(|s| {
-                    if best < s.points.len() && s.points[best].date == date {
-                        s.points[best].value
-                    } else {
-                        s.points.iter().min_by(|a, b| (a.date - date).abs().total_cmp(&(b.date - date).abs())).map_or(0.0, |p| p.value)
-                    }
-                })
-                .collect();
-            Some(Reading { x: fx(date), date, values })
-        });
-        if reading.is_some() && held.is_none() {
-            ui.state.charts.insert(
-                key,
-                Hold { end: self.end, series: self.series.clone(), top, legend: self.legend.clone(), window: self.window },
-            );
-        }
-
-        // The row above the plot: the key at rest, the reading under the pointer while pointing.
-        let ly = y + legend_h / 2.0;
-        let ty = y + (legend_h - caption_h) / 2.0;
-        if bare {
-            // No row above a bare plot.
-        } else if let Some(r) = &reading {
-            let mut cx = x;
-            cx += ui.p.text(&time_label(r.date, self.window), Typo::CAPTION, shade::TEXT2, cx, ty) + 14.0;
-            for (i, s) in series.iter().enumerate() {
-                cx += series_key(ui, s.color, s.filled || self.mirrored, cx, ly) + 6.0;
-                cx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, cx, ty) + 6.0;
-                cx += ui.p.text(&(self.format)(r.values[i]), Typo::CAPTION_STRONG, shade::TEXT, cx, ty) + 14.0;
-            }
-        } else if !self.mirrored && (series.len() > 1 || legend_values.is_some()) {
-            let mut cx = x;
-            for (i, s) in series.iter().enumerate() {
-                cx += series_key(ui, s.color, s.filled, cx, ly) + 6.0;
-                cx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, cx, ty) + 6.0;
-                let v = legend_values.as_ref().and_then(|l| l.get(i).cloned()).or_else(|| s.points.last().map(|p| (self.format)(p.value)));
-                if let Some(v) = v {
-                    cx += ui.p.text(&v, Typo::CAPTION_STRONG, shade::TEXT, cx, ty);
-                }
-                cx += 14.0;
-            }
-        }
-
-        // Bare: the floor, and the top with its figure sitting on it at the right.
-        if bare {
-            let base_y = (if self.mirrored { plot.mid_y() } else { plot.max_y() }).round() + 0.5;
-            ui.p.hline(plot.x, base_y - 0.5, plot.w, shade::LINE);
-            let top_y = plot.y.round() + 0.5;
-            let path = Path::new();
-            path.move_to(Point::new(plot.x, top_y));
-            path.line_to(Point::new(plot.max_x(), top_y));
-            ui.p.stroke_dashed(&path, shade::LINE, 1.0, &[2.0, 4.0]);
-            // Two halves: the bottom edge is as far below as the top is above.
-            if self.mirrored {
-                let bottom_y = plot.max_y().round() - 0.5;
-                let path = Path::new();
-                path.move_to(Point::new(plot.x, bottom_y));
-                path.line_to(Point::new(plot.max_x(), bottom_y));
-                ui.p.stroke_dashed(&path, shade::LINE, 1.0, &[2.0, 4.0]);
-            }
-            let label = axis_label(&(self.format)(top), top == 0.0);
-            let lw = ui.p.text_width(&label, Typo::CAPTION);
-            ui.p.text(&label, Typo::CAPTION, shade::TEXT3, plot.max_x() - lw, top_y - caption_h - 3.0);
-            // Lines drawn over one another: which is which, on the left of the same row, the
-            // last drawn (the one in front) first.
-            if !self.mirrored && series.len() > 1 {
-                let ly = top_y - caption_h - 3.0;
-                let mut kx = plot.x;
-                for s in series.iter().rev() {
-                    let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
-                    kx += series_key(ui, color, true, kx, ly + caption_h / 2.0) + 6.0;
-                    kx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, kx, ly) + 16.0;
-                }
-            }
-        }
-        // Three rules, each labelled: the floor, the middle and the top.
-        for step in (0..=2).filter(|_| !bare) {
-            let f = step as f64 / 2.0;
-            let line_y = (plot.max_y() - f * plot.h).round() + 0.5;
-            let is_base = if self.mirrored { step == 1 } else { step == 0 };
-            let path = Path::new();
-            path.move_to(Point::new(plot.x, line_y));
-            path.line_to(Point::new(plot.max_x(), line_y));
-            if is_base {
-                ui.p.stroke(&path, shade::LINE_STRONG, 1.0);
-            } else {
-                ui.p.stroke_dashed(&path, shade::LINE, 1.0, &[2.0, 3.0]);
-            }
-            let value = if self.mirrored {
-                if step == 1 { 0.0 } else { top }
-            } else {
-                self.baseline + (top - self.baseline) * f
-            };
-            let label = axis_label(&(self.format)(value), value == 0.0);
-            let lw = ui.p.text_width(&label, Typo::CAPTION);
-            ui.p.text(&label, Typo::CAPTION, shade::TEXT3, x + w - lw, line_y - caption_h / 2.0);
-        }
-
-        // Time labels on divisions that land on round times.
-        let divisions = divisions(self.window);
-        for step in (0..=divisions).filter(|_| !bare) {
-            let f = step as f64 / divisions as f64;
-            let label = if step == divisions {
-                if held.is_some() { velm_core::time::format(end, "%H:%M:%S") } else { "now".into() }
-            } else {
-                format!("−{}", span(self.window * (1.0 - f), self.window))
-            };
-            let lw = ui.p.text_width(&label, Typo::CAPTION);
-            let lx = plot.x + f * plot.w;
-            let lx = if step == 0 {
-                lx
-            } else if step == divisions {
-                lx - lw
-            } else {
-                lx - lw / 2.0
-            };
-            ui.p.text(&label, Typo::CAPTION, shade::TEXT3, lx, plot.max_y() + 5.0);
-        }
-
-        if series.iter().all(|s| s.points.is_empty()) {
-            ui.p.text_in(self.empty_text, Typo::BODY, shade::TEXT3, plot, Align::Center, Truncate::Tail);
-        } else if !self.quiet_text.is_empty() && series.iter().flat_map(|s| &s.points).all(|p| p.value - self.baseline <= (top - self.baseline) * 0.01) {
-            // Said with the bound it was judged by: every sample under 1% of the axis.
-            let text = format!("{}: every sample under {}", self.quiet_text, (self.format)(self.baseline + (top - self.baseline) * 0.01));
-            ui.p.text_in(&text, Typo::BODY, shade::TEXT3, plot, Align::Center, Truncate::Tail);
-        }
-
-        ui.p.save();
-        ui.p.clip(plot.inset(0.0, -2.0));
-        let segments = |points: &[TimedValue]| -> Vec<Vec<TimedValue>> {
-            let mut out: Vec<Vec<TimedValue>> = Vec::new();
-            let mut cur: Vec<TimedValue> = Vec::new();
-            for p in points {
-                if cur.last().is_some_and(|l| p.date - l.date > threshold) {
-                    out.push(std::mem::take(&mut cur));
-                }
-                cur.push(*p);
-            }
-            if !cur.is_empty() {
-                out.push(cur);
-            }
-            out
-        };
-        let mut markers: Vec<(Point, Color)> = Vec::new();
-        for (index, s) in series.iter().enumerate() {
-            let floor_y = if self.mirrored { plot.mid_y() } else { plot.max_y() };
-            for seg in segments(&s.points) {
-                let pts: Vec<Point> = seg.iter().map(|p| Point::new(fx(p.date), fy(p.value, index))).collect();
-                let fade = if self.mirrored {
-                    Some(if index == 0 { (plot.y, plot.mid_y()) } else { (plot.max_y(), plot.mid_y()) })
-                } else {
-                    None
-                };
-                let filled = s.filled || self.mirrored;
-                if self.zones.is_empty() {
-                    draw_line(ui, &pts, floor_y, s.color, filled, self.stepped, plot, fade, self.layered && index > 0);
-                    continue;
-                }
-                // The wash underneath in one piece, in the colour of where the line is now: cut
-                // into zones, a line wavering about a threshold would stripe it.
-                if filled && let Some(last) = seg.last() {
-                    draw_area(ui, &pts, floor_y, zone_color(&self.zones, last.value), self.stepped, plot, fade, self.layered && index > 0);
-                }
-                // The line itself, drawn once per zone and kept to that zone's stretches.
-                let xs: Vec<f64> = pts.iter().map(|p| p.x).collect();
-                let zs: Vec<usize> = seg.iter().map(|p| zone_of(&self.zones, p.value)).collect();
-                let last_x = xs.last().copied().unwrap_or(plot.max_x());
-                for (from, to, z) in zone_runs(&xs, &zs, plot.x - 4.0, last_x + 4.0) {
-                    ui.p.save();
-                    ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
-                    draw_line(ui, &pts, floor_y, self.zones[z].1, false, self.stepped, plot, fade, false);
-                    ui.p.restore();
-                }
-            }
-            // The newest reading is marked, tying the end of the line to the figure above it.
-            if held.is_none() && let Some(last) = s.points.last() && self.end - last.date < threshold {
-                markers.push((Point::new(fx(last.date), fy(last.value, index)), self.ink(s, last.value)));
-            }
-        }
-        ui.p.restore();
-        for (c, color) in markers {
-            ui.p.circle(c, 4.0, halo);
-            ui.p.circle(c, 2.5, color);
-        }
-
-        if self.mirrored && series.len() == 2 && bare {
-            // Which half is which: each series' key and name in its own half. The figures are
-            // the page's to show.
-            let th = line_height(Typo::CAPTION);
-            for (i, top_edge) in [(0usize, true), (1usize, false)] {
-                let ty = if top_edge { plot.y + 8.0 } else { plot.max_y() - 8.0 - th };
-                let kw = series_key(ui, series[i].color, true, plot.x, ty + th / 2.0);
-                ui.p.text(&series[i].name, Typo::CAPTION, shade::TEXT2, plot.x + kw + 6.0, ty);
-            }
-        }
-        if self.mirrored && series.len() == 2 && !bare {
-            // Which half is which, said on the plot itself.
-            for (i, top_edge) in [(0usize, true), (1usize, false)] {
-                let figure = legend_values
-                    .as_ref()
-                    .and_then(|l| l.get(i).cloned())
-                    .or_else(|| series[i].points.last().map(|p| (self.format)(p.value)));
-                let caption = figure.map_or_else(|| series[i].name.clone(), |f| format!("{} {}", series[i].name, f));
-                let (tw, th) = ui.p.measure(&caption, Typo::CAPTION);
-                let ty = if top_edge { plot.y + 3.0 } else { plot.max_y() - 3.0 - th };
-                ui.p.fill_round(Rect::new(plot.x + 1.0, ty - 1.0, tw + 6.0, th + 2.0), 3.0, shade::CARD);
-                ui.p.text(&caption, Typo::CAPTION, shade::TEXT2, plot.x + 4.0, ty);
-            }
-        }
-
+        self.draw_frame(ui, &view, plot);
+        self.draw_notice(ui, &view, plot);
+        self.draw_lines(ui, &view, &frame, threshold);
         if let Some(r) = &reading {
             ui.p.vline(r.x, plot.y, plot.h, shade::LINE_STRONG);
-            for (i, s) in series.iter().enumerate() {
-                let v = r.values[i];
-                let c = Point::new(r.x, fy(v, i));
-                ui.p.circle(c, 4.5, halo);
-                ui.p.circle(c, 3.0, self.ink(s, v));
+            for (s, &v) in view.series.iter().zip(&r.values) {
+                marker(ui, Point::new(r.x, frame.y(v)), 4.5, 3.0, self.ink(s, v));
             }
         }
         // The plot answers the pointer, so the page knows to redraw as it moves.
         ui.hit(key, area, None);
-        (total, reading.map(|r| (r.date, r.values)))
+        (self.height, reading.map(|r| (r.date, r.values)))
+    }
+
+    /// While the pointer is over it, the chart holds still: it draws what it held when the
+    /// pointer came.
+    fn view(&self, ui: &mut Ui, key: u64, hovering: bool) -> View {
+        if !hovering {
+            ui.state.charts.remove(&key);
+        }
+        match ui.state.charts.get(&key).filter(|h| h.window == self.window) {
+            Some(h) => View { series: h.series.clone(), top: h.top, end: h.end, held: true },
+            None => View { series: self.series.clone(), top: self.top_value(&self.series), end: self.end, held: false },
+        }
+    }
+
+    /// The reading nearest the pointer at `mouse_x`, if one is close enough. Off either end of
+    /// the line, or in a gap it doesn't bridge, there is nothing to read.
+    fn reading_at(&self, mouse_x: f64, series: &[Series], frame: &Frame, threshold: f64) -> Option<Reading> {
+        let reference = &series.first()?.points;
+        let (first, last) = (reference.first()?, reference.last()?);
+        if mouse_x > frame.plot.max_x() + 6.0 {
+            return None;
+        }
+        let target = frame.start + (mouse_x - frame.plot.x) / frame.plot.w * self.window;
+        let slack = median_spacing(reference).unwrap_or(0.0).max(self.window / frame.plot.w * 6.0);
+        if target < first.date - slack || target > last.date + slack {
+            return None;
+        }
+        let distance = |p: &TimedValue, to: f64| (p.date - to).abs();
+        let best = (0..reference.len()).min_by(|&a, &b| distance(&reference[a], target).total_cmp(&distance(&reference[b], target)))?;
+        if distance(&reference[best], target) > threshold {
+            return None;
+        }
+        let date = reference[best].date;
+        // Each series' value at that moment: at the same index when the series line up, else
+        // its nearest reading.
+        let values = series
+            .iter()
+            .map(|s| match s.points.get(best) {
+                Some(p) if p.date == date => p.value,
+                _ => s.points.iter().min_by(|a, b| distance(a, date).total_cmp(&distance(b, date))).map_or(0.0, |p| p.value),
+            })
+            .collect();
+        Some(Reading { x: frame.x(date), date, values })
+    }
+
+    /// The floor, and the top with its figure sitting on it at the right. Lines drawn over one
+    /// another are named on the left of the same row, the last drawn (the one in front) first.
+    fn draw_frame(&self, ui: &Ui, view: &View, plot: Rect) {
+        let caption_h = line_height(Typo::CAPTION);
+        ui.p.hline(plot.x, plot.max_y().round(), plot.w, shade::LINE);
+        let top_y = plot.y.round() + 0.5;
+        dashed_rule(ui, plot, top_y);
+        let label = axis_label(&(self.format)(view.top), view.top == 0.0);
+        let label_y = top_y - caption_h - 3.0;
+        ui.p.text(&label, Typo::CAPTION, shade::TEXT3, plot.max_x() - ui.p.text_width(&label, Typo::CAPTION), label_y);
+        if view.series.len() > 1 {
+            let mut kx = plot.x;
+            for s in view.series.iter().rev() {
+                let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
+                kx += series_key(ui, color, kx, label_y + caption_h / 2.0) + 6.0;
+                kx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, kx, label_y) + 16.0;
+            }
+        }
+    }
+
+    /// Said over the plot when there is nothing to draw, or when every reading sits on the
+    /// floor, so a resting line is not taken for a missing one.
+    fn draw_notice(&self, ui: &Ui, view: &View, plot: Rect) {
+        let points = || view.series.iter().flat_map(|s| &s.points);
+        // Judged, and said, against 1% of the axis.
+        let span = view.top - self.baseline;
+        let text = if points().next().is_none() {
+            self.empty_text.to_string()
+        } else if !self.quiet_text.is_empty() && points().all(|p| p.value - self.baseline <= span * 0.01) {
+            format!("{}: every sample under {}", self.quiet_text, (self.format)(self.baseline + span * 0.01))
+        } else {
+            return;
+        };
+        ui.p.text_in(&text, Typo::BODY, shade::TEXT3, plot, Align::Center, Truncate::Tail);
+    }
+
+    /// Each series, broken where readings pause for longer than `threshold`, and the newest
+    /// reading marked, tying the end of the line to the figure above it.
+    fn draw_lines(&self, ui: &Ui, view: &View, frame: &Frame, threshold: f64) {
+        let plot = frame.plot;
+        let mut markers: Vec<(Point, Color)> = Vec::new();
+        ui.p.save();
+        ui.p.clip(plot.inset(0.0, -2.0));
+        for (index, s) in view.series.iter().enumerate() {
+            let solid = self.layered && index > 0;
+            for run in s.points.chunk_by(|a, b| b.date - a.date <= threshold) {
+                let pts: Vec<Point> = run.iter().map(|p| Point::new(frame.x(p.date), frame.y(p.value))).collect();
+                if self.zones.is_empty() {
+                    draw_line(ui, &pts, plot, s.color, true, self.stepped, solid);
+                    continue;
+                }
+                // The wash underneath in one piece, in the colour of where the line is now: cut
+                // into zones, a line wavering about a threshold would stripe it.
+                if let Some(last) = run.last() {
+                    draw_area(ui, &pts, plot, zone_color(&self.zones, last.value), self.stepped, solid);
+                }
+                // The line itself, drawn once per zone and kept to that zone's stretches.
+                let xs: Vec<f64> = pts.iter().map(|p| p.x).collect();
+                let zs: Vec<usize> = run.iter().map(|p| zone_of(&self.zones, p.value)).collect();
+                let last_x = xs.last().copied().unwrap_or(plot.max_x());
+                for (from, to, z) in zone_runs(&xs, &zs, plot.x - 4.0, last_x + 4.0) {
+                    ui.p.save();
+                    ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
+                    draw_line(ui, &pts, plot, self.zones[z].1, false, self.stepped, false);
+                    ui.p.restore();
+                }
+            }
+            if !view.held && let Some(last) = s.points.last() && self.end - last.date < threshold {
+                markers.push((Point::new(frame.x(last.date), frame.y(last.value)), self.ink(s, last.value)));
+            }
+        }
+        ui.p.restore();
+        for (at, color) in markers {
+            marker(ui, at, 4.0, 2.5, color);
+        }
     }
 }
 
-/// A line through the points, filled down to `floor_y` with a fading gradient when `filled`.
-fn draw_line(ui: &Ui, points: &[Point], floor_y: f64, color: Color, filled: bool, stepped: bool, plot: Rect, fade: Option<(f64, f64)>, solid: bool) {
+/// A dot ringed in the page's shade, so it stands clear of the line it sits on.
+fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
+    ui.p.circle(at, ring, shade::BASE);
+    ui.p.circle(at, dot, color);
+}
+
+/// A line through the points, filled down to the plot's floor with a fading gradient when
+/// `filled`. `solid`: a line drawn over another, filled more solidly so the two read apart.
+fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, filled: bool, stepped: bool, solid: bool) {
     let Some(first) = points.first() else { return };
     if points.len() == 1 {
         ui.p.circle(*first, 4.0, shade::CARD);
@@ -603,14 +440,14 @@ fn draw_line(ui: &Ui, points: &[Point], floor_y: f64, color: Color, filled: bool
         return;
     }
     if filled {
-        draw_area(ui, points, floor_y, color, stepped, plot, fade, solid);
+        draw_area(ui, points, plot, color, stepped, solid);
     }
     let line = if stepped { Path::rounded(&Path::step_corners(points), 2.5) } else { Path::smooth(points) };
     ui.p.stroke(&line, color, 1.6);
 }
 
 /// The wash under a line, fading toward the floor.
-fn draw_area(ui: &Ui, points: &[Point], floor_y: f64, color: Color, stepped: bool, plot: Rect, fade: Option<(f64, f64)>, solid: bool) {
+fn draw_area(ui: &Ui, points: &[Point], plot: Rect, color: Color, stepped: bool, solid: bool) {
     if points.len() < 2 {
         return;
     }
@@ -618,13 +455,11 @@ fn draw_area(ui: &Ui, points: &[Point], floor_y: f64, color: Color, stepped: boo
     let corners = if stepped { Path::step_corners(points) } else { Vec::new() };
     let area = if stepped { Path::rounded(&corners, 2.5) } else { Path::smooth(points) };
     let points: &[Point] = if stepped { &corners } else { points };
-    area.line_to(Point::new(points[points.len() - 1].x, floor_y));
-    area.line_to(Point::new(points[0].x, floor_y));
+    area.line_to(Point::new(points[points.len() - 1].x, plot.max_y()));
+    area.line_to(Point::new(points[0].x, plot.max_y()));
     area.close();
-    let (from, to) = fade.unwrap_or((plot.y, plot.max_y()));
-    // A line drawn over another fills more solidly, so the two areas read as two.
     let (top, bottom) = if solid { (0.62, 0.3) } else if stepped { (0.3, 0.03) } else { (0.24, 0.03) };
-    ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), from, to);
+    ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), plot.y, plot.max_y());
 }
 
 /// Scale bounds for a sparkline: the range this window of readings would be drawn over alone.

@@ -1,20 +1,24 @@
 //! The apps that are running, ranked by one thing at a time. A row opens in place to show how the
 //! app has been doing and what can be done about it.
 
-use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, is_idle, metric_heads, percent_text, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
+mod control;
+
+use control::Target;
+use super::common::{app_icon, cpu_share, draw_cells, figure, figures_x, flip, is_idle, metric_heads, percent_text, tip_if_cut, Cell, COLUMNS, COLUMN_GAP, COLUMN_W};
 use super::text::plural;
-use crate::app::{ask, App, Pending};
+use crate::app::App;
 use crate::store::{AppMetric, AppSection, Selection};
 use crate::ui::chart::step_chart;
-use crate::ui::ctx::{action, id, Action, Ui};
+use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{metrics, shade, status, Typo};
-use crate::ui::widgets::{chip, chip_width, disclosure, empty_state, icon_pill, on_baseline, page_header, pill, pill_icon, pill_icon_width, pill_width, popover_surface, row_button, rule, show_more, tag};
+use crate::ui::widgets::{
+    chip, chip_width, disclosure, empty_state, icon_pill, on_baseline, page_header, pill, pill_icon, pill_icon_width, pill_width, popover_surface,
+    row_button, rule, show_more, tag,
+};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use velm_core::format as fmt;
-use velm_core::inspector::ProcessAction;
 use velm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
 use velm_core::query::{ProcessQuery, QuerySubject};
 
@@ -99,6 +103,49 @@ pub fn app_subject(a: &AppGroup, members: &[&ProcessSample], ports_by_pid: &Hash
     }
 }
 
+/// What a filter tests one process against.
+fn process_subject(m: &ProcessSample, ports_by_pid: &HashMap<Pid, Vec<u16>>) -> QuerySubject {
+    QuerySubject {
+        name: m.name.clone(),
+        path: m.path.clone(),
+        cpu: m.cpu,
+        memory: m.memory,
+        power: m.power,
+        network: m.net_in_rate + m.net_out_rate,
+        disk: m.disk_read_rate + m.disk_write_rate,
+        pids: vec![m.pid],
+        users: vec![m.user.clone()],
+        is_suspended: m.is_suspended,
+        ports: ports_by_pid.get(&m.pid).cloned().unwrap_or_default(),
+        is_restricted: false,
+    }
+}
+
+/// How a filter matches an app: not at all, as a whole, or through some of its processes only.
+enum Match {
+    No,
+    Whole,
+    Some(Vec<Pid>),
+}
+
+/// Whether a filter matches an app, and when it singles out some of its processes, which.
+fn match_app(query: &ProcessQuery, a: &AppGroup, members: &[&ProcessSample], ports_by_pid: &HashMap<Pid, Vec<u16>>) -> Match {
+    let subject = app_subject(a, members, ports_by_pid);
+    let whole = |yes: bool| if yes { Match::Whole } else { Match::No };
+    // A search that names one process points at that process.
+    if query.matches(&subject, false, false) && !query.targets_members() {
+        return Match::Whole;
+    }
+    if !query.has_identity_terms() {
+        return Match::No;
+    }
+    let matching: Vec<Pid> = members.iter().filter(|m| query.matches(&process_subject(m, ports_by_pid), true, false)).map(|m| m.pid).collect();
+    if matching.is_empty() || !query.matches(&subject, false, true) {
+        return whole(query.matches(&subject, false, false));
+    }
+    if matching.len() < members.len() { Match::Some(matching) } else { Match::Whole }
+}
+
 struct Listing<'a> {
     sections: Vec<(AppSection, Vec<&'a AppGroup>, bool)>,
     order: Vec<String>,
@@ -124,45 +171,14 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
                 return true;
             }
             let members: Vec<&ProcessSample> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
-            let subject = app_subject(a, &members, &ports_by_pid);
-            // A search that names one process points at that process.
-            if query.matches(&subject, false, false) && !query.targets_members() {
-                return true;
+            match match_app(&query, a, &members, &ports_by_pid) {
+                Match::No => false,
+                Match::Whole => true,
+                Match::Some(pids) => {
+                    partial.insert(a.id.clone(), pids);
+                    true
+                }
             }
-            if !query.has_identity_terms() {
-                return false;
-            }
-            let matching: Vec<Pid> = members
-                .iter()
-                .filter(|m| {
-                    query.matches(
-                        &QuerySubject {
-                            name: m.name.clone(),
-                            path: m.path.clone(),
-                            cpu: m.cpu,
-                            memory: m.memory,
-                            power: m.power,
-                            network: m.net_in_rate + m.net_out_rate,
-                            disk: m.disk_read_rate + m.disk_write_rate,
-                            pids: vec![m.pid],
-                            users: vec![m.user.clone()],
-                            is_suspended: m.is_suspended,
-                            ports: ports_by_pid.get(&m.pid).cloned().unwrap_or_default(),
-                            is_restricted: false,
-                        },
-                        true,
-                        false,
-                    )
-                })
-                .map(|m| m.pid)
-                .collect();
-            if matching.is_empty() || !query.matches(&subject, false, true) {
-                return query.matches(&subject, false, false);
-            }
-            if matching.len() < members.len() {
-                partial.insert(a.id.clone(), matching);
-            }
-            true
         })
         .collect();
     let m = metric(app);
@@ -203,8 +219,9 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
     out
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    // Showing a row another page asked for: clear what could hide it, open its section.
+/// Carries out a request to show a row, on the measuring pass: clears what could hide it and
+/// opens its section. Then forgets the open process lists of apps down to one process.
+fn settle_requests(app: &mut App, ui: &Ui) {
     if app.store.apps_requests.reveal && ui.dry() {
         app.store.apps_requests.reveal = false;
         set_search(app, String::new());
@@ -223,21 +240,30 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     for s in single {
         app.store.apps_expanded.remove(&s);
     }
+}
 
+/// Holds the order of the rows while the pointer is over them (from `list_top` down), so a row
+/// doesn't move out from under it; lets it go as the pointer leaves.
+fn hold_order(app: &mut App, ui: &Ui, list_top: f64, x: f64, w: f64) {
+    let hovering = ui.mouse.is_some_and(|m| m.y >= list_top && m.x >= x - 10.0 && m.x <= x + w + 10.0);
+    if ui.dry() && hovering {
+        return;
+    }
+    let state = &mut app.page_state.apps;
+    if !hovering {
+        state.held = None;
+    } else if state.held.is_none() {
+        state.held = Some(state.order.clone());
+    }
+}
+
+pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    settle_requests(app, ui);
     // The rows start under the title, the column names and their rule. The column names are not
     // part of the list: the order holds still only while the pointer is over the rows themselves,
     // so a click on a column name re-sorts at once.
     let list_top = y + metrics::HEADER_H + super::common::TABLE_HEAD_H;
-    let hovering = ui.mouse.is_some_and(|m| m.y >= list_top && m.x >= x - 10.0 && m.x <= x + w + 10.0);
-    if !ui.dry() || !hovering {
-        if hovering {
-            if app.page_state.apps.held.is_none() {
-                app.page_state.apps.held = Some(app.page_state.apps.order.clone());
-            }
-        } else {
-            app.page_state.apps.held = None;
-        }
-    }
+    hold_order(app, ui, list_top, x, w);
     let held = app.page_state.apps.held.clone();
     let procs = app.store.snapshot.processes.clone();
     let l = listing(app, &procs, held.as_ref());
@@ -288,11 +314,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             let can_fold = !l.filtering;
             let k = *kind;
             let count = apps.len().to_string();
-            disclosure(ui, &format!("apps.section.{}", section_title(*kind)), section_title(*kind), Some(&count), *is_open, lx + 10.0, cy, 30.0, can_fold.then(|| action(move |app: &mut App| {
-                if !app.store.apps_collapsed.remove(&k) {
-                    app.store.apps_collapsed.insert(k);
-                }
-            })));
+            let fold = can_fold.then(|| action(move |app: &mut App| flip(&mut app.store.apps_collapsed, k)));
+            let title = section_title(*kind);
+            disclosure(ui, &format!("apps.section.{title}"), title, Some(&count), *is_open, lx + 10.0, cy, 30.0, fold);
             cy += 30.0;
         }
         if !is_open {
@@ -352,7 +376,7 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
         let chip_room = if a.is_suspended { chip_width(ui, "Suspended") + 8.0 } else { 0.0 };
         tip_if_cut(ui, &a.name, Typo::ROW, cols_x - COLUMN_GAP - (x + NAME_COLUMN) - chip_room);
         let menu_app = a.clone();
-        ui.menu(action(move |app: &mut App| app_menu(app, &menu_app, true)));
+        ui.menu(action(move |app: &mut App| control::menu(Target::app(&app.store, &menu_app), true)));
         let mid = y + ROW_H / 2.0;
         app_icon(ui, a.bundle_path.as_deref(), x + INSET, mid, ICON);
         let name_x = x + NAME_COLUMN;
@@ -425,18 +449,16 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     let sh = metrics::SMALL_CONTROL;
     let more = Rect::new(x + w - sh, cy, sh, sh);
     let ma = a.clone();
-    icon_pill(ui, &format!("apps.more.{}", a.id), more, "ellipsis", 12.0, Some(action(move |app: &mut App| app_menu(app, &ma, false))));
+    icon_pill(ui, &format!("apps.more.{}", a.id), more, "ellipsis", 12.0, Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
     // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
     let (qa, restricted) = (a.clone(), a.is_restricted());
-    let quit = action(move |app: &mut App| {
-        let members = app.store.processes_in(&qa).into_iter().cloned().collect::<Vec<_>>();
-        if restricted { quit_as_admin(&qa.name, qa.is_system, members, false) } else { ask(quit_app(&qa, &members)) }
-    });
+    let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), false));
     let lock = restricted.then_some("lock.fill");
     let qw = if restricted { pill_icon_width(ui, "Quit", true) } else { pill_width(ui, "Quit", true) };
     pill_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, "Quit", true, true, Some(quit));
     if restricted {
-        ui.tip(if a.is_system { "Runs from a macOS system path. Sending it SIGTERM needs an administrator's password." } else { "Owned by another user. Sending it SIGTERM needs an administrator's password." });
+        let whose = if a.is_system { "Runs from a macOS system path" } else { "Owned by another user" };
+        ui.tip(&format!("{whose}. Sending it SIGTERM needs an administrator's password."));
     }
     cy += sh;
     if a.process_count() > 1 {
@@ -493,7 +515,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
             tip_if_cut(ui, &p.name, Typo::BODY, room);
         }
         let mp = (*p).clone();
-        ui.menu(action(move |_app: &mut App| process_menu(&mp)));
+        ui.menu(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
         let mut nx = x;
         nx += ui.p.text_in(&name, Typo::BODY, shade::TEXT, Rect::new(nx, cy, room, PROC_ROW), Align::Left, Truncate::Tail) + 8.0;
         // The number sits on the name's baseline, not merely centred beside it.
@@ -518,11 +540,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
     if members.len() > 8 {
         cy += 8.0;
         let aid = a.id.clone();
-        cy += show_more(ui, &format!("apps.procs.all.{}", a.id), members.len(), show_all, x, cy, action(move |app: &mut App| {
-            if !app.page_state.apps.show_all.remove(&aid) {
-                app.page_state.apps.show_all.insert(aid.clone());
-            }
-        }));
+        cy += show_more(ui, &format!("apps.procs.all.{}", a.id), members.len(), show_all, x, cy, action(move |app: &mut App| flip(&mut app.page_state.apps.show_all, aid.clone())));
     }
     cy - y
 }
@@ -654,250 +672,4 @@ pub fn key(app: &mut App, code: u16) -> bool {
         }
         _ => false,
     }
-}
-
-// MARK: Process control
-
-/// Said before stopping anything macOS itself runs.
-fn system_warning(name: &str, is_system: bool) -> String {
-    if is_system { format!("{name} is part of macOS. Stopping it can log you out or restart parts of the system. ") } else { String::new() }
-}
-
-fn still_running(p: &ProcessSample) -> bool {
-    ProcessAction::is_still_running(p.pid, p.start_time)
-}
-
-/// Sends a signal to each process that is still the one meant.
-fn send(action: ProcessAction, processes: &[ProcessSample]) -> bool {
-    let current: Vec<&ProcessSample> = processes.iter().filter(|p| still_running(p)).collect();
-    if current.is_empty() {
-        return true;
-    }
-    let mut ok = false;
-    for p in current {
-        ok = action.send(p.pid) || ok;
-        // A suspended process cannot act on a request to quit until it runs again.
-        if action == ProcessAction::Terminate && p.is_suspended {
-            ProcessAction::Resume.send(p.pid);
-        }
-    }
-    ok
-}
-
-fn owned(members: &[ProcessSample]) -> Vec<ProcessSample> {
-    let me = std::process::id() as Pid;
-    members.iter().filter(|m| !m.is_restricted && m.pid != me).cloned().collect()
-}
-
-/// Things an app started that are not part of it: stopping the group stops these too.
-fn also_stops(a: &AppGroup, members: &[ProcessSample]) -> String {
-    let Some(bundle) = &a.bundle_path else { return String::new() };
-    let mut outside: Vec<String> = owned(members).into_iter().filter(|m| !m.path.starts_with(&format!("{bundle}/"))).map(|m| m.name).collect();
-    outside.sort();
-    outside.dedup();
-    if outside.is_empty() {
-        return String::new();
-    }
-    let named = outside.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-    let more = if outside.len() > 3 { format!(" and {} more.", outside.len() - 3) } else { ".".into() };
-    format!(" This includes what it started: {named}{more}")
-}
-
-fn left_alone(members: &[ProcessSample]) -> String {
-    let others = members.len() - owned(members).len();
-    if others == 0 {
-        return String::new();
-    }
-    format!(" {others} belong{} to macOS or another user and {} left alone.", if others == 1 { "s" } else { "" }, if others == 1 { "is" } else { "are" })
-}
-
-pub fn quit_app(a: &AppGroup, members: &[ProcessSample]) -> Pending {
-    let mine = owned(members);
-    if a.bundle_path.is_some() {
-        let mut message = system_warning(&a.name, a.is_system);
-        if a.is_suspended {
-            message += &format!("{} is suspended. Velm resumes it so it can quit. ", a.name);
-        }
-        if a.process_count() > 1 {
-            message += &format!("Its {} processes will close. ", a.process_count());
-        }
-        message += "Velm sends it a quit request, as the Dock's Quit does (SIGTERM if that fails). Unsaved changes may be lost if the app doesn't ask to save them.";
-        let leader = members.iter().find(|m| m.pid == a.leader_pid).or(members.first()).cloned();
-        return Pending {
-            title: format!("Quit {}?", a.name),
-            message,
-            confirm: "Quit".into(),
-            destructive: false,
-            perform: Box::new(move || {
-                let Some(leader) = leader.filter(still_running) else { return true };
-                // A real app is asked to quit the way the Dock would ask it.
-                let asked = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(leader.pid).is_some_and(|r| r.terminate())
-                    || ProcessAction::Terminate.send(leader.pid);
-                for m in mine.iter().filter(|m| m.is_suspended && still_running(m)) {
-                    ProcessAction::Resume.send(m.pid);
-                }
-                asked
-            }),
-        };
-    }
-    let message = system_warning(&a.name, a.is_system)
-        + &if members.len() > 1 { format!("Sends SIGTERM to the {} you own.{}", mine.len(), left_alone(members)) } else { format!("Sends SIGTERM to PID {}.", a.leader_pid) };
-    Pending {
-        title: if members.len() > 1 { format!("Quit {} {} process{}?", mine.len(), a.name, if mine.len() == 1 { "" } else { "es" }) } else { format!("Quit {}?", a.name) },
-        message,
-        confirm: "Quit".into(),
-        destructive: false,
-        perform: Box::new(move || send(ProcessAction::Terminate, &mine)),
-    }
-}
-
-fn force_quit_app(a: &AppGroup, members: &[ProcessSample]) -> Pending {
-    let mine = owned(members);
-    let message = format!(
-        "{}{}{}{} Anything unsaved is lost.",
-        system_warning(&a.name, a.is_system),
-        if mine.len() > 1 { format!("Sends SIGKILL to {} processes: they stop immediately.", mine.len()) } else { "Sends SIGKILL: it stops immediately.".into() },
-        also_stops(a, members),
-        left_alone(members)
-    );
-    Pending { title: format!("Force quit {}?", a.name), message, confirm: "Force Quit".into(), destructive: true, perform: Box::new(move || send(ProcessAction::Kill, &mine)) }
-}
-
-fn suspend_app(suspended: bool, a: &AppGroup, members: &[ProcessSample]) -> Pending {
-    let mine = owned(members);
-    let is_app = a.bundle_path.is_some();
-    let freeze = if is_app {
-        format!("Sends SIGSTOP to its {}: they stop running until SIGCONT. Its windows won't respond meanwhile.", plural(mine.len(), "process"))
-    } else if mine.len() > 1 {
-        format!("Sends SIGSTOP to its {} processes: they stop running until SIGCONT.", mine.len())
-    } else {
-        "Sends SIGSTOP: the process stops running until SIGCONT.".into()
-    };
-    let message = if suspended {
-        format!("{}{}{}{}", system_warning(&a.name, a.is_system), freeze, also_stops(a, members), left_alone(members))
-    } else {
-        format!("Sends SIGCONT to {}: they continue where they stopped.", plural(mine.len(), "process"))
-    };
-    Pending {
-        title: format!("{} {}?", if suspended { "Suspend" } else { "Resume" }, a.name),
-        message,
-        confirm: if suspended { "Suspend" } else { "Resume" }.into(),
-        destructive: false,
-        perform: Box::new(move || send(if suspended { ProcessAction::Suspend } else { ProcessAction::Resume }, &mine)),
-    }
-}
-
-fn quit_process(p: &ProcessSample, force: bool) -> Pending {
-    let target = vec![p.clone()];
-    Pending {
-        title: format!("{} {}?", if force { "Force quit" } else { "Quit" }, p.name),
-        message: format!("{}{}", system_warning(&p.name, p.is_system), if force { format!("Sends SIGKILL to PID {}: it stops immediately. Anything unsaved is lost.", p.pid) } else { format!("Sends SIGTERM to PID {}.", p.pid) }),
-        confirm: if force { "Force Quit" } else { "Quit" }.into(),
-        destructive: force,
-        perform: Box::new(move || send(if force { ProcessAction::Kill } else { ProcessAction::Terminate }, &target)),
-    }
-}
-
-fn suspend_process(suspended: bool, p: &ProcessSample) -> Pending {
-    let target = vec![p.clone()];
-    Pending {
-        title: format!("{} {}?", if suspended { "Suspend" } else { "Resume" }, p.name),
-        message: if suspended { format!("{}Sends SIGSTOP to PID {}: it stops running until SIGCONT.", system_warning(&p.name, p.is_system), p.pid) } else { format!("Sends SIGCONT to PID {}.", p.pid) },
-        confirm: if suspended { "Suspend" } else { "Resume" }.into(),
-        destructive: false,
-        perform: Box::new(move || send(if suspended { ProcessAction::Suspend } else { ProcessAction::Resume }, &target)),
-    }
-}
-
-/// Quits or force quits processes that belong to macOS or another user. macOS asks for an
-/// administrator's password first; Velm never sees it.
-fn quit_as_admin(name: &str, is_system: bool, members: Vec<ProcessSample>, force: bool) {
-    let me = std::process::id() as Pid;
-    let targets: Vec<ProcessSample> = members.into_iter().filter(|m| m.pid > 1 && m.pid != me).collect();
-    let count = targets.len();
-    let logs_out = if targets.iter().any(|m| m.name == "WindowServer") {
-        "WindowServer draws everything on screen: stopping it logs you out at once, and every app's unsaved work is lost. "
-    } else {
-        ""
-    };
-    let message = format!(
-        "{}{}{}macOS will ask for an administrator's password.",
-        logs_out,
-        system_warning(name, is_system && logs_out.is_empty()),
-        if force {
-            if count > 1 { format!("Sends SIGKILL to its {count} processes. ") } else { "Sends SIGKILL. ".into() }
-        } else if count > 1 {
-            format!("Sends SIGTERM to its {count} processes. ")
-        } else {
-            "Sends SIGTERM. ".into()
-        }
-    );
-    ask(Pending {
-        title: format!("{} {name}?", if force { "Force quit" } else { "Quit" }),
-        message,
-        confirm: if force { "Force Quit" } else { "Quit" }.into(),
-        destructive: true,
-        perform: Box::new(move || {
-            let pids: Vec<String> = targets.iter().filter(|p| still_running(p)).map(|p| p.pid.to_string()).collect();
-            if pids.is_empty() {
-                return true;
-            }
-            // Numbers only, so nothing in the command comes from outside Velm.
-            let command = format!("/bin/kill -s {} {} 2>/dev/null; exit 0", if force { "KILL" } else { "TERM" }, pids.join(" "));
-            // The prompt belongs to another process, so Velm keeps drawing while it is open.
-            crate::app::job(move || {
-                if let Err(Some(e)) = crate::shell::as_root(&command) {
-                    crate::shell::report_failure(format!("macOS didn't allow it. {e}"));
-                }
-            });
-            true
-        }),
-    });
-}
-
-/// An app's actions. The open row's menu leaves out Quit, which has a button of its own.
-fn app_menu(app: &mut App, a: &AppGroup, with_quit: bool) {
-    let members: Vec<ProcessSample> = app.store.processes_in(a).into_iter().cloned().collect();
-    let (a1, m1) = (a.clone(), members.clone());
-    let quit: Rc<dyn Fn(bool) -> Pending> = Rc::new(move |force| if force { force_quit_app(&a1, &m1) } else { quit_app(&a1, &m1) });
-    let (a2, m2) = (a.clone(), members.clone());
-    let suspend: Rc<dyn Fn() -> Pending> = Rc::new(move || suspend_app(!a2.is_suspended, &a2, &m2));
-    let quit_label = with_quit.then(|| format!("Quit {}", a.name));
-    control_menu(&a.name, a.is_system, members, a.is_restricted(), a.is_suspended, [quit_label, Some("Force Quit".into())], quit, suspend, a.bundle_path.clone(), ("Copy Name", a.name.clone()));
-}
-
-fn process_menu(p: &ProcessSample) {
-    let (p1, p2) = (p.clone(), p.clone());
-    let labels = [Some("Quit Process".into()), Some("Force Quit Process".into())];
-    let quit: Rc<dyn Fn(bool) -> Pending> = Rc::new(move |force| quit_process(&p1, force));
-    let suspend: Rc<dyn Fn() -> Pending> = Rc::new(move || suspend_process(!p2.is_suspended, &p2));
-    control_menu(&p.name, p.is_system, vec![p.clone()], p.is_restricted, p.is_suspended, labels, quit, suspend, Some(p.path.clone()), ("Copy PID", p.pid.to_string()));
-}
-
-/// The menu of an app or a process: quitting and force quitting it (behind macOS's password
-/// prompt when it isn't the person's), suspending it, showing it in Finder, copying what names it.
-fn control_menu(name: &str, is_system: bool, members: Vec<ProcessSample>, restricted: bool, suspended: bool, labels: [Option<String>; 2], quit: Rc<dyn Fn(bool) -> Pending>, suspend: Rc<dyn Fn() -> Pending>, finder: Option<String>, copy: (&str, String)) {
-    let mut entries: Vec<(String, Option<Action>)> = Vec::new();
-    for (label, force) in labels.into_iter().zip([false, true]) {
-        let Some(label) = label else { continue };
-        let act = if restricted {
-            let (n, m) = (name.to_string(), members.clone());
-            action(move |_| quit_as_admin(&n, is_system, m.clone(), force))
-        } else {
-            let q = quit.clone();
-            action(move |_| ask(q(force)))
-        };
-        entries.push((label, Some(act)));
-    }
-    if !restricted {
-        entries.push((String::new(), None));
-        entries.push(((if suspended { "Resume" } else { "Suspend" }).into(), Some(action(move |_| ask(suspend())))));
-    }
-    entries.push((String::new(), None));
-    if let Some(path) = finder {
-        entries.push(("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&path)))));
-    }
-    let (label, value) = copy;
-    entries.push((label.into(), Some(action(move |_| crate::app::copy_to_clipboard(&value)))));
-    crate::app::popup_menu(entries);
 }

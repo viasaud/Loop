@@ -63,6 +63,12 @@ pub fn battery_status(b: &BatterySnapshot) -> String {
     b.minutes_remaining.map_or("On battery · estimating time".into(), |m| format!("On battery · {} to empty", fmt::duration(m as f64 * 60.0)))
 }
 
+/// The text with its first letter a capital.
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// "1 agent", "3 agents", "2 processes".
 pub fn plural(n: usize, one: &str) -> String {
     match n {

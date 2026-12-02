@@ -160,7 +160,8 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     ui.p.text_in(&format!("{}:", p.address), Typo::BODY, shade::TEXT3, Rect::new(addr_x, y, ADDRESS_W - pw, LIST_ROW), Align::Right, Truncate::Tail);
 
     if looks_like_web(p) {
-        icon_button(ui, &format!("port.open.{}", p.id()), icon_slot(x, w, mid, 1), "arrow.up.right", &format!("Open localhost:{port} in your browser"), Some(action(move |_| crate::app::open_url(&format!("http://localhost:{port}")))));
+        let open = action(move |_| crate::app::open_url(&format!("http://localhost:{port}")));
+        icon_button(ui, &format!("port.open.{}", p.id()), icon_slot(x, w, mid, 1), "arrow.up.right", &format!("Open localhost:{port} in your browser"), Some(open));
     }
     let started = app.store.snapshot.processes.process(pid).map(|x| x.start_time);
     let (pname, app_name) = (p.process_name.clone(), p.app_name.clone());
@@ -214,7 +215,11 @@ fn macos_line(ui: &mut Ui, ports: &[&ListeningPort], x: f64, y: f64, w: f64) -> 
         .iter()
         .map(|(name, pid, list)| {
             let ports = list.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
-            let tip = if name.starts_with("AirPlay Receiver") { "AirPlay Receiver listens on all addresses. Click to turn it off in System Settings.".to_string() } else { format!("macOS process, PID {pid}") };
+            let tip = if name.starts_with("AirPlay Receiver") {
+                "AirPlay Receiver listens on all addresses. Click to turn it off in System Settings.".to_string()
+            } else {
+                format!("macOS process, PID {pid}")
+            };
             (format!("macos.{name}"), format!("{name} {ports}"), tip)
         })
         .collect();
