@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 
 WARM="${WARM:-10}"
 SECONDS_EACH="${SECONDS_EACH:-30}"
-STATES=("menu bar:--hidden" "overview:--tab overview" "apps:--tab apps" "cpu:--tab cpu")
+STATES=("menu bar:--hidden" "overview:--tab overview" "apps:--tab apps" "cpu:--tab cpu" "gpu:--tab gpu")
 
 if [ "$#" -eq 0 ]; then
   cargo build --release -p velm --bin velm >&2

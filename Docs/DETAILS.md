@@ -140,8 +140,9 @@ cargo build --profile perf                           # a release build with symb
 tells a reading that works from one that waits on the kernel or a sensor. `Scripts/perf.sh` runs
 whole builds one at a time, with only the menu bar item and with the window open on a few pages,
 and prints the processor share and memory of each; given an older build first, it compares the
-two. On an M-series MacBook, version 1.2.6 used about 0.3% of one core with only the menu bar
-item on show and about 1% with the window open, in 21 MB and about 40 MB.
+two. On an M5 Pro MacBook, version 1.2.13 uses about 0.3% of one core with only the menu bar item
+on show, and 0.9% to 1.6% with the window open (the CPU page most, for its clock speeds), in
+21 MB and about 40 MB.
 
 ## How state changes
 
