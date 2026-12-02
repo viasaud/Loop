@@ -105,14 +105,26 @@ pub fn zone_color(zones: &[(f64, Color)], value: f64) -> Color {
 
 /// A line split into stretches of one zone each, as (left, right, zone) across the page. The
 /// reading at `xs[i]` holds until `xs[i + 1]` (the last until `right`). Where the zone changes,
-/// the edge between belongs to the higher zone, so a spike is drawn whole in its own colour.
+/// the edge between belongs to the higher zone, so a spike is drawn whole in its own colour. A
+/// dip too narrow to hold both its edges is taken by the stretches around it, which then meet
+/// rather than overlap.
 pub fn zone_runs(xs: &[f64], zones: &[usize], left: f64, right: f64) -> Vec<(f64, f64, usize)> {
     let mut runs: Vec<(f64, f64, usize)> = Vec::new();
     for (i, &z) in zones.iter().enumerate() {
+        let Some(last) = runs.last() else {
+            runs.push((left, right, z));
+            continue;
+        };
+        if last.2 == z {
+            continue;
+        }
+        let edge = if z > last.2 { xs[i] - 2.0 } else { xs[i] + 2.0 };
+        while runs.len() > 1 && runs.last().is_some_and(|r| r.0 >= edge) {
+            runs.pop();
+        }
         match runs.last_mut() {
-            Some(last) if last.2 == z => {}
+            Some(last) if last.2 == z => last.1 = right,
             Some(last) => {
-                let edge = if z > last.2 { xs[i] - 2.0 } else { xs[i] + 2.0 };
                 last.1 = edge;
                 runs.push((edge, right, z));
             }
@@ -400,19 +412,17 @@ impl TimeChart<'_> {
                     draw_line(ui, &pts, plot, s.color, true, self.stepped, solid);
                     continue;
                 }
-                // The wash underneath in one piece, in the colour of where the line is now: cut
-                // into zones, a line wavering about a threshold would stripe it.
-                if let Some(last) = run.last() {
-                    draw_area(ui, &pts, plot, zone_color(&self.zones, last.value), self.stepped, solid);
-                }
-                // The line itself, drawn once per zone and kept to that zone's stretches.
+                // The line and the wash under it, drawn once per zone and kept to that zone's
+                // stretches, so the ground under each stretch is the colour of its line.
                 let xs: Vec<f64> = pts.iter().map(|p| p.x).collect();
                 let zs: Vec<usize> = run.iter().map(|p| zone_of(&self.zones, p.value)).collect();
                 let last_x = xs.last().copied().unwrap_or(plot.max_x());
                 for (from, to, z) in zone_runs(&xs, &zs, plot.x - 4.0, last_x + 4.0) {
+                    // Edges on whole points, so neighbouring stretches meet without a seam.
+                    let (from, to) = (from.round(), to.round());
                     ui.p.save();
                     ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
-                    draw_line(ui, &pts, plot, self.zones[z].1, false, self.stepped, false);
+                    draw_line(ui, &pts, plot, self.zones[z].1, true, self.stepped, solid);
                     ui.p.restore();
                 }
             }
@@ -605,5 +615,13 @@ mod tests {
     fn stepping_down_through_zones_keeps_each_edge_with_the_higher() {
         let runs = zone_runs(&[0.0, 10.0, 20.0], &[3, 1, 0], 0.0, 30.0);
         assert_eq!(runs, vec![(0.0, 12.0, 3), (12.0, 22.0, 1), (22.0, 30.0, 0)]);
+    }
+
+    #[test]
+    fn a_dip_too_narrow_for_its_edges_joins_the_stretch_around_it() {
+        // Readings 3 points apart: the one low reading at 6 would need 2 points either side, so
+        // the high stretch runs through it rather than two high stretches overlapping there.
+        let runs = zone_runs(&[0.0, 3.0, 6.0, 9.0, 12.0], &[3, 3, 0, 3, 3], -4.0, 16.0);
+        assert_eq!(runs, vec![(-4.0, 16.0, 3)]);
     }
 }
