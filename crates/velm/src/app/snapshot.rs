@@ -1,5 +1,6 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 1180x900]
-//! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300] [--gallery]` saves every page
+//! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300] [--theme light] [--gallery]`
+//! saves every page
 //! (or the ones named) as a PNG, at that window size, once it has been measuring for that many
 //! seconds; with the pages' charts over that range, and the pointer resting at that point of the
 //! page. The menu bar item and the whole window are saved too, then Velm quits.
@@ -44,6 +45,11 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         .unwrap_or((1180.0, 900.0));
     let only: Option<Vec<Page>> = arg(args, "--only").map(|s| s.split(',').filter_map(Page::parse).collect());
     let wait = arg(args, "--wait").and_then(|s| s.parse::<f64>().ok()).unwrap_or(10.0);
+    // `--theme light|dark` draws in that Geist theme for this run only; nothing is saved.
+    if let Some(t) = arg(args, "--theme") {
+        app.store.settings.theme = if t == "light" { crate::settings::ThemeChoice::Light } else { crate::settings::ThemeChoice::Dark };
+        app.apply_appearance();
+    }
     if let Some(r) = arg(args, "--range").and_then(ChartRange::parse) {
         for p in Page::ALL {
             app.store.ranges.insert(p, r);
@@ -130,6 +136,19 @@ impl App {
                     view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
                     write_png(&rep, &window_path);
                 }
+                // The window again under a menu, and under a tooltip, as Velm draws them.
+                for (name, open) in overlay_samples() {
+                    with(|app| {
+                        app.overlay = open();
+                        app.place_overlay();
+                    });
+                    view.setNeedsDisplay(true);
+                    view.displayIfNeeded();
+                    if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+                        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+                        write_png(&rep, &window_path.replace("window.png", &format!("{name}.png")));
+                    }
+                }
             }
             std::process::exit(0);
         });
@@ -158,6 +177,25 @@ impl App {
         self.last_page = Some(p);
         self.layout();
     }
+}
+
+/// A menu with a divider, a disabled item and the keyboard on one item, and a tooltip.
+fn overlay_samples() -> Vec<(&'static str, Box<dyn Fn() -> super::overlay::Overlay>)> {
+    use super::overlay::{MenuEntry, Overlay};
+    use crate::ui::ctx::action;
+    use crate::ui::geom::Rect;
+    let entry = |title: &str, enabled: bool| MenuEntry { title: title.into(), action: enabled.then(|| action(|_| {})), checked: false };
+    vec![
+        (
+            "menu",
+            Box::new(move || Overlay::Menu {
+                entries: vec![entry("Quit", true), entry("Force Quit", true), entry("", false), entry("Suspend", false), entry("", false), entry("Show in Finder", true), entry("Copy Name", true)],
+                at: Point::new(420.0, 160.0),
+                keyed: Some(1),
+            }),
+        ),
+        ("tooltip", Box::new(|| Overlay::Tip { text: "Bytes read, all IOBlockStorageDriver disks".into(), anchor: Rect::new(560.0, 220.0, 120.0, 36.0), region: 0 })),
+    ]
 }
 
 fn write_png(rep: &NSBitmapImageRep, path: &str) {

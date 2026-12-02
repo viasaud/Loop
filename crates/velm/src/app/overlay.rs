@@ -1,0 +1,393 @@
+//! Geist's Menu and Tooltip, drawn by Velm over the window rather than left to macOS.
+//!
+//! What floats is one small type, `Overlay`: nothing, a menu, or a tooltip, never two at once.
+//! - A menu opens at the pointer (flipped to stay in the window), takes the keyboard (Up, Down,
+//!   Home, End, Return or Space, Escape), and closes when an item is chosen, on Escape, or on a
+//!   click anywhere else, which a catcher view under it swallows.
+//! - A tooltip opens 150 ms after the pointer comes to rest on a region that has one, above it
+//!   (below when there is no room), and closes as soon as the pointer leaves the region or
+//!   clicks. It never takes the pointer.
+//!
+//! Its canvas is only as big as the menu or tooltip and its shadow, and is let go when closed.
+
+use super::{dispatch_after, post, with, App};
+use crate::ui::canvas::{CanvasView, CatcherView, Surface};
+use crate::ui::ctx::{action, id, Action, Ui};
+use crate::ui::geom::{Point, Rect};
+use crate::ui::paint::{line_height, Align, Path, Truncate};
+use crate::ui::theme::{ds, icon, material, Typo};
+use crate::ui::widgets::{material_border, popover_surface};
+use objc2::rc::Retained;
+use objc2::MainThreadOnly;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+/// One line of a menu: a title and what it does (none: shown disabled), or a divider when the
+/// title is empty. `checked` ticks the current choice of a select.
+#[derive(Clone)]
+pub struct MenuEntry {
+    pub title: String,
+    pub action: Option<Action>,
+    pub checked: bool,
+}
+
+/// What floats over the window. See the module comment for the rules.
+#[derive(Default)]
+pub enum Overlay {
+    #[default]
+    Closed,
+    Menu {
+        entries: Vec<MenuEntry>,
+        /// The panel's top-left in the window's flipped space.
+        at: Point,
+        /// The item the keyboard is on, if it has moved.
+        keyed: Option<usize>,
+    },
+    Tip {
+        text: String,
+        /// The region it speaks for, in the window's flipped space.
+        anchor: Rect,
+        /// The region's id, so the pointer moving within it keeps the same tooltip.
+        region: u64,
+    },
+}
+
+/// Room around a panel for its shadow, inside its canvas.
+const MENU_MARGIN: f64 = 28.0;
+const TIP_MARGIN: f64 = 12.0;
+
+// Geist's menu (`--ds-popover-*`): its padding, each row's height, padding and radius.
+const MENU_PAD: f64 = 6.0;
+const ROW_H: f64 = 36.0;
+const ROW_PAD: f64 = 8.0;
+const ROW_RADIUS: f64 = 6.0;
+/// A divider: a line with the popover's padding above and below.
+const DIVIDER_H: f64 = 1.0 + 4.0 * 2.0;
+/// Geist's menus are 200 wide in its examples; a longer item widens it.
+const MENU_MIN_W: f64 = 200.0;
+
+// Geist's tooltip: `px-2 py-1.5`, `rounded-lg`, 13-point text at 1.3 line height, a stem 14 by 6.
+const TIP_PAD_X: f64 = 8.0;
+const TIP_PAD_Y: f64 = 6.0;
+const TIP_RADIUS: f64 = 8.0;
+const TIP_TYPO: Typo = Typo { line: 17.0, ..Typo::LABEL_13 };
+const TIP_MAX_W: f64 = 280.0;
+const STEM_W: f64 = 14.0;
+const STEM_H: f64 = 6.0;
+/// Between the region and the tip of the stem.
+const TIP_GAP: f64 = 2.0;
+/// Geist's entry delay, so a sweeping pointer doesn't flash tooltips.
+const TIP_DELAY: f64 = 0.15;
+
+fn menu_size(ui_measure: &dyn Fn(&str) -> f64, entries: &[MenuEntry]) -> (f64, f64) {
+    let ticked = entries.iter().any(|e| e.checked);
+    let prefix = if ticked { icon::SIZE + 8.0 } else { 0.0 };
+    let text = entries.iter().map(|e| ui_measure(&e.title)).fold(0.0, f64::max);
+    let w = (text + prefix + ROW_PAD * 2.0 + MENU_PAD * 2.0).max(MENU_MIN_W);
+    let h = entries.iter().map(|e| if e.title.is_empty() { DIVIDER_H } else { ROW_H }).sum::<f64>() + MENU_PAD * 2.0;
+    (w, h)
+}
+
+fn text_width(text: &str, typo: Typo) -> f64 {
+    crate::ui::paint::Painter::new(true).text_width(text, typo)
+}
+
+fn tip_size(text: &str) -> (f64, f64) {
+    let one_line = text_width(text, TIP_TYPO);
+    let w = one_line.min(TIP_MAX_W);
+    let h = crate::ui::paint::Painter::new(true).paragraph(text, TIP_TYPO, ds::GRAY_1000, 0.0, 0.0, w, 0);
+    (w + TIP_PAD_X * 2.0, h.max(line_height(TIP_TYPO)) + TIP_PAD_Y * 2.0)
+}
+
+impl App {
+    /// The window's content, flipped: its height, and a point of it from the window's own.
+    fn content_height(&self) -> Option<f64> {
+        let w = self.window.as_ref()?;
+        Some(w.window.contentView()?.bounds().size.height)
+    }
+
+    /// A rectangle of a surface in the window's flipped space.
+    fn to_window(&self, surface: Surface, r: Rect) -> Option<Rect> {
+        let w = self.window.as_ref()?;
+        let content = w.window.contentView()?;
+        let view: &objc2_app_kit::NSView = match surface {
+            Surface::Sidebar => &w.sidebar,
+            Surface::Page => &w.page,
+            Surface::Overlay => return Some(r),
+        };
+        let c = view.convertRect_toView(r.ns(), Some(&content));
+        let h = content.bounds().size.height;
+        Some(Rect::new(c.origin.x, h - c.origin.y - c.size.height, c.size.width, c.size.height))
+    }
+
+    /// Opens a menu at the pointer.
+    pub fn open_menu(&mut self, entries: Vec<MenuEntry>) {
+        let Some(w) = self.window.as_ref() else { return };
+        let Some(h) = self.content_height() else { return };
+        let mouse = w.window.mouseLocationOutsideOfEventStream();
+        let size = w.window.contentView().map_or(NSSize::new(0.0, 0.0), |c| c.bounds().size);
+        let (mw, mh) = menu_size(&|t| text_width(t, Typo::LABEL_14), &entries);
+        let (px, py) = (mouse.x, h - mouse.y);
+        // At the pointer, flipped to the other side where it would leave the window.
+        let x = if px + mw > size.width - 8.0 { (px - mw).max(8.0) } else { px };
+        let y = if py + mh > size.height - 8.0 { (py - mh).max(8.0) } else { py };
+        self.overlay = Overlay::Menu { entries, at: Point::new(x, y), keyed: None };
+        self.place_overlay();
+    }
+
+    /// Closes whatever floats.
+    pub fn close_overlay(&mut self) {
+        if matches!(self.overlay, Overlay::Closed) {
+            return;
+        }
+        self.overlay = Overlay::Closed;
+        self.place_overlay();
+    }
+
+    /// The pointer came to rest on `region` of `surface`, which has `tip`: shown after Geist's
+    /// delay if the pointer is still there, and at once when moving between two regions that
+    /// both have one.
+    pub fn rest_on_tip(&mut self, surface: Surface, region: u64, rect: Rect, tip: String) {
+        if matches!(self.overlay, Overlay::Menu { .. }) {
+            return;
+        }
+        if let Overlay::Tip { region: r, .. } = &self.overlay && *r == region {
+            return;
+        }
+        let Some(anchor) = self.to_window(surface, rect) else { return };
+        let showing = matches!(self.overlay, Overlay::Tip { .. });
+        let show = move |app: &mut App| {
+            let still = app.surfaces.get(&surface).is_some_and(|s| s.top == Some(region));
+            if still && !matches!(app.overlay, Overlay::Menu { .. }) {
+                app.overlay = Overlay::Tip { text: tip.clone(), anchor, region };
+                app.place_overlay();
+            }
+        };
+        if showing {
+            show(self);
+        } else {
+            dispatch_after(TIP_DELAY, move || post(move |app| show(app)));
+        }
+    }
+
+    /// The pointer left any region with a tooltip, or clicked.
+    pub fn leave_tip(&mut self) {
+        if matches!(self.overlay, Overlay::Tip { .. }) {
+            self.close_overlay();
+        }
+    }
+
+    /// Puts the overlay's canvas where what floats is, the right size, or takes it away.
+    pub(super) fn place_overlay(&mut self) {
+        let Some(h) = self.content_height() else { return };
+        let frame = match &self.overlay {
+            Overlay::Closed => None,
+            Overlay::Menu { entries, at, .. } => {
+                let (w, mh) = menu_size(&|t| text_width(t, Typo::LABEL_14), entries);
+                Some((Rect::new(at.x, at.y, w, mh).inset(-MENU_MARGIN, -MENU_MARGIN), false))
+            }
+            Overlay::Tip { text, anchor, .. } => {
+                let (tw, th) = tip_size(text);
+                let (_, above) = tip_place(*anchor, tw, th);
+                let r = tip_panel(*anchor, tw, th, above, self.window_width());
+                Some((Rect::new(r.x, r.y - STEM_H, r.w, r.h + STEM_H * 2.0).inset(-TIP_MARGIN, -TIP_MARGIN), true))
+            }
+        };
+        let Some(w) = self.window.as_mut() else { return };
+        let Some(content) = w.window.contentView() else { return };
+        match frame {
+            None => {
+                if let Some(v) = w.overlay.take() {
+                    v.removeFromSuperview();
+                }
+                if let Some(c) = w.catcher.take() {
+                    c.removeFromSuperview();
+                }
+                if let Some(s) = self.surfaces.get_mut(&Surface::Overlay) {
+                    *s = Default::default();
+                }
+                // The keyboard goes back to the page.
+                w.window.makeFirstResponder(Some(&*w.page));
+            }
+            Some((r, is_tip)) => {
+                let mtm = w.window.mtm();
+                let view = w.overlay.get_or_insert_with(|| CanvasView::new(mtm, Surface::Overlay)).clone();
+                if unsafe { view.superview() }.is_none() {
+                    content.addSubview(&view);
+                }
+                view.setFrame(NSRect::new(NSPoint::new(r.x, h - r.y - r.h), NSSize::new(r.w, r.h)));
+                view.set_passes_clicks(is_tip);
+                if is_tip {
+                    if let Some(c) = w.catcher.take() {
+                        c.removeFromSuperview();
+                    }
+                } else {
+                    let catcher = w.catcher.get_or_insert_with(|| CatcherView::new(mtm)).clone();
+                    if unsafe { catcher.superview() }.is_none() {
+                        catcher.setFrame(content.bounds());
+                        catcher.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
+                        content.addSubview_positioned_relativeTo(&catcher, objc2_app_kit::NSWindowOrderingMode::Below, Some(&view));
+                    }
+                    w.window.makeFirstResponder(Some(&*view));
+                }
+                view.setNeedsDisplay(true);
+            }
+        }
+    }
+
+    fn window_width(&self) -> f64 {
+        self.window.as_ref().and_then(|w| w.window.contentView()).map_or(0.0, |c| c.bounds().size.width)
+    }
+
+    /// Up and down walk a menu's items, Return or Space chooses, Escape closes.
+    pub fn overlay_key(&mut self, code: u16) -> bool {
+        let Overlay::Menu { entries, keyed, .. } = &mut self.overlay else { return false };
+        let items: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| !e.title.is_empty() && e.action.is_some()).map(|(i, _)| i).collect();
+        let at = keyed.and_then(|k| items.iter().position(|i| *i == k));
+        let next = match code {
+            125 => Some(at.map_or(0, |p| (p + 1).min(items.len().saturating_sub(1)))),
+            126 => Some(at.map_or(items.len().saturating_sub(1), |p| p.saturating_sub(1))),
+            115 => Some(0),
+            119 => Some(items.len().saturating_sub(1)),
+            36 | 76 | 49 => {
+                let chosen = keyed.and_then(|k| entries.get(k)).and_then(|e| e.action.clone());
+                self.close_overlay();
+                if let Some(a) = chosen {
+                    a(self);
+                    self.refresh();
+                }
+                return true;
+            }
+            53 => {
+                self.close_overlay();
+                return true;
+            }
+            _ => None,
+        };
+        if let Some(n) = next.and_then(|n| items.get(n)) {
+            *keyed = Some(*n);
+            if let Some(v) = self.window.as_ref().and_then(|w| w.overlay.clone()) {
+                v.setNeedsDisplay(true);
+            }
+        }
+        true
+    }
+}
+
+/// Whether a tooltip goes above its region (Geist's default) or, without room, below; and the
+/// panel's top.
+fn tip_place(anchor: Rect, _w: f64, h: f64) -> (f64, bool) {
+    let above_top = anchor.y - TIP_GAP - STEM_H - h;
+    if above_top >= 4.0 { (above_top, true) } else { (anchor.max_y() + TIP_GAP + STEM_H, false) }
+}
+
+/// The tooltip's panel in the window's flipped space: centred on its region, kept inside the
+/// window.
+fn tip_panel(anchor: Rect, w: f64, h: f64, above: bool, window_w: f64) -> Rect {
+    let (top, _) = tip_place(anchor, w, h);
+    let top = if above { top } else { anchor.max_y() + TIP_GAP + STEM_H };
+    let x = (anchor.mid_x() - w / 2.0).clamp(8.0, (window_w - w - 8.0).max(8.0));
+    Rect::new(x, top, w, h)
+}
+
+/// Draws what floats, in the overlay canvas: its frame's origin is the panel's top-left less the
+/// margin.
+pub fn render(app: &App, ui: &mut Ui, _bounds: Rect) -> f64 {
+    match &app.overlay {
+        Overlay::Closed => {}
+        Overlay::Menu { entries, keyed, .. } => draw_menu(ui, entries, *keyed),
+        Overlay::Tip { text, anchor, .. } => {
+            let (tw, th) = tip_size(text);
+            let (_, above) = tip_place(*anchor, tw, th);
+            let panel = tip_panel(*anchor, tw, th, above, app.window_width());
+            // In the canvas: the panel's offset from the canvas's own top-left.
+            let origin = Point::new(panel.x - TIP_MARGIN, panel.y - STEM_H - TIP_MARGIN);
+            let local = Rect::new(TIP_MARGIN, TIP_MARGIN + STEM_H, tw, th);
+            let stem_x = (anchor.mid_x() - origin.x).clamp(local.x + TIP_RADIUS + STEM_W / 2.0, local.max_x() - TIP_RADIUS - STEM_W / 2.0);
+            draw_tip(ui, text, local, stem_x, above);
+        }
+    }
+    0.0
+}
+
+/// Geist's menu: `material-menu`, its items in rows that tint gray alpha 100 under the pointer or
+/// the keyboard, disabled ones in gray 700, a tick before the current choice.
+fn draw_menu(ui: &mut Ui, entries: &[MenuEntry], keyed: Option<usize>) {
+    let (w, h) = menu_size(&|t| ui.p.text_width(t, Typo::LABEL_14), entries);
+    let panel = Rect::new(MENU_MARGIN, MENU_MARGIN, w, h);
+    if !ui.dry() {
+        popover_surface(ui, panel);
+    }
+    let ticked = entries.iter().any(|e| e.checked);
+    let mut y = panel.y + MENU_PAD;
+    for (i, e) in entries.iter().enumerate() {
+        if e.title.is_empty() {
+            ui.p.hline(panel.x, y + DIVIDER_H / 2.0, panel.w, material::DIVIDER);
+            y += DIVIDER_H;
+            continue;
+        }
+        let row = Rect::new(panel.x + MENU_PAD, y, panel.w - MENU_PAD * 2.0, ROW_H);
+        let choose = e.action.clone().map(|a| {
+            action(move |app: &mut App| {
+                app.close_overlay();
+                a(app);
+            })
+        });
+        let enabled = choose.is_some();
+        let (hover, _) = ui.hit(id(&format!("overlay.menu.{i}")), row, choose);
+        if enabled && (hover || keyed == Some(i)) {
+            ui.p.fill_round(row, ROW_RADIUS, ds::GRAY_ALPHA_100);
+        }
+        let ink = if enabled { ds::GRAY_1000 } else { ds::GRAY_700 };
+        let mut tx = row.x + ROW_PAD;
+        if ticked {
+            if e.checked {
+                ui.p.symbol("checkmark", icon::SIZE, ink, Point::new(tx + icon::SIZE / 2.0, row.mid_y()));
+            }
+            tx += icon::SIZE + 8.0;
+        }
+        ui.p.text_in(&e.title, Typo::LABEL_14, ink, Rect::new(tx, row.y, row.max_x() - ROW_PAD - tx, row.h), Align::Left, Truncate::Tail);
+        y += ROW_H;
+    }
+}
+
+/// Geist's tooltip: the page's background, `--ds-shadow-tooltip` under it, 13-point text in
+/// primary text, and a stem pointing at what it speaks for.
+fn draw_tip(ui: &Ui, text: &str, r: Rect, stem_x: f64, above: bool) {
+    if ui.dry() {
+        return;
+    }
+    ui.p.shadow_round(r, TIP_RADIUS, &material::TIP_SHADOW);
+    ui.p.fill_round(r, TIP_RADIUS, ds::BACKGROUND_100);
+    material_border(ui, r, TIP_RADIUS);
+    // The stem: Geist's rounded-tip triangle, 14 across and 6 deep.
+    let stem = Path::new();
+    let (base, tip) = if above { (r.max_y() - 0.5, r.max_y() + STEM_H) } else { (r.y + 0.5, r.y - STEM_H) };
+    stem.move_to(Point::new(stem_x - STEM_W / 2.0, base));
+    stem.line_to(Point::new(stem_x - 1.5, tip - (tip - base).signum() * 1.0));
+    stem.curve_to(Point::new(stem_x + 1.5, tip - (tip - base).signum() * 1.0), Point::new(stem_x - 0.5, tip), Point::new(stem_x + 0.5, tip));
+    stem.line_to(Point::new(stem_x + STEM_W / 2.0, base));
+    stem.close();
+    ui.p.fill(&stem, ds::BACKGROUND_100);
+    ui.p.paragraph(text, TIP_TYPO, ds::GRAY_1000, r.x + TIP_PAD_X, r.y + TIP_PAD_Y, r.w - TIP_PAD_X * 2.0, 0);
+}
+
+/// Opens a menu of (title, action) entries at the pointer; an empty title is a divider.
+pub fn popup_menu(entries: Vec<(String, Option<Action>)>) {
+    let entries = entries.into_iter().map(|(title, action)| MenuEntry { title, action, checked: false }).collect();
+    post(move |app| app.open_menu(entries));
+}
+
+/// Opens a menu of choices at the pointer, the current one ticked: what a Geist select opens.
+pub fn choice_menu(entries: Vec<(String, bool, Action)>) {
+    let entries = entries.into_iter().map(|(title, checked, action)| MenuEntry { title, action: Some(action), checked }).collect();
+    post(move |app| app.open_menu(entries));
+}
+
+/// A click outside an open menu.
+pub fn dismiss_overlay() {
+    with(|app| app.close_overlay());
+}
+
+/// The overlay canvas, handed back to whoever owns the window when it is let go.
+pub type OverlayView = Retained<CanvasView>;
+pub type Catcher = Retained<CatcherView>;

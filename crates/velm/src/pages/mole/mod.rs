@@ -13,10 +13,10 @@ use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{metrics, shade, status, Typo};
+use crate::ui::theme::{ds, metrics, role, size, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{
-    chevron, detail_line, dotted_line, icon_button, icon_slot, icon_slots_width, link, page_header, pill, pill_width, quiet_line, quiet_row, rule,
+    chevron, detail_line, dotted_line, icon_button, icon_slot, icon_slots_width, link, page_header, button, button_width, quiet_line, quiet_row, rule,
     show_more, status_note, verdict, Bit, DETAIL_LINE,
 };
 use std::collections::{HashMap, HashSet};
@@ -366,7 +366,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y + page_header(ui, "Mole", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
 
     if m.probe.get().is_none() {
-        cy += verdict(ui, "Looking for Mole", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
+        cy += verdict(ui, "Looking for Mole", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
         return cy - y;
     }
     let Some(install) = m.install().cloned() else {
@@ -399,11 +399,11 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let (headline, dot) = if total > 0 {
         // While some dry runs are still out, what is known so far is only the least of it.
         let lead = if checking { "At least " } else { "" };
-        (format!("{lead}{} to free", fmt::storage(total)), if total >= 1_000_000_000 { status::WARNING } else { status::GOOD })
+        (format!("{lead}{} to free", fmt::storage(total)), role::INFO)
     } else if checking {
-        ("Checking what Mole can free".to_string(), shade::TEXT3)
+        ("Checking what Mole can free".to_string(), role::QUIET)
     } else {
-        ("Nothing to clean".to_string(), status::GOOD)
+        ("Nothing to clean".to_string(), role::HEALTHY)
     };
     let freed: Vec<&Session> = m.history().iter().filter(|s| s.bytes() > 0).collect();
     let mut bits = Vec::new();
@@ -419,12 +419,12 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if let Some(d) = m.history().first().and_then(Session::date) {
         bits.push(format!("last run {}", fmt::when_minute(d, app.store.snapshot.date)));
     }
-    verdict(ui, &headline, &bits.join(" · "), dot, shade::TEXT2, None, x, y, w)
+    verdict(ui, &headline, &bits.join(" · "), dot, ds::GRAY_900, None, x, y, w)
 }
 
 /// How a run went, under its row: one line, Mole's own words in the tooltip.
 fn result_note(ui: &mut Ui, key: &str, r: &Result, x: f64, y: f64, w: f64) -> f64 {
-    status_note(ui, &format!("mole.result.{key}"), if r.ok { status::GOOD } else { status::SERIOUS }, &r.text, &r.tip, x, y, w) + 6.0
+    status_note(ui, &format!("mole.result.{key}"), if r.ok { role::HEALTHY } else { role::ERROR }, &r.text, &r.tip, x, y, w) + 6.0
 }
 
 /// The figure column at a row's trailing edge, before its icon button.
@@ -439,9 +439,9 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let head = table_head(ui, "Clean up", None, x, cy, w);
     if !m.dry_runs.asking() && !m.busy() {
         let label = "Check again";
-        let lw = ui.p.text_width(label, Typo::CAPTION_STRONG);
-        let ty = cy + (20.0 - line_height(Typo::CAPTION_STRONG)) / 2.0;
-        link(ui, "mole.check", label, Typo::CAPTION_STRONG, x + w - lw, ty, Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
+        let lw = ui.p.text_width(label, Typo::LABEL_13);
+        let ty = cy + (20.0 - line_height(Typo::LABEL_13)) / 2.0;
+        link(ui, "mole.check", label, Typo::LABEL_13, x + w - lw, ty, Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
     }
     cy += head;
     for (i, t) in Task::ALL.into_iter().enumerate() {
@@ -467,27 +467,27 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     });
     let tip = report.map_or_else(|| t.detail().to_string(), |r| format!("{}\nMole's dry run: {}", t.detail(), r.summary));
     let (figure, ink) = if running {
-        ("Running".to_string(), shade::TEXT2)
+        ("Running".to_string(), ds::GRAY_900)
     } else if m.dry_runs.is_asking(t) {
-        ("Checking".to_string(), shade::TEXT3)
+        ("Checking".to_string(), ds::GRAY_900)
     } else if let Some(r) = report {
         if r.bytes > 0 {
-            (fmt::storage(r.bytes), shade::TEXT)
+            (fmt::storage(r.bytes), ds::GRAY_1000)
         } else if r.changes > 0 {
-            (format!("{} to apply", r.changes), shade::TEXT)
+            (format!("{} to apply", r.changes), ds::GRAY_1000)
         } else if !r.findings.is_empty() {
-            (plural(r.findings.len(), "item"), shade::TEXT)
+            (plural(r.findings.len(), "item"), ds::GRAY_1000)
         } else {
-            ("Nothing".to_string(), shade::TEXT3)
+            ("Nothing".to_string(), ds::GRAY_700)
         }
     } else {
-        (String::new(), shade::TEXT3)
+        (String::new(), ds::GRAY_700)
     };
     let cells = vec![Cell::Text(figure, ink, FIGURE_W)];
     let row = Row { key: format!("mole.job.{}", t.raw()), lead: Lead::Symbol(t.symbol()), name: t.title(), aside: t.detail().into(), cells, trailing: TRAILING, tip: Some(tip), click, ..Default::default() };
     let figure_x = table_row(ui, row, x, y, w);
     if opens {
-        chevron(ui, open, figure_x + FIGURE_W + 11.0, mid, shade::TEXT3);
+        chevron(ui, open, figure_x + FIGURE_W + 11.0, mid, ds::GRAY_900);
     }
     // A picker job with nothing found has nothing to run.
     let runnable = !matches!(t, Task::Installer | Task::Slim) || opens;
@@ -526,12 +526,12 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
             if group.is_some() {
                 cy += 6.0;
             }
-            ui.p.text_in(&f.group, Typo::CAPTION_STRONG, shade::TEXT3, Rect::new(x, cy, w, LINE), Align::Left, Truncate::Tail);
+            ui.p.text_in(&f.group, Typo::LABEL_12.strong(), ds::GRAY_900, Rect::new(x, cy, w, LINE), Align::Left, Truncate::Tail);
             cy += LINE;
             group = Some(&f.group);
         }
         let figure = if f.bytes > 0 { fmt::storage(f.bytes) } else { f.detail.clone() };
-        detail_line(ui, &f.name, shade::TEXT2, &figure, Truncate::Tail, x, cy, w);
+        detail_line(ui, &f.name, ds::GRAY_1000, &figure, Truncate::Tail, x, cy, w);
         if !f.detail.is_empty() && f.bytes > 0 {
             ui.hit(id(&format!("mole.finding.{}.{}", f.group, f.name)), Rect::new(x, cy, w, LINE), None);
             ui.tip(&f.detail);
@@ -541,7 +541,7 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
     let more = r.findings.len().saturating_sub(MOST);
     if more > 0 || r.list_file.is_some() {
         cy += 4.0;
-        let ty = cy + (LINE - line_height(Typo::CAPTION)) / 2.0;
+        let ty = cy + (LINE - line_height(Typo::LABEL_13)) / 2.0;
         let more_text = format!("and {more} more");
         let mut bits = Vec::new();
         if more > 0 {
@@ -553,7 +553,7 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
             let f = file;
             bits.push(Bit::Link(&key, "Full list", Some(&tip), action(move |_| crate::app::reveal_in_finder(&f))));
         }
-        dotted_line(ui, Typo::CAPTION, None, bits, x, ty, w);
+        dotted_line(ui, Typo::LABEL_13, None, bits, x, ty, w);
         cy += LINE;
     }
     cy + 8.0 - y
@@ -571,7 +571,7 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // The filter sits on the heading's line, at its trailing edge, once the list is long.
     if list.len() > FIRST_APPS {
         let fw = 180.0;
-        super::request_field(ui, "mole.filter", Rect::new(x + w - fw, cy - 6.0, fw, metrics::CONTROL_HEIGHT));
+        super::request_field(ui, "mole.filter", Rect::new(x + w - fw, cy - 6.0, fw, size::SMALL));
     }
     cy += head;
     if let Some((_, r)) = &m.removed {
@@ -595,7 +595,7 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     if hidden > 0 || (m.show_all && f.is_empty() && shown.len() > FIRST_APPS) {
         cy += 8.0;
-        let ty = cy + (LIST_ROW - line_height(Typo::BODY)) / 2.0;
+        let ty = cy + (LIST_ROW - line_height(Typo::LABEL_14)) / 2.0;
         show_more(ui, "mole.all", shown.len(), hidden == 0, x + 30.0, ty, action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all));
         cy += LIST_ROW;
     }
@@ -617,11 +617,11 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     } else {
         a.size.clone().unwrap_or_default()
     };
-    let cells = vec![Cell::Text(size, if busy { shade::TEXT3 } else { shade::TEXT2 }, FIGURE_W)];
+    let cells = vec![Cell::Text(size, if busy { ds::GRAY_700 } else { ds::GRAY_900 }, FIGURE_W)];
     let click = Some(action(move |app: &mut App| choose(app, &ac)));
     let row = Row { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, trailing: TRAILING, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
     let size_x = table_row(ui, row, x, y, w);
-    chevron(ui, open, size_x + FIGURE_W + 11.0, mid, shade::TEXT3);
+    chevron(ui, open, size_x + FIGURE_W + 11.0, mid, ds::GRAY_900);
 
     let (ix, iw) = (x + 30.0, size_x + FIGURE_W - x - 30.0);
     let mut cy = y + LIST_ROW;
@@ -656,7 +656,7 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
             let ip = ip.clone();
             crate::app::popup_menu(vec![("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&ip))))]);
         }));
-        let ink = if item.selected { shade::TEXT2 } else { shade::TEXT3 };
+        let ink = if item.selected { ds::GRAY_1000 } else { ds::GRAY_700 };
         let name = if item.selected { fmt::abbreviate_home(&item.path) } else { format!("{} (kept)", fmt::abbreviate_home(&item.path)) };
         cy += detail_line(ui, &name, ink, item.size.as_deref().unwrap_or(""), Truncate::Middle, x, cy, w);
     }
@@ -664,11 +664,11 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     let count = removed.len();
     let bytes = plan.bytes();
     let items = plural(count, "item");
-    let bw = pill_width(ui, "Uninstall", true);
-    let sh = metrics::SMALL_CONTROL;
-    ui.p.text_in(&format!("{items}, {}, go to the Trash", fmt::storage(bytes)), Typo::CAPTION, shade::TEXT3, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
+    let bw = button_width(ui, "Uninstall");
+    let sh = size::TINY;
+    ui.p.text_in(&format!("{items}, {}, go to the Trash", fmt::storage(bytes)), Typo::LABEL_13, ds::GRAY_900, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
     let (ac, p) = (a.clone(), path(app).unwrap_or_default());
-    pill(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, sh), "Uninstall", true, !m.busy(), Some(action(move |_| {
+    button(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, sh), "Uninstall", !m.busy(), Some(action(move |_| {
         let (ac, p) = (ac.clone(), p.clone());
         let message = format!("Mole moves {} and {items}, {}, to the Trash. If the app is open, it is quit first.", ac.name, fmt::storage(bytes));
         crate::app::confirm_then(&format!("Uninstall {}?", ac.name), &message, "Move to Trash", move |app| {
@@ -688,26 +688,26 @@ fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
     let updating = m.is_running(&Work::Update);
     let Some(version) = m.probe.get().and_then(|p| p.update.clone()).filter(|_| m.install().is_some()) else { return };
     let label = if updating { "Updating".to_string() } else { format!("Update to {version}") };
-    let bw = pill_width(ui, &label, false);
-    let r = Rect::new(right - bw, y, bw, metrics::CONTROL_HEIGHT);
+    let bw = button_width(ui, &label);
+    let r = Rect::new(right - bw, y, bw, size::SMALL);
     let click = (!m.busy()).then(|| action(|app: &mut App| {
         if let Some(p) = path(app) {
             start(app, Work::Update, Job::update(&p));
         }
     }));
-    pill(ui, "mole.update", r, &label, false, click.is_some(), click);
+    button(ui, "mole.update", r, &label, click.is_some(), click);
     ui.tip(&format!("Mole {version} is out. Velm updates it here."));
     // Beside it: what Mole is doing, or why the last try failed.
     let (aside, ink) = if updating {
-        (bare(m.progress()), shade::TEXT3)
+        (bare(m.progress()), ds::GRAY_900)
     } else if let Some(res) = m.results.get(&Work::Update).filter(|r| !r.ok) {
-        (res.text.clone(), status::SERIOUS)
+        (res.text.clone(), ds::RED_900)
     } else {
         return;
     };
     let aw = 320.0;
-    let ar = Rect::new(r.x - 12.0 - aw, y, aw, metrics::CONTROL_HEIGHT);
-    ui.p.text_in(&aside, Typo::BODY, ink, ar, Align::Right, Truncate::Tail);
+    let ar = Rect::new(r.x - 12.0 - aw, y, aw, size::SMALL);
+    ui.p.text_in(&aside, Typo::LABEL_13, ink, ar, Align::Right, Truncate::Tail);
     if let Some(res) = m.results.get(&Work::Update).filter(|r| !r.ok && !updating) {
         ui.hit(id("mole.update.why"), ar, None);
         ui.tip(&res.tip);
@@ -719,7 +719,7 @@ fn footer(ui: &mut Ui, install: &Install, x: f64, y: f64, w: f64) -> f64 {
     rule(ui, x, y, w);
     let version = install.version.as_ref().map_or_else(|| "Mole".into(), |v| format!("Mole {v}"));
     let bits = vec![Bit::Tip("mole.version", &version, &install.path), Bit::Link("mole.about", "About Mole", Some(mole::HOMEPAGE), action(|_| crate::app::open_url(mole::HOMEPAGE)))];
-    14.0 + dotted_line(ui, Typo::CAPTION, None, bits, x, y + 14.0, w)
+    14.0 + dotted_line(ui, Typo::LABEL_13, None, bits, x, y + 14.0, w)
 }
 
 /// Before Mole is installed: what it is, and a button that installs it, here.
@@ -727,19 +727,19 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let installing = m.is_running(&Work::Install);
     let mut cy = y;
-    cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", shade::TEXT3, shade::TEXT2, None, x, cy, w);
+    cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", role::QUIET, ds::GRAY_900, None, x, cy, w);
     cy += metrics::SECTION_GAP;
     let ix = x + 22.0;
     let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's own installer, from GitHub" };
     let label = if installing { "Installing" } else { "Install Mole" };
-    let w1 = pill_width(ui, label, false);
-    pill(ui, "mole.install", Rect::new(ix, cy, w1, metrics::CONTROL_HEIGHT), label, false, !m.busy(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
+    let w1 = button_width(ui, label);
+    button(ui, "mole.install", Rect::new(ix, cy, w1, size::SMALL), label, !m.busy(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
     ui.tip(how);
     let mut lx = ix + w1 + 16.0;
-    let ty = cy + (metrics::CONTROL_HEIGHT - line_height(Typo::BODY)) / 2.0;
-    lx += link(ui, "mole.check.install", "Check again", Typo::BODY, lx, ty, None, Some(action(refresh))) + 16.0;
-    link(ui, "mole.about", "About Mole", Typo::BODY, lx, ty, Some(mole::HOMEPAGE), Some(action(|_| crate::app::open_url(mole::HOMEPAGE))));
-    cy += metrics::CONTROL_HEIGHT + 10.0;
+    let ty = cy + (size::SMALL - line_height(Typo::LABEL_14)) / 2.0;
+    lx += link(ui, "mole.check.install", "Check again", Typo::LABEL_14, lx, ty, None, Some(action(refresh))) + 16.0;
+    link(ui, "mole.about", "About Mole", Typo::LABEL_14, lx, ty, Some(mole::HOMEPAGE), Some(action(|_| crate::app::open_url(mole::HOMEPAGE))));
+    cy += size::SMALL + 10.0;
     if installing {
         cy += quiet_line(ui, m.progress(), ix, cy, w - 22.0) + 6.0;
     } else if let Some(r) = m.results.get(&Work::Install) {

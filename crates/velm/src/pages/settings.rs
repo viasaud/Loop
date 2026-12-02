@@ -1,14 +1,12 @@
 //! Settings: one column of plain rows, laid out like Specs, read top to bottom.
 
-use super::common::table_head;
 use crate::app::App;
-use crate::settings::{MenuBarReading, Settings, ALERT_KINDS};
+use crate::settings::{MenuBarReading, Settings, ThemeChoice, ALERT_KINDS};
 use crate::ui::ctx::{action, id, Action, Ui};
-use crate::ui::font::Zero;
 use crate::ui::geom::Rect;
 use crate::ui::paint::line_height;
-use crate::ui::theme::{metrics, shade, status, Typo, Weight};
-use crate::ui::widgets::{allow_link, fit_text, flow_columns, form_row as row, multi_segments, multi_segments_at_right, page_title, pill, pill_width, segments_at_right, toggle_at_right};
+use crate::ui::theme::{ds, material, metrics, size, Typo};
+use crate::ui::widgets::{allow_link, button, button_width, checkboxes, flow_columns, form_row as row, heading, page_title, rule, segments_at_right, select_at_right, toggle_at_right};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 
@@ -55,6 +53,13 @@ fn set_login(enabled: bool) -> Option<String> {
     result.err().map(|_| "macOS didn't allow that. Move Velm to the Applications folder and try again.".to_string())
 }
 
+/// A section of the settings: its heading (`heading-16`) over a divider. Returns its height.
+fn section(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64) -> f64 {
+    let h = heading(ui, title, None, x, y) + size::GAP_QUARTER;
+    rule(ui, x, y + h, w);
+    h + 1.0 + size::UNIT
+}
+
 fn strings(labels: &[&str]) -> Vec<String> {
     labels.iter().map(|s| s.to_string()).collect()
 }
@@ -66,8 +71,9 @@ fn switch_row(ui: &mut Ui, title: &str, tip: Option<&str>, key: &str, on: bool, 
     })
 }
 
-/// A setting that is one of a few values, each under its label; `set` chooses one. A value
-/// that is none of them shows as the one at `fallback`.
+/// A setting that is one of a few values, each under its label; `set` chooses one. Two or three
+/// are a Geist switch, more a select, as Geist keeps the switch to three. A value that is none of
+/// them shows as the one at `fallback`.
 fn choice_row<T: PartialEq + Copy + 'static>(
     ui: &mut Ui,
     title: &str,
@@ -84,18 +90,23 @@ fn choice_row<T: PartialEq + Copy + 'static>(
 ) -> f64 {
     let selected = values.iter().position(|v| *v == current).unwrap_or(fallback);
     row(ui, title, tip, None, x, y, w, |ui, r, m| {
-        segments_at_right(ui, key, r, m, &strings(labels), selected, true, |i| {
+        let pick = |i: usize| {
             let v = values[i];
             change(move |s| set(s, v))
-        });
+        };
+        if labels.len() <= 3 {
+            segments_at_right(ui, key, r, m, &strings(labels), selected, pick);
+        } else {
+            select_at_right(ui, key, r, m, &strings(labels), selected, pick);
+        }
     })
 }
 
 /// The one step only System Settings can take, ending at `right`, left of a control.
 fn allow(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     let label = "Allow in System Settings";
-    let lw = ui.p.text_width(label, Typo::BODY_STRONG);
-    allow_link(ui, key, label, right - lw, mid - line_height(Typo::BODY_STRONG) / 2.0, None, click);
+    let lw = ui.p.text_width(label, Typo::LABEL_14.strong());
+    allow_link(ui, key, label, right - lw, mid - line_height(Typo::LABEL_14) / 2.0, None, click);
 }
 
 fn change(f: impl Fn(&mut Settings) + 'static) -> Action {
@@ -120,12 +131,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let top = y + page_title(ui, "Settings", x, y, w);
     // Two columns when each has room, as Specs lays out.
-    let sections: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 6] = [general, app_icon, menu_bar, alerts, typeface, history];
+    let sections: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 5] = [general, app_icon, menu_bar, alerts, history];
     let blocks = sections.map(|section| move |ui: &mut Ui, x, y, w| section(app, ui, x, y, w));
     let mut cy = top + flow_columns(ui, x, top, w, 420.0, 620.0, blocks) + metrics::SECTION_GAP;
     let version = format!("Velm {}", velm_core::VERSION);
-    ui.p.text(&version, Typo::CAPTION, shade::TEXT3, x, cy);
-    cy += line_height(Typo::CAPTION);
+    ui.p.text(&version, Typo::LABEL_12, ds::GRAY_900, x, cy);
+    cy += line_height(Typo::LABEL_12);
     cy - y
 }
 
@@ -133,11 +144,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let mut cy = y;
-    cy += table_head(ui, "General", None, x, cy, w);
+    cy += section(ui, "General", x, cy, w);
     let note = app.page_state.settings.login_note.clone();
     let enabled = login_enabled();
     let approval = login_needs_approval();
-    let login_note = note.as_deref().map(|n| (n, status::SERIOUS));
+    let login_note = note.as_deref().map(|n| (n, ds::RED_900));
     cy += row(ui, "Open at login", None, login_note, x, cy, w, |ui, r, m| {
         let t = toggle_at_right(ui, "set.login", r, m, enabled, true, action(move |app: &mut App| {
             app.page_state.settings.login_note = set_login(!enabled);
@@ -150,6 +161,8 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         }
     });
     cy += switch_row(ui, "Open the window on launch", None, "set.window", s.open_window_at_launch, |s| s.open_window_at_launch = !s.open_window_at_launch, x, cy, w);
+    let themes = ThemeChoice::ALL.map(ThemeChoice::label);
+    cy += choice_row(ui, "Theme", None, "set.theme", &themes, &ThemeChoice::ALL, s.theme, 0, |s, v| s.theme = v, x, cy, w);
     cy += choice_row(ui, "Start on", None, "set.start", &["Overview", "Last page"], &[false, true], s.open_last_page, 0, |s, v| s.open_last_page = v, x, cy, w);
     cy += switch_row(ui, "Hide the Dock icon when closed", None, "set.dock", s.hide_dock_icon, |s| s.hide_dock_icon = !s.hide_dock_icon, x, cy, w);
     let tip = Some("How often Velm takes a reading. Longer is lighter on the Mac");
@@ -170,7 +183,7 @@ fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     use crate::app_icon::{image, variant, DEFAULT, VARIANTS};
     let chosen = app.store.settings.app_icon.clone();
     let mut cy = y;
-    cy += table_head(ui, "App icon", None, x, cy, w);
+    cy += section(ui, "App icon", x, cy, w);
     cy += 12.0;
     let n = VARIANTS.len() as f64;
     let gap = 14.0;
@@ -183,7 +196,7 @@ fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let (hover, _) = ui.hit(id(&format!("set.icon.{key}")), ring, (!on).then(|| change(move |s| s.app_icon = key.to_string())));
         ui.tip(v.name);
         if on || hover {
-            ui.p.stroke_round(ring, side * 0.225 + 4.0, if on { shade::TEXT } else { shade::LINE_STRONG }, 2.0);
+            ui.p.stroke_round(ring, side * 0.225 + 4.0, if on { ds::GRAY_1000 } else { ds::GRAY_500 }, 2.0);
         }
         if let Some(img) = image(key) {
             // The picture carries the margin round its tile that icons have.
@@ -194,7 +207,7 @@ fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += side + 14.0;
     let name = variant(&chosen).map_or("", |v| v.name);
     let note = if chosen == DEFAULT { name.to_string() } else { format!("{name}, in the Dock while Velm is open. Finder keeps Ink on mint") };
-    cy += ui.p.paragraph(&note, Typo::CAPTION, shade::TEXT3, x, cy, w, 0);
+    cy += ui.p.paragraph(&note, Typo::COPY_13, ds::GRAY_900, x, cy, w, 0);
     cy - y
 }
 
@@ -202,11 +215,12 @@ fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let mut cy = y;
-    cy += table_head(ui, "Menu bar", None, x, cy, w);
+    cy += section(ui, "Menu bar", x, cy, w);
     cy += 6.0;
     let strip = Rect::new(x, cy, w, 32.0);
-    ui.p.fill_round(strip, 8.0, shade::RAISED);
-    let img = crate::status::image(&crate::status::look(&app.store, true));
+    ui.p.fill_round(strip, material::BASE_RADIUS, ds::GRAY_100);
+    // The menu bar as the window's theme shows it.
+    let img = crate::status::image(&crate::status::look(&app.store, crate::ui::theme::is_dark()));
     let size = img.size();
     let ix = strip.x + (strip.w - size.width) / 2.0;
     ui.p.image(&img, Rect::new(ix, cy + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);
@@ -214,8 +228,8 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if size.width > 240.0 {
         let warn = "Wide enough that macOS may hide it beside a notch";
         cy += 4.0;
-        ui.p.text(warn, Typo::CAPTION, status::WARNING, x, cy);
-        cy += line_height(Typo::CAPTION);
+        ui.p.text(warn, Typo::COPY_13, ds::AMBER_900, x, cy);
+        cy += line_height(Typo::COPY_13);
     }
     let offered: Vec<MenuBarReading> = MenuBarReading::ALL.iter().copied().filter(|r| available(app, *r)).collect();
     let labels: Vec<String> = offered.iter().map(|r| r.label().to_string()).collect();
@@ -224,9 +238,9 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let r = offered[i];
         change(move |s| s.toggle(r))
     };
-    cy += 8.0;
-    multi_segments(ui, "set.show", x, cy, Some(w), &labels, &on, true, pick);
-    cy += metrics::CONTROL_HEIGHT + 6.0;
+    cy += size::GAP_HALF;
+    cy += checkboxes(ui, "set.show", x, cy, w, &labels, &on, true, pick);
+    cy += size::GAP_QUARTER;
     cy += choice_row(ui, "Click opens", Some("Right-click always shows the menu"), "set.click", &["Menu", "Window"], &[false, true], s.click_opens_window, 0, |s, v| s.click_opens_window = v, x, cy, w);
     cy - y
 }
@@ -235,7 +249,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let mut cy = y;
-    cy += table_head(ui, "Alerts", None, x, cy, w);
+    cy += section(ui, "Alerts", x, cy, w);
     let denied = app.store.notifications_denied;
     cy += row(ui, "Notifications", None, None, x, cy, w, |ui, r, m| {
         let on = s.notifications && !denied;
@@ -255,12 +269,14 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let notify_on = s.notifications && !denied;
     let kinds: Vec<String> = ALERT_KINDS.iter().map(|(_, l)| l.to_string()).collect();
     let kinds_on: Vec<bool> = ALERT_KINDS.iter().map(|(k, _)| !s.is_muted(k)).collect();
-    cy += row(ui, "Notify about", None, None, x, cy, w, |ui, r, m| {
-        multi_segments_at_right(ui, "set.kinds", r, m, &kinds, &kinds_on, notify_on, |i| {
-            let kind = ALERT_KINDS[i].0;
-            change(move |s| s.toggle_muted(kind))
-        });
-    });
+    // Its choices are many, so they go under its name rather than beside it.
+    cy += size::GAP_HALF;
+    ui.p.text("Notify about", Typo::LABEL_14, ds::GRAY_1000, x, cy);
+    cy += line_height(Typo::LABEL_14) + size::GAP_QUARTER;
+    cy += checkboxes(ui, "set.kinds", x, cy, w, &kinds, &kinds_on, notify_on, |i| {
+        let kind = ALERT_KINDS[i].0;
+        change(move |s| s.toggle_muted(kind))
+    }) + size::GAP_HALF;
     let tip = Some("An app's share of the whole Mac's CPU, as the Apps page shows it");
     cy += choice_row(ui, "App CPU above", tip, "set.cpualert", &["5%", "10%", "25%", "50%"], &[5.0, 10.0, 25.0, 50.0], s.cpu_alert_percent, 1, |s, v| s.cpu_alert_percent = v, x, cy, w);
     let tip = Some("How long the app stays above that before the alert");
@@ -280,37 +296,10 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - y
 }
 
-/// Victor Mono's alternate glyphs, over one line that shows each of them: the a, the zero,
-/// the 7, the 6 and the 9.
-fn typeface(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let s = app.store.settings.clone();
-    let mut cy = y;
-    cy += table_head(ui, "Typeface", None, x, cy, w);
-    cy += 8.0;
-    let sample = Typo::new(28.0, Weight::Light);
-    let sh = line_height(sample);
-    fit_text(ui, "Data 0.7 GB · 69% · 1,960 MB", sample, shade::TEXT, Rect::new(x, cy, w, sh));
-    cy += sh + 8.0;
-    let zeros: Vec<&str> = Zero::ALL.iter().map(|z| z.label()).collect();
-    cy += choice_row(ui, "Zero", None, "set.zero", &zeros, &Zero::ALL, s.typeface.zero, 0, |s, v| s.typeface.zero = v, x, cy, w);
-    let glyphs = strings(&["Round a", "Crossed 7", "Straight 6 9"]);
-    let gon = [s.typeface.round_a, s.typeface.crossed_seven, s.typeface.straight_six_nine];
-    cy += row(ui, "Variants", None, None, x, cy, w, |ui, r, m| {
-        multi_segments_at_right(ui, "set.glyphs", r, m, &glyphs, &gon, true, |i| {
-            change(move |s| match i {
-                0 => s.typeface.round_a = !s.typeface.round_a,
-                1 => s.typeface.crossed_seven = !s.typeface.crossed_seven,
-                _ => s.typeface.straight_six_nine = !s.typeface.straight_six_nine,
-            })
-        });
-    });
-    cy - y
-}
-
 /// How long minute readings are kept, and how many there are.
 fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
-    cy += table_head(ui, "History", None, x, cy, w);
+    cy += section(ui, "History", x, cy, w);
     let days = app.store.settings.history_days;
     let records = app.store.minute_records();
     let oldest = records.first().map(|r| r.timestamp);
@@ -319,8 +308,8 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let options = [7, 30, 90, 365];
     let dsel = options.iter().position(|d| *d == days).unwrap_or(1);
     let kept = oldest.map(|o| format!("{} minutes since {}", fmt::count(saved as i64), fmt::when_minute(o, now)));
-    cy += row(ui, "Keep for", None, kept.as_deref().map(|k| (k, shade::TEXT3)), x, cy, w, |ui, r, m| {
-        segments_at_right(ui, "set.history", r, m, &strings(&["7d", "30d", "90d", "1y"]), dsel, true, |i| {
+    cy += row(ui, "Keep for", None, kept.as_deref().map(|k| (k, ds::GRAY_900)), x, cy, w, |ui, r, m| {
+        select_at_right(ui, "set.history", r, m, &strings(&["7 days", "30 days", "90 days", "1 year"]), dsel, |i| {
             let d = options[i];
             action(move |app: &mut App| {
                 // Only asked when there are readings old enough to lose.
@@ -341,15 +330,15 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     });
     cy += row(ui, "Clear history", None, None, x, cy, w, |ui, r, m| {
         let label = "Clear";
-        let bw = pill_width(ui, label, true);
+        let bw = button_width(ui, label);
         let clear = action(|_| {
             crate::app::confirm_then("Delete all history?", "Every saved reading and alert is removed now and can't be brought back.", "Delete", |app| {
                 app.store.clear_history();
                 app.refresh();
             });
         });
-        let h = metrics::SMALL_CONTROL;
-        pill(ui, "set.clear", Rect::new(r - bw, m - h / 2.0, bw, h), label, true, oldest.is_some(), Some(clear));
+        let h = size::SMALL;
+        button(ui, "set.clear", Rect::new(r - bw, m - h / 2.0, bw, h), label, oldest.is_some(), Some(clear));
     });
     cy - y
 }

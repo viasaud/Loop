@@ -6,9 +6,9 @@ use crate::store::{AppMetric, ChartRange};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::chart::load_color;
-use crate::ui::theme::{metrics, shade, Color, Typo, Weight};
-use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head};
+use crate::ui::chart::load_meter;
+use crate::ui::theme::{ds, icon, material, metrics, size, Color, Typo};
+use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, sort_head, tabs_at_right};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -82,11 +82,11 @@ pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     let fraction = (column.value(app) / full(column, s)).min(1.0);
     let share = fraction * 100.0;
     if is_rate(column) {
-        // One app doing all of the traffic is no cause for alarm: a rate stays green.
+        // One app doing all of the traffic is no cause for alarm: a rate's meter stays neutral.
         let active = column.value(app) >= column.floor();
-        return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: crate::ui::theme::status::GOOD };
+        return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: crate::ui::theme::role::METER };
     }
-    Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_color(fraction) }
+    Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_meter(fraction) }
 }
 
 
@@ -116,28 +116,34 @@ pub fn tip_if_cut(ui: &mut Ui, text: &str, typo: Typo, room: f64) {
 pub const COLUMNS: [AppMetric; 3] = [AppMetric::Cpu, AppMetric::Gpu, AppMetric::Memory];
 pub const TICKS: usize = 16;
 pub const METER_W: f64 = TICKS as f64 * 2.0 + (TICKS - 1) as f64 * 2.0;
-pub const VALUE_W: f64 = 56.0;
-pub const METER_GAP: f64 = 8.0;
+/// Room for a figure: a share ("100.00%") or a rate ("816 KB/s") at `label-14`.
+pub const VALUE_W: f64 = 68.0;
+pub const METER_GAP: f64 = size::GAP_QUARTER;
 pub const COLUMN_W: f64 = METER_W + METER_GAP + VALUE_W;
-pub const COLUMN_GAP: f64 = 22.0;
+pub const COLUMN_GAP: f64 = size::GAP;
 
 pub fn column_title(c: AppMetric) -> &'static str {
     if c == AppMetric::Memory { "Memory" } else { c.label() }
 }
+
+/// The colour of a meter's unlit ticks: the gray alpha Geist leaves a meter's empty track in, so
+/// it sits as quietly on either theme.
+const TRACK: Color = ds::GRAY_ALPHA_400;
 
 /// A meter of discrete ticks: as many lit as the share they stand for.
 pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
     let lit = if fraction <= 0.0 { 0 } else { (fraction.min(1.0) * TICKS as f64).ceil() as usize }.min(TICKS);
     let tick = |i: usize| Rect::new(x + i as f64 * 4.0, cy - 7.0, 2.0, 14.0);
     ui.p.fill_rounds((0..lit).map(tick), 1.0, color.alpha(alpha));
-    ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, shade::TRACK.alpha(alpha));
+    ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, TRACK.alpha(alpha));
 }
 
-/// A figure's column: its tick meter, then its share.
+/// A figure's column: its tick meter, then its share. An idle figure is gray 700, Geist's step
+/// for what has nothing to show, over a dimmed meter.
 pub fn figure_cell(ui: &Ui, f: &Figure, x: f64, cy: f64, typo: Typo) {
     tick_meter(ui, f.fraction, f.color, x, cy, if f.active { 1.0 } else { 0.35 });
     let h = line_height(typo);
-    ui.p.text_in(&f.text, typo, if f.active { shade::TEXT } else { shade::TEXT3 }, Rect::new(x + METER_W + METER_GAP, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
+    ui.p.text_in(&f.text, typo, if f.active { ds::GRAY_1000 } else { ds::GRAY_700 }, Rect::new(x + METER_W + METER_GAP, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
 }
 
 /// Two trails added reading by reading, for a line of a total such as both directions of traffic.
@@ -198,9 +204,9 @@ pub fn app_icon(ui: &Ui, bundle: Option<&str>, x: f64, cy: f64, size: f64) {
     }
     let s = size * 0.9;
     let r = Rect::new(x + (size - s) / 2.0, cy - s / 2.0, s, s);
-    ui.p.fill_round(r, size * 0.26, shade::RAISED);
-    ui.p.stroke_round(r, size * 0.26, shade::LINE, 1.0);
-    ui.p.symbol("gearshape.fill", size * 0.44, Weight::Regular, shade::TEXT3, Point::new(r.mid_x(), r.mid_y()));
+    ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_100);
+    ui.p.stroke_round(r, material::BASE_RADIUS, ds::GRAY_400, 1.0);
+    ui.p.symbol("gearshape.fill", icon::SMALL, ds::GRAY_900, Point::new(r.mid_x(), r.mid_y()));
 }
 
 // MARK: Top apps
@@ -306,7 +312,7 @@ impl Lead<'_> {
     pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
         match *self {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, 20.0),
-            Lead::Symbol(s) => ui.p.symbol(s, 13.0, Weight::Regular, shade::TEXT2, Point::new(x + 10.0, mid)),
+            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, ds::GRAY_900, Point::new(x + 10.0, mid)),
             Lead::Dot(c) => dot(ui, Point::new(x + 5.0, mid), c),
         }
     }
@@ -389,9 +395,9 @@ impl Default for Row<'_> {
             key: String::new(),
             lead: Lead::App(None),
             name: "",
-            name_ink: shade::TEXT,
+            name_ink: ds::GRAY_1000,
             aside: String::new(),
-            aside_ink: shade::TEXT3,
+            aside_ink: ds::GRAY_900,
             cells: Vec::new(),
             gap: COLUMN_GAP,
             trailing: 0.0,
@@ -415,14 +421,14 @@ pub fn table_row(ui: &mut Ui, row: Row, x: f64, y: f64, w: f64) -> f64 {
     let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x - name_x - COLUMN_GAP };
     match &row.tip {
         Some(t) => ui.tip(t),
-        None => tip_if_cut(ui, row.name, Typo::ROW, room),
+        None => tip_if_cut(ui, row.name, Typo::LABEL_14, room),
     }
     if let Some(m) = row.menu {
         ui.menu(m);
     }
     row.lead.draw(ui, x, mid);
     name_and_aside(ui, row.name, row.name_ink, &row.aside, row.aside_ink, name_x, y, room);
-    draw_cells(ui, &row.cells, cells_x, y, rh, row.gap, Typo::BODY);
+    draw_cells(ui, &row.cells, cells_x, y, rh, row.gap, Typo::LABEL_14);
     cells_x
 }
 
@@ -436,7 +442,7 @@ pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Act
             sort_head(ui, &format!("{key}.name"), "Name", by_name, true, name_x, y, click);
         }
         None => {
-            ui.p.text("Name", Typo::CAPTION_STRONG, shade::TEXT3, name_x, y + (20.0 - line_height(Typo::CAPTION_STRONG)) / 2.0);
+            ui.p.text("Name", Typo::LABEL_13, ds::GRAY_900, name_x, y + (20.0 - line_height(Typo::LABEL_13)) / 2.0);
         }
     }
     for (i, c) in COLUMNS.iter().enumerate() {
@@ -502,9 +508,9 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
             let ry = cy + row as f64 * rh;
             let load = core.total().clamp(0.0, 1.0);
             let share = load * 100.0;
-            let f = Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { load }, active: !is_idle(share), color: load_color(load) };
-            ui.p.text_in(&format!("CPU {cpu}"), Typo::BODY, shade::TEXT2, Rect::new(cx, ry, cw - COLUMN_W - 8.0, rh), Align::Left, Truncate::Tail);
-            figure_cell(ui, &f, cx + cw - COLUMN_W, ry + rh / 2.0, Typo::BODY);
+            let f = Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { load }, active: !is_idle(share), color: load_meter(load) };
+            ui.p.text_in(&format!("CPU {cpu}"), Typo::LABEL_14, ds::GRAY_900, Rect::new(cx, ry, cw - COLUMN_W - 8.0, rh), Align::Left, Truncate::Tail);
+            figure_cell(ui, &f, cx + cw - COLUMN_W, ry + rh / 2.0, Typo::LABEL_14);
         }
         cy += rows as f64 * rh;
     }
@@ -547,7 +553,7 @@ pub fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empt
 pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
     // Each kind: its dot (hollow when it has none), the name, the amount, then its share.
     let mut h = rows(ui, kinds, y, |ui, k, ry| {
-        let cells = vec![Cell::Text(k.amount.clone(), shade::TEXT3, 110.0), Cell::Figure(k.figure.clone())];
+        let cells = vec![Cell::Text(k.amount.clone(), ds::GRAY_900, 110.0), Cell::Figure(k.figure.clone())];
         table_row(ui, Row { key: format!("{key}.{}", k.name), lead: Lead::Dot(k.dot), name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
     });
     if let Some(parts) = whole {
@@ -579,7 +585,7 @@ pub fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
         .collect();
     for i in 0..n {
         let at = (i as f64 + 0.5) / n as f64;
-        let color = ends.iter().position(|e| at < *e).map_or(shade::TRACK, |k| parts[k].1);
+        let color = ends.iter().position(|e| at < *e).map_or(TRACK, |k| parts[k].1);
         ui.p.fill_round(Rect::new(x + (i as f64 * step * 2.0).round() / 2.0, mid - tick_h / 2.0, 2.0, tick_h), 1.0, color);
     }
 }
@@ -598,12 +604,12 @@ pub fn rows_level_with(h: f64) -> usize {
 /// hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
 pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> f64 {
     let h = 20.0;
-    let typo = Typo::CAPTION_STRONG;
+    let typo = Typo::LABEL_13;
     let ch = line_height(typo);
-    ui.p.text(left, typo, shade::TEXT3, x, y + (h - ch) / 2.0);
+    ui.p.text(left, typo, ds::GRAY_900, x, y + (h - ch) / 2.0);
     if let Some(r) = right {
         // Over the figure column's meter, where the Apps page puts it.
-        ui.p.text(r, typo, shade::TEXT3, x + w - COLUMN_W, y + (h - ch) / 2.0);
+        ui.p.text(r, typo, ds::GRAY_900, x + w - COLUMN_W, y + (h - ch) / 2.0);
     }
     rule(ui, x, y + h + 6.0, w);
     TABLE_HEAD_H
@@ -612,9 +618,9 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
 /// `table_head` with a figure quietly after the table's name, as the CPU page heads each kind
 /// of core with its average. Returns the height, and the width of the name and figure.
 pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> (f64, f64) {
-    let typo = Typo::CAPTION_STRONG;
+    let typo = Typo::LABEL_13;
     let nw = ui.p.text_width(name, typo);
-    let aw = ui.p.text(after, typo, shade::TEXT2, x + nw + 8.0, y + (20.0 - line_height(typo)) / 2.0);
+    let aw = ui.p.text(after, typo, ds::GRAY_1000, x + nw + 8.0, y + (20.0 - line_height(typo)) / 2.0);
     (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
 }
 
@@ -641,23 +647,23 @@ pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, item
 pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
     table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| {
         let rh = metrics::LIST_ROW;
-        let nw = ui.p.text_width(name, Typo::ROW).min(w * 0.4);
-        ui.p.text_in(name, Typo::ROW, shade::TEXT2, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
+        let nw = ui.p.text_width(name, Typo::LABEL_14).min(w * 0.4);
+        ui.p.text_in(name, Typo::LABEL_14, ds::GRAY_900, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
         let vx = x + nw + 16.0;
-        ui.p.text_in(value, Typo::ROW, shade::TEXT, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
+        ui.p.text_in(value, Typo::LABEL_14, ds::GRAY_1000, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
     })
 }
 
-/// A supporting figure for the headline row: its name small and quiet, the figure under it,
-/// right-aligned to `x_right`. Returns its width.
+/// A supporting figure for the headline row: its name (`label-14`, secondary), the figure under
+/// it (`heading-24`), right-aligned to `x_right`. Returns its width.
 pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_right: f64, y: f64) -> f64 {
-    let lh = line_height(Typo::CAPTION);
-    let vh = line_height(Typo::VALUE);
-    let w = ui.p.text_width(label, Typo::CAPTION).max(ui.p.text_width(value, Typo::VALUE));
-    ui.p.text_in(label, Typo::CAPTION, shade::TEXT3, Rect::new(x_right - w, y, w, lh), Align::Right, Truncate::Tail);
-    ui.p.text_in(value, Typo::VALUE, shade::TEXT, Rect::new(x_right - w, y + lh + 4.0, w, vh), Align::Right, Truncate::Tail);
+    let lh = line_height(STAT_LABEL);
+    let vh = line_height(STAT_VALUE);
+    let w = ui.p.text_width(label, STAT_LABEL).max(ui.p.text_width(value, STAT_VALUE));
+    ui.p.text_in(label, STAT_LABEL, ds::GRAY_900, Rect::new(x_right - w, y, w, lh), Align::Right, Truncate::Tail);
+    ui.p.text_in(value, STAT_VALUE, ds::GRAY_1000, Rect::new(x_right - w, y + lh + size::UNIT, w, vh), Align::Right, Truncate::Tail);
     if let Some(t) = tip {
-        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, y, w, lh + 4.0 + vh), None);
+        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, y, w, lh + size::UNIT + vh), None);
         ui.tip(t);
     }
     w
@@ -665,15 +671,20 @@ pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_rig
 
 /// The height of a `side_stat`.
 pub fn side_stat_height() -> f64 {
-    line_height(Typo::CAPTION) + 4.0 + line_height(Typo::VALUE)
+    line_height(STAT_LABEL) + size::UNIT + line_height(STAT_VALUE)
 }
 
-/// The range choices, as the standard segmented control, ending at `x_right`. Returns its width.
+/// A supporting figure's name and value: the same pair as an Overview tile's.
+const STAT_LABEL: Typo = Typo::LABEL_14;
+const STAT_VALUE: Typo = Typo::HEADING_24.figure();
+
+/// The range choices, as Geist's secondary tabs (sibling views of one page), ending at `x_right`.
+/// Returns its width.
 pub fn range_tabs(ui: &mut Ui, page: Page, ranges: &[ChartRange], x_right: f64, y: f64, current: ChartRange) -> f64 {
     let labels: Vec<String> = ranges.iter().map(|r| r.raw().to_string()).collect();
     let selected = ranges.iter().position(|r| *r == current).unwrap_or(0);
     let ranges = ranges.to_vec();
-    segments_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + metrics::CONTROL_HEIGHT / 2.0, &labels, selected, true, move |i| {
+    tabs_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + size::SMALL / 2.0, &labels, selected, move |i| {
         let range = ranges[i];
         action(move |app: &mut App| {
             app.store.ranges.insert(page, range);

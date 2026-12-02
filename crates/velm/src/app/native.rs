@@ -24,15 +24,23 @@ impl SearchField {
     }
 }
 
-/// A search field that reports every keystroke to the delegate.
+/// A search field that reports every keystroke to the delegate. It is only the text: the page
+/// draws Geist's input around it (`widgets::input`), so it has no bezel, background, focus ring
+/// or magnifier of its own; its clear button stays, as Geist's clearable input has one.
 pub fn make_search_field(placeholder: &str, kind: SearchField) -> Retained<NSSearchField> {
     let mtm = MainThreadMarker::new().unwrap();
     let field = NSSearchField::new(mtm);
-    field.setPlaceholderString(Some(&NSString::from_str(placeholder)));
     field.setTag(kind as isize);
     field.setSendsSearchStringImmediately(true);
     field.setSendsWholeSearchString(false);
-    field.setFont(Some(&crate::ui::font::font(crate::ui::theme::Typo::BODY)));
+    field.setBezeled(false);
+    field.setBordered(false);
+    field.setDrawsBackground(false);
+    field.setFocusRingType(objc2_app_kit::NSFocusRingType::None);
+    if let Some(cell) = field.cell().and_then(|c| c.downcast::<objc2_app_kit::NSSearchFieldCell>().ok()) {
+        cell.setSearchButtonCell(None);
+    }
+    style_search_field(&field, placeholder);
     with_delegate(|d| unsafe {
         field.setTarget(Some(d));
         // The delegate hears the field's arrow keys, so Down can step into the list below.
@@ -40,6 +48,16 @@ pub fn make_search_field(placeholder: &str, kind: SearchField) -> Retained<NSSea
     });
     unsafe { field.setAction(Some(sel!(searchChanged:))) };
     field
+}
+
+/// The field's type and colours for the theme on show: Geist's 14-point text in the foreground
+/// colour, its placeholder in gray 700.
+pub fn style_search_field(field: &NSSearchField, placeholder: &str) {
+    use crate::ui::theme::{ds, Typo};
+    field.setFont(Some(&crate::ui::font::font(Typo::LABEL_14)));
+    field.setTextColor(Some(&ds::GEIST_FOREGROUND.ns()));
+    let attributed = crate::ui::paint::attributed(placeholder, Typo::LABEL_14, ds::GRAY_700, None, crate::ui::paint::Align::Left);
+    field.setPlaceholderAttributedString(Some(&attributed));
 }
 
 /// Places a native view (a text field) inside the page canvas, at a rectangle in its flipped space.

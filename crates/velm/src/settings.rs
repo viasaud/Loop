@@ -1,6 +1,5 @@
 //! Preferences, kept in the user defaults under the same keys the Swift app used.
 
-use crate::ui::font::{self, TypeOptions, Zero};
 use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSData, NSString, NSUserDefaults};
 use velm_core::insights::InsightThresholds;
@@ -119,6 +118,12 @@ pub fn get_data(k: &str) -> Option<Vec<u8>> {
     defaults().dataForKey(&key(k)).map(|d| d.to_vec())
 }
 
+/// A string from the global defaults domain, such as the system's appearance.
+pub fn get_global_string(k: &str) -> Option<String> {
+    // The standard defaults search the global domain after the app's own.
+    NSUserDefaults::standardUserDefaults().stringForKey(&NSString::from_str(k)).map(|s| s.to_string())
+}
+
 pub fn set_data(k: &str, v: Option<&[u8]>) {
     match v {
         Some(bytes) => unsafe { defaults().setObject_forKey(Some(&NSData::with_bytes(bytes)), &key(k)) },
@@ -126,9 +131,40 @@ pub fn set_data(k: &str, v: Option<&[u8]>) {
     }
 }
 
+/// Which of Geist's themes the window is drawn in: the system's appearance, or one chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeChoice {
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub const ALL: [ThemeChoice; 3] = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark];
+    fn raw(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "system",
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "System",
+            ThemeChoice::Light => "Light",
+            ThemeChoice::Dark => "Dark",
+        }
+    }
+    fn parse(s: &str) -> Option<ThemeChoice> {
+        ThemeChoice::ALL.into_iter().find(|t| t.raw() == s)
+    }
+}
+
 /// Preferences, persisted in the user defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    /// Light, dark, or as the system is.
+    pub theme: ThemeChoice,
     pub update_interval: f64,
     pub fahrenheit: bool,
     pub menu_bar_readings: Vec<MenuBarReading>,
@@ -159,7 +195,6 @@ pub struct Settings {
     pub cpu_alert_seconds: f64,
     /// Notify once the battery charges to this percent on power (0 for never).
     pub charge_alert: i64,
-    pub typeface: TypeOptions,
     /// The icon Velm shows in the Dock, a key in `app_icon::VARIANTS`.
     pub app_icon: String,
 }
@@ -191,21 +226,15 @@ impl Settings {
                 .map(|a| a.iter().map(|s| s.to_string()).collect())
                 .unwrap_or_default(),
             open_last_page: get_bool("openLastPage", false),
+            theme: get_string("theme").and_then(|t| ThemeChoice::parse(&t)).unwrap_or(ThemeChoice::System),
             click_opens_window: get_bool("clickOpensWindow", false),
             slow_on_battery: get_bool("slowOnBattery", false),
             network_bits: get_bool("networkBits", false),
             hotkey: get_i64("hotkey", 0),
             cpu_alert_seconds: get_f64("cpuAlertSeconds", 120.0),
             charge_alert: get_i64("chargeAlert", 0),
-            typeface: TypeOptions {
-                zero: get_string("typeZero").and_then(|z| Zero::parse(&z)).unwrap_or(Zero::Dot),
-                round_a: get_bool("typeRoundA", false),
-                crossed_seven: get_bool("typeCrossedSeven", false),
-                straight_six_nine: get_bool("typeStraightSixNine", false),
-            },
             app_icon: get_string("appIcon").filter(|k| crate::app_icon::variant(k).is_some()).unwrap_or_else(|| crate::app_icon::DEFAULT.to_string()),
         };
-        font::set_options(s.typeface);
         velm_core::format::set_network_bits(s.network_bits);
         s
     }
@@ -231,6 +260,7 @@ impl Settings {
         let refs: Vec<&NSString> = muted.iter().map(|n| &**n).collect();
         unsafe { defaults().setObject_forKey(Some(&NSArray::from_slice(&refs)), &key("mutedAlerts")) };
         set_bool("openLastPage", self.open_last_page);
+        set_string("theme", self.theme.raw());
         set_bool("clickOpensWindow", self.click_opens_window);
         set_bool("slowOnBattery", self.slow_on_battery);
         set_bool("networkBits", self.network_bits);
@@ -238,12 +268,7 @@ impl Settings {
         set_f64("cpuAlertSeconds", self.cpu_alert_seconds);
         set_i64("chargeAlert", self.charge_alert);
         velm_core::format::set_network_bits(self.network_bits);
-        set_string("typeZero", self.typeface.zero.raw());
-        set_bool("typeRoundA", self.typeface.round_a);
-        set_bool("typeCrossedSeven", self.typeface.crossed_seven);
-        set_bool("typeStraightSixNine", self.typeface.straight_six_nine);
         set_string("appIcon", &self.app_icon);
-        font::set_options(self.typeface);
     }
 
     pub fn toggle(&mut self, reading: MenuBarReading) {

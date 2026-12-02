@@ -9,7 +9,7 @@ use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Path};
-use crate::ui::theme::{metrics, severity_color, shade, status, Typo};
+use crate::ui::theme::{ds, material, metrics, severity_color, severity_text, Typo};
 use crate::ui::widgets::{self, card, card_surface, heading, quiet_row, row_button};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -58,12 +58,12 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let (wid, wapp) = (i.id.clone(), i.app_id.clone());
         ("overview.verdict", action(move |app: &mut App| app.store.open_alert(&wid, wapp.as_deref())))
     });
-    let mut h = widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), shade::TEXT2, link, x, y, w);
+    let mut h = widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), ds::GRAY_900, link, x, y, w);
     if warnings.len() > 1 {
         let text = if warnings.len() == 2 { "1 more active alert".to_string() } else { format!("{} more active alerts", warnings.len() - 1) };
         // Listed under the busiest apps, in the alerts.
-        ui.p.text(&text, Typo::BODY, shade::TEXT3, x + 22.0, y + h + 8.0);
-        h += 8.0 + line_height(Typo::BODY);
+        ui.p.text(&text, Typo::COPY_16, ds::GRAY_900, x + 22.0, y + h + 8.0);
+        h += 8.0 + line_height(Typo::COPY_16);
     }
     h
 }
@@ -104,43 +104,47 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, None));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
-    let h = 16.0 + line_height(Typo::CAPTION) + 6.0 + line_height(Typo::TILE) + 14.0 + line_h;
+    let h = 16.0 + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;
     if ui.dry() {
         return h;
     }
     let card = Rect::new(x, y, w, h);
-    card_surface(ui, card, metrics::CARD_RADIUS);
+    card_surface(ui, card);
     ui.p.save();
-    ui.p.clip_path(&Path::round(card, metrics::CARD_RADIUS));
+    ui.p.clip_path(&Path::round(card, material::BASE_RADIUS));
     let cols = card.columns(items.len(), 0.0);
     for (i, item) in items.iter().enumerate() {
         let c = cols[i];
         if i > 0 {
-            ui.p.vline(c.x, c.y, c.h, shade::LINE);
+            ui.p.vline(c.x, c.y, c.h, material::DIVIDER);
         }
         let page = item.page;
-        row_button(ui, &format!("overview.reading.{}", item.label), c.inset(0.5, 0.5), 0.0, shade::RAISED, Some(action(move |app: &mut App| app.store.go(page))));
+        row_button(ui, &format!("overview.reading.{}", item.label), c.inset(0.5, 0.5), 0.0, Some(action(move |app: &mut App| app.store.go(page))));
         // Each reading keeps to its own column: its line reaches back past the column's left
         // edge, and a long figure must not run into the next one.
         ui.p.save();
         ui.p.clip(Rect::new(c.x + 0.5, c.y, c.w - 0.5, c.h));
         let mut ty = c.y + 16.0;
-        ui.p.text(item.label, Typo::CAPTION, shade::TEXT2, c.x + pad, ty);
-        ty += line_height(Typo::CAPTION) + 6.0;
-        let ink = item.alert.map_or(shade::TEXT, severity_color);
-        let vw = ui.p.text(&item.value, Typo::TILE, ink, c.x + pad, ty);
-        if let Some(a) = item.aside.as_ref().filter(|a| vw + 7.0 + ui.p.text_width(a, Typo::CAPTION) <= c.w - pad * 2.0) {
-            let th = line_height(Typo::TILE);
-            let ah = line_height(Typo::CAPTION);
-            ui.p.text(a, Typo::CAPTION, shade::TEXT3, c.x + pad + vw + 7.0, ty + th - ah - 2.0);
+        ui.p.text(item.label, TILE_LABEL, ds::GRAY_900, c.x + pad, ty);
+        ty += line_height(TILE_LABEL) + 4.0;
+        let ink = item.alert.map_or(ds::GRAY_1000, severity_text);
+        let vw = ui.p.text(&item.value, TILE_VALUE, ink, c.x + pad, ty);
+        if let Some(a) = item.aside.as_ref().filter(|a| vw + 8.0 + ui.p.text_width(a, TILE_LABEL) <= c.w - pad * 2.0) {
+            let base = crate::ui::paint::baseline(TILE_VALUE) - crate::ui::paint::baseline(TILE_LABEL);
+            ui.p.text(a, TILE_LABEL, ds::GRAY_900, c.x + pad + vw + 8.0, ty + base);
         }
-        ty += line_height(Typo::TILE) + 14.0;
+        ty += line_height(TILE_VALUE) + 12.0;
         live_line(ui, &format!("overview.line.{}", item.label), &item.trend, item.full, item.min_span, Rect::new(c.x, ty, c.w, line_h));
         ui.p.restore();
     }
     ui.p.restore();
     h
 }
+
+/// A reading tile's name (`label-14`, secondary) and its figure (`heading-24`): the same pair as
+/// a page's supporting figures (`common::side_stat`).
+const TILE_LABEL: Typo = Typo::LABEL_14;
+const TILE_VALUE: Typo = Typo::HEADING_24.figure();
 
 /// The last minute and a half as one unbroken stepped line (each reading holds until the next)
 /// over a soft fill, each stretch in the colour of its own load, the latest reading at the
@@ -171,7 +175,7 @@ fn live_line(ui: &mut Ui, key: &str, values: &[f64], full: Option<f64>, min_span
     corners.push(Point::new(right, y_of(values[n - 1])));
     // Each stretch takes the colour of its own reading, so only the part that ran high turns
     // red. Readings with no limit to measure them against (rates) stay green.
-    let zones = full.map_or_else(|| vec![(f64::NEG_INFINITY, status::GOOD)], load_zones);
+    let zones = full.map_or_else(|| vec![(f64::NEG_INFINITY, crate::ui::theme::role::LINE)], load_zones);
     let xs: Vec<f64> = (0..n).map(x_of).collect();
     let zs: Vec<usize> = values.iter().map(|v| zone_of(&zones, *v)).collect();
     for (from, to, z) in zone_runs(&xs, &zs, r.x - 4.0, right + 4.0) {
@@ -182,7 +186,7 @@ fn live_line(ui: &mut Ui, key: &str, values: &[f64], full: Option<f64>, min_span
         area.line_to(Point::new(right, r.max_y()));
         area.line_to(Point::new(corners[0].x, r.max_y()));
         area.close();
-        ui.p.fill_gradient(&area, ink.alpha(0.3), ink.alpha(0.03), r.y, r.max_y());
+        ui.p.fill_gradient(&area, ink.alpha(crate::ui::chart::WASH), ink.alpha(0.0), r.y, r.max_y());
         ui.p.stroke(&Path::rounded(&corners, 2.5), ink, 1.6);
         ui.p.restore();
     }

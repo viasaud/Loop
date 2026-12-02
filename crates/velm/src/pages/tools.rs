@@ -7,12 +7,15 @@ use crate::app::{ask, App, Pending};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{metrics, shade, status, Color, Typo};
+use crate::ui::theme::{ds, metrics, role, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{self, dotted_line, icon_button, icon_slot, icon_slots_width, page_title, Bit};
 use velm_core::format as fmt;
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
+
+/// An address and port: code, so Geist Mono.
+const PORT: Typo = Typo::LABEL_14_MONO;
 
 /// The room a row's two icon buttons take at its trailing edge, with the gap before them.
 const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;
@@ -65,9 +68,9 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
     let (detail, dot): (String, Color) = if !exposed.is_empty() {
         let ports = if exposed.len() == 1 { format!("Port {}", exposed[0]) } else { format!("Ports {}", and_list(&exposed)) };
         let verb = if exposed.len() == 1 { "is" } else { "are" };
-        (format!("{ports} {verb} bound to a non-loopback address: reachable from other hosts unless a firewall blocks it"), status::WARNING)
+        (format!("{ports} {verb} bound to a non-loopback address: reachable from other hosts unless a firewall blocks it"), role::WARNING)
     } else if parts.is_empty() {
-        ("No agent processes and no TCP listeners owned by your user".into(), shade::TEXT3)
+        ("No agent processes and no TCP listeners owned by your user".into(), role::QUIET)
     } else {
         let mut bits = Vec::new();
         if agents > 0 {
@@ -77,9 +80,9 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
         if !servers.is_empty() {
             bits.push(if servers.len() == 1 { "listener bound to loopback only".into() } else { "all listeners bound to loopback only".to_string() });
         }
-        (bits.join(" · "), status::GOOD)
+        (bits.join(" · "), role::HEALTHY)
     };
-    let ink = if exposed.is_empty() { shade::TEXT2 } else { status::WARNING };
+    let ink = if exposed.is_empty() { ds::GRAY_900 } else { ds::AMBER_900 };
     widgets::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
 }
 
@@ -98,9 +101,9 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
         fmt::when(s.start_time, now),
         fmt::abbreviate_home(&s.cwd)
     );
-    let ink = if s.is_working { shade::TEXT } else { shade::TEXT2 };
+    let ink = if s.is_working { ds::GRAY_1000 } else { ds::GRAY_900 };
     // The session and its subprocesses.
-    let (lead, aside) = (Lead::Dot(Some(if s.is_working { status::GOOD } else { shade::TEXT3 })), format!("{place} · {}", fmt::duration(now - s.start_time)));
+    let (lead, aside) = (Lead::Dot(if s.is_working { Some(role::LIVE) } else { None }), format!("{place} · {}", fmt::duration(now - s.start_time)));
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
     let row = Row { key: format!("agent.{pid}"), lead, name: &s.agent, aside, cells: usage_cells(s.cpu / cap, s.memory, ink), gap: 0.0, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     table_row(ui, row, x, y, w);
@@ -137,8 +140,8 @@ fn looks_like_web(p: &ListeningPort) -> bool {
     [80, 443, 1313, 4200, 5173].contains(&p.port) || (3000..=3999).contains(&p.port) || (8000..=8999).contains(&p.port)
 }
 
-/// A server you started, laid out as an agent's row is: a dot (peach when other devices can
-/// reach it), what runs it and from which folder, its address, and a way to open or stop it.
+/// A server you started, laid out as an agent's row is: a dot (amber, a warning, when other
+/// devices can reach it; green otherwise), what runs it and from which folder, its address, and a way to open or stop it.
 /// The row itself opens the process in Apps.
 fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64) {
     let mid = y + LIST_ROW / 2.0;
@@ -150,14 +153,14 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     let tip = format!("{} · PID {pid} · {proto} {}:{port} LISTEN\n{cwd}{reach}", p.process_name, p.address);
     // The folder it runs from says which project it is; failing that, the app it belongs to.
     let aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name)).unwrap_or_default();
-    let (lead, cells) = (Lead::Dot(Some(if exposed { status::WARNING } else { status::GOOD })), vec![Cell::Text(String::new(), shade::TEXT, ADDRESS_W)]);
+    let (lead, cells) = (Lead::Dot(Some(if exposed { role::WARNING } else { role::HEALTHY })), vec![Cell::Text(String::new(), ds::GRAY_1000, ADDRESS_W)]);
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
     let row = Row { key: format!("port.{}", p.id()), lead, name: &p.process_name, aside, cells, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     let addr_x = table_row(ui, row, x, y, w);
-    // The address in the row's cell: the port bright (peach, like the dot, when other devices
+    // The address in the row's cell: the port bright (amber, like the dot, when other devices
     // can reach it), the host quiet before it.
-    let pw = ui.p.text_in(&port.to_string(), Typo::BODY_STRONG, if exposed { status::WARNING } else { shade::TEXT }, Rect::new(addr_x, y, ADDRESS_W, LIST_ROW), Align::Right, Truncate::Tail);
-    ui.p.text_in(&format!("{}:", p.address), Typo::BODY, shade::TEXT3, Rect::new(addr_x, y, ADDRESS_W - pw, LIST_ROW), Align::Right, Truncate::Tail);
+    let pw = ui.p.text_in(&port.to_string(), PORT.strong(), if exposed { ds::AMBER_900 } else { ds::GRAY_1000 }, Rect::new(addr_x, y, ADDRESS_W, LIST_ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&format!("{}:", p.address), PORT, ds::GRAY_900, Rect::new(addr_x, y, ADDRESS_W - pw, LIST_ROW), Align::Right, Truncate::Tail);
 
     if looks_like_web(p) {
         let open = action(move |_| crate::app::open_url(&format!("http://localhost:{port}")));
@@ -236,5 +239,5 @@ fn macos_line(ui: &mut Ui, ports: &[&ListeningPort], x: f64, y: f64, w: f64) -> 
             Bit::Link(key, label, Some(tip.as_str()), click)
         })
         .collect();
-    dotted_line(ui, Typo::CAPTION, Some("Also listening, macOS processes:"), bits, x, y, w)
+    dotted_line(ui, Typo::LABEL_13, Some("Also listening, macOS processes:"), bits, x, y, w)
 }

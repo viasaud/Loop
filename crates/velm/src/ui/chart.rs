@@ -3,7 +3,7 @@
 use super::ctx::{id, Ui};
 use super::geom::{Point, Rect};
 use super::paint::{line_height, Align, Path, Truncate};
-use super::theme::{shade, Color, Typo};
+use super::theme::{ds, material, role, Color, Typo};
 use velm_core::history::TimedValue;
 use velm_core::{format as fmt, sys};
 
@@ -92,12 +92,18 @@ impl<'a> TimeChart<'a> {
 }
 
 /// Which zone a value falls in: the last whose start it has reached.
+/// The strength of the wash under a line, at its top.
+pub const WASH: f64 = 0.1;
+
+/// An axis's figures and a chart's series names: Geist's smallest label.
+const AXIS: Typo = Typo::LABEL_12;
+
 pub fn zone_of(zones: &[(f64, Color)], value: f64) -> usize {
     zones.iter().rposition(|z| value >= z.0).unwrap_or(0)
 }
 
 pub fn zone_color(zones: &[(f64, Color)], value: f64) -> Color {
-    zones.get(zone_of(zones, value)).map_or(shade::TEXT3, |z| z.1)
+    zones.get(zone_of(zones, value)).map_or(ds::GRAY_700, |z| z.1)
 }
 
 /// A line split into stretches of one zone each, as (left, right, zone) across the page. The
@@ -211,7 +217,7 @@ fn dashed_rule(ui: &Ui, plot: Rect, y: f64) {
     let path = Path::new();
     path.move_to(Point::new(plot.x, y));
     path.line_to(Point::new(plot.max_x(), y));
-    ui.p.stroke_dashed(&path, shade::LINE, 1.0, &[2.0, 4.0]);
+    ui.p.stroke_dashed(&path, material::DIVIDER, 1.0, &[2.0, 4.0]);
 }
 
 /// What a pass draws: the chart's own series, or what it held when the pointer came over it.
@@ -278,7 +284,7 @@ impl TimeChart<'_> {
             return (self.height, None);
         }
         let area = Rect::new(x, y, w, self.height);
-        let top_pad = line_height(Typo::CAPTION) + 6.0;
+        let top_pad = line_height(AXIS) + 6.0;
         let plot = Rect::new(x, y + top_pad, w.max(1.0), (self.height - top_pad).max(1.0));
         let key = id(self.key);
         let hovering = ui.hovered(area);
@@ -293,7 +299,7 @@ impl TimeChart<'_> {
         self.draw_notice(ui, &view, plot);
         self.draw_lines(ui, &view, &frame, threshold);
         if let Some(r) = &reading {
-            ui.p.vline(r.x, plot.y, plot.h, shade::LINE_STRONG);
+            ui.p.vline(r.x, plot.y, plot.h, ds::GRAY_500);
             for (s, &v) in view.series.iter().zip(&r.values) {
                 marker(ui, Point::new(r.x, frame.y(v)), 4.5, 3.0, self.ink(s, v));
             }
@@ -349,19 +355,19 @@ impl TimeChart<'_> {
     /// The floor, and the top with its figure sitting on it at the right. Lines drawn over one
     /// another are named on the left of the same row, the last drawn (the one in front) first.
     fn draw_frame(&self, ui: &Ui, view: &View, plot: Rect) {
-        let caption_h = line_height(Typo::CAPTION);
-        ui.p.hline(plot.x, plot.max_y().round(), plot.w, shade::LINE);
+        let caption_h = line_height(AXIS);
+        ui.p.hline(plot.x, plot.max_y().round(), plot.w, material::DIVIDER);
         let top_y = plot.y.round() + 0.5;
         dashed_rule(ui, plot, top_y);
         let label = axis_label(&(self.format)(view.top), view.top == 0.0);
         let label_y = top_y - caption_h - 3.0;
-        ui.p.text(&label, Typo::CAPTION, shade::TEXT3, plot.max_x() - ui.p.text_width(&label, Typo::CAPTION), label_y);
+        ui.p.text(&label, AXIS, ds::GRAY_900, plot.max_x() - ui.p.text_width(&label, AXIS), label_y);
         if view.series.len() > 1 {
             let mut kx = plot.x;
             for s in view.series.iter().rev() {
                 let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
                 kx += series_key(ui, color, kx, label_y + caption_h / 2.0) + 6.0;
-                kx += ui.p.text(&s.name, Typo::CAPTION, shade::TEXT2, kx, label_y) + 16.0;
+                kx += ui.p.text(&s.name, AXIS, ds::GRAY_1000, kx, label_y) + 16.0;
             }
         }
     }
@@ -379,7 +385,7 @@ impl TimeChart<'_> {
         } else {
             return;
         };
-        ui.p.text_in(&text, Typo::BODY, shade::TEXT3, plot, Align::Center, Truncate::Tail);
+        ui.p.text_in(&text, Typo::COPY_14, ds::GRAY_900, plot, Align::Center, Truncate::Tail);
     }
 
     /// Each series, broken where readings pause for longer than `threshold`, and the newest
@@ -426,7 +432,7 @@ impl TimeChart<'_> {
 
 /// A dot ringed in the page's shade, so it stands clear of the line it sits on.
 fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
-    ui.p.circle(at, ring, shade::BASE);
+    ui.p.circle(at, ring, ds::BACKGROUND_100);
     ui.p.circle(at, dot, color);
 }
 
@@ -435,7 +441,7 @@ fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
 fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, filled: bool, stepped: bool, solid: bool) {
     let Some(first) = points.first() else { return };
     if points.len() == 1 {
-        ui.p.circle(*first, 4.0, shade::CARD);
+        ui.p.circle(*first, 4.0, ds::BACKGROUND_100);
         ui.p.circle(*first, 2.5, color);
         return;
     }
@@ -458,7 +464,9 @@ fn draw_area(ui: &Ui, points: &[Point], plot: Rect, color: Color, stepped: bool,
     area.line_to(Point::new(points[points.len() - 1].x, plot.max_y()));
     area.line_to(Point::new(points[0].x, plot.max_y()));
     area.close();
-    let (top, bottom) = if solid { (0.42, 0.1) } else if stepped { (0.3, 0.03) } else { (0.24, 0.03) };
+    // A tint, about as strong as Geist's gray alpha 100, so the wash under a data line reads as
+    // ground rather than a block; a line drawn over another is filled more firmly to stand apart.
+    let (top, bottom) = if solid { (0.2, 0.04) } else { (WASH, 0.0) };
     ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), plot.y, plot.max_y());
 }
 
@@ -498,15 +506,30 @@ pub fn settled_bounds(ui: &mut Ui, key: u64, values: &[f64], min_span: f64) -> O
     Some(next)
 }
 
-/// The load colours from the bottom up: each from its share of `full` until the next.
-pub fn load_zones(full: f64) -> Vec<(f64, Color)> {
-    use super::theme::status;
-    vec![(f64::NEG_INFINITY, status::GOOD), (0.6 * full, status::WARNING), (0.75 * full, status::SERIOUS), (0.9 * full, status::CRITICAL)]
+/// A load's zones from the bottom up, each from its share of `full` until the next, starting in
+/// `normal`: a warning from 60%, an error from 90%.
+fn zones_from(normal: Color, full: f64) -> Vec<(f64, Color)> {
+    vec![(f64::NEG_INFINITY, normal), (0.6 * full, role::WARNING), (0.9 * full, role::ERROR)]
 }
 
-/// Calm is green, and it turns amber, orange and red as the share climbs.
+/// A load's line: data gray while calm, amber, then red near the limit.
+pub fn load_zones(full: f64) -> Vec<(f64, Color)> {
+    zones_from(role::LINE, full)
+}
+
+/// The colour of a load's line at a share.
 pub fn load_color(fraction: f64) -> Color {
     zone_color(&load_zones(1.0), fraction)
+}
+
+/// A load's tick meter: neutral while calm, amber, then red near the limit.
+pub fn load_meter(fraction: f64) -> Color {
+    zone_color(&zones_from(role::METER, 1.0), fraction)
+}
+
+/// A load's state, as its dot shows it: quiet while calm, then a warning, then an error.
+pub fn load_state(fraction: f64) -> Color {
+    zone_color(&zones_from(role::QUIET, 1.0), fraction)
 }
 
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a
@@ -526,7 +549,7 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64
         Some((b, t)) => (plot_top + plot_h - (v - b) / (t - b).max(f64::EPSILON) * plot_h).round() + 0.5,
         None => plot_top + plot_h,
     };
-    ui.p.hline(r.x, r.max_y() - 1.0, r.w, shade::LINE);
+    ui.p.hline(r.x, r.max_y() - 1.0, r.w, material::DIVIDER);
     let last_y = values.last().map_or(plot_top + plot_h, |v| fy(*v));
     if values.len() > 1 {
         let origin = marker_x - (values.len() - 1) as f64 * step;
@@ -534,7 +557,7 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64
             let (x0, x1) = (origin + (i - 1) as f64 * step, origin + i as f64 * step);
             let (held, next) = (fy(values[i - 1]), fy(values[i]));
             let ink = load_color(values[i - 1] / full);
-            ui.p.fill_gradient(&Path::rect(Rect::new(x0, held, x1 - x0, r.max_y() - held)), ink.alpha(0.28), ink.alpha(0.02), plot_top, r.max_y());
+            ui.p.fill_gradient(&Path::rect(Rect::new(x0, held, x1 - x0, r.max_y() - held)), ink.alpha(WASH), ink.alpha(0.0), plot_top, r.max_y());
             ui.p.line(Point::new(x0, held), Point::new(x1, held), ink, 1.5);
             ui.p.line(Point::new(x1, held), Point::new(x1, next), load_color(values[i - 1].max(values[i]) / full), 1.5);
         }
@@ -542,11 +565,11 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64
     let guide = Path::new();
     guide.move_to(Point::new(marker_x, last_y));
     guide.line_to(Point::new(r.max_x(), last_y));
-    ui.p.stroke_dashed(&guide, shade::TEXT3.alpha(0.7), 1.0, &[2.0, 3.0]);
-    ui.p.vline(marker_x, r.y + label_h, r.h - label_h, shade::TEXT2.alpha(0.8));
-    let lw = ui.p.text_width(label, Typo::CAPTION_STRONG);
+    ui.p.stroke_dashed(&guide, ds::GRAY_500, 1.0, &[2.0, 3.0]);
+    ui.p.vline(marker_x, r.y + label_h, r.h - label_h, ds::GRAY_600);
+    let lw = ui.p.text_width(label, AXIS.strong());
     let lx = (marker_x - lw / 2.0).clamp(r.x, r.max_x() - lw);
-    ui.p.text_in(label, Typo::CAPTION_STRONG, shade::TEXT, Rect::new(lx, r.y, lw + 2.0, label_h), Align::Left, Truncate::Tail);
+    ui.p.text_in(label, AXIS.strong(), ds::GRAY_1000, Rect::new(lx, r.y, lw + 2.0, label_h), Align::Left, Truncate::Tail);
 }
 
 #[cfg(test)]
@@ -554,7 +577,7 @@ mod tests {
     use super::*;
 
     fn zones() -> Vec<(f64, Color)> {
-        vec![(f64::NEG_INFINITY, Color::hex(0x00ff00)), (0.6, Color::hex(0xffff00)), (0.75, Color::hex(0xff8800)), (0.9, Color::hex(0xff0000))]
+        vec![(f64::NEG_INFINITY, Color::rgba(0.0, 1.0, 0.0, 1.0)), (0.6, Color::rgba(1.0, 1.0, 0.0, 1.0)), (0.75, Color::rgba(1.0, 0.5, 0.0, 1.0)), (0.9, Color::rgba(1.0, 0.0, 0.0, 1.0))]
     }
 
     #[test]

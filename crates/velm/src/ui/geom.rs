@@ -53,9 +53,6 @@ impl Rect {
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.x && p.x < self.max_x() && p.y >= self.y && p.y < self.max_y()
     }
-    pub fn offset(&self, dx: f64, dy: f64) -> Rect {
-        Rect::new(self.x + dx, self.y + dy, self.w, self.h)
-    }
     /// Splits the width into `n` equal columns with `gap` between them.
     pub fn columns(&self, n: usize, gap: f64) -> Vec<Rect> {
         let n = n.max(1);

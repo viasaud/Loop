@@ -1,93 +1,26 @@
-//! Velm's one typeface: Victor Mono, in its upright weights, shipped inside the app (SIL Open
-//! Font License, Resources/Fonts/OFL.txt). Every figure is one width, so numbers never shift as
-//! they change. Whatever it lacks ("⌘") comes from the system font.
+//! Velm's typefaces are Geist's: Geist Sans for everything, Geist Mono where the text is code (a
+//! command, a path, a process's output). Both ship inside the app as variable fonts (SIL Open
+//! Font License, Resources/Fonts/OFL.txt), so every Geist weight is exact: 400, 500, the 550 of
+//! Strong copy, 600 and 700. Whatever a face lacks ("⌘") comes from the system font.
+//!
+//! The features are the ones vercel.com sets on its root element (`rlig`, no `calt`, `ss11`),
+//! plus Geist's `tnum` on labels, copy and buttons, where figures line up in columns or change in
+//! place and tabular ones keep them still. Headings keep Geist's proportional figures: their tight
+//! letter spacing is drawn for them, and fixed-width digits crowd under it.
 
-use super::theme::{Typo, Weight};
+use super::theme::{Family, Kind, Typo, TypoKey};
 use objc2::rc::Retained;
-use objc2::Message;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSFont, NSFontCascadeListAttribute, NSFontDescriptor, NSFontWeight};
+use objc2::Message;
+use objc2_app_kit::{NSFont, NSFontCascadeListAttribute, NSFontDescriptor, NSFontVariationAttribute, NSFontWeight};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 
-/// The five zeros Victor Mono draws: its own dotted one, and `ss02` to `ss05`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Zero {
-    Dot,
-    Slash,
-    LongSlash,
-    Bar,
-    ShortSlash,
-}
-
-impl Zero {
-    pub const ALL: [Zero; 5] = [Zero::Dot, Zero::Slash, Zero::LongSlash, Zero::Bar, Zero::ShortSlash];
-    /// Its name in the defaults, in Settings, and the stylistic set that draws it.
-    fn info(self) -> (&'static str, &'static str, Option<&'static str>) {
-        match self {
-            Zero::Dot => ("dot", "Dot", None),
-            Zero::Slash => ("slash", "Slash", Some("ss02")),
-            Zero::LongSlash => ("longSlash", "Long slash", Some("ss03")),
-            Zero::Bar => ("bar", "Bar", Some("ss04")),
-            Zero::ShortSlash => ("shortSlash", "Short slash", Some("ss05")),
-        }
-    }
-    pub fn raw(self) -> &'static str {
-        self.info().0
-    }
-    pub fn parse(s: &str) -> Option<Zero> {
-        Zero::ALL.iter().copied().find(|z| z.raw() == s)
-    }
-    pub fn label(self) -> &'static str {
-        self.info().1
-    }
-    fn feature(self) -> Option<&'static str> {
-        self.info().2
-    }
-}
-
-/// The typeface choices a person can make in Settings: Victor Mono's stylistic sets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TypeOptions {
-    pub zero: Zero,
-    /// `ss01`: the single-storey a.
-    pub round_a: bool,
-    /// `ss06`: the 7 with a bar across.
-    pub crossed_seven: bool,
-    /// `ss07`: the 6 and 9 with straight stems.
-    pub straight_six_nine: bool,
-}
-
-impl Default for TypeOptions {
-    fn default() -> Self {
-        TypeOptions { zero: Zero::Dot, round_a: false, crossed_seven: false, straight_six_nine: false }
-    }
-}
-
 thread_local! {
-    static OPTIONS: Cell<TypeOptions> = Cell::new(TypeOptions::default());
-    static CACHE: RefCell<HashMap<(u64, Weight), Retained<NSFont>>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<TypoKey, Retained<NSFont>>> = RefCell::new(HashMap::new());
     static AVAILABLE: Cell<Option<bool>> = const { Cell::new(None) };
-    static GENERATION: Cell<u32> = const { Cell::new(0) };
-}
-
-pub fn set_options(options: TypeOptions) {
-    if OPTIONS.with(Cell::get) != options {
-        OPTIONS.with(|o| o.set(options));
-        CACHE.with(|c| c.borrow_mut().clear());
-        GENERATION.with(|g| g.set(g.get() + 1));
-    }
-}
-
-/// Moves on whenever the fonts change, so anything measured in the old ones is measured again.
-pub fn generation() -> u32 {
-    GENERATION.with(Cell::get)
-}
-
-pub fn options() -> TypeOptions {
-    OPTIONS.with(Cell::get)
 }
 
 #[link(name = "CoreText", kind = "framework")]
@@ -95,9 +28,11 @@ unsafe extern "C" {
     fn CTFontManagerRegisterFontsForURL(url: *const c_void, scope: u32, error: *mut *const c_void) -> u8;
 }
 
-/// The weights Velm draws in, and so registers: the bundle's Thin and ExtraLight are never used,
-/// and each face registered is loaded into memory.
-const FACES: [&str; 5] = ["Light", "Regular", "Medium", "SemiBold", "Bold"];
+/// The two variable faces, by file and by the name the font gives its default instance.
+const FACES: [(&str, &str); 2] = [("Geist-Variable.ttf", "Geist-Regular"), ("GeistMono-Variable.ttf", "GeistMono-Regular")];
+
+/// The `wght` axis, as Core Text names an axis: its tag read as a number.
+const WGHT: u32 = u32::from_be_bytes(*b"wght");
 
 /// Velm.app keeps the fonts in Contents/Resources/Fonts. A build run straight from Cargo has no
 /// bundle, so it reads the copies checked into the repository.
@@ -110,16 +45,19 @@ fn font_folders() -> Vec<std::path::PathBuf> {
     folders
 }
 
-/// True once Victor Mono is registered; false only if its files are missing.
+fn registered() -> bool {
+    FACES.iter().all(|(_, name)| NSFont::fontWithName_size(&NSString::from_str(name), 12.0).is_some())
+}
+
+/// True once both Geist faces are registered; false only if their files are missing.
 pub fn available() -> bool {
     if let Some(a) = AVAILABLE.with(Cell::get) {
         return a;
     }
-    let name = NSString::from_str("VictorMono-Regular");
-    let mut ok = NSFont::fontWithName_size(&name, 12.0).is_some();
+    let mut ok = registered();
     if !ok {
         for folder in font_folders() {
-            let files: Vec<_> = FACES.iter().map(|f| folder.join(format!("VictorMono-{f}.ttf"))).collect();
+            let files: Vec<_> = FACES.iter().map(|(file, _)| folder.join(file)).collect();
             if !files.iter().all(|f| f.exists()) {
                 continue;
             }
@@ -128,7 +66,7 @@ pub fn available() -> bool {
                     unsafe { CTFontManagerRegisterFontsForURL(url.0, 1 /* process */, std::ptr::null_mut()) };
                 }
             }
-            ok = NSFont::fontWithName_size(&name, 12.0).is_some();
+            ok = registered();
             if ok {
                 break;
             }
@@ -138,78 +76,62 @@ pub fn available() -> bool {
     ok
 }
 
-fn face(weight: Weight) -> &'static str {
-    match weight {
-        Weight::Light => "VictorMono-Light",
-        Weight::Regular => "VictorMono-Regular",
-        Weight::Medium => "VictorMono-Medium",
-        Weight::Semibold => "VictorMono-SemiBold",
-        Weight::Bold => "VictorMono-Bold",
-    }
-}
-
-pub fn system_weight(weight: Weight) -> NSFontWeight {
+/// The system font's weight nearest a Geist weight, for whatever Geist lacks.
+fn system_weight_for(wght: u16) -> NSFontWeight {
     unsafe {
-        match weight {
-            Weight::Light => objc2_app_kit::NSFontWeightLight,
-            Weight::Regular => objc2_app_kit::NSFontWeightRegular,
-            Weight::Medium => objc2_app_kit::NSFontWeightMedium,
-            Weight::Semibold => objc2_app_kit::NSFontWeightSemibold,
-            Weight::Bold => objc2_app_kit::NSFontWeightBold,
+        match wght {
+            0..=449 => objc2_app_kit::NSFontWeightRegular,
+            450..=574 => objc2_app_kit::NSFontWeightMedium,
+            575..=649 => objc2_app_kit::NSFontWeightSemibold,
+            _ => objc2_app_kit::NSFontWeightBold,
         }
     }
 }
 
-/// Victor Mono at a size and weight, with the chosen stylistic sets.
+/// The Geist face a style names, at its weight, with Geist's features.
 pub fn font(typo: Typo) -> Retained<NSFont> {
-    let key = (typo.size.to_bits(), typo.weight);
+    let key = typo.key();
     if let Some(f) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return f;
     }
-    let system = NSFont::systemFontOfSize_weight(typo.size, system_weight(typo.weight));
-    let font = if available() {
-        match NSFont::fontWithName_size(&NSString::from_str(face(typo.weight)), typo.size) {
-            Some(base) => with_features(&base, &system, typo.size),
-            None => system,
-        }
-    } else {
-        system
+    let system = NSFont::systemFontOfSize_weight(typo.size, system_weight_for(typo.weight));
+    let name = FACES[usize::from(typo.family == Family::Mono)].1;
+    let font = match available().then(|| NSFont::fontWithName_size(&NSString::from_str(name), typo.size)).flatten() {
+        Some(base) => styled(&base, &system, typo),
+        None => system,
     };
     CACHE.with(|c| c.borrow_mut().insert(key, font.clone()));
     font
 }
 
-fn with_features(base: &NSFont, system: &NSFont, size: f64) -> Retained<NSFont> {
-    let o = options();
-    let tags: Vec<&str> = [
-        o.zero.feature(),
-        o.round_a.then_some("ss01"),
-        o.crossed_seven.then_some("ss06"),
-        o.straight_six_nine.then_some("ss07"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+fn styled(base: &NSFont, system: &NSFont, typo: Typo) -> Retained<NSFont> {
+    let features: &[(&str, i32)] = match (typo.family, typo.kind) {
+        (Family::Sans, Kind::Heading) | (Family::Mono, _) => &[("rlig", 1), ("calt", 0), ("ss11", 1)],
+        (Family::Sans, _) => &[("rlig", 1), ("calt", 0), ("ss11", 1), ("tnum", 1)],
+    };
     let tag_key = NSString::from_str("CTFeatureOpenTypeTag");
     let value_key = NSString::from_str("CTFeatureOpenTypeValue");
-    let one = NSNumber::new_i32(1);
-    let features: Vec<Retained<NSDictionary<NSString, AnyObject>>> = tags
+    let settings: Vec<Retained<NSDictionary<NSString, AnyObject>>> = features
         .iter()
-        .map(|t| {
-            let tag = NSString::from_str(t);
-            NSDictionary::from_slices(&[&*tag_key, &*value_key], &[tag.as_ref() as &AnyObject, one.as_ref() as &AnyObject])
+        .map(|(tag, value)| {
+            let tag = NSString::from_str(tag);
+            let value = NSNumber::new_i32(*value);
+            NSDictionary::from_slices(&[&*tag_key, &*value_key], &[tag.as_ref() as &AnyObject, value.as_ref() as &AnyObject])
         })
         .collect();
-    let feature_refs: Vec<&NSDictionary<NSString, AnyObject>> = features.iter().map(|f| &**f).collect();
-    let feature_array = NSArray::from_slice(&feature_refs);
+    let setting_refs: Vec<&NSDictionary<NSString, AnyObject>> = settings.iter().map(|f| &**f).collect();
+    let feature_array = NSArray::from_slice(&setting_refs);
+    let axis = NSNumber::new_u32(WGHT);
+    let value = NSNumber::new_f64(f64::from(typo.weight));
+    let variation: Retained<NSDictionary<NSNumber, NSNumber>> = NSDictionary::from_slices(&[&*axis], &[&*value]);
     let cascade = NSArray::from_slice(&[&*system.fontDescriptor()]);
     let settings_key = NSString::from_str("NSCTFontFeatureSettingsAttribute");
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
         NSDictionary::from_slices(
-            &[&*settings_key, NSFontCascadeListAttribute],
-            &[feature_array.as_ref() as &AnyObject, cascade.as_ref() as &AnyObject],
+            &[&*settings_key, NSFontVariationAttribute, NSFontCascadeListAttribute],
+            &[feature_array.as_ref() as &AnyObject, variation.as_ref() as &AnyObject, cascade.as_ref() as &AnyObject],
         )
     };
     let descriptor: Retained<NSFontDescriptor> = unsafe { base.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
-    NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or_else(|| base.retain())
+    NSFont::fontWithDescriptor_size(&descriptor, typo.size).unwrap_or_else(|| base.retain())
 }

@@ -16,7 +16,7 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
 | `crates/velm/src/store` | The one `Store` on the main thread (`mod.rs`), the sampling thread (`sampling.rs`), the alert log, chart series, the stretch on battery. |
 | `crates/velm/src/app` | The window and menu bar item (`mod.rs`), the delegate and launch, menus, dialogs, how work reaches the app (`dispatch.rs`), snapshot mode. |
 | `crates/velm/src/pages` | One file per page (a folder when it has parts, as Apps and Mole do); each draws itself from the store on every pass. |
-| `crates/velm/src/ui` | Painter, widgets, charts, theme (the Vesper palette), the IOSurface canvas. |
+| `crates/velm/src/ui` | Painter, widgets, charts, theme (Vercel's Geist design system), the IOSurface canvas. |
 | `Scripts` | `build.sh` (the app bundle), `check.sh` (the gate), `perf.sh` (whole-build costs). |
 
 ## Done means
@@ -26,7 +26,9 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
 - A change a person would see is looked at, not assumed: a debug build renders pages to PNG with
   `target/debug/velm --hidden --snapshot <folder> [--only cpu,apps] [--wait 10]`. A page shows
   the readings taken for it only after a reading has come in, so open it at launch with `--tab`
-  when what it shows depends on the page (clock speeds, every sensor).
+  when what it shows depends on the page (clock speeds, every sensor). Check both Geist themes
+  (`--theme light`, `--theme dark`); each run also saves the window under a sample menu and
+  tooltip (`menu.png`, `tooltip.png`).
 - Every commit bumps `version` under `[workspace.package]` in the root `Cargo.toml`, the only
   place it lives: `1.<big>.<small>`, a feature or page bumps the middle number, anything else the
   last. Never 2.x unless told.

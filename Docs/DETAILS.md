@@ -96,7 +96,7 @@ crates/velm-core         Sampling, grouping, history, insights, filters, links. 
                          Talks to the system through CoreFoundation, IOKit, libproc and sysctl directly.
 crates/velm-core/tests   Unit tests for velm-core.
 crates/velm              The app: store, window, menu bar item, pages, drawn with AppKit through objc2.
-  src/ui                 Drawing: geometry, palette, type, painter, widgets, charts.
+  src/ui                 Drawing: geometry, Geist tokens, type, painter, widgets, charts.
   src/pages              One file per page; each draws itself from the store on every pass.
   src/bin/make-icon.rs   Redraws the app icon.
 Resources                Info.plist, the typeface and the icon (AppIcon.icon is the source; the rest is compiled).
@@ -198,20 +198,57 @@ removing a launch item moves its property list to the Trash.
 
 ## Design
 
-Opaque shades of black with hairline borders, seven text sizes, and colour only where it says
-something. The palette is [Vesper](https://github.com/raunofreiberg/vesper)'s, with three roles,
-all in `crates/velm/src/ui/theme.rs`: `Shade` for surfaces and text, `Series` for telling lines
-apart within a chart, and `Status` for state. Series colours are handed to a chart's lines in a
-fixed order; no reading owns one. Status keeps the warm colours to itself, plus green for all is
-well, which is what an Overview reading's trend is drawn in.
+The look is Vercel's [Geist](https://vercel.com/geist/introduction) design system, followed
+strictly, in its light and dark themes (Settings → Theme: System, Light or Dark; System follows
+macOS as it changes). All of it lives in `crates/velm/src/ui/theme.rs`, under Geist's own names,
+with the values taken from vercel.com's stylesheets (the documentation names the tokens but does
+not print them), in Display P3 as a Mac's display shows them:
+
+- **Colour**: Geist's scales (gray, gray alpha, blue, red, amber, green, teal, purple, pink), each
+  step used for the one job Geist gives it: 100–300 a component's background at rest, under the
+  pointer and pressed; 400–600 its border; 700–800 a high-contrast fill; 900 secondary text and
+  icons; 1000 primary. The page is background 100, the sidebar background 200. Every colour holds
+  its light and dark value and is resolved for the theme on show as it is drawn; the menu bar
+  item is drawn for the menu bar's own shade.
+- **Every colour has one job across the whole app** (`theme::role`, `series`, `kind`), so a hue
+  never means two things on one screen. Green, amber and red are states only: healthy, a
+  warning, an error (red 800, Geist's gauge and error red); words in a state's colour take its 900
+  step. Blue is information only (an informational alert, space Mole can free), and Geist's accent
+  on a control that is on. Purple, pink and teal are a breakdown's kinds only (memory, a disk, the
+  battery's use), followed by gray 600 for what can be handed back and gray 400 for what is free.
+  Everything that is data is gray: a chart's line (gray 1000; a second line drawn over it gray
+  600), a meter's lit ticks (gray 1000, unlit in gray alpha 400), something at work (a bright gray
+  dot against an idle one). A reading in its normal range is not news, so its dot is a quiet gray;
+  past a threshold its dot, line and meter turn amber, then red. Green is kept for a real
+  all-clear: no alerts, a listener only this Mac can reach, a job done. The menu bar item's gauges
+  are drawn in the menu bar's own ink until a reading needs attention.
+- **Type**: Geist Sans, with Geist Mono for code (a process number, an address and port). Every
+  style is one of Geist's classes (`heading-*`, `label-*`, `copy-*`, `button-*`) with its size,
+  line height, weight and letter spacing. Each piece takes the class made for it: a page's name
+  `heading-24`, the hero sentence `heading-32` and hero figure `heading-48`, supporting figures
+  `heading-24` over a `label-14` name (Overview's tiles and each page's stats alike), table rows
+  `label-14` with their secondary text the same size in gray, table heads, footnotes and nested
+  rows `label-13`, axes and small marks `label-12`, sentences `copy-14` to `copy-16`. Labels,
+  copy and buttons use tabular figures (`tnum`) so a number in a column or changing in place
+  doesn't shift; headings of words keep Geist's proportional figures and tight spacing. A number
+  set in a heading class (the hero, a tile, a stat) takes the class's size and weight but not its
+  negative spacing, which runs digits together, and keeps tabular figures (`Typo::figure`). The menu bar item's stacked letters are the one thing smaller than the scale.
+- **Components** are Geist's, built to its markup: the material surfaces (radius 6, 12 for a
+  floating panel, a one-point border ring), buttons (secondary, 32 tall), the switch for two or
+  three choices, the select for more, checkboxes for any number, secondary tabs for a chart's
+  ranges, the toggle, the badge, the status dot, and the input around each search field. A share
+  in a table, and a breakdown's whole, keep Velm's own tick meters, drawn in Geist's colours.
+- **Menus and tooltips** in the window are Geist's, drawn by Velm (`app/overlay.rs`) in a canvas
+  only as big as they are: a menu opens at the pointer, walks with the arrow keys and closes on a
+  choice, Escape or a click elsewhere; a tooltip opens 150 ms after the pointer rests, with its
+  stem. The menu bar item's menu, the app's menu bar and dialogs stay macOS's own.
 
 Icons are [Hugeicons](https://hugeicons.com) from the free stroke-rounded set (MIT, © 2025
-Hugeicons), kept in `crates/velm-core/src/hugeicons.rs` and keyed by the SF Symbol each replaces.
-The typeface is [Victor Mono](https://rubjo.github.io/victor-mono/), shipped inside the app under
-the SIL Open Font License (`Resources/Fonts`); the five weights from Light to Bold are the ones
-drawn in. Settings → Typeface picks its zero (dotted, or `ss02`–`ss05`), the single-storey a
-(`ss01`), the crossed 7 (`ss06`) and the straight 6 and 9 (`ss07`). Contextual alternates are on,
-so `->` and `!=` draw as arrows and signs.
+Hugeicons), kept in `crates/velm-core/src/hugeicons.rs` and keyed by the SF Symbol each replaces,
+drawn at Geist's icon size (16 points, 14 beside small text) and 1.5-point line in Geist's icon
+grays; Geist's own icon set is not published under a licence an open-source app can ship. The typefaces
+ship inside the app as variable fonts under the SIL Open Font License (`Resources/Fonts`), so every
+Geist weight is exact.
 
 Motion is kept to a minimum: live readings, page changes and anything done from the keyboard are
 never animated, and a chart's scale eases towards a new range rather than jumping.

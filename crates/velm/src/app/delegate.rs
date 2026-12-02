@@ -14,7 +14,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenuItem,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenuItem,
     NSMenuItemValidation, NSRunningApplication, NSSearchField, NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL};
@@ -202,10 +202,21 @@ define_class!(
             ns_app.orderFrontStandardAboutPanel(None);
         }
 
+        /// macOS switched between light and dark.
+        #[unsafe(method(themeChanged:))]
+        fn theme_changed(&self, _n: &NSNotification) {
+            post(|app| {
+                app.apply_appearance();
+                app.refresh();
+            });
+        }
+
         /// Scrolling moves the page's pixels as they are, without painting it again; only what
         /// the pointer rests on can change, so the pointer is told it moved over the page.
         #[unsafe(method(pageScrolled:))]
         fn page_scrolled(&self, _n: &NSNotification) {
+            // A tooltip stays with what it spoke for, which has moved.
+            with(|app| app.leave_tip());
             let Some((page, window)) = with(|app| app.window.as_ref().map(|w| (w.page.clone(), w.window.clone()))).flatten() else { return };
             let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let p = Point::new(p.x, p.y);
@@ -225,6 +236,17 @@ define_class!(
                 post(App::focus_apps_list);
             }
             down
+        }
+
+        /// A search field took or gave up the keyboard: its input's focus ring follows.
+        #[unsafe(method(controlTextDidBeginEditing:))]
+        fn text_began(&self, _n: &NSNotification) {
+            post(|app| app.refresh());
+        }
+
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn text_ended(&self, _n: &NSNotification) {
+            post(|app| app.refresh());
         }
 
         #[unsafe(method(searchChanged:))]
@@ -292,11 +314,7 @@ fn launched() {
     crate::perf::mark("AppKit finished launching");
     let mtm = MainThreadMarker::new().unwrap();
     let settings = Settings::load();
-    // Velm is built from shades of black, whatever the system appearance.
     let ns_app = NSApplication::sharedApplication(mtm);
-    if let Some(dark) = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }) {
-        ns_app.setAppearance(Some(&dark));
-    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     super::dispatch::install(App {
         mtm,
@@ -309,8 +327,20 @@ fn launched() {
         status_drawn: None,
         last_page: None,
         page_state: crate::pages::PageState::default(),
+        appearance: None,
+        overlay: Default::default(),
+    });
+    // Light or dark as the system is, unless Settings says otherwise: told when macOS changes.
+    with_delegate(|d| unsafe {
+        objc2_foundation::NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            d,
+            sel!(themeChanged:),
+            Some(&NSString::from_str("AppleInterfaceThemeChangedNotification")),
+            None,
+        );
     });
     with(|app| {
+        app.apply_appearance();
         app.build_menu();
         app.build_status_item();
         crate::hotkey::apply(app.store.settings.hotkey);

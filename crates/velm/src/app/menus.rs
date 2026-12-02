@@ -11,7 +11,7 @@ use crate::ui::ctx::Action;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{sel, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{ns_string, MainThreadMarker, NSString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -74,24 +74,6 @@ fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
     menu
 }
 
-/// Pops up a menu of (title, action) entries at the pointer. An empty title is a separator.
-pub fn popup_menu(entries: Vec<(String, Option<Action>)>) {
-    let mtm = MainThreadMarker::new().unwrap();
-    let menu = new_menu(mtm);
-    for (title, action) in entries {
-        if title.is_empty() {
-            menu.addItem(&NSMenuItem::separatorItem(mtm));
-        } else {
-            let enabled = action.is_some();
-            menu.addItem(&menu_item(&title, enabled, action));
-        }
-    }
-    let at = NSEvent::mouseLocation();
-    // Shown with the app free, so the views still draw while the menu runs.
-    run_free(move || {
-        menu.popUpMenuPositioningItem_atLocation_inView(None, at, None);
-    });
-}
 
 impl App {
     /// The menu bar item's menu, shown flush under it.
@@ -194,7 +176,7 @@ impl App {
                     item.setKeyEquivalentModifierMask(command_option);
                 }
                 item.setTag(page_tag(*p));
-                if let Some(img) = crate::ui::icons::template(page_symbol(*p), 13.0, crate::ui::theme::Weight::Regular) {
+                if let Some(img) = crate::ui::icons::template(page_symbol(*p), crate::ui::theme::icon::SIZE) {
                     item.setImage(Some(&img));
                 }
             }

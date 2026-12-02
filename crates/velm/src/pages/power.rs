@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::{time_label, time_weighted, zone_color, Scale, Series, TimeChart};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::theme::{memory_hue, metrics, series, shade, status, Color};
+use crate::ui::theme::{ds, kind, metrics, role, series, Color};
 use crate::ui::theme::metrics::LIST_PITCH;
 use crate::ui::widgets::{quiet_row, stack, Block};
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
@@ -21,10 +21,10 @@ use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
 
 
 /// The colours of where the charge went, as the memory page colours its kinds.
-const APPS: Color = memory_hue::APP;
-const SYSTEM: Color = memory_hue::WIRED;
-const ASLEEP: Color = memory_hue::CACHED;
-const UNTRACKED: Color = memory_hue::FREE;
+const APPS: Color = kind::FIRST;
+const SYSTEM: Color = kind::SECOND;
+const ASLEEP: Color = kind::RECLAIMABLE;
+const UNTRACKED: Color = kind::FREE;
 
 fn charge_ranges(app: &App) -> Vec<ChartRange> {
     app.store.page_ranges(Page::Battery)
@@ -36,14 +36,20 @@ fn charge_range(app: &App) -> ChartRange {
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
 
-/// The charge's colours by level, as a fraction of full: coral when nearly empty, peach when
-/// low, mint otherwise. The line takes each stretch's colour from them, the dot the latest's.
-pub(super) fn charge_zones() -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, status::CRITICAL), (0.10, status::WARNING), (0.20, status::GOOD)]
+/// The charge's zones by level, as a fraction of full, ending in `normal`: an error when nearly
+/// empty, a warning when low.
+fn charge_zones_to(normal: Color) -> Vec<(f64, Color)> {
+    vec![(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, normal)]
 }
 
+/// The charge's line, each stretch in its zone's colour: data gray once above low.
+pub(super) fn charge_zones() -> Vec<(f64, Color)> {
+    charge_zones_to(role::LINE)
+}
+
+/// The charge's state, as its dot shows it: quiet once above low.
 pub(super) fn charge_color(percent: f64) -> Color {
-    zone_color(&charge_zones(), percent / 100.0)
+    zone_color(&charge_zones_to(role::QUIET), percent / 100.0)
 }
 
 fn condition_is_good(b: &BatterySnapshot) -> bool {
@@ -89,7 +95,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let ranges = charge_ranges(app);
         let color = charge_color(b.percent as f64);
         let pts = st.series_steps(MetricKey::Battery, range, 360);
-        let mut chart = TimeChart::new("battery.chart", vec![Series::new("Charge", color, pts)], range.seconds(), end);
+        let line = zone_color(&charge_zones(), b.percent as f64 / 100.0);
+        let mut chart = TimeChart::new("battery.chart", vec![Series::new("Charge", line, pts)], range.seconds(), end);
         chart.scale = Scale::Fixed(1.0);
         chart.stepped = true;
         chart.zones = charge_zones();
@@ -133,8 +140,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             Stat::new("Energy", energy(&all), format!("Integral of system power, {}", st.span_label(range))),
         ];
         let read = |reading: Option<(f64, &[f64])>| match reading {
-            Some((date, v)) => (fmt::power(v[0]), series::ONE, time_label(date, range.seconds())),
-            None => (b.system_power.map_or("—".into(), fmt::power), series::ONE, "System power · PowerTelemetryData SystemLoad".into()),
+            Some((date, v)) => (fmt::power(v[0]), role::LIVE, time_label(date, range.seconds())),
+            None => (b.system_power.map_or("—".into(), fmt::power), role::LIVE, "System power · PowerTelemetryData SystemLoad".into()),
         };
         let (lead_h, moment) = lead_over(ui, st, Page::Battery, &st.page_ranges(Page::Battery), range, chart, &stats, read, x, cy, w);
         cy += lead_h;
@@ -273,7 +280,7 @@ fn drain_apps(app: &App, ui: &mut Ui, b: &DrainBreakdown, count: usize, x: f64, 
         };
         let label = if other.is_some() { "Other apps".to_string() } else { format!("{} more apps", rest.len()) };
         let cells = vec![Cell::Figure(charge_figure(points, APPS))];
-        let row = Row { key: "drain.more".into(), lead: Lead::Symbol("square.grid.2x2"), name: &label, name_ink: shade::TEXT2, cells, tip: Some(tip), ..Default::default() };
+        let row = Row { key: "drain.more".into(), lead: Lead::Symbol("square.grid.2x2"), name: &label, name_ink: ds::GRAY_900, cells, tip: Some(tip), ..Default::default() };
         table_row(ui, row, x, cy, w);
         cy += LIST_PITCH;
     }
@@ -358,7 +365,7 @@ fn blockers(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let held = h.since.map_or_else(|| "—".into(), |s| fmt::duration(now - s));
         let tip = format!("{what}: {}\nPID {}{via}{since}\n{}", h.types.join(", "), b.pid, h.reasons.join("\n"));
         let click = live.then(|| action(move |app: &mut App| app.store.reveal_process(pid)));
-        let (aside, cells) = (h.reasons.first().cloned().unwrap_or_default(), vec![Cell::Text(held, shade::TEXT, COLUMN_W)]);
+        let (aside, cells) = (h.reasons.first().cloned().unwrap_or_default(), vec![Cell::Text(held, ds::GRAY_1000, COLUMN_W)]);
         let row = Row { key: format!("blocker.{}", b.id()), lead: Lead::App(b.bundle_path.as_deref()), name: &b.name, aside, cells, tip: Some(tip), click, ..Default::default() };
         table_row(ui, row, x, cy, w);
     })
@@ -394,10 +401,10 @@ mod tests {
 
     #[test]
     fn charge_colours_follow_the_level() {
-        assert_eq!(charge_color(4.0), status::CRITICAL);
-        assert_eq!(charge_color(10.0), status::WARNING);
-        assert_eq!(charge_color(19.0), status::WARNING);
-        assert_eq!(charge_color(20.0), status::GOOD);
-        assert_eq!(charge_color(100.0), status::GOOD);
+        assert_eq!(charge_color(4.0), role::ERROR);
+        assert_eq!(charge_color(10.0), role::WARNING);
+        assert_eq!(charge_color(19.0), role::WARNING);
+        assert_eq!(charge_color(20.0), role::QUIET);
+        assert_eq!(charge_color(100.0), role::QUIET);
     }
 }

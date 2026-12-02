@@ -50,6 +50,24 @@ page's sums only began as its picture was taken. A page's own readings and its b
 start only once it is on show. Snapshot mode now opens its window at the first pass; before
 reporting a loading state from a picture, check whether the page was ever drawn before it.
 
+**Asking the window's first responder for its delegate crashed Velm.** To tell which search
+field held the keyboard, every layout sent `delegate` to the first responder; when that was a
+canvas, which has no such method, objc2 panicked inside an AppKit callback and the app aborted.
+Check what an object is (`isKindOfClass`, here `NSTextView`, the field editor) before sending it
+a message only some classes answer.
+
+**A design token was trusted over the picture.** Geist's `heading-48` spacing (−2.88 points,
+−0.06 em) ran the hero figure's digits into each other ("57.79%"); the snapshot showed it tight,
+and it shipped anyway because the value was Geist's own. A heading's negative spacing is drawn for
+words; a number set in a heading class (`Typo::figure`) drops it. Look at large type at full
+resolution, cropped, before calling it done, and believe the picture over the token.
+
+**Charts and breakdowns drew from one pool of colours.** The Disk page showed purple for both
+its reads and macOS's share of the disk, and blue for writes, apps and data, and the busy dot.
+Colours had been chosen piece by piece, never as one system with one job per hue. A new colour use
+starts from `theme::role`, `series` or `kind`, and the screen it lands on is checked for any hue
+that now means two things.
+
 ## Tools on this Mac
 
 **`pkill -f 'cat' -U 501 -x` quit every app in /Applications.** BSD `pkill` stops reading options

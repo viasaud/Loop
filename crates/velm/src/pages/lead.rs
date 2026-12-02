@@ -9,9 +9,9 @@ use crate::store::{AppMetric, ChartRange, Store};
 use crate::ui::chart::{time_weighted, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Point;
-use crate::ui::paint::{ascender, line_height};
-use crate::ui::theme::{metrics, shade, Color, Typo};
-use crate::ui::widgets::{glow_dot, page_header, two_columns};
+use crate::ui::paint::{baseline, line_height};
+use crate::ui::theme::{ds, metrics, size, Color, Typo};
+use crate::ui::widgets::{page_header, two_columns, DOT};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -77,13 +77,13 @@ pub fn lead_over(
 
     // The headline's height is fixed, so the chart under it is drawn first and the headline can
     // then show the reading under the pointer.
-    let dh = line_height(Typo::DISPLAY);
-    let caption_h = line_height(Typo::ROW);
-    // The display face's descent leaves room enough under the figure; the caption tucks into it.
-    let tuck = 10.0;
+    let dh = line_height(FIGURE);
+    let caption_h = line_height(CAPTION);
+    // Under the figure's own line, not tucked into it: the caption reads as its own line.
+    let tuck = 0.0;
     let head_y = cy;
     let head_h = dh - tuck + caption_h;
-    cy += head_h + 26.0;
+    cy += head_h + size::GAP;
 
     chart.height = 200.0;
     let (window, end) = (chart.window, chart.end);
@@ -96,21 +96,26 @@ pub fn lead_over(
 
     let (value, dot, caption) = read(reading.as_ref().map(|(date, values)| (*date, values.as_slice())));
     // The dot sits level with the middle of the figures, the way the Overview's verdict does.
-    let indent = 22.0;
-    let digits_mid = head_y + ascender(Typo::DISPLAY) - Typo::DISPLAY.size * 0.36;
-    glow_dot(ui, Point::new(x + 5.0, digits_mid), dot);
-    ui.p.text(&value, Typo::DISPLAY, shade::TEXT, x + indent - 3.0, head_y);
-    ui.p.text(&caption, Typo::ROW, shade::TEXT2, x + indent, head_y + dh - tuck);
+    let indent = DOT * 2.0 + size::GAP_HALF;
+    let digits_mid = head_y + baseline(FIGURE) - FIGURE.size * 0.36;
+    crate::ui::widgets::dot(ui, Point::new(x + DOT, digits_mid), Some(dot));
+    ui.p.text(&value, FIGURE, ds::GRAY_1000, x + indent - 2.0, head_y);
+    ui.p.text(&caption, CAPTION, ds::GRAY_900, x + indent, head_y + dh - tuck);
 
     // The supporting figures, on the right, level with the bottom of the headline; the last
     // listed at the far right.
     let sy = head_y + head_h - side_stat_height();
     let mut sx = x + w;
     for s in stats.iter().rev() {
-        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, sy) + 44.0;
+        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, sy) + size::GAP_DOUBLE;
     }
     (cy - y, reading.map(|r| r.0))
 }
+
+/// A hardware page's headline figure (`heading-48`, set as a figure) and the line under it
+/// (`label-14`).
+const FIGURE: Typo = Typo::HEADING_48.figure();
+const CAPTION: Typo = Typo::LABEL_14;
 
 /// Below a hardware page's line: a table of its own on the left beside the apps using the most
 /// of it on the right, side by side when each half has `min_col`, else one under the other. Side

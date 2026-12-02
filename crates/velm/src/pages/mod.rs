@@ -20,7 +20,7 @@ use crate::app::{App, SearchField};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
-use crate::ui::theme::{metrics, shade};
+use crate::ui::theme::{ds, metrics};
 use velm_core::link::PageId as Page;
 
 /// What pages keep between passes that is not part of the store.
@@ -41,7 +41,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if ui.dry() {
         FIELDS.with(|f| f.borrow_mut().clear());
     } else {
-        ui.p.fill_rect(bounds, shade::BASE);
+        ui.p.fill_rect(bounds, ds::BACKGROUND_100);
     }
     if !app.store.has_data {
         crate::ui::widgets::quiet_row(ui, "Waiting for the first sample", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
@@ -90,11 +90,18 @@ thread_local! {
     static FIELDS: std::cell::RefCell<std::collections::HashMap<&'static str, Rect>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-/// Asks for a native search field at a rectangle of the page.
-pub fn request_field(ui: &Ui, name: &'static str, r: Rect) {
+/// A search field at a rectangle of the page: Geist's input drawn there, its text a native field
+/// placed inside it.
+pub fn request_field(ui: &mut Ui, name: &'static str, r: Rect) {
+    let text = crate::ui::widgets::input(ui, name, r, FOCUSED.with(|f| f.get()) == Some(name));
     if ui.dry() {
-        FIELDS.with(|f| f.borrow_mut().insert(name, r));
+        FIELDS.with(|f| f.borrow_mut().insert(name, text));
     }
+}
+
+thread_local! {
+    /// The field holding the keyboard, as last placed, so its input draws its focus ring.
+    static FOCUSED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// The fields a page can have: (name, placeholder, which field it is to the delegate).
@@ -107,6 +114,7 @@ pub fn place_native(app: &mut App) {
     for (name, placeholder, kind) in FIELD_KINDS {
         let rect = wanted.get(name).copied();
         let field = app.fields.entry(name).or_insert_with(|| crate::app::make_search_field(placeholder, kind)).clone();
+        crate::app::style_search_field(&field, placeholder);
         crate::app::place_in_page(app, &field, rect);
         if name == "apps.search" && rect.is_some() && app.store.apps_requests.focus_search {
             app.store.apps_requests.focus_search = false;
@@ -115,11 +123,23 @@ pub fn place_native(app: &mut App) {
             }
         }
     }
+    // A field is being typed in when the window's field editor is working for it.
+    let focused = app.window.as_ref().and_then(|w| w.window.firstResponder()).and_then(|r| {
+        // Only the field editor, a text view, works for a field; anything else has no delegate.
+        let text_view = objc2_foundation::NSObjectProtocol::isKindOfClass(&*r, <objc2_app_kit::NSTextView as objc2::ClassType>::class());
+        if !text_view {
+            return None;
+        }
+        let delegate: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe { objc2::msg_send![&*r, delegate] };
+        let delegate = delegate?;
+        FIELD_KINDS.iter().map(|k| k.0).find(|n| app.fields.get(n).is_some_and(|f| std::ptr::eq(&**f as *const _ as *const objc2::runtime::AnyObject, &*delegate)))
+    });
+    FOCUSED.with(|f| f.set(focused));
 }
 
 pub fn key(app: &mut App, surface: Surface, code: u16) -> bool {
     match surface {
-        Surface::Sidebar => sidebar::key(app, code),
+        Surface::Sidebar | Surface::Overlay => sidebar::key(app, code),
         Surface::Page => match app.store.page {
             Page::Apps => apps::key(app, code),
             _ => sidebar::key(app, code),

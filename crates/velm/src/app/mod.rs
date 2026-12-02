@@ -13,20 +13,21 @@ mod dialogs;
 mod dispatch;
 mod menus;
 mod native;
+mod overlay;
 mod snapshot;
 
 pub use delegate::run;
 pub use dialogs::{ask, ask_password, confirm_then, notice, Pending};
 pub use dispatch::{dispatch_after, job, job_then, post, post_send, run_free, with};
-pub use menus::popup_menu;
-pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, SearchField};
+pub use overlay::{choice_menu, dismiss_overlay, popup_menu};
+pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, style_search_field, SearchField};
 
 use crate::pages;
 use crate::store::Store;
 use crate::ui::canvas::{CanvasView, MouseKind, Surface};
 use crate::ui::ctx::{Action, Hit, Ui, ViewState};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::theme::shade;
+use crate::ui::theme::{self, ds, Appearance};
 use delegate::{with_delegate, with_delegate_class};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -72,6 +73,10 @@ pub struct MainWindow {
     sidebar: Retained<CanvasView>,
     page: Retained<CanvasView>,
     scroll: Retained<NSScrollView>,
+    /// A menu or tooltip's canvas while one is open (`overlay`), and under a menu, the view that
+    /// catches a click elsewhere.
+    overlay: Option<overlay::OverlayView>,
+    catcher: Option<overlay::Catcher>,
 }
 
 impl MainWindow {
@@ -96,6 +101,10 @@ pub struct App {
     status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
     pub page_state: pages::PageState,
+    /// The Geist theme surfaces were last painted in; None before the first.
+    appearance: Option<Appearance>,
+    /// The menu or tooltip floating over the window, if any.
+    pub overlay: overlay::Overlay,
 }
 
 impl App {
@@ -141,6 +150,7 @@ impl App {
         Some(match surface {
             Surface::Sidebar => &w.sidebar,
             Surface::Page => &w.page,
+            Surface::Overlay => w.overlay.as_deref()?,
         })
     }
 
@@ -155,15 +165,12 @@ impl App {
             let h = match surface {
                 Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
+                Surface::Overlay => overlay::render(self, &mut ui, bounds),
             };
             (h, ui.hits)
         };
         self.views = views;
         if !dry {
-            let rects: Vec<Rect> = hits.iter().filter(|h| h.tip.is_some()).map(|h| h.rect).collect();
-            if let Some(v) = self.canvas(surface) {
-                v.set_tip_rects(rects);
-            }
             self.surfaces.entry(surface).or_default().hits = hits;
         }
         if let Some(started) = started {
@@ -242,6 +249,7 @@ impl App {
 
     pub fn settings_changed(&mut self) {
         self.store.settings.save();
+        self.apply_appearance();
         crate::hotkey::apply(self.store.settings.hotkey);
         crate::app_icon::show(&self.store.settings.app_icon, false);
         self.store.update_options();
@@ -271,6 +279,41 @@ impl App {
     pub fn quit(&mut self) {
         let app = NSApplication::sharedApplication(self.mtm);
         post(move |_| app.terminate(None));
+    }
+
+    /// Draws in the Geist theme the person chose, or the system's: native parts (scrollers,
+    /// fields, dialogs) follow it through the app's appearance, and every surface is painted again
+    /// when it changes. Called at launch, when Settings change and when macOS changes appearance.
+    pub fn apply_appearance(&mut self) {
+        use crate::settings::ThemeChoice;
+        use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua};
+        let ns_app = NSApplication::sharedApplication(self.mtm);
+        let choice = self.store.settings.theme;
+        let named = match choice {
+            ThemeChoice::System => None,
+            ThemeChoice::Light => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }),
+            ThemeChoice::Dark => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }),
+        };
+        ns_app.setAppearance(named.as_deref());
+        // The system's own setting, read directly: the app's appearance catches up with it only
+        // after the change is announced.
+        let dark = match choice {
+            ThemeChoice::System => crate::settings::get_global_string("AppleInterfaceStyle").is_some_and(|s| s == "Dark"),
+            ThemeChoice::Light => false,
+            ThemeChoice::Dark => true,
+        };
+        let appearance = if dark { Appearance::Dark } else { Appearance::Light };
+        if self.appearance == Some(appearance) {
+            return;
+        }
+        self.appearance = Some(appearance);
+        theme::set_appearance(appearance);
+        if let Some(w) = &self.window {
+            w.window.setBackgroundColor(Some(&ds::BACKGROUND_100.ns()));
+            w.scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
+        }
+        self.redraw(Surface::Sidebar);
+        self.redraw(Surface::Page);
     }
 
     // MARK: The window
@@ -338,7 +381,7 @@ impl App {
         window.setMovableByWindowBackground(false);
         window.setExcludedFromWindowsMenu(true);
         window.setMinSize(NSSize::new(920.0, 600.0));
-        window.setBackgroundColor(Some(&shade::BASE.ns()));
+        window.setBackgroundColor(Some(&ds::BACKGROUND_100.ns()));
         window.setTabbingMode(NSWindowTabbingMode::Disallowed);
         window.center();
         window.setFrameAutosaveName(ns_string!("VelmMainWindow"));
@@ -360,7 +403,7 @@ impl App {
         scroll.setAutohidesScrollers(true);
         scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.setDrawsBackground(true);
-        scroll.setBackgroundColor(&shade::BASE.ns());
+        scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
         scroll.setAutomaticallyAdjustsContentInsets(false);
         let page = CanvasView::new(mtm, Surface::Page);
         page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
@@ -378,7 +421,7 @@ impl App {
             );
         });
 
-        MainWindow { window, sidebar, page, scroll }
+        MainWindow { window, sidebar, page, scroll, overlay: None, catcher: None }
     }
 
     /// The one place that decides whether the window is on show, which sets how fast and how
@@ -496,12 +539,6 @@ fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
         .or_else(|| hits.iter().rev().find(|h| h.rect.contains(p)))
 }
 
-/// The tooltip of the region at a point of a surface: the topmost region there, so a control
-/// drawn over a row speaks for itself, and says nothing when it has nothing to say.
-pub fn tip_at(surface: Surface, p: Point) -> Option<String> {
-    with(|app| app.surfaces.get(&surface).and_then(|s| top_hit(&s.hits, p)).and_then(|h| h.tip.clone())).flatten()
-}
-
 pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
     let mut run: Option<Action> = None;
     with(|app| {
@@ -531,6 +568,14 @@ pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
         if moved_top || live || kind != MouseKind::Move {
             app.redraw(surface);
         }
+        // The topmost region there speaks for itself in a tooltip, so a control drawn over a row
+        // says its own; one with nothing to say closes any tooltip showing.
+        if surface != Surface::Overlay {
+            match (&hit, kind) {
+                (Some(h), MouseKind::Move) if h.tip.is_some() => app.rest_on_tip(surface, h.id, h.rect, h.tip.clone().unwrap_or_default()),
+                _ => app.leave_tip(),
+            }
+        }
     });
     if let Some(a) = run {
         post(move |app| {
@@ -542,5 +587,8 @@ pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
 
 pub fn key(surface: Surface, event: &NSEvent) -> bool {
     let code = event.keyCode();
+    if surface == Surface::Overlay {
+        return with(|app| app.overlay_key(code)).unwrap_or(false);
+    }
     with(|app| pages::key(app, surface, code)).unwrap_or(false)
 }

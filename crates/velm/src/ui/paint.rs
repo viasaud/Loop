@@ -4,16 +4,16 @@
 
 use super::font::font;
 use super::geom::{Point, Rect};
-use super::theme::{Color, Typo, Weight};
+use super::theme::{Color, Typo, TypoKey};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCompositingOperation, NSFont, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSGradient, NSGraphicsContext, NSImage, NSLineBreakMode, NSLineCapStyle,
-    NSLineJoinStyle, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
+    NSBaselineOffsetAttributeName, NSForegroundColorAttributeName, NSGradient, NSGraphicsContext, NSImage, NSKernAttributeName,
+    NSLineBreakMode, NSLineCapStyle, NSLineJoinStyle, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
 };
-use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
+use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSString};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Align {
@@ -151,18 +151,24 @@ impl Path {
 }
 
 thread_local! {
-    /// The six paragraph styles text is drawn with, made once each.
-    static STYLES: std::cell::RefCell<std::collections::HashMap<(Option<Truncate>, Align), Retained<NSMutableParagraphStyle>>> =
+    /// The paragraph styles text is drawn with, made once each.
+    static STYLES: std::cell::RefCell<std::collections::HashMap<(Option<Truncate>, Align, Option<u64>), Retained<NSMutableParagraphStyle>>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
-fn paragraph_style(truncate: Option<Truncate>, align: Align) -> Retained<NSMutableParagraphStyle> {
+/// A paragraph style. With `line`, every line of wrapped text is exactly that tall, as Geist's
+/// `line-height` makes it; a single line is placed in its line by the painter instead.
+fn paragraph_style(truncate: Option<Truncate>, align: Align, line: Option<f64>) -> Retained<NSMutableParagraphStyle> {
     STYLES.with(|styles| {
         styles
             .borrow_mut()
-            .entry((truncate, align))
+            .entry((truncate, align, line.map(f64::to_bits)))
             .or_insert_with(|| {
                 let style = NSMutableParagraphStyle::new();
+                if let Some(l) = line {
+                    style.setMinimumLineHeight(l);
+                    style.setMaximumLineHeight(l);
+                }
                 style.setLineBreakMode(match truncate {
                     Some(Truncate::Tail) => NSLineBreakMode::ByTruncatingTail,
                     Some(Truncate::Middle) => NSLineBreakMode::ByTruncatingMiddle,
@@ -181,13 +187,12 @@ fn paragraph_style(truncate: Option<Truncate>, align: Align) -> Retained<NSMutab
 
 /// Text attributes and measured sizes, kept between passes: every pass lays out and draws the
 /// same few hundred strings, and building their attributes and asking Core Text for their size
-/// is most of what a pass costs. Emptied when the fonts change, or once it has grown large.
+/// is most of what a pass costs. Emptied once it has grown large.
 #[derive(Default)]
 struct TextCache {
-    generation: u32,
-    attributes: std::collections::HashMap<(u64, Weight, [u64; 4], Option<Truncate>, Align), Retained<NSDictionary<NSString, AnyObject>>>,
-    sizes: std::collections::HashMap<(String, u64, Weight), (f64, f64)>,
-    paragraphs: std::collections::HashMap<(String, u64, Weight, u64), f64>,
+    attributes: std::collections::HashMap<(TypoKey, [u64; 4], Option<Truncate>, Align, bool), Retained<NSDictionary<NSString, AnyObject>>>,
+    sizes: std::collections::HashMap<(String, TypoKey), (f64, f64)>,
+    paragraphs: std::collections::HashMap<(String, TypoKey, u64), f64>,
 }
 
 thread_local! {
@@ -197,26 +202,30 @@ thread_local! {
 fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
     TEXT.with(|c| {
         let mut c = c.borrow_mut();
-        let generation = super::font::generation();
-        if c.generation != generation || c.sizes.len() > 4096 || c.paragraphs.len() > 1024 {
-            *c = TextCache { generation, ..Default::default() };
+        if c.sizes.len() > 4096 || c.paragraphs.len() > 1024 {
+            *c = TextCache::default();
         }
         f(&mut c)
     })
 }
 
-fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align) -> Retained<NSDictionary<NSString, AnyObject>> {
-    let key = (typo.size.to_bits(), typo.weight, [color.r.to_bits(), color.g.to_bits(), color.b.to_bits(), color.a.to_bits()], truncate, align);
+/// Text attributes: the style's face and letter spacing, a colour, and how a line ends. With
+/// `wrapped`, lines take the style's full line height, the glyphs centred in each.
+fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align, wrapped: bool) -> Retained<NSDictionary<NSString, AnyObject>> {
+    let key = (typo.key(), color.now().map(f64::to_bits), truncate, align, wrapped);
     if let Some(a) = with_text_cache(|c| c.attributes.get(&key).cloned()) {
         return a;
     }
     let f: Retained<NSFont> = font(typo);
     let c: Retained<NSColor> = color.ns();
-    let style = paragraph_style(truncate, align);
+    let style = paragraph_style(truncate, align, wrapped.then_some(typo.line));
+    let kern = NSNumber::new_f64(typo.tracking);
+    // A fixed line puts what it adds above the glyphs; raising them by half of it centres them.
+    let raise = NSNumber::new_f64(if wrapped { half_leading(typo) } else { 0.0 });
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
         NSDictionary::from_slices(
-            &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName],
-            &[f.as_ref() as &AnyObject, c.as_ref() as &AnyObject, style.as_ref() as &AnyObject],
+            &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSKernAttributeName, NSBaselineOffsetAttributeName],
+            &[f.as_ref() as &AnyObject, c.as_ref() as &AnyObject, style.as_ref() as &AnyObject, kern.as_ref() as &AnyObject, raise.as_ref() as &AnyObject],
         )
     };
     with_text_cache(|c| c.attributes.insert(key, attrs.clone()));
@@ -224,13 +233,17 @@ fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align
 }
 
 pub fn attributed(text: &str, typo: Typo, color: Color, truncate: Option<Truncate>, align: Align) -> Retained<NSAttributedString> {
-    let attrs = attributes(typo, color, truncate, align);
+    attributed_as(text, typo, color, truncate, align, false)
+}
+
+fn attributed_as(text: &str, typo: Typo, color: Color, truncate: Option<Truncate>, align: Align, wrapped: bool) -> Retained<NSAttributedString> {
+    let attrs = attributes(typo, color, truncate, align, wrapped);
     unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attrs) }
 }
 
-/// The size one line of text takes, unrounded.
+/// The size one line of text's glyph box takes, unrounded.
 fn text_size(text: &str, typo: Typo) -> (f64, f64) {
-    let key = (text.to_string(), typo.size.to_bits(), typo.weight);
+    let key = (text.to_string(), typo.key());
     if let Some(s) = with_text_cache(|c| c.sizes.get(&key).copied()) {
         return s;
     }
@@ -240,15 +253,31 @@ fn text_size(text: &str, typo: Typo) -> (f64, f64) {
     s
 }
 
-/// Line height of a typeface: what one line of text in it occupies.
+/// What one line of text in a style occupies: its Geist line height.
 pub fn line_height(typo: Typo) -> f64 {
-    let f = font(typo);
-    (f.ascender() - f.descender() + f.leading()).ceil()
+    typo.line
 }
 
-/// How far a typeface's baseline sits below the top of its line.
+/// The height of the face's own glyph box, which Geist's line height is centred around.
+fn glyph_height(typo: Typo) -> f64 {
+    let f = font(typo);
+    f.ascender() - f.descender() + f.leading()
+}
+
+/// Half of what the line height adds over the glyph box: the space above the glyphs when a line
+/// is centred, as CSS centres it.
+fn half_leading(typo: Typo) -> f64 {
+    ((typo.line - glyph_height(typo)) / 2.0).round()
+}
+
+/// How far a face's baseline sits below the top of its glyph box, as `text_in` places it.
 pub fn ascender(typo: Typo) -> f64 {
     font(typo).ascender()
+}
+
+/// How far the baseline sits below `y` for text drawn by `Painter::text` at `y`.
+pub fn baseline(typo: Typo) -> f64 {
+    half_leading(typo) + ascender(typo)
 }
 
 pub struct Painter {
@@ -262,7 +291,7 @@ impl Painter {
     }
 
     pub fn fill(&self, path: &Path, color: Color) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         color.ns().setFill();
@@ -270,7 +299,7 @@ impl Painter {
     }
 
     pub fn stroke(&self, path: &Path, color: Color, width: f64) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         color.ns().setStroke();
@@ -282,7 +311,7 @@ impl Painter {
 
     /// A stroke with square ends and sharp corners, as the spark is drawn.
     pub fn stroke_square(&self, path: &Path, color: Color, width: f64) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         color.ns().setStroke();
@@ -306,7 +335,7 @@ impl Painter {
     }
 
     pub fn fill_rect(&self, r: Rect, color: Color) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         color.ns().setFill();
@@ -314,15 +343,14 @@ impl Painter {
     }
 
     pub fn fill_round(&self, r: Rect, radius: f64, color: Color) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         self.fill(&Path::round(r, radius), color);
     }
-
     /// Several rounded rectangles of one colour, filled as one shape.
     pub fn fill_rounds(&self, rects: impl IntoIterator<Item = Rect>, radius: f64, color: Color) {
-        if self.dry || color.a <= 0.0 {
+        if self.dry || color.is_clear() {
             return;
         }
         let path = Path::new();
@@ -333,7 +361,27 @@ impl Painter {
         self.fill(&path, color);
     }
 
-    /// A border drawn inside the rectangle, as SwiftUI's `strokeBorder` does.
+    /// The CSS `box-shadow` layers of a rounded rectangle, each (offset y, blur, spread, alpha of
+    /// black), blurred as Core Graphics blurs a shadow. The rectangle itself is left for the caller
+    /// to fill over them; Geist's spreads are never positive, so nothing shows past it but shadow.
+    pub fn shadow_round(&self, r: Rect, radius: f64, layers: &[(f64, f64, f64, f64)]) {
+        if self.dry {
+            return;
+        }
+        for &(dy, blur, spread, alpha) in layers {
+            NSGraphicsContext::saveGraphicsState_class();
+            let shadow = objc2_app_kit::NSShadow::new();
+            // A flipped context still offsets shadows in its unflipped space: up is positive.
+            shadow.setShadowOffset(objc2_foundation::NSSize::new(0.0, -dy));
+            shadow.setShadowBlurRadius(blur);
+            shadow.setShadowColor(Some(&Color::BLACK.alpha(alpha).ns()));
+            shadow.set();
+            let shape = r.inset(-spread, -spread);
+            Color::BLACK.ns().setFill();
+            Path::round(shape, (radius + spread).max(0.0)).0.fill();
+            NSGraphicsContext::restoreGraphicsState_class();
+        }
+    }
     pub fn stroke_round(&self, r: Rect, radius: f64, color: Color, width: f64) {
         if self.dry {
             return;
@@ -423,11 +471,12 @@ impl Painter {
         self.measure(text, typo).0
     }
 
-    /// Draws one line of text with its top-left at (x, y). Returns its width.
+    /// Draws one line of text in a line `line_height(typo)` tall whose top-left is (x, y).
+    /// Returns its width.
     pub fn text(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64) -> f64 {
         let (w, _) = text_size(text, typo);
         if !self.dry {
-            attributed(text, typo, color, None, Align::Left).drawAtPoint(Point::new(x, y).ns());
+            attributed(text, typo, color, None, Align::Left).drawAtPoint(Point::new(x, y + half_leading(typo)).ns());
         }
         w
     }
@@ -446,11 +495,11 @@ impl Painter {
     pub fn paragraph(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64, w: f64, max_lines: usize) -> f64 {
         use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
         let opts = NSStringDrawingOptions::UsesLineFragmentOrigin;
-        let key = (text.to_string(), typo.size.to_bits(), typo.weight, w.to_bits());
+        let key = (text.to_string(), typo.key(), w.to_bits());
         let full = match with_text_cache(|c| c.paragraphs.get(&key).copied()) {
             Some(h) => h,
             None => {
-                let s = attributed(text, typo, color, None, Align::Left);
+                let s = attributed_as(text, typo, color, None, Align::Left, true);
                 let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100000.0), opts, None).size.height.ceil();
                 with_text_cache(|c| c.paragraphs.insert(key, h));
                 h
@@ -467,7 +516,7 @@ impl Painter {
             } else {
                 opts
             };
-            let t = attributed(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left);
+            let t = attributed_as(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left, true);
             t.drawWithRect_options_context(Rect::new(x, y, w, h).ns(), opts, None);
         }
         h

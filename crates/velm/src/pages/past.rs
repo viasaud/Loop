@@ -12,8 +12,8 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Path, Truncate};
 use crate::store::{InsightEvent, Status};
 use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
-use crate::ui::theme::{severity_color, shade, status, Typo};
-use crate::ui::widgets::{chevron, list_row, on_baseline, show_more};
+use crate::ui::theme::{ds, severity_text, Typo};
+use crate::ui::widgets::{chevron, list_row, show_more};
 use velm_core::apphistory::AppUsage;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
@@ -30,18 +30,18 @@ pub fn axis(ui: &mut Ui, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
     }
     let start = end - window;
     let ty = y + 10.0;
-    let now_w = ui.p.text_width("now", Typo::CAPTION);
+    let now_w = ui.p.text_width("now", AXIS);
     let mut last_edge = x - 8.0;
     for (at, label) in ticks(window, start) {
         let lx = x + (at - start) / window * w;
-        let half = ui.p.text_width(&label, Typo::CAPTION) / 2.0;
+        let half = ui.p.text_width(&label, AXIS) / 2.0;
         if lx - half <= last_edge + 12.0 || lx + half >= x + w - now_w - 12.0 {
             continue;
         }
-        ui.p.text(&label, Typo::CAPTION, shade::TEXT3, lx - half, ty);
+        ui.p.text(&label, AXIS, ds::GRAY_900, lx - half, ty);
         last_edge = lx + half;
     }
-    ui.p.text("now", Typo::CAPTION, shade::TEXT3, x + w - now_w, ty);
+    ui.p.text("now", AXIS, ds::GRAY_900, x + w - now_w, ty);
     h
 }
 
@@ -98,7 +98,7 @@ pub fn has_usage(metric: AppMetric) -> bool {
 
 /// An app as `app_row` draws it, its figure as a tick meter against the busiest app's.
 fn usage_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
-    let f = Figure { text, fraction, active: fraction > 0.0, color: status::GOOD };
+    let f = Figure { text, fraction, active: fraction > 0.0, color: crate::ui::theme::role::METER };
     app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &[f], None, x, y, w);
 }
 
@@ -294,17 +294,17 @@ fn group_row(ui: &mut Ui, g: &AlertGroup, open: bool, flag: String, now: f64, co
     let hover = ui.hovered(Rect::new(x - 8.0, cy, w + 16.0, LIST_ROW));
     Lead::App(g.icon.as_deref().filter(|i| i.ends_with(".app"))).draw(ui, x, mid);
     let name_w = ((cols.text_right - cols.name_x) * 0.5).max(60.0);
-    let nw = ui.p.text_in(&g.name, Typo::ROW, shade::TEXT, Rect::new(cols.name_x, cy, name_w, LIST_ROW), Align::Left, Truncate::Middle);
+    let nw = ui.p.text_in(&g.name, Typo::LABEL_14, ds::GRAY_1000, Rect::new(cols.name_x, cy, name_w, LIST_ROW), Align::Left, Truncate::Middle);
     // The summary, then the disclosure chevron, as the Apps page heads its sections.
     let sx = cols.name_x + nw + 10.0;
-    let summary_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, sx, (cols.text_right - sx - 18.0).max(0.0));
-    let sw = ui.p.text_in(&kinds_summary(g), Typo::BODY, shade::TEXT3, summary_at, Align::Left, Truncate::Tail);
-    chevron(ui, open, sx + sw + 10.0, mid, if hover { shade::TEXT } else { shade::TEXT2 });
+    let summary_at = Rect::new(sx, cy, (cols.text_right - sx - 18.0).max(0.0), LIST_ROW);
+    let sw = ui.p.text_in(&kinds_summary(g), Typo::LABEL_14, ds::GRAY_900, summary_at, Align::Left, Truncate::Tail);
+    chevron(ui, open, sx + sw + 10.0, mid, if hover { ds::GRAY_1000 } else { ds::GRAY_900 });
     let open_since = g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min);
     let when = open_since.map_or_else(|| format!("Last {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
     let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
-    let when_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, cols.when_x, cols.when_w);
-    ui.p.text_in(&when, Typo::BODY, worst.map_or(shade::TEXT3, active_ink), when_at, Align::Right, Truncate::Tail);
+    let when_at = Rect::new(cols.when_x, cy, cols.when_w, LIST_ROW);
+    ui.p.text_in(&when, Typo::LABEL_14, worst.map_or(ds::GRAY_900, active_ink), when_at, Align::Right, Truncate::Tail);
 }
 
 /// One alert under its group: its title without the group's name it would repeat, and when it
@@ -321,11 +321,11 @@ fn event_row(ui: &mut Ui, e: &InsightEvent, group: &str, now: f64, cols: &AlertC
     ui.tip(&format!("{}\n{lasted}", e.insight.detail));
     // Without the app's name in front, the rest starts the line, so it starts with a capital.
     let title = capitalized(e.insight.title.strip_prefix(&format!("{group}: ")).unwrap_or(&e.insight.title));
-    ui.p.text_in(&title, Typo::ROW, shade::TEXT, Rect::new(cols.name_x, cy, (cols.text_right - cols.name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
+    ui.p.text_in(&title, Typo::LABEL_14, ds::GRAY_1000, Rect::new(cols.name_x, cy, (cols.text_right - cols.name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
     let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began}, {}", fmt::duration(end - e.date)));
-    let ink = if e.is_open() { active_ink(e.insight.severity) } else { shade::TEXT3 };
-    let when_at = on_baseline(ui, cy, LIST_ROW, Typo::ROW, Typo::BODY, cols.when_x, cols.when_w);
-    ui.p.text_in(&when, Typo::BODY, ink, when_at, Align::Right, Truncate::Tail);
+    let ink = if e.is_open() { active_ink(e.insight.severity) } else { ds::GRAY_900 };
+    let when_at = Rect::new(cols.when_x, cy, cols.when_w, LIST_ROW);
+    ui.p.text_in(&when, Typo::LABEL_14, ink, when_at, Align::Right, Truncate::Tail);
 }
 
 /// The lines that tie a group's alerts to it: a trunk down from under the group's icon
@@ -339,7 +339,7 @@ fn tree_lines(ui: &Ui, trunk_x: f64, top: f64, branches: &[f64], branch_end: f64
     // On the pixel grid, so a one-point line is crisp.
     let tx = trunk_x.round() + 0.5;
     let snap = |y: f64| y.round() + 0.5;
-    let ink = shade::LINE_STRONG;
+    let ink = ds::GRAY_500;
     ui.p.stroke(&Path::rounded(&[Point::new(tx, top), Point::new(tx, snap(last)), Point::new(branch_end, snap(last))], 6.0), ink, 1.0);
     for &b in &branches[..branches.len() - 1] {
         let branch = Path::new();
@@ -349,10 +349,13 @@ fn tree_lines(ui: &Ui, trunk_x: f64, top: f64, branches: &[f64], branch_end: f64
     }
 }
 
-/// The colour an alert that is still going on is timed in: its severity's.
+/// The colour an alert that is still going on is timed in: its severity's text colour.
 fn active_ink(s: Severity) -> crate::ui::theme::Color {
-    if s >= Severity::Warning { severity_color(s) } else { shade::TEXT2 }
+    if s >= Severity::Warning { severity_text(s) } else { ds::GRAY_900 }
 }
+
+/// The moments named under a long chart: an axis's figures, as the chart's own.
+const AXIS: Typo = Typo::LABEL_12;
 
 #[cfg(test)]
 mod tests {

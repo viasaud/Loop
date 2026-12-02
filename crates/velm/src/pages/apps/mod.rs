@@ -12,10 +12,10 @@ use crate::ui::chart::step_chart;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{metrics, shade, status, Typo};
+use crate::ui::theme::{ds, material, metrics, size, Typo};
 use crate::ui::widgets::{
-    chip, chip_width, disclosure, empty_state, icon_pill, on_baseline, page_header, pill, pill_icon, pill_icon_width, pill_width, popover_surface,
-    row_button, rule, show_more, tag,
+    badge, badge_width, button, button_icon, button_icon_width, button_width, card_surface, disclosure, empty_state, icon_only_button, on_baseline,
+    page_header, popover_surface, row_button, rule, show_more, tag, Tone,
 };
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
@@ -40,6 +40,8 @@ const NAME_COLUMN: f64 = INSET + ICON + ICON_GAP;
 const ROW_H: f64 = 44.0;
 /// A process's row, in an opened app.
 const PROC_ROW: f64 = 28.0;
+/// A process's number: code more than a figure, so Geist Mono.
+const PID: Typo = Typo::LABEL_12_MONO;
 
 pub fn section_of(a: &AppGroup) -> AppSection {
     if a.is_system {
@@ -275,11 +277,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let unread = l.unrecognised.clone();
     cy += page_header(ui, "Apps", x, y, w, |ui, right, ty| {
         let fw = 180.0;
-        super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, metrics::CONTROL_HEIGHT));
+        super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, size::SMALL));
         if !unread.is_empty() {
             let text = format!("Not understood: {}", unread.join(", "));
-            let tw = ui.p.text_width(&text, Typo::CAPTION);
-            ui.p.text(&text, Typo::CAPTION, status::WARNING, right - fw - 12.0 - tw, ty + (metrics::CONTROL_HEIGHT - line_height(Typo::CAPTION)) / 2.0);
+            let tw = ui.p.text_width(&text, Typo::LABEL_13);
+            ui.p.text(&text, Typo::LABEL_13, ds::AMBER_900, right - fw - 12.0 - tw, ty + (size::SMALL - line_height(Typo::LABEL_13)) / 2.0);
         }
     });
 
@@ -371,32 +373,32 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
         if is_open {
             ui.hit(id(&key), header, Some(toggle));
         } else {
-            row_button(ui, &key, header, metrics::CARD_RADIUS, shade::RAISED, Some(toggle));
+            row_button(ui, &key, header, material::BASE_RADIUS, Some(toggle));
         }
-        let chip_room = if a.is_suspended { chip_width(ui, "Suspended") + 8.0 } else { 0.0 };
-        tip_if_cut(ui, &a.name, Typo::ROW, cols_x - COLUMN_GAP - (x + NAME_COLUMN) - chip_room);
+        let chip_room = if a.is_suspended { badge_width(ui, "Suspended") + 8.0 } else { 0.0 };
+        tip_if_cut(ui, &a.name, Typo::LABEL_14, cols_x - COLUMN_GAP - (x + NAME_COLUMN) - chip_room);
         let menu_app = a.clone();
         ui.menu(action(move |app: &mut App| control::menu(Target::app(&app.store, &menu_app), true)));
         let mid = y + ROW_H / 2.0;
         app_icon(ui, a.bundle_path.as_deref(), x + INSET, mid, ICON);
         let name_x = x + NAME_COLUMN;
         let name_w = cols_x - COLUMN_GAP - name_x;
-        let rh = line_height(Typo::ROW);
-        let mh = line_height(Typo::CAPTION);
+        let rh = line_height(Typo::LABEL_14);
+        let mh = line_height(Typo::LABEL_12);
         let text_top = if matches.is_empty() { mid - rh / 2.0 } else { mid - (rh + 1.0 + mh) / 2.0 };
-        let nw = ui.p.text_in(&a.name, Typo::ROW, shade::TEXT, Rect::new(name_x, text_top, name_w - chip_room, rh), Align::Left, Truncate::Middle);
+        let nw = ui.p.text_in(&a.name, Typo::LABEL_14, ds::GRAY_1000, Rect::new(name_x, text_top, name_w - chip_room, rh), Align::Left, Truncate::Middle);
         if a.is_suspended {
-            chip(ui, "Suspended", status::WARNING, name_x + nw + 8.0, text_top - 2.0);
+            badge(ui, "Suspended", Tone::Amber, name_x + nw + 8.0, text_top + (rh - size::TINY) / 2.0);
         }
         if !matches.is_empty() {
             let mut text = format!("Matches {}", matches.iter().take(2).map(|m| format!("{} {}", m.name, m.pid)).collect::<Vec<_>>().join(", "));
             if matches.len() > 2 {
                 text += &format!(" and {} more", matches.len() - 2);
             }
-            ui.p.text_in(&text, Typo::CAPTION, shade::TEXT3, Rect::new(name_x, text_top + rh + 1.0, name_w, mh), Align::Left, Truncate::Tail);
+            ui.p.text_in(&text, Typo::LABEL_12, ds::GRAY_900, Rect::new(name_x, text_top + rh + 1.0, name_w, mh), Align::Left, Truncate::Tail);
         }
         let cells: Vec<Cell> = COLUMNS.iter().map(|c| Cell::Figure(figure(a, *c, s))).collect();
-        draw_cells(ui, &cells, cols_x, y, ROW_H, COLUMN_GAP, Typo::ROW);
+        draw_cells(ui, &cells, cols_x, y, ROW_H, COLUMN_GAP, Typo::LABEL_14);
         let mut cy = y + ROW_H;
         if is_open {
             cy += detail(app, ui, a, by_pid, x + NAME_COLUMN, cy + 2.0, w - NAME_COLUMN - INSET, cols_x) + 2.0 + 14.0;
@@ -406,8 +408,7 @@ fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&Proc
     let h = ui.measure(draw);
     if is_open && !ui.dry() {
         let r = Rect::new(x, y, w, h);
-        ui.p.fill_round(r, metrics::CARD_RADIUS, shade::CARD);
-        ui.p.stroke_round(r, metrics::CARD_RADIUS, shade::LINE, 1.0);
+        card_surface(ui, r);
     }
     if !ui.dry() {
         draw(ui);
@@ -432,7 +433,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     for (i, (title, value, values, min_span, full)) in trends.iter().enumerate() {
         let r = cols[i];
         step_chart(ui, &format!("apps.trend.{}.{title}", a.id), values, value, *full, *min_span, 60, r);
-        ui.p.text(title, Typo::CAPTION, shade::TEXT2, r.x, r.y + (20.0 - line_height(Typo::CAPTION)) / 2.0);
+        ui.p.text(title, Typo::LABEL_12, ds::GRAY_900, r.x, r.y + (20.0 - line_height(Typo::LABEL_12)) / 2.0);
     }
     cy += 60.0 + 14.0;
     // Tags, then actions.
@@ -446,16 +447,16 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     for (icon, label, value) in tags.iter() {
         tx += tag(ui, &format!("apps.tag.{}.{icon}", a.id), icon, value, label, tx, cy) + 6.0;
     }
-    let sh = metrics::SMALL_CONTROL;
+    let sh = size::TINY;
     let more = Rect::new(x + w - sh, cy, sh, sh);
     let ma = a.clone();
-    icon_pill(ui, &format!("apps.more.{}", a.id), more, "ellipsis", 12.0, Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
+    icon_only_button(ui, &format!("apps.more.{}", a.id), more, "ellipsis", Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
     // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
     let (qa, restricted) = (a.clone(), a.is_restricted());
     let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), false));
     let lock = restricted.then_some("lock.fill");
-    let qw = if restricted { pill_icon_width(ui, "Quit", true) } else { pill_width(ui, "Quit", true) };
-    pill_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, "Quit", true, true, Some(quit));
+    let qw = if restricted { button_icon_width(ui, "Quit") } else { button_width(ui, "Quit") };
+    button_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, "Quit", true, Some(quit));
     if restricted {
         let whose = if a.is_system { "Runs from a macOS system path" } else { "Owned by another user" };
         ui.tip(&format!("{whose}. Sending it SIGTERM needs an administrator's password."));
@@ -496,34 +497,34 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
         let selected = st.selection == Some(Selection::Process(p.pid));
         let r = Rect::new(x - 8.0, cy, w + 16.0, PROC_ROW);
         let (pid, aid) = (p.pid, a.id.clone());
-        row_button(ui, &format!("apps.proc.{}", p.pid), r, metrics::CHIP_RADIUS, shade::SELECTED, Some(action(move |app: &mut App| {
+        row_button(ui, &format!("apps.proc.{}", p.pid), r, material::BASE_RADIUS, Some(action(move |app: &mut App| {
             app.store.selection = if app.store.selection == Some(Selection::Process(pid)) { Some(Selection::App(aid.clone())) } else { Some(Selection::Process(pid)) };
         })));
         // Over the pointer's tint: a selected row stays selected under it.
         if selected {
-            ui.p.fill_round(r, metrics::CHIP_RADIUS, shade::SELECTED);
+            ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_200);
         }
-        // The name, its number and any chip share the room left of the figures.
+        // The name, its number and any badge share the room left of the figures.
         let name = short_name(p, a);
         let pid = p.pid.to_string();
-        let chip_room = if p.is_suspended { chip_width(ui, "Suspended") + 8.0 } else { 0.0 };
-        let room = (cols_x - COLUMN_GAP - x - ui.p.text_width(&pid, Typo::CAPTION) - 8.0 - chip_room).max(40.0);
+        let chip_room = if p.is_suspended { badge_width(ui, "Suspended") + 8.0 } else { 0.0 };
+        let room = (cols_x - COLUMN_GAP - x - ui.p.text_width(&pid, PID) - 8.0 - chip_room).max(40.0);
         // The row shows a helper by what follows its app's name: the tooltip gives the whole of it.
         if name != p.name {
             ui.tip(&p.name);
         } else {
-            tip_if_cut(ui, &p.name, Typo::BODY, room);
+            tip_if_cut(ui, &p.name, Typo::LABEL_13, room);
         }
         let mp = (*p).clone();
         ui.menu(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
         let mut nx = x;
-        nx += ui.p.text_in(&name, Typo::BODY, shade::TEXT, Rect::new(nx, cy, room, PROC_ROW), Align::Left, Truncate::Tail) + 8.0;
+        nx += ui.p.text_in(&name, Typo::LABEL_13, ds::GRAY_1000, Rect::new(nx, cy, room, PROC_ROW), Align::Left, Truncate::Tail) + 8.0;
         // The number sits on the name's baseline, not merely centred beside it.
-        let pw = ui.p.text_width(&pid, Typo::CAPTION);
-        ui.p.text_in(&pid, Typo::CAPTION, shade::TEXT3, on_baseline(ui, cy, PROC_ROW, Typo::BODY, Typo::CAPTION, nx, pw + 1.0), Align::Left, Truncate::Tail);
+        let pw = ui.p.text_width(&pid, PID);
+        ui.p.text_in(&pid, PID, ds::GRAY_900, on_baseline(ui, cy, PROC_ROW, Typo::LABEL_13, PID, nx, pw + 1.0), Align::Left, Truncate::Tail);
         nx += pw + 8.0;
         if p.is_suspended {
-            chip(ui, "Suspended", status::WARNING, nx, cy + 3.0);
+            badge(ui, "Suspended", Tone::Amber, nx, cy + (PROC_ROW - size::TINY) / 2.0);
         }
         let cpu = cpu_share(p.cpu, s);
         let cells: Vec<Cell> = [
@@ -532,9 +533,9 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
             (AppMetric::Memory, fmt::bytes(p.memory), false),
         ]
         .into_iter()
-        .map(|(c, text, idle)| Cell::Text(text, if idle { shade::TEXT3 } else if c == m { shade::TEXT } else { shade::TEXT2 }, COLUMN_W))
+        .map(|(c, text, idle)| Cell::Text(text, if idle { ds::GRAY_700 } else if c == m { ds::GRAY_1000 } else { ds::GRAY_900 }, COLUMN_W))
         .collect();
-        draw_cells(ui, &cells, cols_x, cy, PROC_ROW, COLUMN_GAP, Typo::BODY);
+        draw_cells(ui, &cells, cols_x, cy, PROC_ROW, COLUMN_GAP, Typo::LABEL_13);
         cy += PROC_ROW;
     }
     if members.len() > 8 {
@@ -580,7 +581,7 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
     ];
     let w = 380.0;
     let row_h = 24.0;
-    let note_h = line_height(Typo::CAPTION);
+    let note_h = line_height(Typo::COPY_13);
     let h = 12.0 + rows.len() as f64 * (row_h + 8.0) - 8.0 + 8.0 + 1.0 + 8.0 + note_h + 12.0;
     // A click anywhere else closes it.
     ui.hit(id("apps.help.outside"), Rect::new(page_x - 30.0, -10000.0, page_w + 60.0, 30000.0), Some(action(|app: &mut App| app.store.show_filter_help = false)));
@@ -591,17 +592,17 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
     for (examples, words) in rows {
         let mut bx = x + 12.0;
         for e in examples {
-            let bw = pill_width(ui, e, true);
+            let bw = button_width(ui, e);
             let term = e.to_string();
-            pill(ui, &format!("apps.help.{e}"), Rect::new(bx, cy, bw, row_h), e, true, true, Some(action(move |app: &mut App| add_term(app, &term))));
+            button(ui, &format!("apps.help.{e}"), Rect::new(bx, cy, bw, row_h), e, true, Some(action(move |app: &mut App| add_term(app, &term))));
             bx += bw + 6.0;
         }
-        ui.p.text_in(words, Typo::CAPTION, shade::TEXT2, Rect::new(bx + 4.0, cy, x + w - 12.0 - bx - 4.0, row_h), Align::Right, Truncate::Tail);
+        ui.p.text_in(words, Typo::LABEL_13, ds::GRAY_900, Rect::new(bx + 4.0, cy, x + w - 12.0 - bx - 4.0, row_h), Align::Right, Truncate::Tail);
         cy += row_h + 8.0;
     }
     rule(ui, x + 12.0, cy, w - 24.0);
     cy += 9.0;
-    ui.p.text("Words combine: chrome mem>1GB. Also >= and <=.", Typo::CAPTION, shade::TEXT3, x + 12.0, cy);
+    ui.p.text("Words combine: chrome mem>1GB. Also >= and <=.", Typo::COPY_13, ds::GRAY_900, x + 12.0, cy);
 }
 
 /// Puts `text` in the search, and in its field.

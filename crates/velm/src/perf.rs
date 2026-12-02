@@ -61,6 +61,7 @@ pub fn record(surface: Surface, page: Page, dry: bool, time: Duration, height: f
         let surface = match surface {
             Surface::Sidebar => "sidebar",
             Surface::Page => "page",
+            Surface::Overlay => "overlay",
         };
         let t = report.totals.entry((surface, page.raw(), dry)).or_default();
         t.passes += 1;
@@ -93,6 +94,7 @@ pub fn buffers(surface: Surface, count: usize, bytes: usize) {
     let name = match surface {
         Surface::Sidebar => "sidebar",
         Surface::Page => "page",
+        Surface::Overlay => "overlay",
     };
     LAST.with(|last| {
         if last.borrow_mut().insert(name, count) != Some(count) {

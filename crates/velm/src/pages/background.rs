@@ -10,7 +10,7 @@ use crate::shell;
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::paint::line_height;
-use crate::ui::theme::{metrics, shade, status, Typo};
+use crate::ui::theme::{ds, metrics, role, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
 use serde::{Deserialize, Serialize};
@@ -228,7 +228,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y + page_title(ui, "Background", x, y, w);
 
     let Some(items) = st.background_items.get() else {
-        cy += verdict(ui, "Reading the background task database", "", shade::TEXT3, shade::TEXT2, None, x, cy, w);
+        cy += verdict(ui, "Reading the background task database", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
         return cy - y;
     };
     let usage: HashMap<String, AppUsage> = st.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
@@ -261,7 +261,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Something nobody vouches for comes before anything else.
 fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f64, y: f64, w: f64) -> f64 {
     if rows.is_empty() {
-        return verdict(ui, "0 login items and 0 background items", "None registered with Background Task Management or in the LaunchAgents and LaunchDaemons folders", shade::TEXT3, shade::TEXT2, None, x, y, w);
+        return verdict(ui, "0 login items and 0 background items", "None registered with Background Task Management or in the LaunchAgents and LaunchDaemons folders", role::QUIET, ds::GRAY_900, None, x, y, w);
     }
     let mut parts = Vec::new();
     if login > 0 {
@@ -275,7 +275,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
     let doubtful: Vec<&Row> = rows.iter().filter(|r| r.doubtful && r.on()).collect();
     if let [one] = doubtful.as_slice() {
         let why = if one.item.is_unsigned { "is unsigned" } else { "has no developer name or Team ID in its code signature" };
-        return verdict(ui, &headline, &format!("{} {why}, and is switched on", one.title), status::WARNING, status::WARNING, None, x, y, w);
+        return verdict(ui, &headline, &format!("{} {why}, and is switched on", one.title), role::WARNING, ds::AMBER_900, None, x, y, w);
     }
     if doubtful.len() > 1 {
         let unsigned = doubtful.iter().filter(|r| r.item.is_unsigned).count();
@@ -283,8 +283,8 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
             ui,
             &headline,
             &format!("{} switched-on items lack a developer name or Team ID ({unsigned} unsigned)", doubtful.len()),
-            status::WARNING,
-            status::WARNING,
+            role::WARNING,
+            ds::AMBER_900,
             None,
             x,
             y,
@@ -302,7 +302,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
         bits.push(format!("CPU {} · memory {}", percent_text(cpu / cap * 100.0), fmt::bytes(mem)));
     }
     bits.push(format!("{off} off"));
-    verdict(ui, &headline, &bits.join(" · "), status::GOOD, shade::TEXT2, None, x, y, w)
+    verdict(ui, &headline, &bits.join(" · "), role::HEALTHY, ds::GRAY_900, None, x, y, w)
 }
 
 /// The gap between the switch and the remove slot.
@@ -320,11 +320,11 @@ fn usage_right(x: f64, w: f64) -> f64 {
 
 /// "CPU" and "Memory" on a section's head line, each over the right edge of its figures.
 fn usage_heads(ui: &Ui, x: f64, y: f64, w: f64) {
-    let typo = Typo::CAPTION_STRONG;
+    let typo = Typo::LABEL_13;
     let ty = y + (20.0 - line_height(typo)) / 2.0;
     let right = usage_right(x, w);
     for (label, edge) in [("CPU", right - USAGE_MEMORY_W), ("Memory", right)] {
-        ui.p.text(label, typo, shade::TEXT3, edge - ui.p.text_width(label, typo), ty);
+        ui.p.text(label, typo, ds::GRAY_900, edge - ui.p.text_width(label, typo), ty);
     }
 }
 
@@ -339,7 +339,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     // Which part of its app it is, when the title is its app's, then who made it.
     let aside = r.helper.as_ref().map_or_else(|| r.maker.clone(), |h| format!("{h} · {}", r.maker));
     let cells = if r.running() {
-        usage_cells(r.cpu() / cap, r.memory(), shade::TEXT)
+        usage_cells(r.cpu() / cap, r.memory(), ds::GRAY_1000)
     } else {
         let state = if r.busy.is_some() {
             if r.on() { "Turning on" } else { "Turning off" }
@@ -348,12 +348,12 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        vec![Cell::Text(state.into(), shade::TEXT3, USAGE_W)]
+        vec![Cell::Text(state.into(), ds::GRAY_900, USAGE_W)]
     };
     let remove = icon_slot(x, w, mid, 0);
     let switch_right = switch_right(x, w);
-    let name_ink = if r.on() { shade::TEXT } else { shade::TEXT2 };
-    let aside_ink = if r.doubtful { status::WARNING } else { shade::TEXT3 };
+    let name_ink = if r.on() { ds::GRAY_1000 } else { ds::GRAY_900 };
+    let aside_ink = if r.doubtful { ds::AMBER_900 } else { ds::GRAY_900 };
     let trailing = x + w - usage_right(x, w);
     let line = Line { key: format!("bg.{}", item.id), lead: Lead::App(icon.as_deref()), name: &r.title, name_ink, aside, aside_ink, cells, gap: 0.0, trailing, tip: Some(tooltip(r, now)), click, menu: Some(row_menu(r)) };
     table_row(ui, line, x, y, w);
@@ -455,10 +455,11 @@ fn row_menu(r: &Row) -> Action {
 /// When macOS won't let Velm read its list: what that costs, and the one switch that fixes it.
 /// Full Disk Access is turned on once in System Settings; no password, ever.
 fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
-    let typo = Typo::BODY;
+    // The same size as the link after it (`allow_link`), so the line reads as one.
+    let typo = Typo::LABEL_14;
     let h = line_height(typo);
     let lead = "Showing the last complete list: reading /private/var/db/com.apple.backgroundtaskmanagement needs Full Disk Access.";
-    let lw = ui.p.text(lead, typo, shade::TEXT2, x, y);
+    let lw = ui.p.text(lead, typo, ds::GRAY_900, x, y);
     let tip = "Open Privacy & Security › Full Disk Access, then switch Velm on. Already on? Remove Velm with − and add it again: the switch belongs to an older build";
     allow_link(ui, "bg.access", "Allow in System Settings", x + lw + 10.0, y, Some(tip), action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")));
     h
@@ -466,8 +467,8 @@ fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
 
 /// One quiet line at the end: where macOS keeps its own switches.
 fn footnote(ui: &mut Ui, x: f64, y: f64) -> f64 {
-    link(ui, "bg.settings", "Login Items Settings", Typo::CAPTION, x, y, Some("Open Login Items & Extensions in System Settings"), Some(action(|_| open_settings())));
-    line_height(Typo::CAPTION)
+    link(ui, "bg.settings", "Login Items Settings", Typo::LABEL_14, x, y, Some("Open Login Items & Extensions in System Settings"), Some(action(|_| open_settings())));
+    line_height(Typo::LABEL_14)
 }
 
 // MARK: Changes

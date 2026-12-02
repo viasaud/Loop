@@ -8,7 +8,7 @@ use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
-use crate::ui::theme::{Color, Typo, Weight};
+use crate::ui::theme::{role, with_appearance, Appearance, Color, Typo};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSImage};
@@ -110,31 +110,26 @@ fn fraction(r: MenuBarReading, store: &Store) -> f64 {
     }
 }
 
-/// Green while there is nothing to see, orange when getting on, red near the limit. On a dark
-/// menu bar these are the palette's mint, peach and coral; a light one needs stronger colours,
-/// which pastels would vanish against.
+/// A gauge's fill: the menu bar's own ink while there is nothing to see, as other items in it
+/// are drawn, and Geist's warning amber or error red only when there is.
 fn level(r: MenuBarReading, f: f64, dark: bool) -> Color {
-    use crate::ui::theme::status;
-    let (green, orange, red) = if dark {
-        (status::GOOD, status::WARNING, status::CRITICAL)
-    } else {
-        (Color::rgba(0.20, 0.80, 0.35, 1.0), Color::rgba(1.00, 0.62, 0.04, 1.0), Color::rgba(1.00, 0.27, 0.23, 1.0))
-    };
+    let calm = if dark { Color::WHITE } else { Color::BLACK };
+    let (warning, error) = (role::WARNING, role::ERROR);
     if r == MenuBarReading::Battery {
         return if f <= 0.2 {
-            red
+            error
         } else if f <= 0.4 {
-            orange
+            warning
         } else {
-            green
+            calm
         };
     }
     if f >= 0.85 {
-        red
+        error
     } else if f >= 0.6 {
-        orange
+        warning
     } else {
-        green
+        calm
     }
 }
 
@@ -176,7 +171,7 @@ impl Look {
                 Piece::Mark => key.push_str("|mark"),
                 Piece::Space(w) => key.push_str(&format!("|{w}")),
                 Piece::Tile { letters, fraction, fill } => {
-                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.r, fill.g, fill.b, fill.a));
+                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.now()[0], fill.now()[1], fill.now()[2], fill.now()[3]));
                 }
             }
         }
@@ -210,6 +205,12 @@ pub fn look(store: &Store, dark: bool) -> Look {
 
 /// Draws a look, at 1x and 2x.
 pub fn image(look: &Look) -> Retained<NSImage> {
+    // In the menu bar's own theme, whatever the window's.
+    let appearance = if look.dark { Appearance::Dark } else { Appearance::Light };
+    with_appearance(appearance, || image_now(look))
+}
+
+fn image_now(look: &Look) -> Retained<NSImage> {
     let ink = if look.dark { Color::WHITE } else { Color::BLACK };
     let size = NSSize::new(look.pieces.iter().map(Piece::width).sum::<f64>().ceil(), HEIGHT);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
@@ -245,7 +246,9 @@ pub fn image(look: &Look) -> Retained<NSImage> {
 /// A reading's tile: up to three letters stacked down its left, and a gauge filled to its
 /// fraction on the right.
 fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fill: Color) {
-    let typo = Typo::new(7.0, Weight::Bold);
+    // The menu bar's 22 points leave room for letters smaller than any Geist class: Geist Mono
+    // at its bold weight, the one place Velm steps outside the type scale.
+    let typo = Typo { size: 7.0, line: 7.0, weight: 700, ..Typo::LABEL_12_MONO };
     let label_font = font(typo);
     let bottom = (HEIGHT - GAUGE_H) / 2.0;
     let column = SIDE - GAUGE_W - 3.0;
