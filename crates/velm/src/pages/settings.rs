@@ -193,7 +193,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += 6.0;
     let strip = Rect::new(x, cy, w, 32.0);
     ui.p.fill_round(strip, 8.0, shade::RAISED);
-    let img = crate::status::image(&app.store, true);
+    let img = crate::status::image(&crate::status::look(&app.store, true));
     let size = img.size();
     let ix = strip.x + (strip.w - size.width) / 2.0;
     ui.p.image(&img, Rect::new(ix, cy + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);

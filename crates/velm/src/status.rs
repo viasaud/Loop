@@ -148,9 +148,45 @@ pub fn accessibility_label(store: &Store) -> String {
     format!("Velm{paused}. {}. {}.", all.join(", "), store.health.headline)
 }
 
-/// Draws the item in real colours for a dark or a light menu bar.
-pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
-    let ink = if dark { Color::WHITE } else { Color::BLACK };
+/// What the item shows for a menu bar of one shade: worked out once, then compared by its key
+/// and drawn by `image`.
+pub struct Look {
+    pieces: Vec<Piece>,
+    paused: bool,
+    faint_from: usize,
+    dark: bool,
+}
+
+/// The height of a gauge's fill, in points: in half-point steps, as it is drawn.
+fn filled(fraction: f64) -> f64 {
+    let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+    // The gauge's outline less its stroke and its inner margin.
+    let room = GAUGE_H - 1.0 - 3.0;
+    (room * f * 2.0).round() / 2.0
+}
+
+impl Look {
+    /// Exactly what is drawn: two looks with the same key give the same pixels. The spoken
+    /// label says more (every figure to its digits), so it changes every reading while the
+    /// image, a gauge in half-point steps, mostly doesn't, and is then left as it is.
+    pub fn key(&self) -> String {
+        let mut key = format!("{}{}{}", self.dark, self.paused, self.faint_from);
+        for piece in &self.pieces {
+            match piece {
+                Piece::Pause => key.push_str("|pause"),
+                Piece::Mark => key.push_str("|mark"),
+                Piece::Space(w) => key.push_str(&format!("|{w}")),
+                Piece::Tile { letters, fraction, fill } => {
+                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.r, fill.g, fill.b, fill.a));
+                }
+            }
+        }
+        key
+    }
+}
+
+/// What the item shows now, in real colours for a dark or a light menu bar.
+pub fn look(store: &Store, dark: bool) -> Look {
     let mut pieces: Vec<Piece> = Vec::new();
     let shown = if store.has_data { readings(store) } else { Vec::new() };
     for (r, _) in &shown {
@@ -170,6 +206,14 @@ pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
         pieces.insert(0, Piece::Pause);
         faint_from = 2;
     }
+    Look { pieces, paused, faint_from, dark }
+}
+
+/// Draws a look.
+pub fn image(look: &Look) -> Retained<NSImage> {
+    let Look { pieces, paused, faint_from, dark } = look;
+    let (paused, faint_from) = (*paused, *faint_from);
+    let ink = if *dark { Color::WHITE } else { Color::BLACK };
     let total: f64 = pieces.iter().map(Piece::width).sum();
     let size = NSSize::new(total.ceil(), HEIGHT);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
@@ -223,8 +267,7 @@ pub fn image(store: &Store, dark: bool) -> Retained<NSImage> {
                     let border = Path::round(outline, 2.5);
                     p.stroke(&border, line, 1.0);
                     let room = outline.inset(1.5, 1.5);
-                    let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
-                    let filled = (room.h * f * 2.0).round() / 2.0;
+                    let filled = filled(*fraction);
                     if filled > 0.0 {
                         p.fill_round(Rect::new(room.x, room.y, room.w, filled.max(1.0)), 1.0, fill.alpha(alpha));
                     }

@@ -255,7 +255,8 @@ pub struct App {
     pub window: Option<MainWindow>,
     status_item: Option<Retained<NSStatusItem>>,
     pub fields: HashMap<&'static str, Retained<objc2_app_kit::NSSearchField>>,
-    status_drawn: Option<(String, f64, bool)>,
+    /// The menu bar image's key and spoken label, as last set.
+    status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
     pub page_state: pages::PageState,
 }
@@ -388,21 +389,23 @@ impl App {
     pub fn refresh_status_item(&mut self) {
         let Some(item) = self.status_item.clone() else { return };
         let Some(button) = item.button(self.mtm) else { return };
-        use crate::settings::MenuBarReading;
         let label = crate::status::accessibility_label(&self.store);
-        let readings = &self.store.settings.menu_bar_readings;
-        let words_tell_all = !readings.contains(&MenuBarReading::Network);
         let dark = button.effectiveAppearance().name().to_string().contains("Dark");
-        if words_tell_all
-            && let Some((l, d, k)) = &self.status_drawn
-            && *l == label && *k == dark && (self.store.snapshot.date - d).abs() < 10.0 && button.image().is_some()
-        {
-            return;
+        let look = crate::status::look(&self.store, dark);
+        let key = look.key();
+        // A new image is drawn only when it would look different: macOS then redraws the item
+        // in every display's menu bar. The spoken label follows every reading by itself.
+        let (same_look, same_label) = match &self.status_drawn {
+            Some((k, l)) => (*k == key && button.image().is_some(), *l == label),
+            None => (false, false),
+        };
+        if !same_look {
+            button.setImage(Some(&crate::status::image(&look)));
         }
-        self.status_drawn = Some((label.clone(), self.store.snapshot.date, dark));
-        let image = crate::status::image(&self.store, dark);
-        button.setImage(Some(&image));
-        button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+        if !same_label {
+            button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+        }
+        self.status_drawn = Some((key, label));
     }
 
     pub fn settings_changed(&mut self) {
@@ -1189,7 +1192,7 @@ impl App {
         let _ = std::fs::create_dir_all(dir);
         // The menu bar item, at its real size, for both menu bar shades.
         for (name, dark) in [("status-dark", true), ("status-light", false)] {
-            let img = crate::status::image(&self.store, dark);
+            let img = crate::status::image(&crate::status::look(&self.store, dark));
             if let Some(rep) = img.TIFFRepresentation().and_then(|tiff| objc2_app_kit::NSBitmapImageRep::imageRepWithData(&tiff)) {
                 write_png(&rep, &format!("{dir}/{name}.png"));
             }
