@@ -922,6 +922,10 @@ fn a_sample_looks_like_a_mac() {
     // Every process belongs to exactly one group.
     assert_eq!(s.processes.apps.iter().map(|a| a.pids.len()).sum::<usize>(), s.processes.processes.len());
     assert!(s.processes.process(std::process::id() as i32).is_some());
+    // The loopback interface (index 1) always exists, and its full 64-bit counters only grow.
+    let first = velm_core::network::link_counters(1).expect("lo0's counters");
+    let second = velm_core::network::link_counters(1).expect("lo0's counters");
+    assert!(second.0 >= first.0 && second.1 >= first.1);
     // Throughput is a rate over the gap between the two samples, never negative.
     assert!(s.network.down_rate.is_finite() && s.network.down_rate >= 0.0);
     assert!(s.network.up_rate.is_finite() && s.network.up_rate >= 0.0);

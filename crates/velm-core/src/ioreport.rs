@@ -425,3 +425,23 @@ impl ChipSampler {
         (cores, gpu)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_cpus_silent_energy_channel_is_given_up() {
+        let mut chip = ChipSampler::new();
+        assert_eq!(chip.wanted(ChipPart::Cpu), Channels { cpu_states: true, gpu_states: false, energy: Some(ChipPart::Cpu) });
+        assert_eq!(chip.wanted(ChipPart::Gpu), Channels { cpu_states: false, gpu_states: true, energy: Some(ChipPart::Gpu) });
+        // Five readings of nothing: the CPU's channel can't count here, and is no longer read.
+        chip.silent = [SILENT_LIMIT, SILENT_LIMIT];
+        assert_eq!(chip.wanted(ChipPart::Cpu).energy, None);
+        // A GPU at rest counts nothing too, honestly: its channel is always read.
+        assert_eq!(chip.wanted(ChipPart::Gpu).energy, Some(ChipPart::Gpu));
+        // A channel that has counted once is never given up.
+        chip.counted[0] = true;
+        assert_eq!(chip.wanted(ChipPart::Cpu).energy, Some(ChipPart::Cpu));
+    }
+}

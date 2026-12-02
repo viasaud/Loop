@@ -148,7 +148,7 @@ fn interfaces() -> Vec<(u32, String)> {
 /// One interface's bytes received and sent since it came up, from its interface MIB entry.
 /// These are the full 64-bit counters: the routing table's interface list hands a process
 /// without privileges only their low 32 bits, which wrap every 4 GB.
-fn link_counters(index: u32) -> Option<(u64, u64)> {
+pub fn link_counters(index: u32) -> Option<(u64, u64)> {
     // net.link.generic.ifdata.<index>.general: a struct ifmibdata, whose if_data64 starts 52
     // bytes in (16 for the name, then nine 32-bit fields), with the byte counters 64 and 72
     // bytes into that.
