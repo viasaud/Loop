@@ -12,7 +12,7 @@ use crate::ui::chart::step_chart;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{centred_baseline, line_height, Align, Truncate};
-use crate::ui::theme::{ds, material, metrics, size, Typo};
+use crate::ui::theme::{ds, material, metrics, size, subject, Typo};
 use crate::ui::widgets::{
     badge, badge_width, button, button_icon, button_icon_width, button_width, card_surface, disclosure, empty_state, icon_only_button,
     page_header, popover_surface, row_button, rule, show_more, tag, Tone,
@@ -436,28 +436,28 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     let mut cy = y + 4.0;
     // Three trends side by side.
     let cols = Rect::new(x, cy, w, 60.0).columns(3, 24.0);
-    let trends: [(&str, String, Vec<f64>, f64, f64); 3] = [
-        ("CPU", percent_text(s.cpu.share(a.cpu)), trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), 2.0, 100.0),
-        ("GPU", percent_text(a.gpu), trail.iter().map(|t| t.gpu).collect(), 2.0, 100.0),
-        ("Memory", fmt::bytes(a.memory), trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
+    let trends: [(&str, String, Vec<f64>, AppMetric, f64, f64); 3] = [
+        ("CPU", percent_text(s.cpu.share(a.cpu)), trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), AppMetric::Cpu, 2.0, 100.0),
+        ("GPU", percent_text(a.gpu), trail.iter().map(|t| t.gpu).collect(), AppMetric::Gpu, 2.0, 100.0),
+        ("Memory", fmt::bytes(a.memory), trail.iter().map(|t| t.memory).collect(), AppMetric::Memory, 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
     ];
-    for (i, (title, value, values, min_span, full)) in trends.iter().enumerate() {
+    for (i, (title, value, values, metric, min_span, full)) in trends.iter().enumerate() {
         let r = cols[i];
-        step_chart(ui, &format!("apps.trend.{}.{title}", a.id), values, value, *full, *min_span, 60, r);
+        step_chart(ui, &format!("apps.trend.{}.{title}", a.id), values, value, super::common::hue(*metric).main, *full, *min_span, 60, r);
         // On the chart's label row, centred with the figure the chart sets at its marker.
         ui.p.text_in(title, Typo::LABEL_12, ds::GRAY_900, Rect::new(r.x, r.y, r.w, 20.0), Align::Left, Truncate::Tail);
     }
     cy += 60.0 + 14.0;
     // Tags, then actions.
     let tags = [
-        ("powermeter", "Power, from kernel energy accounting (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::power(a.power) }),
-        ("internaldrive", "Disk read + write rate (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::rate(a.disk_rate) }),
-        ("arrow.up.arrow.down", "Network in + out rate".to_string(), fmt::net_rate(a.net_rate())),
-        ("clock", format!("Started {} · PID {} · {}", fmt::when(a.start_time, s.date), a.leader_pid, plural(a.process_count(), "process")), fmt::duration(s.date - a.start_time)),
+        ("powermeter", Some(subject::POWER.main), "Power, from kernel energy accounting (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::power(a.power) }),
+        ("internaldrive", Some(subject::DISK.main), "Disk read + write rate (unknown for processes Velm can't inspect)".to_string(), if a.is_restricted() { "—".into() } else { fmt::rate(a.disk_rate) }),
+        ("arrow.up.arrow.down", Some(subject::NETWORK.main), "Network in + out rate".to_string(), fmt::net_rate(a.net_rate())),
+        ("clock", None, format!("Started {} · PID {} · {}", fmt::when(a.start_time, s.date), a.leader_pid, plural(a.process_count(), "process")), fmt::duration(s.date - a.start_time)),
     ];
     let mut tx = x;
-    for (icon, label, value) in tags.iter() {
-        tx += tag(ui, &format!("apps.tag.{}.{icon}", a.id), icon, value, label, tx, cy) + 6.0;
+    for (icon, hue, label, value) in tags.iter() {
+        tx += tag(ui, &format!("apps.tag.{}.{icon}", a.id), icon, *hue, value, label, tx, cy) + 6.0;
     }
     let sh = size::TINY;
     let more = Rect::new(x + w - sh, cy, sh, sh);

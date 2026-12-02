@@ -5,11 +5,10 @@ use super::lead::{beside_top_apps, lead, Stat};
 use super::text::{self, flow_parts, flow_total};
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::chart::{load_color, load_meter, load_state, load_zones, temperature_bounds, time_label, zone_color, zone_of, Scale, Series, TimeChart};
+use crate::ui::chart::{load_color, load_zones, temperature_bounds, time_label, zone_color, zone_of, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::theme::metrics;
-use crate::ui::theme::{kind, pressure_severity, role, series, severity_color, Color};
-use velm_core::insights::Severity;
+use crate::ui::theme::{kind, pressure_color, role, subject, Color};
 use crate::ui::widgets::beside;
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -25,8 +24,8 @@ pub fn cpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let share = |f: f64| percent_text(f * 100.0);
     let now = cpu.total();
     let points = st.series_steps(MetricKey::Cpu, range, 360);
-    let mut chart = TimeChart::new("cpu.chart", vec![Series::new("CPU", load_color(now), points)], range.seconds(), st.snapshot.date);
-    chart.zones = load_zones(1.0);
+    let mut chart = TimeChart::new("cpu.chart", vec![Series::new("CPU", load_color(subject::CPU.main, now), points)], range.seconds(), st.snapshot.date);
+    chart.zones = load_zones(subject::CPU.main, 1.0);
     let mut stats = vec![
         Stat::peak(st, MetricKey::Cpu, range, share),
         Stat::average(st, MetricKey::Cpu, range, share),
@@ -36,8 +35,8 @@ pub fn cpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         stats.push(Stat::new("Power", fmt::power(p), "CPU Energy over the last sample · IOReport Energy Model"));
     }
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => (share(v[0]), load_state(v[0]), time_label(date, range.seconds())),
-        None => (share(now), load_state(now), format!("user {} · system {} · idle {}", share(cpu.user), share(cpu.system), share(cpu.idle))),
+        Some((date, v)) => (share(v[0]), load_color(subject::CPU.main, v[0]), time_label(date, range.seconds())),
+        None => (share(now), load_color(subject::CPU.main, now), format!("user {} · system {} · idle {}", share(cpu.user), share(cpu.system), share(cpu.idle))),
     };
     let (lead_h, moment) = lead(ui, st, Page::Cpu, chart, &stats, read, x, y, w);
     // Side by side only when each half still has room for the cores in two columns.
@@ -56,11 +55,10 @@ pub fn memory(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &st.snapshot.memory;
     let total = m.total.max(1) as f64;
     let share = |f: f64| percent_text(f * 100.0);
-    // The dot says the pressure, quiet while it is normal; the line is data, drawn amber or red
-    // only under pressure.
-    let severity = pressure_severity(m.pressure);
-    let pressure = if severity == Severity::Good { role::QUIET } else { severity_color(severity) };
-    let line = if severity == Severity::Good { role::LINE } else { pressure };
+    // The line and the dot say the pressure: memory's hue while it is normal, amber or red
+    // under it.
+    let pressure = pressure_color(m.pressure);
+    let line = pressure;
     let points = st.series_steps(MetricKey::Memory, range, 360);
     let mut chart = TimeChart::new("memory.chart", vec![Series::new("Memory", line, points)], range.seconds(), st.snapshot.date);
     // Against the whole of memory: use barely moves, and a scale fitted to it would make a
@@ -94,8 +92,8 @@ pub fn gpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let share = |f: f64| percent_text(f * 100.0);
     let now = g.utilization;
     let points = st.series_steps(MetricKey::Gpu, range, 360);
-    let mut chart = TimeChart::new("gpu.chart", vec![Series::new("GPU", load_color(now), points)], range.seconds(), st.snapshot.date);
-    chart.zones = load_zones(1.0);
+    let mut chart = TimeChart::new("gpu.chart", vec![Series::new("GPU", load_color(subject::GPU.main, now), points)], range.seconds(), st.snapshot.date);
+    chart.zones = load_zones(subject::GPU.main, 1.0);
     let mut stats = vec![
         Stat::peak(st, MetricKey::Gpu, range, share),
         Stat::average(st, MetricKey::Gpu, range, share),
@@ -108,8 +106,8 @@ pub fn gpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         stats.push(Stat::new("Power", fmt::power(p), "GPU Energy over the last sample · IOReport Energy Model"));
     }
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => (share(v[0]), load_state(v[0]), time_label(date, range.seconds())),
-        None => (share(now), load_state(now), "Share of time the GPU was busy".to_string()),
+        Some((date, v)) => (share(v[0]), load_color(subject::GPU.main, v[0]), time_label(date, range.seconds())),
+        None => (share(now), load_color(subject::GPU.main, now), "Share of time the GPU was busy".to_string()),
     };
     let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, y, w);
     let mac_total = st.snapshot.memory.total;
@@ -121,7 +119,7 @@ pub fn gpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn gpu_memory(ui: &mut Ui, g: &velm_core::models::GpuSnapshot, mac_total: u64, x: f64, y: f64, w: f64) -> f64 {
     let total = mac_total.max(1) as f64;
     let kinds: [(&str, u64, Color, &str); 2] = [
-        ("In use", g.memory_in_use, kind::FIRST, "IOAccelerator \"In use system memory\": unified memory the GPU is using now"),
+        ("In use", g.memory_in_use, subject::GPU.parts[0], "IOAccelerator \"In use system memory\": unified memory the GPU is using now"),
         ("Allocated", g.memory_allocated, kind::RECLAIMABLE, "IOAccelerator \"Alloc system memory\": unified memory allocated to the GPU, shared with the CPU"),
     ];
     let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total)).collect();
@@ -133,9 +131,9 @@ fn gpu_memory(ui: &mut Ui, g: &velm_core::models::GpuSnapshot, mac_total: u64, x
 fn memory_breakdown(ui: &mut Ui, m: &velm_core::models::MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
     let total = m.total.max(1) as f64;
     let kinds = [
-        ("App memory", m.app, kind::FIRST, "Anonymous pages: internal − purgeable (host_statistics64)"),
-        ("Wired", m.wired, kind::SECOND, "wire_count: kernel memory that cannot be paged out or compressed"),
-        ("Compressed", m.compressed, kind::THIRD, "compressor_page_count: pages the compressor occupies"),
+        ("App memory", m.app, subject::MEMORY.parts[0], "Anonymous pages: internal − purgeable (host_statistics64)"),
+        ("Wired", m.wired, subject::MEMORY.parts[1], "wire_count: kernel memory that cannot be paged out or compressed"),
+        ("Compressed", m.compressed, subject::MEMORY.parts[2], "compressor_page_count: pages the compressor occupies"),
         ("Cached files", m.cached, kind::RECLAIMABLE, "File-backed pages: external + purgeable; reclaimable on demand"),
         ("Free", m.free, kind::FREE, "Total − (app + wired + compressed + cached)"),
     ];
@@ -189,7 +187,7 @@ pub fn disk(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Everything moving in the first series colour, with the reading drawn over it in the
     // second: the band of the first left showing above is the writing.
     let total = sum_series(&reads, &writes);
-    let mut chart = TimeChart::new("disk.chart", vec![Series::new("Write", series::ONE, total), Series::new("Read", series::TWO, reads)], range.seconds(), st.snapshot.date);
+    let mut chart = TimeChart::new("disk.chart", vec![Series::new("Write", subject::DISK.main, total), Series::new("Read", subject::DISK.over, reads)], range.seconds(), st.snapshot.date);
     chart.layered = true;
     chart.scale = Scale::Auto { floor: 256.0 * 1024.0, cap: f64::INFINITY };
     chart.binary = true;
@@ -201,7 +199,7 @@ pub fn disk(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         Stat::new("Read", fmt::bytes(d.total_read), format!("Bytes read, all IOBlockStorageDriver disks, since {since}")),
         Stat::new("Written", fmt::bytes(d.total_written), format!("Bytes written, all IOBlockStorageDriver disks, since {since}")),
     ];
-    let busy = |r: f64, w: f64| if text::flow_idle(r, w) { role::QUIET } else { role::LIVE };
+    let busy = |r: f64, w: f64| if text::flow_idle(r, w) { role::QUIET } else { subject::DISK.main };
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => {
             let r = v.get(1).copied().unwrap_or(0.0);
@@ -246,17 +244,17 @@ fn storage_breakdown(ui: &mut Ui, v: &velm_core::models::VolumeInfo, layout: Opt
         Some(l) => {
             let support = l.support(v.total, free);
             vec![
-                ("Apps & data", l.data.saturating_sub(purgeable), kind::FIRST, format!("The Data volume, {} (ATTR_VOL_SPACEUSED), less what macOS can purge", fmt::storage(l.data))),
+                ("Apps & data", l.data.saturating_sub(purgeable), subject::DISK.parts[0], format!("The Data volume, {} (ATTR_VOL_SPACEUSED), less what macOS can purge", fmt::storage(l.data))),
                 (
                     "macOS",
                     l.system + support,
-                    kind::SECOND,
+                    subject::DISK.parts[1],
                     format!("The sealed system volume, {}, and Preboot, Recovery, Update and snapshots, {}", fmt::storage(l.system), fmt::storage(support)),
                 ),
-                ("Swap", l.swap, kind::THIRD, "The VM volume: swap files and the sleep image".to_string()),
+                ("Swap", l.swap, subject::DISK.parts[2], "The VM volume: swap files and the sleep image".to_string()),
             ]
         }
-        None => vec![("Used", v.total.saturating_sub(v.available), kind::FIRST, "Total − available for important use".to_string())],
+        None => vec![("Used", v.total.saturating_sub(v.available), subject::DISK.parts[0], "Total − available for important use".to_string())],
     };
     if purgeable > 0 {
         kinds.push(("Purgeable", purgeable, kind::RECLAIMABLE, "Caches, iCloud copies and old updates macOS removes as space is needed; Finder counts it as available".to_string()));
@@ -272,8 +270,8 @@ fn storage_breakdown(ui: &mut Ui, v: &velm_core::models::VolumeInfo, layout: Opt
 fn other_volumes(ui: &mut Ui, volumes: &[&velm_core::models::VolumeInfo], x: f64, y: f64, w: f64) -> f64 {
     let kinds: Vec<Kind> = volumes.iter().map(|v| {
         let used = v.used_fraction();
-        let color = load_state(used);
-        let f = Figure { text: percent_text(used * 100.0), fraction: used, active: true, color: load_meter(used) };
+        let color = load_color(subject::DISK.main, used);
+        let f = Figure { text: percent_text(used * 100.0), fraction: used, active: true, color };
         let mut traits = vec![if v.internal { "Internal" } else { "External" }];
         if v.ejectable {
             traits.push("ejectable");
@@ -326,7 +324,7 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Everything moving in the first series colour, with the downloading drawn over it in the
     // second: the band of the first left showing above is the uploading.
     let total = sum_series(&downs, &ups);
-    let mut chart = TimeChart::new("network.chart", vec![Series::new("Upload", series::ONE, total), Series::new("Download", series::TWO, downs)], range.seconds(), st.snapshot.date);
+    let mut chart = TimeChart::new("network.chart", vec![Series::new("Upload", subject::NETWORK.main, total), Series::new("Download", subject::NETWORK.over, downs)], range.seconds(), st.snapshot.date);
     chart.layered = true;
     chart.scale = Scale::Auto { floor: 16.0 * 1024.0, cap: f64::INFINITY };
     chart.binary = true;
@@ -339,7 +337,7 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         Stat::new("Received", fmt::bytes(n.session_in), format!("Bytes received on all interfaces since {since}")),
         Stat::new("Sent", fmt::bytes(n.session_out), format!("Bytes sent on all interfaces since {since}")),
     ];
-    let busy = |d: f64, u: f64| if text::flow_idle(d, u) { role::QUIET } else { role::LIVE };
+    let busy = |d: f64, u: f64| if text::flow_idle(d, u) { role::QUIET } else { subject::NETWORK.main };
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => {
             let d = v.get(1).copied().unwrap_or(0.0);
@@ -360,23 +358,14 @@ pub fn network(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 
 
-/// A temperature's zones from the bottom up, in °C, starting in `normal`: a warning as the chip
-/// warms, an error as it nears the point where macOS starts holding it back.
-fn heat_zones_from(normal: Color) -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, normal), (70.0, role::WARNING), (95.0, role::ERROR)]
-}
-
-/// A temperature's line: data gray while the chip is comfortable.
+/// A temperature's zones from the bottom up, in °C: a condition, so healthy green while the chip
+/// is comfortable, a warning from 70, an error as it nears the point where macOS starts holding
+/// it back.
 pub fn heat_zones() -> Vec<(f64, Color)> {
-    heat_zones_from(role::LINE)
+    vec![(f64::NEG_INFINITY, role::HEALTHY), (70.0, role::WARNING), (95.0, role::ERROR)]
 }
 
-/// A temperature's tick meter: neutral while comfortable.
-fn heat_meter(celsius: f64) -> Color {
-    zone_color(&heat_zones_from(role::METER), celsius)
-}
-
-/// A temperature's colour.
+/// A temperature's colour: its line, its meter's lit ticks and its dot.
 pub fn heat_color(celsius: f64) -> Color {
     zone_color(&heat_zones(), celsius)
 }
@@ -384,13 +373,13 @@ pub fn heat_color(celsius: f64) -> Color {
 /// The sensors page's dot: the hotter of what the sensors read and what macOS says of it, so a
 /// Mac being held back never shows calm, and the dot always matches a colour of the line.
 pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
-    let zones = heat_zones_from(role::QUIET);
+    let zones = heat_zones();
     let by_heat = if celsius.is_nan() { 0 } else { zone_of(&zones, celsius) };
+    // macOS's word as the zone it matches: fair a warning, serious or critical an error.
     let by_state = match thermal {
         ThermalLevel::Nominal => 0,
         ThermalLevel::Fair => 1,
-        ThermalLevel::Serious => 2,
-        ThermalLevel::Critical => 3,
+        ThermalLevel::Serious | ThermalLevel::Critical => 2,
     };
     zones[by_heat.max(by_state).min(zones.len() - 1)].1
 }
@@ -441,7 +430,7 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let count = s.chip_count();
     let of = if s.temperatures.iter().any(|t| t.group.is_chip()) { "chip sensors" } else { "sensors" };
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => (t(v[0]), zone_color(&heat_zones_from(role::QUIET), v[0]), time_label(date, range.seconds())),
+        Some((date, v)) => (t(v[0]), heat_color(v[0]), time_label(date, range.seconds())),
         None if hottest.is_none() => (thermal.label().into(), dot, "No temperature sensors read · thermal state from ProcessInfo".into()),
         None => (t(now), dot, format!("Hottest of {} {of}{} · {state}", fmt::count(count as i64), s.hottest().map_or(String::new(), |h| format!(", on the {}", h.group.label())))),
     };
@@ -488,8 +477,8 @@ fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
             ("No power".to_string(), "—".to_string(), format!("Port {} (SMC D{}): no voltage on the bus", port.id, port.id))
         };
         // Against 100 W, the most a USB-C cable carries without the extended power range.
-        let fig = Figure { text: figure, fraction: if live { (watts / 100.0).clamp(0.01, 1.0) } else { 0.0 }, active: live, color: role::METER };
-        Kind::new(name, amount, tip, live.then_some(role::LIVE), fig)
+        let fig = Figure { text: figure, fraction: if live { (watts / 100.0).clamp(0.01, 1.0) } else { 0.0 }, active: live, color: subject::POWER.main };
+        Kind::new(name, amount, tip, live.then_some(subject::POWER.main), fig)
     }).collect();
     kind_table(ui, "sensors.port", "USB-C ports", Some("Power"), "", &kinds, None, x, y, w)
 }
@@ -516,14 +505,15 @@ fn temperature_table(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w
         let high = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let low = readings.iter().copied().fold(f64::INFINITY, f64::min);
         let avg = readings.iter().sum::<f64>() / readings.len() as f64;
-        let color = zone_color(&heat_zones_from(role::QUIET), high);
-        let fig = Figure { text: t(high), fraction: heat_fraction(high), active: true, color: heat_meter(high) };
+        let color = heat_color(high);
+        let fig = Figure { text: t(high), fraction: heat_fraction(high), active: true, color: heat_color(high) };
         let (amount, tip) = if readings.len() == 1 {
             ("1 sensor".to_string(), format!("{name}: {}", t(high)))
         } else {
             (format!("{} sensors", readings.len()), format!("{name}, {} sensors · min {}, mean {}, max {}", readings.len(), t(low), t(avg), t(high)))
         };
-        Kind::new(*name, amount, tip, Some(color), fig)
+        // The meter says the heat; the dot is a state mark, so it speaks only past a threshold.
+        Kind::new(*name, amount, tip, Some(role::state(color)), fig)
     }).collect();
     kind_table(ui, "sensors.group", "Temperatures", Some("Hottest"), "No temperature sensors read", &kinds, None, x, y, w)
 }
@@ -533,9 +523,9 @@ fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
     let kinds: Vec<Kind> = s.fans.iter().map(|fan| {
         let on = fan.rpm >= 1.0;
         let fraction = if on && fan.max_rpm > 0.0 { (fan.rpm / fan.max_rpm).clamp(0.01, 1.0) } else { 0.0 };
-        let color = load_state(fraction);
+        let color = zone_color(&load_zones(role::HEALTHY, 1.0), fraction);
         let text = if fan.max_rpm > 0.0 { format!("{}%", ((fan.rpm / fan.max_rpm).clamp(0.0, 1.0) * 100.0).round() as i64) } else { "—".into() };
-        let fig = Figure { text, fraction, active: on, color: load_meter(fraction) };
+        let fig = Figure { text, fraction, active: on, color };
         let rpm = |v: f64| format!("{} rpm", fmt::count(fmt::whole(v)));
         let amount = if on { rpm(fan.rpm) } else { "Off".to_string() };
         let mut tip = if on { format!("Fan {}: {}", fan.id, rpm(fan.rpm)) } else { format!("Fan {}: stopped", fan.id) };
@@ -551,7 +541,7 @@ fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
             tip += " · under manual control";
         }
         // The SMC's own fan number (F0Ac, F1Ac), from 0.
-        Kind::new(format!("Fan {}", fan.id), amount, tip, on.then_some(color), fig)
+        Kind::new(format!("Fan {}", fan.id), amount, tip, on.then_some(role::state(color)), fig)
     }).collect();
     kind_table(ui, "sensors.fan", "Fans", Some("Of max rpm"), "No fans reported by the SMC", &kinds, None, x, y, w)
 }

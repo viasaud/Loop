@@ -7,13 +7,12 @@ use super::lead::{lead_over, Stat};
 use super::power::{charge_color, charge_zones};
 use crate::app::App;
 use crate::store::{ChartRange, Store};
-use crate::ui::chart::{load_color, load_state, load_zones, Scale, Series, TimeChart};
+use crate::ui::chart::{load_color, load_zones, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::paint::line_height;
-use crate::ui::theme::{ds, pressure_severity, role, series, severity_color, Color, Typo};
+use crate::ui::theme::{ds, pressure_color, role, subject, Color, Typo};
 use std::sync::atomic::{AtomicBool, Ordering};
 use velm_core::format as fmt;
-use velm_core::insights::Severity;
 use velm_core::history::TimedValue;
 use velm_core::link::PageId as Page;
 use velm_core::models::{MemoryPressure, ThermalLevel};
@@ -88,23 +87,22 @@ fn cases(st: &Store) -> Vec<Case> {
     for (i, (label, words, low, high)) in loads.into_iter().enumerate() {
         let pts = readings(five, end, 150, |t| (low + (high - low) * (t * 0.7 + 0.3 * wobble(t, i as f64))).clamp(0.0, 1.0));
         let now = pts.last().map_or(0.0, |p| p.value);
-        let mut c = TimeChart::new(key(format!("gallery.cpu.{i}")), vec![Series::new("CPU", load_color(now), pts)], five, end);
-        c.zones = load_zones(1.0);
+        let mut c = TimeChart::new(key(format!("gallery.cpu.{i}")), vec![Series::new("CPU", load_color(subject::CPU.main, now), pts)], five, end);
+        c.zones = load_zones(subject::CPU.main, 1.0);
         c.stepped = true;
-        out.push(live(label, Page::Cpu, c, vec![stat("Peak", pct(high)), stat("Load", "4.12".into())], pct(now), load_state(now), words));
+        out.push(live(label, Page::Cpu, c, vec![stat("Peak", pct(high)), stat("Load", "4.12".into())], pct(now), load_color(subject::CPU.main, now), words));
     }
     let pts = readings(five, end, 150, |t| (0.1 + 0.9 * wobble(t, 9.0).powi(3) * 1.6).clamp(0.0, 1.0));
     let now = pts.last().map_or(0.0, |p| p.value);
-    let mut c = TimeChart::new("gallery.gpu", vec![Series::new("GPU", load_color(now), pts)], five, end);
-    c.zones = load_zones(1.0);
+    let mut c = TimeChart::new("gallery.gpu", vec![Series::new("GPU", load_color(subject::GPU.main, now), pts)], five, end);
+    c.zones = load_zones(subject::GPU.main, 1.0);
     c.stepped = true;
-    out.push(live("GPU · spikes through every zone", Page::Gpu, c, vec![stat("Peak", "100%".into())], pct(now), load_state(now), "Busy · Apple M4 Pro"));
+    out.push(live("GPU · spikes through every zone", Page::Gpu, c, vec![stat("Peak", "100%".into())], pct(now), load_color(subject::GPU.main, now), "Busy · Apple M4 Pro"));
 
     // Memory: one colour for the whole line, the pressure's.
     for (i, (label, p, level)) in [("Memory · pressure normal", MemoryPressure::Normal, 0.5), ("Memory · pressure warning", MemoryPressure::Warning, 0.8), ("Memory · pressure critical", MemoryPressure::Critical, 0.95)].into_iter().enumerate() {
-        // As the Memory page draws it: data gray and a quiet dot until there is pressure.
-        let severity = pressure_severity(p);
-        let (color, dot) = if severity == Severity::Good { (role::LINE, role::QUIET) } else { (severity_color(severity), severity_color(severity)) };
+        // As the Memory page draws it: the line and the dot in the pressure's colour.
+        let (color, dot) = (pressure_color(p), pressure_color(p));
         let pts = readings(five, end, 150, |t| (level - 0.04 + 0.04 * wobble(t, i as f64)).min(1.0));
         let now = pts.last().map_or(0.0, |p| p.value);
         let mut c = TimeChart::new(key(format!("gallery.memory.{i}")), vec![Series::new("Memory", color, pts)], five, end);
@@ -122,7 +120,8 @@ fn cases(st: &Store) -> Vec<Case> {
         let total: Vec<TimedValue> = front.iter().zip(&back).map(|(f, b)| TimedValue { date: f.date, value: f.value + b.value }).collect();
         let now = total.last().map_or(0.0, |p| p.value);
         let front_now = front.last().map_or(0.0, |p| p.value);
-        let mut c = TimeChart::new(key(format!("gallery.{name}.{quiet}")), vec![Series::new(a, series::ONE, total), Series::new(b, series::TWO, front)], five, end);
+        let hue = if page == Page::Disk { subject::DISK } else { subject::NETWORK };
+        let mut c = TimeChart::new(key(format!("gallery.{name}.{quiet}")), vec![Series::new(a, hue.main, total), Series::new(b, hue.over, front)], five, end);
         c.layered = true;
         c.scale = Scale::Auto { floor: if page == Page::Disk { 256.0 * 1024.0 } else { 16.0 * 1024.0 }, cap: f64::INFINITY };
         c.binary = true;
@@ -130,14 +129,14 @@ fn cases(st: &Store) -> Vec<Case> {
         c.stepped = true;
         c.quiet_text = if page == Page::Disk { "Disk idle" } else { "No traffic" };
         let label = match (page, quiet) {
-            (Page::Disk, true) => "Disk · idle (grey dot)",
+            (Page::Disk, true) => "Disk · idle (gray dot)",
             (Page::Disk, false) => "Disk · reading and writing",
-            (_, true) => "Network · quiet (grey dot)",
+            (_, true) => "Network · quiet (gray dot)",
             _ => "Network · downloading and uploading",
         };
-        out.push(live(label, page, c, vec![], fmt::rate(now), if quiet { role::QUIET } else { role::LIVE }, &format!("{b} {} · {} {}", fmt::rate(front_now), a.to_lowercase(), fmt::rate(now - front_now))));
+        out.push(live(label, page, c, vec![], fmt::rate(now), if quiet { role::QUIET } else { hue.main }, &format!("{b} {} · {} {}", fmt::rate(front_now), a.to_lowercase(), fmt::rate(now - front_now))));
     }
-    let mut c = TimeChart::new("gallery.offline", vec![Series::new("Upload", series::ONE, Vec::new())], five, end);
+    let mut c = TimeChart::new("gallery.offline", vec![Series::new("Upload", subject::NETWORK.main, Vec::new())], five, end);
     c.empty_text = "Not connected";
     c.stepped = true;
     out.push(live("Network · offline", Page::Network, c, vec![], "Offline".into(), role::WARNING, "Not connected to a network"));
@@ -170,11 +169,11 @@ fn cases(st: &Store) -> Vec<Case> {
     }
     let pts = readings(five, end, 150, |t| 8.0 + 30.0 * wobble(t, 4.0).powi(3));
     let now = pts.last().map_or(0.0, |p| p.value);
-    let mut c = TimeChart::new("gallery.power", vec![Series::new("Whole Mac", series::ONE, pts)], five, end);
+    let mut c = TimeChart::new("gallery.power", vec![Series::new("Whole Mac", subject::POWER.main, pts)], five, end);
     c.scale = Scale::Auto { floor: 10.0, cap: f64::INFINITY };
     c.format = &fmt::power;
     c.stepped = true;
-    out.push(live("Power · a Mac without a battery", Page::Battery, c, vec![stat("Peak", "38 W".into())], fmt::power(now), role::LIVE, "Drawn by the whole Mac"));
+    out.push(live("Power · a Mac without a battery", Page::Battery, c, vec![stat("Peak", "38 W".into())], fmt::power(now), subject::POWER.main, "Drawn by the whole Mac"));
 
     // Sensors: each stretch in its own heat's colour, the dot the hotter of the heat and the thermal state.
     for (i, (label, low, high, thermal)) in [("Sensors · cool, nominal", 42.0, 58.0, ThermalLevel::Nominal), ("Sensors · warm (amber from 70°C)", 60.0, 80.0, ThermalLevel::Fair), ("Sensors · hot, thermal state serious (red dot)", 75.0, 92.0, ThermalLevel::Serious), ("Sensors · very hot (red from 95°C)", 85.0, 104.0, ThermalLevel::Critical)].into_iter().enumerate() {
@@ -190,7 +189,7 @@ fn cases(st: &Store) -> Vec<Case> {
         out.push(live(label, Page::Sensors, c, vec![stat("Peak", fmt::temperature(high, false))], fmt::temperature(now, false), dot, &format!("Hottest of 42 sensors · thermal state {}", thermal.label().to_lowercase())));
     }
 
-    let mut c = TimeChart::new("gallery.empty", vec![Series::new("CPU", series::ONE, Vec::new())], five, end);
+    let mut c = TimeChart::new("gallery.empty", vec![Series::new("CPU", subject::CPU.main, Vec::new())], five, end);
     c.stepped = true;
     out.push(live("Any page · no readings yet", Page::Cpu, c, vec![], "—".into(), role::QUIET, "Measuring"));
     out

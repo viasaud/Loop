@@ -6,7 +6,7 @@ use crate::store::page_symbol;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, material, severity_color, size, Typo};
+use crate::ui::theme::{ds, material, role, severity_color, size, Typo};
 use crate::ui::widgets::{dot, icon_only_button, nav_head, nav_row, rule, NAV_ICON_MID, NAV_PAD, NAV_ROW, NAV_TEXT_X};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -113,7 +113,7 @@ fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
     // On the rows' grid: the dot centred under their icons, the words on their names' edge, the
     // button ending where their figures end.
     let (icon_mid, name_x, right) = (ROW_X + NAV_ICON_MID, ROW_X + NAV_TEXT_X, bounds.w - 1.0 - ROW_X - NAV_PAD);
-    dot(ui, Point::new(icon_mid, fy + 22.0), if paused { None } else { Some(severity_color(store.health.severity)) });
+    dot(ui, Point::new(icon_mid, fy + 22.0), if paused { None } else { Some(role::state(severity_color(store.health.severity))) });
     let br = Rect::new(right - size::TINY, fy + 22.0 - size::TINY / 2.0, size::TINY, size::TINY);
     let hr = Rect::new(name_x, fy + 8.0, br.x - 8.0 - name_x, 28.0);
     let worst = store.insights.iter().filter(|i| i.severity >= Severity::Warning).max_by_key(|i| i.severity).map(|i| (i.id.clone(), i.app_id.clone()));

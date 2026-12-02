@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::{time_label, time_weighted, zone_color, Scale, Series, TimeChart};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::theme::{ds, kind, metrics, role, series, Color};
+use crate::ui::theme::{ds, kind, metrics, role, subject, Color};
 use crate::ui::theme::metrics::LIST_PITCH;
 use crate::ui::widgets::{quiet_row, Block};
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
@@ -19,9 +19,9 @@ use velm_core::link::PageId as Page;
 use velm_core::models::BatterySnapshot;
 use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
 
-/// The colours of where the charge went, as the memory page colours its kinds.
-const APPS: Color = kind::FIRST;
-const SYSTEM: Color = kind::SECOND;
+/// The colours of where the charge went, as the memory page colours its kinds: power's hue.
+const APPS: Color = subject::POWER.parts[0];
+const SYSTEM: Color = subject::POWER.parts[1];
 const ASLEEP: Color = kind::RECLAIMABLE;
 const UNTRACKED: Color = kind::FREE;
 
@@ -35,20 +35,15 @@ fn charge_range(app: &App) -> ChartRange {
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
 
-/// The charge's zones by level, as a fraction of full, ending in `normal`: an error when nearly
-/// empty, a warning when low.
-fn charge_zones_to(normal: Color) -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, normal)]
-}
-
-/// The charge's line, each stretch in its zone's colour: data gray once above low.
+/// The charge's zones from empty up: a condition, so an error under 10%, a warning under 20%,
+/// healthy green above.
 pub(super) fn charge_zones() -> Vec<(f64, Color)> {
-    charge_zones_to(role::LINE)
+    vec![(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, role::HEALTHY)]
 }
 
-/// The charge's state, as its dot (and the menu bar's gauge) shows it: quiet once above low.
+/// The charge's colour: its line, its dot and the menu bar's gauge.
 pub fn charge_color(percent: f64) -> Color {
-    zone_color(&charge_zones_to(role::QUIET), percent / 100.0)
+    zone_color(&charge_zones(), percent / 100.0)
 }
 
 fn condition_is_good(b: &BatterySnapshot) -> bool {
@@ -95,8 +90,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let ranges = charge_ranges(app);
         let color = charge_color(b.percent as f64);
         let pts = st.series_steps(MetricKey::Battery, range, 360);
-        let line = zone_color(&charge_zones(), b.percent as f64 / 100.0);
-        let mut chart = TimeChart::new("battery.chart", vec![Series::new("Charge", line, pts)], range.seconds(), end);
+        let mut chart = TimeChart::new("battery.chart", vec![Series::new("Charge", color, pts)], range.seconds(), end);
         chart.scale = Scale::Fixed(1.0);
         chart.stepped = true;
         chart.zones = charge_zones();
@@ -127,7 +121,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let range = st.chart_range(Page::Battery);
         let all = st.series(MetricKey::Power, range, usize::MAX);
         let pts = st.series_steps(MetricKey::Power, range, 360);
-        let mut chart = TimeChart::new("power.chart", vec![Series::new("System power", series::ONE, pts)], range.seconds(), end);
+        let mut chart = TimeChart::new("power.chart", vec![Series::new("System power", subject::POWER.main, pts)], range.seconds(), end);
         chart.scale = Scale::Auto { floor: 10.0, cap: f64::INFINITY };
         chart.format = &fmt::power;
         chart.stepped = true;
@@ -140,8 +134,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             Stat::new("Energy", energy(&all), format!("Integral of system power, {}", st.span_label(range))),
         ];
         let read = |reading: Option<(f64, &[f64])>| match reading {
-            Some((date, v)) => (fmt::power(v[0]), role::LIVE, time_label(date, range.seconds())),
-            None => (b.system_power.map_or("—".into(), fmt::power), role::LIVE, "System power · PowerTelemetryData SystemLoad".into()),
+            Some((date, v)) => (fmt::power(v[0]), subject::POWER.main, time_label(date, range.seconds())),
+            None => (b.system_power.map_or("—".into(), fmt::power), subject::POWER.main, "System power · PowerTelemetryData SystemLoad".into()),
         };
         let (lead_h, moment) = lead_over(ui, st, Page::Battery, &st.page_ranges(Page::Battery), range, chart, &stats, read, x, cy, w);
         cy += lead_h;
@@ -404,7 +398,7 @@ mod tests {
         assert_eq!(charge_color(4.0), role::ERROR);
         assert_eq!(charge_color(10.0), role::WARNING);
         assert_eq!(charge_color(19.0), role::WARNING);
-        assert_eq!(charge_color(20.0), role::QUIET);
-        assert_eq!(charge_color(100.0), role::QUIET);
+        assert_eq!(charge_color(20.0), role::HEALTHY);
+        assert_eq!(charge_color(100.0), role::HEALTHY);
     }
 }

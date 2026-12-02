@@ -10,8 +10,9 @@
 //! - `Typo`: the type classes, `heading-*`, `label-*`, `copy-*` and `button-*`.
 //! - `material`: surfaces, each a radius, a border and a shadow.
 //! - `size`: control heights and Geist's 4-point spacing.
-//! - `role`, `series` and `kind`: one job per hue across the whole app. Green, amber and red are
-//!   states, blue is information, purple, pink and teal a breakdown's kinds, and data is gray.
+//! - `role` and `subject`: what a colour means, one meaning per hue across the whole app. Gray
+//!   is the interface; each subject (the CPU, the GPU, memory, the disk, the network, power) has
+//!   a hue of its own that all of its data is drawn in; green, amber and red are states.
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
@@ -197,36 +198,93 @@ pub mod ds {
     pub const GEIST_BACKGROUND: Color = Color::themed([1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
 }
 
-/// What a colour says. Every hue has one job across the whole app, so a colour never means two
-/// things on one screen:
+/// What a colour says. Every hue has one meaning across the whole app, so a colour never means
+/// two things on one screen:
 ///
-/// - Green, amber and red are states, and nothing else: healthy, a warning, an error.
-/// - Blue is information (an informational alert, something worth knowing such as space Mole can
-///   free), and Geist's accent on a control that is on.
-/// - Purple, pink and teal are the kinds in a breakdown (`kind`), and nothing else.
-/// - Everything that is data is gray: a chart's line, a meter's lit ticks, something at work.
-///
-/// A reading in its normal range is not news, so its dot is a quiet gray; green is kept for a
-/// real all-clear.
+/// - Gray is the interface: text, borders, a meter's empty track, an axis, and anything idle,
+///   waiting or unknown. A neutral note (`INFO`) is in the interface's strongest ink.
+/// - A subject's hue says what a piece of data is a reading of (`subject`): a chart's lines and
+///   the wash under them, a meter's lit ticks, the dot by a page's figure, the page's icon in the
+///   sidebar, and the parts of a breakdown, in steps of that hue. A page is in its subject's hue
+///   alone, with gray and states.
+/// - Amber and red are states, a warning and an error, and take over a subject's hue where a
+///   reading passes its thresholds. Green is the healthy state, and only that.
+/// - A reading of the Mac's condition rather than of its work (a temperature, a fan, the charge)
+///   has no subject: it is its state, green while healthy.
 pub mod role {
     use super::{ds, Color};
-    /// A healthy state worth saying: no alerts, a listener only this Mac can reach, a job done.
+    /// A healthy state worth saying: no alerts, a listener only this Mac can reach, a job done,
+    /// a condition (heat, charge) where it should be.
     pub const HEALTHY: Color = ds::GREEN_700;
     /// A warning (Geist's amber badge and gauge).
     pub const WARNING: Color = ds::AMBER_700;
     /// An error: Geist's gauge, error button and dark badge all use red 800.
     pub const ERROR: Color = ds::RED_800;
-    /// Information.
-    pub const INFO: Color = ds::BLUE_700;
-    /// Nothing to report: a reading in its normal range, idle, waiting, unknown (Geist's queued
-    /// gray).
-    pub const QUIET: Color = ds::GRAY_500;
-    /// Something at work, with no judgement in it: a transfer, an agent running, power on a port.
+    /// Something worth knowing with no judgement in it (an informational alert, space Mole can
+    /// free): the interface's strongest ink, so it can't be read as a subject.
+    pub const INFO: Color = ds::GRAY_1000;
+    /// Something at work that is no subject's reading: an agent running.
     pub const LIVE: Color = ds::GRAY_1000;
-    /// A reading's line in its normal range.
-    pub const LINE: Color = ds::GRAY_1000;
-    /// A meter's lit ticks in its normal range: neutral, as Geist's progress bar is by default.
-    pub const METER: Color = ds::GRAY_1000;
+    /// Nothing to report: idle, waiting, unknown (Geist's queued gray).
+    pub const QUIET: Color = ds::GRAY_500;
+
+    /// A colour as a state, for a surface that marks only states (the menu bar item): a warning
+    /// or an error, else quiet.
+    pub fn state(c: Color) -> Color {
+        if c == WARNING || c == ERROR { c } else { QUIET }
+    }
+}
+
+/// One hue's family, each a step of Geist's scale by its job:
+///
+/// - `main`, 700, the high-contrast fill: a line, a meter's lit ticks, a dot.
+/// - `over`, 1000, for a line drawn over the main one: as far from 700 as the scale goes, nearly
+///   white in the dark theme and nearly black in the light, so the two lines never blur.
+/// - `parts`, a breakdown's parts in order: 700, then 1000, then 500, the three steps furthest
+///   apart in lightness (in the dark theme the hue, nearly white, then dark), so each part stands
+///   apart from the next while the page keeps to its one hue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hue {
+    pub main: Color,
+    pub over: Color,
+    pub parts: [Color; 3],
+}
+
+const fn hue(s500: Color, s700: Color, s1000: Color) -> Hue {
+    Hue { main: s700, over: s1000, parts: [s700, s1000, s500] }
+}
+
+/// What a reading is of, each in a hue no other subject or state uses, so the colour of a line
+/// or meter says what it measures before its label does, and every page is in one hue. Geist has
+/// four hues free of states (blue, purple, teal, pink); the network and power take two of Velm's
+/// own, a sky between Geist's teal and blue (oklch hue 222 against their 182 and 258) and a
+/// fuchsia between its purple and pink (328 against 306 and 0), each step as light as Geist's.
+pub mod subject {
+    use super::{ds, hue, Color, Hue};
+    pub const CPU: Hue = hue(ds::BLUE_500, ds::BLUE_700, ds::BLUE_1000);
+    pub const GPU: Hue = hue(ds::PURPLE_500, ds::PURPLE_700, ds::PURPLE_1000);
+    pub const MEMORY: Hue = hue(ds::TEAL_500, ds::TEAL_700, ds::TEAL_1000);
+    /// The disk: what it holds and what it reads and writes.
+    pub const DISK: Hue = hue(ds::PINK_500, ds::PINK_700, ds::PINK_1000);
+    pub const NETWORK: Hue = hue(
+        Color::themed([0.6960, 0.8820, 0.9651, 1.0000], [0.0570, 0.3130, 0.4060, 1.0000]),
+        Color::themed([0.1714, 0.6061, 0.7684, 1.0000], [0.2040, 0.6308, 0.7940, 1.0000]),
+        Color::themed([0.0556, 0.2001, 0.2572, 1.0000], [0.8861, 0.9652, 1.0000, 1.0000]),
+    );
+    /// Power drawn.
+    pub const POWER: Hue = hue(
+        Color::themed([0.9188, 0.7684, 0.9267, 1.0000], [0.4027, 0.2047, 0.4176, 1.0000]),
+        Color::themed([0.7250, 0.3081, 0.7580, 1.0000], [0.7943, 0.3988, 0.8247, 1.0000]),
+        Color::themed([0.2485, 0.1110, 0.2590, 1.0000], [0.9879, 0.9206, 0.9905, 1.0000]),
+    );
+}
+
+/// The parts of a breakdown that belong to no subject: what can be handed back, in gray, and
+/// what is free, in a border's gray just darker than a meter's empty track.
+pub mod kind {
+    use super::{ds, Color};
+    pub const RECLAIMABLE: Color = ds::GRAY_600;
+    pub const FREE: Color = ds::GRAY_400;
 }
 
 /// A state's mark: its dot or badge.
@@ -243,41 +301,19 @@ pub fn severity_color(s: Severity) -> Color {
 pub fn severity_text(s: Severity) -> Color {
     match s {
         Severity::Good => ds::GREEN_900,
-        Severity::Info => ds::BLUE_900,
+        Severity::Info => ds::GRAY_1000,
         Severity::Warning => ds::AMBER_900,
         Severity::Serious | Severity::Critical => ds::RED_900,
     }
 }
 
-pub fn pressure_severity(p: MemoryPressure) -> Severity {
+/// Memory's colour follows its pressure, not how full it is: its hue while normal.
+pub fn pressure_color(p: MemoryPressure) -> Color {
     match p {
-        MemoryPressure::Normal => Severity::Good,
-        MemoryPressure::Warning => Severity::Warning,
-        MemoryPressure::Critical => Severity::Critical,
+        MemoryPressure::Normal => subject::MEMORY.main,
+        MemoryPressure::Warning => role::WARNING,
+        MemoryPressure::Critical => role::ERROR,
     }
-}
-
-/// The lines of a chart that draws two (all disk traffic and the reading in it; all network
-/// traffic and the downloading in it): data, so gray, told apart by how light they are. The
-/// label says which is which.
-pub mod series {
-    use super::{ds, Color};
-    /// The whole, or a chart's only line.
-    pub const ONE: Color = super::role::LINE;
-    /// The part drawn over it.
-    pub const TWO: Color = ds::GRAY_600;
-}
-
-/// The kinds in a breakdown (memory, a disk, the battery's use), in order: the three hues no state
-/// or data uses, then gray for what can be handed back and a border's gray for what is free, just
-/// darker than a meter's empty track.
-pub mod kind {
-    use super::{ds, Color};
-    pub const FIRST: Color = ds::PURPLE_700;
-    pub const SECOND: Color = ds::PINK_700;
-    pub const THIRD: Color = ds::TEAL_700;
-    pub const RECLAIMABLE: Color = ds::GRAY_600;
-    pub const FREE: Color = ds::GRAY_400;
 }
 
 /// Icons, at Geist's size and stroke (`--geist-icon-size`, its 1.5-point line).

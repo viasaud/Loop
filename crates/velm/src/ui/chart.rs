@@ -88,8 +88,9 @@ impl<'a> TimeChart<'a> {
     }
 }
 
-/// The strength of the wash under a line, at its top.
-pub const WASH: f64 = 0.1;
+/// The strength of the wash under a line, at its top: firmer than a gray line's tint would be,
+/// because a hue at the same alpha all but vanishes into a dark page.
+pub const WASH: f64 = 0.2;
 
 /// An axis's figures and a chart's series names: Geist's smallest label.
 const AXIS: Typo = Typo::LABEL_12;
@@ -409,10 +410,13 @@ impl TimeChart<'_> {
         ui.p.clip(plot.inset(0.0, -2.0));
         for (index, s) in view.series.iter().enumerate() {
             let solid = self.layered && index > 0;
+            // A line drawn over another is filled in the first line's hue, so the ground stays
+            // the page's colour however light or dark the line over it is.
+            let wash = if solid { view.series[0].color } else { s.color };
             for run in s.points.chunk_by(|a, b| b.date - a.date <= threshold) {
                 let pts: Vec<Point> = run.iter().map(|p| Point::new(frame.x(p.date), frame.y(p.value))).collect();
                 if self.zones.is_empty() {
-                    draw_line(ui, &pts, plot, s.color, true, self.stepped, solid);
+                    draw_line(ui, &pts, plot, s.color, wash, self.stepped, solid);
                     continue;
                 }
                 // The line and the wash under it, drawn once per zone and kept to that zone's
@@ -425,7 +429,7 @@ impl TimeChart<'_> {
                     let (from, to) = (from.round(), to.round());
                     ui.p.save();
                     ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
-                    draw_line(ui, &pts, plot, self.zones[z].1, true, self.stepped, solid);
+                    draw_line(ui, &pts, plot, self.zones[z].1, self.zones[z].1, self.stepped, solid);
                     ui.p.restore();
                 }
             }
@@ -446,18 +450,17 @@ fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
     ui.p.circle(at, dot, color);
 }
 
-/// A line through the points, filled down to the plot's floor with a fading gradient when
-/// `filled`. `solid`: a line drawn over another, filled more solidly so the two read apart.
-fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, filled: bool, stepped: bool, solid: bool) {
+/// A line through the points, filled down to the plot's floor with a fading gradient in `wash`.
+/// `solid`: a line drawn over another, filled more solidly so the two read
+/// apart.
+fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, stepped: bool, solid: bool) {
     let Some(first) = points.first() else { return };
     if points.len() == 1 {
         ui.p.circle(*first, 4.0, ds::BACKGROUND_100);
         ui.p.circle(*first, 2.5, color);
         return;
     }
-    if filled {
-        draw_area(ui, points, plot, color, stepped, solid);
-    }
+    draw_area(ui, points, plot, wash, stepped, solid);
     let line = if stepped { Path::rounded(&Path::step_corners(points), 2.5) } else { Path::smooth(points) };
     ui.p.stroke(&line, color, 1.6);
 }
@@ -474,9 +477,9 @@ fn draw_area(ui: &Ui, points: &[Point], plot: Rect, color: Color, stepped: bool,
     area.line_to(Point::new(points[points.len() - 1].x, plot.max_y()));
     area.line_to(Point::new(points[0].x, plot.max_y()));
     area.close();
-    // A tint, about as strong as Geist's gray alpha 100, so the wash under a data line reads as
-    // ground rather than a block; a line drawn over another is filled more firmly to stand apart.
-    let (top, bottom) = if solid { (0.2, 0.04) } else { (WASH, 0.0) };
+    // A tint of the line's level, so the wash reads as ground rather than a block; a line drawn
+    // over another is filled more firmly to stand apart.
+    let (top, bottom) = if solid { (0.3, 0.06) } else { (WASH, 0.0) };
     ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), plot.y, plot.max_y());
 }
 
@@ -516,35 +519,21 @@ pub fn settled_bounds(ui: &mut Ui, key: u64, values: &[f64], min_span: f64) -> O
     Some(next)
 }
 
-/// A load's zones from the bottom up, each from its share of `full` until the next, starting in
-/// `normal`: a warning from 60%, an error from 90%.
-fn zones_from(normal: Color, full: f64) -> Vec<(f64, Color)> {
+/// A load's zones from the bottom up as shares of `full`: its subject's hue (`normal`), a warning
+/// from 60% and an error from 90%.
+pub fn load_zones(normal: Color, full: f64) -> Vec<(f64, Color)> {
     vec![(f64::NEG_INFINITY, normal), (0.6 * full, role::WARNING), (0.9 * full, role::ERROR)]
 }
 
-/// A load's line: data gray while calm, amber, then red near the limit.
-pub fn load_zones(full: f64) -> Vec<(f64, Color)> {
-    zones_from(role::LINE, full)
-}
-
-/// The colour of a load's line at a share.
-pub fn load_color(fraction: f64) -> Color {
-    zone_color(&load_zones(1.0), fraction)
-}
-
-/// A load's tick meter: neutral while calm, amber, then red near the limit.
-pub fn load_meter(fraction: f64) -> Color {
-    zone_color(&zones_from(role::METER, 1.0), fraction)
-}
-
-/// A load's state, as its dot shows it: quiet while calm, then a warning, then an error.
-pub fn load_state(fraction: f64) -> Color {
-    zone_color(&zones_from(role::QUIET, 1.0), fraction)
+/// A load's colour at a share, in its subject's hue until a threshold: its line, its meter's lit
+/// ticks and its dot.
+pub fn load_color(normal: Color, fraction: f64) -> Color {
+    zone_color(&load_zones(normal, 1.0), fraction)
 }
 
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a
 /// dashed guide running on from it.
-pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64, min_span: f64, slots: usize, r: Rect) {
+pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Color, full: f64, min_span: f64, slots: usize, r: Rect) {
     let values: Vec<f64> = values[values.len().saturating_sub(slots)..].to_vec();
     let bounds = settled_bounds(ui, id(key), &values, min_span);
     if ui.dry() {
@@ -567,10 +556,10 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64
         for i in 1..values.len() {
             let (x0, x1) = (origin + (i - 1) as f64 * step, origin + i as f64 * step);
             let (held, next) = (fy(values[i - 1]), fy(values[i]));
-            let ink = load_color(values[i - 1] / full);
+            let ink = load_color(hue, values[i - 1] / full);
             ui.p.fill_gradient(&Path::rect(Rect::new(x0, held, x1 - x0, r.max_y() - held)), ink.alpha(WASH), ink.alpha(0.0), plot_top, r.max_y());
             ui.p.line(Point::new(x0, held), Point::new(x1, held), ink, 1.5);
-            ui.p.line(Point::new(x1, held), Point::new(x1, next), load_color(values[i - 1].max(values[i]) / full), 1.5);
+            ui.p.line(Point::new(x1, held), Point::new(x1, next), load_color(hue, values[i - 1].max(values[i]) / full), 1.5);
         }
     }
     let guide = Path::new();

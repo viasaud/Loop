@@ -101,8 +101,8 @@ pub fn has_usage(metric: AppMetric) -> bool {
 }
 
 /// An app as `app_row` draws it, its figure as a tick meter against the busiest app's.
-fn usage_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
-    let f = Figure { text, fraction, active: fraction > 0.0, color: crate::ui::theme::role::METER };
+fn usage_row(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
+    let f = Figure { text, fraction, active: fraction > 0.0, color: super::common::hue(metric).main };
     app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &[f], None, x, y, w);
 }
 
@@ -119,7 +119,7 @@ pub fn range_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: C
     ranked.truncate(count);
     let top = ranked.first().map_or(1.0, |a| value(a).max(f64::MIN_POSITIVE));
     let empty = if all.is_some() { format!("No per-app samples saved in the last {}", range.raw()) } else { format!("Summing saved minutes, last {}", range.raw()) };
-    table(ui, "Top apps", Some(title), &empty, ranked, x, y, w, |ui, a, cy| usage_row(app, ui, key, &a.id, &a.name, text(a), value(a) / top, x, cy, w))
+    table(ui, "Top apps", Some(title), &empty, ranked, x, y, w, |ui, a, cy| usage_row(app, ui, key, metric, &a.id, &a.name, text(a), value(a) / top, x, cy, w))
 }
 
 fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: f64, count: usize, x: f64, y: f64, w: f64) -> f64 {
@@ -155,7 +155,7 @@ fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Char
     let top = apps.first().map_or(1.0, |a| a.1.max(f64::MIN_POSITIVE));
     let head = format!("Busiest at {}", time_label(moment, range.seconds()));
     let empty = format!("No per-app samples saved for {}", time::format(moment, "%H:%M"));
-    table(ui, &head, Some(title), &empty, apps, x, y, w, |ui, (a, v, t), cy| usage_row(app, ui, key, &a.id, &a.name, t, v / top, x, cy, w))
+    table(ui, &head, Some(title), &empty, apps, x, y, w, |ui, (a, v, t), cy| usage_row(app, ui, key, metric, &a.id, &a.name, t, v / top, x, cy, w))
 }
 
 // MARK: Alerts

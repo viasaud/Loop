@@ -1,5 +1,5 @@
-//! The app icon. The bundle carries Ink on mint; Settings offers the others, and Velm shows the one
-//! chosen in the Dock while it runs. `make-icon` draws every one of them from the table here.
+//! The app icon: the bundle carries White on ink; Settings offers the others, and Velm shows the
+//! one chosen in the Dock while it runs. `make-icon` draws every one of them from the table here.
 
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
@@ -19,22 +19,32 @@ pub struct Variant {
     pub spark: u32,
 }
 
-const INK: u32 = 0x101010;
+/// Geist's dark page (background 100) and its light one.
+const INK: u32 = 0x0a0a0a;
 const WHITE: u32 = 0xffffff;
-const PEACH: u32 = 0xffc799;
-const MINT: u32 = 0x99ffe4;
+
+/// Three of the hues Velm draws its readings in (`theme::subject`), the three furthest apart:
+/// each its 700 step in the theme of the tile it sits on, as near as sRGB comes to Display P3.
+const BLUE_ON_INK: u32 = 0x006efe;
+const TEAL_ON_INK: u32 = 0x00aa95;
+const PINK_ON_INK: u32 = 0xf12b82;
+const BLUE_ON_WHITE: u32 = 0x006bff;
+const TEAL_ON_WHITE: u32 = 0x00ac96;
+const PINK_ON_WHITE: u32 = 0xf22782;
 
 /// The icon the bundle carries, and so the one Finder and Launchpad always show.
-pub const DEFAULT: &str = "mint";
+pub const DEFAULT: &str = "ink";
 
-pub const VARIANTS: [Variant; 6] = [
-    // Ink on a light tile, then the same three colours on ink.
-    Variant { key: "mint", name: "Ink on mint", tile: MINT, spark: INK },
-    Variant { key: "peach", name: "Ink on peach", tile: PEACH, spark: INK },
-    Variant { key: "white", name: "Ink on white", tile: WHITE, spark: INK },
-    Variant { key: "ink-mint", name: "Mint on ink", tile: INK, spark: MINT },
-    Variant { key: "ink-peach", name: "Peach on ink", tile: INK, spark: PEACH },
+pub const VARIANTS: [Variant; 8] = [
+    // Four on ink, then the same four on white: the theme's own ink, then the three hues.
     Variant { key: "ink", name: "White on ink", tile: INK, spark: WHITE },
+    Variant { key: "ink-blue", name: "Blue on ink", tile: INK, spark: BLUE_ON_INK },
+    Variant { key: "ink-teal", name: "Teal on ink", tile: INK, spark: TEAL_ON_INK },
+    Variant { key: "ink-pink", name: "Pink on ink", tile: INK, spark: PINK_ON_INK },
+    Variant { key: "white", name: "Ink on white", tile: WHITE, spark: INK },
+    Variant { key: "white-blue", name: "Blue on white", tile: WHITE, spark: BLUE_ON_WHITE },
+    Variant { key: "white-teal", name: "Teal on white", tile: WHITE, spark: TEAL_ON_WHITE },
+    Variant { key: "white-pink", name: "Pink on white", tile: WHITE, spark: PINK_ON_WHITE },
 ];
 
 pub fn variant(key: &str) -> Option<&'static Variant> {

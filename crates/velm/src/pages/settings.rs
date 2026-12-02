@@ -304,7 +304,12 @@ fn app_icon(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         }
         // The name under them, stacked lines straight after.
         let name = variant(&chosen).map_or("", |v| v.name);
-        let note = if chosen == DEFAULT { name.to_string() } else { format!("{name}, in the Dock while Velm is open. Finder keeps Ink on mint") };
+        let note = if chosen == DEFAULT {
+            name.to_string()
+        } else {
+            let kept = variant(DEFAULT).map_or("", |v| v.name);
+            format!("{name}, in the Dock while Velm is open. Finder keeps {kept}")
+        };
         let nt = top + TILE + size::UNIT;
         nt + ui.p.paragraph(&note, Typo::COPY_13, ds::GRAY_900, x, nt, w, 0) - top
     });

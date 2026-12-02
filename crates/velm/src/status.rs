@@ -10,14 +10,13 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
 use crate::pages::hardware::sensors_dot;
 use crate::pages::power::charge_color;
-use crate::ui::chart::load_state;
-use crate::ui::theme::{pressure_severity, role, severity_color, with_appearance, Appearance, Color, Typo};
+use crate::ui::chart::load_color;
+use crate::ui::theme::{pressure_color, role, subject, with_appearance, Appearance, Color, Typo};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSImage};
 use objc2_foundation::NSSize;
 use velm_core::format as fmt;
-use velm_core::insights::Severity;
 
 const HEIGHT: f64 = 22.0;
 const SIDE: f64 = 18.0;
@@ -122,16 +121,16 @@ fn fraction(r: MenuBarReading, store: &Store) -> f64 {
 fn level(r: MenuBarReading, store: &Store, f: f64, dark: bool) -> Color {
     let calm = if dark { Color::WHITE } else { Color::BLACK };
     let s = &store.snapshot;
-    let state = match r {
-        MenuBarReading::Cpu | MenuBarReading::Gpu => load_state(f),
-        MenuBarReading::Memory => match pressure_severity(s.memory.pressure) {
-            Severity::Good => role::QUIET,
-            severity => severity_color(severity),
-        },
+    // The window's level for the reading, of which the menu bar shows only the states.
+    let level = match r {
+        MenuBarReading::Cpu => load_color(subject::CPU.main, f),
+        MenuBarReading::Gpu => load_color(subject::GPU.main, f),
+        MenuBarReading::Memory => pressure_color(s.memory.pressure),
         MenuBarReading::Temperature => sensors_dot(s.sensors.hottest().map_or(f64::NAN, |h| h.celsius), s.sensors.thermal),
         MenuBarReading::Battery => charge_color(s.battery.percent as f64),
         MenuBarReading::Network | MenuBarReading::Power => role::QUIET,
     };
+    let state = role::state(level);
     if state == role::QUIET { calm } else { state }
 }
 

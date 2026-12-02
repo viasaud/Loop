@@ -93,15 +93,22 @@ looking.
 **Charts and breakdowns drew from one pool of colours.** The Disk page showed purple for both
 its reads and macOS's share of the disk, and blue for writes, apps and data, and the busy dot.
 Colours had been chosen piece by piece, never as one system with one job per hue. A new colour use
-starts from `theme::role`, `series` or `kind`, and the screen it lands on is checked for any hue
+starts from `theme::role`, `subject` or `kind`, and the screen it lands on is checked for any hue
 that now means two things.
+
+**Colour was kept so scarce the app looked dead, then spread so wide it meant nothing.** With
+every line and meter gray, the one rule that colour is for meaning left nothing on screen to look
+at; colouring each reading by its load instead put green on every calm meter, so green no longer
+said "healthy". Colour is meaning, but data has a meaning too: what it measures. A new piece of
+data takes its subject's hue (`theme::subject`), a state colour only past a threshold, and gray
+only when it is idle.
 
 **The menu bar and the window disagreed about the same reading.** The menu bar item kept
 thresholds of its own (red from 85%, a battery amber under 40%, memory by how full it was) while
 the pages used 90%, 20% and memory pressure, so the gauge could turn red over a page saying all
 was well; the Overview's memory line had drifted the same way. A surface that colours a reading
-takes the colour from the function its page uses (`load_state`, `charge_color`, `sensors_dot`,
-`pressure_severity`), never from limits of its own.
+takes the colour from the function its page uses (`load_color`, `charge_color`, `sensors_dot`,
+`pressure_color`, read through `role::state`), never from limits of its own.
 
 **Mole's last line gave the disk a second free-space figure.** A finished Clean showed Mole's
 own "Free space: 782.55GB (+621.8MB)" while the sidebar said "796 GB free": Mole counts as `df`

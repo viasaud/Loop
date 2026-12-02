@@ -9,7 +9,7 @@ use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{baseline, line_height, Align, Path, Truncate};
-use crate::ui::theme::{ds, material, metrics, pressure_severity, role, severity_color, severity_text, Color, Typo};
+use crate::ui::theme::{ds, material, metrics, pressure_color, severity_color, severity_text, subject, Color, Typo};
 use crate::ui::widgets::{self, card, card_surface, heading, quiet_row, row_button};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -85,30 +85,27 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let store = &app.store;
     let s = &store.snapshot;
     let n = SLOTS + 2;
-    // A load turns amber and red as it nears full; memory as its pressure does, the way the
-    // Memory page draws it; a rate has no limit and stays data gray.
+    // Each in its subject's hue: a load turns amber and red as it nears full, memory as its
+    // pressure does, the way the Memory page draws it; a rate has no limit.
     let reading = |page, label, value, trend, min_span, alert, zones| Reading { page, label, value, aside: None, trend, min_span, alert, zones };
     let recent = |k| store.recent(k, n);
-    let calm = || vec![(f64::NEG_INFINITY, role::LINE)];
-    let pressure = match pressure_severity(s.memory.pressure) {
-        Severity::Good => role::LINE,
-        severity => severity_color(severity),
-    };
+    let only = |hue: crate::ui::theme::Hue| vec![(f64::NEG_INFINITY, hue.main)];
+    let pressure = pressure_color(s.memory.pressure);
     let mut items = vec![
-        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(1.0)),
+        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(subject::CPU.main, 1.0)),
         Reading {
             aside: Some(fmt::bytes(s.memory.used())),
             ..reading(Page::Memory, "Memory", common::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
         },
     ];
     if s.gpu.available {
-        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(1.0)));
+        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(subject::GPU.main, 1.0)));
     } else if s.disk.boot().is_some() {
         let trend = sum(recent(MetricKey::DiskRead), recent(MetricKey::DiskWrite));
-        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), calm()));
+        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), only(subject::DISK)));
     }
     let trend = sum(recent(MetricKey::NetDown), recent(MetricKey::NetUp));
-    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, calm()));
+    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, only(subject::NETWORK)));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
     let h = pad + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;

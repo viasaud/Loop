@@ -104,15 +104,16 @@ pub fn badge_width(ui: &Ui, text: &str) -> f64 {
 }
 
 /// A figure on a gray badge with an icon before it (`size-3.5`, `gap-1.25`), saying what it is
-/// on hover. Returns its width.
-pub fn tag(ui: &mut Ui, key: &str, symbol: &str, value: &str, tip: &str, x: f64, y: f64) -> f64 {
+/// on hover; the icon is in its subject's `hue` when the figure is a reading of one. Returns its
+/// width.
+pub fn tag(ui: &mut Ui, key: &str, symbol: &str, hue: Option<Color>, value: &str, tip: &str, x: f64, y: f64) -> f64 {
     let h = size::TINY;
     let vw = ui.p.text_width(value, BADGE_TYPO);
     let w = BADGE_PAD - 4.0 + 14.0 + 5.0 + vw + BADGE_PAD;
     let r = Rect::new(x, y, w, h);
     let (bg, ink) = Tone::Gray.colors();
     ui.p.fill_round(r, h / 2.0, bg);
-    ui.p.symbol(symbol, icon::SMALL, ds::GRAY_900, Point::new(x + BADGE_PAD - 4.0 + 7.0, y + h / 2.0));
+    ui.p.symbol(symbol, icon::SMALL, hue.unwrap_or(ds::GRAY_900), Point::new(x + BADGE_PAD - 4.0 + 7.0, y + h / 2.0));
     ui.p.text_in(value, BADGE_TYPO, ink, Rect::new(x + BADGE_PAD - 4.0 + 19.0, y, vw + 2.0, h), Align::Left, Truncate::Tail);
     ui.hit(id(key), r, None);
     ui.tip(tip);
@@ -386,7 +387,8 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, c
     let dark = super::theme::is_dark();
     let live_thumb = if dark { ds::GRAY_1000.alpha(0.84) } else { ds::BACKGROUND_100 };
     let (track, thumb) = match (enabled, on) {
-        (true, true) => (ds::BLUE_700, live_thumb),
+        // On in the interface's strongest ink, as blue means nothing in Velm but a link's focus.
+        (true, true) => (ds::GRAY_1000, ds::BACKGROUND_100),
         (true, false) => (ds::GRAY_400, live_thumb),
         (false, true) => (ds::GRAY_500, if dark { ds::GRAY_600 } else { ds::GRAY_100 }),
         (false, false) => (ds::GRAY_200, if dark { ds::GRAY_500 } else { ds::BACKGROUND_200 }),
@@ -721,6 +723,8 @@ pub const NAV_PAD: f64 = 10.0;
 /// A place in a navigation list: its icon, its name (`label-14`) and a live figure (`label-13`)
 /// at the end, in secondary text until it is the one on show, which sits on gray 200. The name
 /// is never cut for the figure; a figure too long for the room left is.
+/// A page's row in the sidebar, in gray alone: the sidebar is the interface around the pages,
+/// not a reading.
 pub fn nav_row(ui: &mut Ui, key: &str, r: Rect, symbol: &str, title: &str, value: &str, selected: bool, click: Action) {
     if selected {
         ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_200);

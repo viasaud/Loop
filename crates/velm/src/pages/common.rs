@@ -6,8 +6,8 @@ use crate::store::{AppMetric, ChartRange};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{self, line_height, Align, Truncate};
-use crate::ui::chart::load_meter;
-use crate::ui::theme::{ds, icon, metrics, size, Color, Typo};
+use crate::ui::chart::load_color;
+use crate::ui::theme::{ds, icon, metrics, size, subject, Color, Hue, Typo};
 use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, Block};
 use objc2::rc::Retained;
 use objc2::AnyThread;
@@ -63,6 +63,18 @@ fn is_rate(column: AppMetric) -> bool {
     matches!(column, AppMetric::Disk | AppMetric::Network | AppMetric::Power)
 }
 
+/// The hue an app's figure is drawn in: its subject's.
+pub fn hue(metric: AppMetric) -> Hue {
+    match metric {
+        AppMetric::Cpu => subject::CPU,
+        AppMetric::Gpu => subject::GPU,
+        AppMetric::Memory => subject::MEMORY,
+        AppMetric::Power => subject::POWER,
+        AppMetric::Disk => subject::DISK,
+        AppMetric::Network => subject::NETWORK,
+    }
+}
+
 /// One of an app's figures as a list shows it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Figure {
@@ -76,11 +88,11 @@ pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     let fraction = (column.value(app) / full(column, s)).min(1.0);
     let share = fraction * 100.0;
     if is_rate(column) {
-        // One app doing all of the traffic is no cause for alarm: a rate's meter stays neutral.
+        // One app doing all of the traffic is no cause for alarm: a rate's meter keeps its hue.
         let active = column.value(app) >= column.floor();
-        return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: crate::ui::theme::role::METER };
+        return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: hue(column).main };
     }
-    Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_meter(fraction) }
+    Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_color(hue(column).main, fraction) }
 }
 
 /// Two apps in the order of their names, ignoring case, then of their ids: without making a
@@ -540,7 +552,7 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
             let ry = cy + row as f64 * rh;
             let load = core.total().clamp(0.0, 1.0);
             let share = load * 100.0;
-            let f = Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { load }, active: !is_idle(share), color: load_meter(load) };
+            let f = Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { load }, active: !is_idle(share), color: load_color(subject::CPU.main, load) };
             ui.p.text_in(&format!("CPU {cpu}"), Typo::LABEL_14, ds::GRAY_900, Rect::new(cx, ry, cw - COLUMN_W - 8.0, rh), Align::Left, Truncate::Tail);
             figure_cell(ui, &f, cx + cw - COLUMN_W, ry + rh / 2.0, Typo::LABEL_14);
         }

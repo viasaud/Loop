@@ -1,7 +1,7 @@
 //! Builds Velm's app icons: the spark, two zigzag strokes and two rays turning round a centre and
 //! set at 45 degrees, each part a layer of Liquid Glass on a tile of solid colour.
 //!
-//! It writes the layered icon document for the bundle's icon, Ink on mint (Resources/AppIcon.icon),
+//! It writes the layered icon document for the bundle's icon, White on ink (Resources/AppIcon.icon),
 //! and compiles it with Xcode's `actool` into Resources/Assets.car, the icon macOS 26 and later
 //! draw. It renders every icon Settings offers with Icon Composer's own renderer, as macOS 27
 //! draws them, into Resources/Icons for Velm to put in the Dock, and the bundle's into

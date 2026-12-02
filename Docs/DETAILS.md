@@ -215,18 +215,26 @@ not print them), in Display P3 as a Mac's display shows them:
   icons; 1000 primary. The page is background 100, the sidebar background 200. Every colour holds
   its light and dark value and is resolved for the theme on show as it is drawn; the menu bar
   item is drawn for the menu bar's own shade.
-- **Every colour has one job across the whole app** (`theme::role`, `series`, `kind`), so a hue
-  never means two things on one screen. Green, amber and red are states only: healthy, a
-  warning, an error (red 800, Geist's gauge and error red); words in a state's colour take its 900
-  step. Blue is information only (an informational alert, space Mole can free), and Geist's accent
-  on a control that is on. Purple, pink and teal are a breakdown's kinds only (memory, a disk, the
-  battery's use), followed by gray 600 for what can be handed back and gray 400 for what is free.
-  Everything that is data is gray: a chart's line (gray 1000; a second line drawn over it gray
-  600), a meter's lit ticks (gray 1000, unlit in gray alpha 400), something at work (a bright gray
-  dot against an idle one). A reading in its normal range is not news, so its dot is a quiet gray;
-  past a threshold its dot, line and meter turn amber, then red. Green is kept for a real
-  all-clear: no alerts, a listener only this Mac can reach, a job done. The menu bar item's gauges
-  are drawn in the menu bar's own ink until a reading needs attention.
+- **Every colour has one meaning across the whole app** (`theme::role`, `subject`, `kind`), so a
+  hue never means two things on one screen. Gray is the interface: text, borders, a meter's unlit
+  ticks (gray alpha 400), anything idle, waiting or unknown, and a neutral note (an informational
+  alert, space Mole can free, a switch that is on) in gray 1000. Each subject has a hue that all
+  of its data is drawn in, so each page is in one hue: the CPU blue, the GPU purple, memory teal,
+  the disk pink, and two of Velm's own: the network sky, power fuchsia. That hue is its chart's line and the wash
+  under it, its meters' lit ticks, the dot by its page's figure, the icon on its badge in an
+  app's details, and its column in every app list. The sidebar has no colour: its icons are
+  gray, and its footer's dot is gray until an alert is open, then amber or red. The app icon is
+  the spark in white on Geist's dark page; Settings offers it on ink and on white, each with the
+  spark in the theme's ink or in blue, teal or pink. A second line drawn over the first (reading, downloading)
+  takes its 1000 step, nearly white in the dark theme and nearly black in the light, over a wash
+  still in the hue; a breakdown's parts take its 700, 1000 and 500 steps, the three furthest apart
+  (in the dark theme the hue, nearly white, then dark), then gray 600 for what can be handed back and gray 400 for what is free. Amber and red are states: past a threshold a reading's
+  line, meter and dot turn amber, then red (red 800, Geist's gauge and error red); words in a
+  state's colour take its 900 step. Green is the healthy state: no alerts, a listener only this
+  Mac can reach, a job done, and the readings of the Mac's condition rather than its work (heat,
+  fans, the charge), which are their state. A row's dot in a list of conditions speaks only past
+  a threshold. The menu bar item's gauges are drawn in the menu bar's own ink until a reading
+  needs attention.
 - **Type**: OpenMono for everything, as chosen in Settings under a preview of the style: the
   family (OpenMono, or OpenMono Kinky with eleven letters curved, tailed and looped), the width
   (five, Normal to Ultra-condensed), the weight (Thin to Black), the slant, code ligatures (off
