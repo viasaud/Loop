@@ -4,7 +4,7 @@ use crate::battery::BatterySampler;
 use crate::cpu::CpuSampler;
 use crate::developer::DeveloperSampler;
 use crate::disk::DiskSampler;
-use crate::ioreport::ChipSampler;
+use crate::ioreport::{ChipPart, ChipSampler};
 use crate::memory::{GpuSampler, MemorySampler};
 use crate::models::{DeveloperSnapshot, ProcessSnapshot, SensorGroup, Snapshot};
 use crate::network::{NetTopMonitor, NetworkSampler};
@@ -32,9 +32,9 @@ pub struct SamplerOptions {
     /// trips that cost about a fifth of a millisecond each. Kept long unless the sensors page
     /// is open.
     pub smc_interval: f64,
-    /// Read clock speeds and power from IOReport, a few milliseconds a time, for the pages
-    /// that show them.
-    pub chip: bool,
+    /// Read clock speeds and power from IOReport, a few milliseconds a time, for the part of
+    /// the chip the page on show is about.
+    pub chip: Option<ChipPart>,
     /// Which sensors to read: every one only for the Sensors page.
     pub sensors: SensorScope,
 }
@@ -48,7 +48,7 @@ impl Default for SamplerOptions {
             restricted_interval: 3.5,
             sensor_interval: 1.5,
             smc_interval: 30.0,
-            chip: false,
+            chip: None,
             sensors: SensorScope::Chip,
         }
     }
@@ -116,8 +116,8 @@ impl Sampler {
         s.disk = self.disk.sample(interval, now);
         s.network = self.network.sample(interval, now);
         s.sensors = self.sensors.sample(now, options.sensor_interval, options.smc_interval, options.sensors);
-        if options.chip
-            && let Some(chip) = self.chip.sample(now, 15.0)
+        if let Some(part) = options.chip
+            && let Some(chip) = self.chip.sample(now, 15.0, part)
         {
             s.cpu.clocks = chip.clocks;
             s.cpu.power = chip.cpu_power;

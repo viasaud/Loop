@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage};
 use velm_core::background::{self, BackgroundItem};
+use velm_core::ioreport::ChipPart;
 use velm_core::sensors::SensorScope;
 use velm_core::link::PageId as Page;
 use velm_core::discharge::{self, DischargeSession, Origin};
@@ -577,7 +578,11 @@ impl Store {
             // The SMC's own temperatures cost a fifth of a millisecond each; their page gets
             // them every few seconds, everything else twice a minute.
             smc_interval: if self.window_visible && self.page == Page::Sensors { 3.0 } else { 30.0 },
-            chip: self.window_visible && (self.page == Page::Cpu || self.page == Page::Gpu),
+            chip: match self.page {
+                Page::Cpu if self.window_visible => Some(ChipPart::Cpu),
+                Page::Gpu if self.window_visible => Some(ChipPart::Gpu),
+                _ => None,
+            },
             sensors: if self.window_visible && self.page == Page::Sensors { SensorScope::All } else { SensorScope::Chip },
         };
         let interval = self.interval();

@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use velm_core::cpu::CpuSampler;
+use velm_core::ioreport::ChipPart;
 use velm_core::disk::DiskSampler;
 use velm_core::memory::{GpuSampler, MemorySampler};
 use velm_core::network::NetworkSampler;
@@ -82,6 +83,14 @@ fn main() {
             // are then read one time in twelve, which the slowest run shows.
             later += 5.0;
             keep(sensors.sample(sys::now() + later, 0.0, smc, scope))
+        });
+    }
+    for (name, part) in [("clocks and power, CPU page", ChipPart::Cpu), ("clocks and power, GPU page", ChipPart::Gpu)] {
+        let mut chip = velm_core::ioreport::ChipSampler::new();
+        let mut chip_clock = 0.0;
+        time(name, || {
+            chip_clock += 1.0;
+            keep(chip.sample(sys::now() + chip_clock, 15.0, part))
         });
     }
     time("process list (sysctl)", || keep(processes::list_all()));

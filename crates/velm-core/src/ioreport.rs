@@ -4,8 +4,11 @@
 //! energy channels fill in without root (on an M5 Pro, only the GPU's), so a part's power is
 //! reported only once its channel has been seen to count.
 //!
-//! Each reading is a round trip through the power manager that costs a few milliseconds, so
-//! the sampler only asks while a page that shows the result is open.
+//! Each reading is a round trip through the power manager whose cost depends on which providers
+//! are asked, not how many of their channels: on an M5 Pro, a second apart, the CPU's states
+//! take about 7 ms and the GPU's states and energy together under 2. So the sampler only asks
+//! while a page that shows the result is open, only for that page's part of the chip, and
+//! stops asking for the CPU's energy when its channel stays empty.
 
 use crate::cf::{self, CFArrayRef, CFDictionaryRef, CFIndex, CFMutableDictionaryRef, CFStringRef, CFTypeRef, Value};
 use crate::models::{ClusterClock, CoreKind};
@@ -47,6 +50,46 @@ const CPU_STATES: &str = "CPU Core Performance States";
 const GPU_STATS: &str = "GPU Stats";
 const GPU_STATES: &str = "GPU Performance States";
 
+/// The part of the chip a page shows: the CPU page its clusters' clocks and power, the GPU page
+/// the GPU's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChipPart {
+    Cpu,
+    Gpu,
+}
+
+impl ChipPart {
+    /// Its slot in the energy channels' bookkeeping.
+    fn slot(self) -> usize {
+        match self {
+            ChipPart::Cpu => 0,
+            ChipPart::Gpu => 1,
+        }
+    }
+
+    fn energy_channel(self) -> &'static str {
+        match self {
+            ChipPart::Cpu => "CPU Energy",
+            ChipPart::Gpu => "GPU Energy",
+        }
+    }
+}
+
+/// The channels a subscription covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Channels {
+    cpu_states: bool,
+    gpu_states: bool,
+    /// The energy model's channel for this part.
+    energy: Option<ChipPart>,
+}
+
+/// How many readings the CPU's energy channel may count nothing before it is no longer asked
+/// for. A CPU draws something every second, so a channel that stays at zero is one that can't
+/// count without root (on an M5 Pro, it never does). The GPU's is always kept: a GPU at rest is
+/// powered off and counts nothing, honestly.
+const SILENT_LIMIT: u32 = 5;
+
 /// One reading's worth of clocks and power.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChipReading {
@@ -58,7 +101,7 @@ pub struct ChipReading {
 }
 
 pub struct ChipSampler {
-    subscription: Option<(cf::Owned, cf::Owned)>,
+    subscription: Option<(Channels, cf::Owned, cf::Owned)>,
     previous: Option<(cf::Owned, Date)>,
     /// The power manager's speed tables, megahertz from slowest to fastest, by name.
     tables: HashMap<String, Vec<f64>>,
@@ -68,6 +111,11 @@ pub struct ChipSampler {
     /// Energy channels that have counted something, so a channel that never fills in without
     /// root is not shown as drawing nothing.
     counted: [bool; 2],
+    /// Readings in a row each energy channel has counted nothing, before it ever counted.
+    silent: [u32; 2],
+    /// The last reading, handed back once when the channels change and the next delta is a
+    /// reading away, so the page's figures don't blink.
+    last: Option<ChipReading>,
 }
 
 // The subscription is only used from the thread that owns the sampler.
@@ -92,15 +140,39 @@ impl ChipSampler {
             chosen: HashMap::new(),
             top_is_super: sysctl::string("hw.perflevel0.name").is_some_and(|n| n.eq_ignore_ascii_case("super")),
             counted: [false; 2],
+            silent: [0; 2],
+            last: None,
         }
     }
 
-    fn subscribe(&mut self) -> Option<()> {
-        if self.subscription.is_some() {
+    /// What a page showing `part` needs: its states, and its energy unless that channel has
+    /// been found not to count.
+    fn wanted(&self, part: ChipPart) -> Channels {
+        let slot = part.slot();
+        let given_up = part == ChipPart::Cpu && !self.counted[slot] && self.silent[slot] >= SILENT_LIMIT;
+        let energy = (!given_up).then_some(part);
+        Channels { cpu_states: part == ChipPart::Cpu, gpu_states: part == ChipPart::Gpu, energy }
+    }
+
+    /// Subscribes to `want`, unless already subscribed to exactly that. A new subscription
+    /// starts the count again.
+    fn subscribe(&mut self, want: Channels) -> Option<()> {
+        if self.subscription.as_ref().is_some_and(|(c, _, _)| *c == want) {
             return Some(());
         }
+        self.subscription = None;
+        self.previous = None;
         unsafe {
-            let groups = [(ENERGY, None), (CPU_STATS, Some(CPU_STATES)), (GPU_STATS, Some(GPU_STATES))];
+            let mut groups = Vec::new();
+            if want.energy.is_some() {
+                groups.push((ENERGY, None));
+            }
+            if want.cpu_states {
+                groups.push((CPU_STATS, Some(CPU_STATES)));
+            }
+            if want.gpu_states {
+                groups.push((GPU_STATS, Some(GPU_STATES)));
+            }
             let mut merged: Option<cf::Owned> = None;
             for (group, subgroup) in groups {
                 let g = cf::string(group);
@@ -112,7 +184,7 @@ impl ChipSampler {
                 }
             }
             let merged = merged?;
-            // Of the energy model's hundreds of channels, only the parts' totals are wanted.
+            // Of the energy model's hundreds of channels, only the part's total is wanted.
             let key = cf::string("IOReportChannels");
             let all = cf::CFDictionaryGetValue(merged.0, key.0) as CFArrayRef;
             if all.is_null() {
@@ -123,7 +195,7 @@ impl ChipSampler {
                 let channel = cf::CFArrayGetValueAtIndex(all, i);
                 let group = text(IOReportChannelGetGroup(channel));
                 let name = text(IOReportChannelGetChannelName(channel));
-                if group != ENERGY || name == "CPU Energy" || name == "GPU Energy" {
+                if group != ENERGY || want.energy.is_some_and(|p| name == p.energy_channel()) {
                     CFArrayAppendValue(keep.0, channel);
                 }
             }
@@ -131,26 +203,34 @@ impl ChipSampler {
             let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
             let sub = cf::Owned::new(IOReportCreateSubscription(std::ptr::null(), merged.0 as CFMutableDictionaryRef, &mut subscribed, 0, std::ptr::null()))?;
             let subscribed = cf::Owned::new(subscribed as CFTypeRef)?;
-            self.subscription = Some((sub, subscribed));
+            self.subscription = Some((want, sub, subscribed));
         }
         Some(())
     }
 
-    /// The clocks and power since the last call. The first call, and the first after a gap of
-    /// more than `stale` seconds, only starts the count and returns None.
-    pub fn sample(&mut self, now: Date, stale: f64) -> Option<ChipReading> {
-        self.subscribe()?;
-        let (sub, channels) = self.subscription.as_ref()?;
+    /// The clocks and power of `part` since the last call. The first call, and the first after
+    /// a gap of more than `stale` seconds or a change of part, only starts the count and
+    /// returns None.
+    pub fn sample(&mut self, now: Date, stale: f64, part: ChipPart) -> Option<ChipReading> {
+        let want = self.wanted(part);
+        // Only an energy channel given up on changes the channels of a part already on show:
+        // its last reading bridges the one the new subscription needs to start counting.
+        let narrowed = self.subscription.as_ref().is_some_and(|(c, _, _)| c.cpu_states == want.cpu_states && c.gpu_states == want.gpu_states && *c != want);
+        let bridge = if narrowed { self.last.take() } else { None };
+        self.subscribe(want)?;
+        let (_, sub, channels) = self.subscription.as_ref()?;
         let current = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) })?;
         let previous = self.previous.replace((current, now));
-        let (before, then) = previous?;
+        let Some((before, then)) = previous else { return bridge };
         let seconds = now - then;
         if !(0.05..=stale).contains(&seconds) {
             return None;
         }
         let after = &self.previous.as_ref()?.0;
         let delta = cf::Owned::new(unsafe { IOReportCreateSamplesDelta(before.0, after.0, std::ptr::null()) })?;
-        Some(self.read(&delta, seconds))
+        let reading = self.read(&delta, seconds);
+        self.last = Some(reading.clone());
+        Some(reading)
     }
 
     fn read(&mut self, delta: &cf::Owned, seconds: f64) -> ChipReading {
@@ -173,6 +253,8 @@ impl ChipSampler {
                     let slot = if name == "CPU Energy" { 0 } else { 1 };
                     if joules > 0.0 {
                         self.counted[slot] = true;
+                    } else if !self.counted[slot] {
+                        self.silent[slot] += 1;
                     }
                     if self.counted[slot] {
                         let watts = Some((joules / seconds).max(0.0));
@@ -305,10 +387,10 @@ impl ChipSampler {
     pub fn top_speeds(&mut self) -> (Vec<(CoreKind, f64)>, Option<f64>) {
         let mut cores: Vec<(CoreKind, f64)> = Vec::new();
         let mut gpu = None;
-        if self.subscribe().is_none() {
+        if self.subscribe(Channels { cpu_states: true, gpu_states: true, energy: None }).is_none() {
             return (cores, gpu);
         }
-        let Some((sub, channels)) = self.subscription.as_ref() else { return (cores, gpu) };
+        let Some((_, sub, channels)) = self.subscription.as_ref() else { return (cores, gpu) };
         let Some(sample) = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) }) else { return (cores, gpu) };
         unsafe {
             let key = cf::string("IOReportChannels");
