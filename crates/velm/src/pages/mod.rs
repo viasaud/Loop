@@ -16,7 +16,7 @@ pub mod specs;
 pub mod text;
 pub mod tools;
 
-use crate::app::App;
+use crate::app::{App, SearchField};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -97,15 +97,16 @@ pub fn request_field(ui: &Ui, name: &'static str, r: Rect) {
     }
 }
 
-/// The fields a page can have: (name, placeholder, tag the delegate tells them apart by).
-const FIELD_KINDS: [(&str, &str, isize); 2] = [("apps.search", "Search", 1), ("mole.filter", "Filter apps", 2)];
+/// The fields a page can have: (name, placeholder, which field it is to the delegate).
+const FIELD_KINDS: [(&str, &str, SearchField); 2] =
+    [("apps.search", "Search", SearchField::AppsSearch), ("mole.filter", "Filter apps", SearchField::MoleFilter)];
 
 /// Positions the native views a page uses, creating them the first time.
 pub fn place_native(app: &mut App) {
     let wanted = FIELDS.with(|f| std::mem::take(&mut *f.borrow_mut()));
-    for (name, placeholder, tag) in FIELD_KINDS {
+    for (name, placeholder, kind) in FIELD_KINDS {
         let rect = wanted.get(name).copied();
-        let field = app.fields.entry(name).or_insert_with(|| crate::app::make_search_field(placeholder, tag)).clone();
+        let field = app.fields.entry(name).or_insert_with(|| crate::app::make_search_field(placeholder, kind)).clone();
         crate::app::place_in_page(app, &field, rect);
         if name == "apps.search" && rect.is_some() && app.store.apps_requests.focus_search {
             app.store.apps_requests.focus_search = false;

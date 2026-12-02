@@ -241,7 +241,7 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     });
     let notify_on = s.notifications && !denied;
     let kinds: Vec<String> = ALERT_KINDS.iter().map(|(_, l)| l.to_string()).collect();
-    let kinds_on: Vec<bool> = ALERT_KINDS.iter().map(|(k, _)| !s.muted_alerts.iter().any(|m| m == k)).collect();
+    let kinds_on: Vec<bool> = ALERT_KINDS.iter().map(|(k, _)| !s.is_muted(k)).collect();
     cy += row(ui, "Notify about", None, None, x, cy, w, |ui, r, m| {
         multi_segments_at_right(ui, "set.kinds", r, m, &kinds, &kinds_on, notify_on, |i| {
             let kind = ALERT_KINDS[i].0;

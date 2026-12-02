@@ -257,6 +257,16 @@ impl Settings {
         }
     }
 
+    /// Whether notifications for one kind of alert (`alert_kind`) are muted.
+    pub fn is_muted(&self, kind: &str) -> bool {
+        self.muted_alerts.iter().any(|m| m == kind)
+    }
+
+    /// How long history is kept, in seconds.
+    pub fn history_seconds(&self) -> f64 {
+        self.history_days as f64 * 86400.0
+    }
+
     /// Mutes or unmutes notifications for one kind of alert.
     pub fn toggle_muted(&mut self, kind: &str) {
         if let Some(i) = self.muted_alerts.iter().position(|m| m == kind) {

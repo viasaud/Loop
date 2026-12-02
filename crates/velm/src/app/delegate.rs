@@ -1,0 +1,337 @@
+//! The Objective-C delegate AppKit calls back: the application's, the window's, the menus' and
+//! the search fields'. Each callback hands its work to the app, mostly with `post`, and keeps
+//! nothing of its own. Also launch: one copy at a time, then the app is built.
+
+use super::menus::{page_from_tag, pause_title, run_menu_action};
+use super::native::SearchField;
+use super::{bundle_identifier, mouse, post, snapshot, with, App, WindowChange};
+use crate::settings::Settings;
+use crate::store::Store;
+use crate::ui::canvas::{MouseKind, Surface};
+use crate::ui::ctx::ViewState;
+use crate::ui::geom::{Point, Rect};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::{define_class, msg_send, sel, MainThreadOnly};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSMenuItem,
+    NSMenuItemValidation, NSRunningApplication, NSSearchField, NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
+};
+use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use velm_core::link::PageId as Page;
+
+thread_local! {
+    static DELEGATE: RefCell<Option<Retained<Delegate>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the delegate, once it is set up.
+pub(super) fn with_delegate_class(f: impl FnOnce(&Delegate)) {
+    DELEGATE.with(|d| {
+        if let Some(d) = d.borrow().as_ref() {
+            f(d);
+        }
+    });
+}
+
+/// Runs `f` with the delegate as a plain object: the target of a control or a menu item.
+pub(super) fn with_delegate(f: impl FnOnce(&AnyObject)) {
+    with_delegate_class(|d| f(d));
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    pub struct Delegate;
+
+    unsafe impl NSObjectProtocol for Delegate {}
+
+    unsafe impl NSApplicationDelegate for Delegate {
+        #[unsafe(method(applicationWillFinishLaunching:))]
+        fn will_finish_launching(&self, _n: &NSNotification) {
+            single_instance();
+        }
+
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_finish_launching(&self, _n: &NSNotification) {
+            launched();
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _n: &NSNotification) {
+            with(|app| app.store.stop());
+        }
+
+        #[unsafe(method(applicationDidBecomeActive:))]
+        fn did_become_active(&self, _n: &NSNotification) {
+            // Back from System Settings or another app: what changed there shows.
+            crate::notify::refresh_status();
+            post(|app| {
+                if app.store.page == Page::Mole && app.store.window_visible {
+                    crate::pages::mole::refresh(app);
+                }
+                app.refresh();
+            });
+        }
+
+        #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
+        fn should_terminate_after_last_window(&self, _a: &NSApplication) -> bool {
+            false
+        }
+
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _a: &NSApplication, _visible: bool) -> bool {
+            post(App::show_window);
+            true
+        }
+
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _a: &NSApplication, urls: &NSArray<NSURL>) {
+            for url in urls.iter() {
+                if let Some(s) = url.absoluteString() {
+                    let s = s.to_string();
+                    post(move |app| app.open_link(&s, 0));
+                }
+            }
+        }
+    }
+
+    unsafe impl NSWindowDelegate for Delegate {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _n: &NSNotification) {
+            post(App::window_closed);
+        }
+
+        #[unsafe(method(windowDidMiniaturize:))]
+        fn window_did_miniaturize(&self, _n: &NSNotification) {
+            post(|app| app.window_changed(WindowChange::Minimized));
+        }
+
+        #[unsafe(method(windowDidDeminiaturize:))]
+        fn window_did_deminiaturize(&self, _n: &NSNotification) {
+            post(|app| app.window_changed(WindowChange::Restored));
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _n: &NSNotification) {
+            post(App::refresh);
+        }
+
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn window_occlusion(&self, _n: &NSNotification) {
+            // A fully covered window does not need second-by-second updates.
+            post(|app| app.window_changed(WindowChange::Occlusion));
+        }
+    }
+
+    unsafe impl NSMenuItemValidation for Delegate {
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let action = item.action();
+            if action == Some(sel!(togglePause:)) {
+                let paused = with(|app| app.store.paused).unwrap_or(false);
+                item.setTitle(&NSString::from_str(pause_title(paused)));
+            }
+            if action == Some(sel!(showPage:)) && let Some(page) = page_from_tag(item.tag()) {
+                let (hidden, on) =
+                    with(|app| (app.store.has_data && !app.store.is_available(page), app.store.page == page && app.store.window_visible))
+                        .unwrap_or((false, false));
+                item.setHidden(hidden);
+                item.setState(if on { 1 } else { 0 });
+            }
+            true
+        }
+    }
+
+    impl Delegate {
+        #[unsafe(method(menuAction:))]
+        fn menu_action(&self, sender: &NSMenuItem) {
+            run_menu_action(sender.tag());
+        }
+
+        #[unsafe(method(showMainWindow:))]
+        fn show_main_window(&self, _sender: Option<&AnyObject>) {
+            post(App::show_window);
+        }
+
+        #[unsafe(method(statusClicked:))]
+        fn status_clicked(&self, _sender: Option<&AnyObject>) {
+            with(App::status_clicked);
+        }
+
+        #[unsafe(method(showSettings:))]
+        fn show_settings(&self, _sender: Option<&AnyObject>) {
+            post(|app| app.show_page(Page::Settings));
+        }
+
+        #[unsafe(method(showPage:))]
+        fn show_page(&self, sender: &NSMenuItem) {
+            if let Some(p) = page_from_tag(sender.tag()) {
+                post(move |app| app.show_page(p));
+            }
+        }
+
+        #[unsafe(method(togglePause:))]
+        fn toggle_pause(&self, _sender: Option<&AnyObject>) {
+            post(App::toggle_pause);
+        }
+
+        #[unsafe(method(findApp:))]
+        fn find_app(&self, _sender: Option<&AnyObject>) {
+            post(|app| {
+                app.show_page(Page::Apps);
+                app.store.apps_requests.focus_search = true;
+                crate::pages::place_native(app);
+            });
+        }
+
+        #[unsafe(method(showHelp:))]
+        fn show_help(&self, _sender: Option<&AnyObject>) {
+            post(|app| {
+                app.store.show_filter_help = true;
+                app.show_page(Page::Apps);
+            });
+        }
+
+        #[unsafe(method(showAbout:))]
+        fn show_about(&self, _sender: Option<&AnyObject>) {
+            let ns_app = NSApplication::sharedApplication(self.mtm());
+            #[allow(deprecated)]
+            ns_app.activateIgnoringOtherApps(true);
+            ns_app.orderFrontStandardAboutPanel(None);
+        }
+
+        /// Scrolling moves the page's pixels as they are, without painting it again; only what
+        /// the pointer rests on can change, so the pointer is told it moved over the page.
+        #[unsafe(method(pageScrolled:))]
+        fn page_scrolled(&self, _n: &NSNotification) {
+            let Some((page, window)) = with(|app| app.window.as_ref().map(|w| (w.page.clone(), w.window.clone()))).flatten() else { return };
+            let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+            let p = Point::new(p.x, p.y);
+            if Rect::from_ns(page.visibleRect()).contains(p) {
+                mouse(Surface::Page, MouseKind::Move, p);
+            } else if with(|app| app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())) == Some(true) {
+                mouse(Surface::Page, MouseKind::Exit, p);
+            }
+        }
+
+        /// Down in the Apps search steps into the list below it.
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn control_command(&self, control: &AnyObject, _text: &AnyObject, command: Sel) -> bool {
+            let tag: isize = unsafe { msg_send![control, tag] };
+            let down = SearchField::from_tag(tag) == Some(SearchField::AppsSearch) && command == sel!(moveDown:);
+            if down {
+                post(App::focus_apps_list);
+            }
+            down
+        }
+
+        #[unsafe(method(searchChanged:))]
+        fn search_changed(&self, sender: &NSSearchField) {
+            let text = sender.stringValue().to_string();
+            let Some(field) = SearchField::from_tag(sender.tag()) else { return };
+            post(move |app| {
+                match field {
+                    SearchField::AppsSearch => app.store.search = text,
+                    SearchField::MoleFilter => app.store.mole.filter = text,
+                }
+                app.refresh();
+            });
+        }
+    }
+);
+
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Delegate> {
+        let this = Self::alloc(mtm).set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Starts the app's run loop. Never returns.
+pub fn run() {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let ns_app = NSApplication::sharedApplication(mtm);
+    let delegate = Delegate::new(mtm);
+    ns_app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    DELEGATE.with(|d| *d.borrow_mut() = Some(delegate));
+    ns_app.run();
+}
+
+/// The value after a `--name` launch argument.
+pub(super) fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+/// One Velm at a time: two would mean two menu bar items and two writers of one history.
+fn single_instance() {
+    let Some(identifier) = bundle_identifier() else { return };
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(&identifier));
+    let me = NSRunningApplication::currentApplication().processIdentifier();
+    let Some(other) = running.iter().find(|r| r.processIdentifier() != me) else { return };
+    // Whatever this launch was asked to do is handed to the copy already running.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let link = if args.iter().any(|a| a == "--hidden") {
+        None
+    } else {
+        Some(arg(&args, "--tab").map_or("velm://open".to_string(), |p| format!("velm://open?tab={p}")))
+    };
+    if let (Some(link), Some(bundle)) = (link, other.bundleURL()) && let Some(url) = NSURL::URLWithString(&NSString::from_str(&link)) {
+        let config = NSWorkspaceOpenConfiguration::configuration();
+        let urls = NSArray::from_slice(&[&*url]);
+        NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(&urls, &bundle, &config, None);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    std::process::exit(0);
+}
+
+/// Builds the app once AppKit has finished launching: the store, the menus, the menu bar item,
+/// and the window unless asked to start quietly.
+fn launched() {
+    crate::perf::mark("AppKit finished launching");
+    let mtm = MainThreadMarker::new().unwrap();
+    let settings = Settings::load();
+    // Velm is built from shades of black, whatever the system appearance.
+    let ns_app = NSApplication::sharedApplication(mtm);
+    if let Some(dark) = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }) {
+        ns_app.setAppearance(Some(&dark));
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    super::dispatch::install(App {
+        mtm,
+        store: Store::new(settings),
+        views: ViewState::default(),
+        surfaces: HashMap::new(),
+        window: None,
+        status_item: None,
+        fields: HashMap::new(),
+        status_drawn: None,
+        last_page: None,
+        page_state: crate::pages::PageState::default(),
+    });
+    with(|app| {
+        app.build_menu();
+        app.build_status_item();
+        crate::hotkey::apply(app.store.settings.hotkey);
+        crate::app_icon::show(&app.store.settings.app_icon, true);
+        if let Some(p) = arg(&args, "--tab").and_then(Page::parse) {
+            app.store.go(p);
+        } else if app.store.settings.open_last_page && let Some(p) = crate::settings::get_string("lastPage").and_then(|p| Page::parse(&p)) {
+            app.store.go(p);
+        }
+        let quiet = args.iter().any(|a| a == "--hidden") || !app.store.settings.open_window_at_launch;
+        if quiet {
+            ns_app.setActivationPolicy(if app.store.settings.hide_dock_icon {
+                NSApplicationActivationPolicy::Accessory
+            } else {
+                NSApplicationActivationPolicy::Regular
+            });
+        } else {
+            app.show_window();
+        }
+        crate::notify::setup();
+        crate::perf::mark("menu bar item and window set up");
+        snapshot::start(app, &args);
+    });
+}

@@ -1,0 +1,546 @@
+//! The application: the window, the menu bar item, and the plumbing that hands drawing, pointer
+//! and key events to the views.
+//!
+//! - `dispatch`: the one `App`, and how work reaches it from callbacks and other threads.
+//! - `delegate`: what AppKit calls back, and launch.
+//! - `menus`: the main menu, the menu bar item's menu, pop-up menus.
+//! - `dialogs`: alerts that confirm, tell, or ask for a password.
+//! - `native`: search fields, opening files and links, the clipboard.
+//! - `snapshot`: saving pages as pictures, for development.
+
+mod delegate;
+mod dialogs;
+mod dispatch;
+mod menus;
+mod native;
+mod snapshot;
+
+pub use delegate::run;
+pub use dialogs::{ask, ask_password, confirm_then, notice, Pending};
+pub use dispatch::{dispatch_after, job, job_then, post, post_send, run_free, with};
+pub use menus::popup_menu;
+pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, SearchField};
+
+use crate::pages;
+use crate::store::Store;
+use crate::ui::canvas::{CanvasView, MouseKind, Surface};
+use crate::ui::ctx::{Action, Hit, Ui, ViewState};
+use crate::ui::geom::{Point, Rect};
+use crate::ui::theme::shade;
+use delegate::{with_delegate, with_delegate_class};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{sel, MainThreadOnly};
+use objc2_app_kit::{
+    NSAccessibility, NSAppearanceCustomization,
+    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSScrollView, NSScrollerStyle, NSSearchField, NSStatusBar, NSStatusItem,
+    NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+};
+use objc2_foundation::{ns_string, MainThreadMarker, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
+use std::collections::HashMap;
+use velm_core::insights::{Health, Insight};
+use velm_core::link::{PageId as Page, VelmLink};
+use velm_core::models::Snapshot;
+use velm_core::query::ProcessQuery;
+
+pub const SIDEBAR_WIDTH: f64 = 208.0;
+
+/// What the pointer is doing over one surface, and where its hit regions are.
+#[derive(Default)]
+pub struct SurfaceState {
+    pub hits: Vec<Hit>,
+    pub mouse: Option<Point>,
+    pub pressed: Option<u64>,
+    pub top: Option<u64>,
+}
+
+/// What just happened to the window, as AppKit tells it: see `App::window_changed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowChange {
+    Shown,
+    Closed,
+    Minimized,
+    Restored,
+    /// Covered or uncovered by other windows, the app hidden or shown, the screen locked.
+    Occlusion,
+}
+
+/// The window and the views in it, built together and let go together.
+pub struct MainWindow {
+    pub window: Retained<NSWindow>,
+    sidebar: Retained<CanvasView>,
+    page: Retained<CanvasView>,
+    scroll: Retained<NSScrollView>,
+}
+
+impl MainWindow {
+    /// Scrolls the page so `y`, in its flipped space, is at the top.
+    fn scroll_to(&self, y: f64) {
+        let clip = self.scroll.contentView();
+        clip.scrollToPoint(NSPoint::new(0.0, y));
+        self.scroll.reflectScrolledClipView(&clip);
+    }
+}
+
+pub struct App {
+    pub mtm: MainThreadMarker,
+    pub store: Store,
+    pub views: ViewState,
+    pub surfaces: HashMap<Surface, SurfaceState>,
+    /// None until first shown, and again once closed: see `window_closed`.
+    pub window: Option<MainWindow>,
+    status_item: Option<Retained<NSStatusItem>>,
+    pub fields: HashMap<&'static str, Retained<NSSearchField>>,
+    /// The menu bar image's key and spoken label, as last set.
+    status_drawn: Option<(String, String)>,
+    last_page: Option<Page>,
+    pub page_state: pages::PageState,
+}
+
+impl App {
+    /// Called when a reading comes in.
+    pub fn ingest(&mut self, snapshot: Snapshot, health: Health, insights: Vec<Insight>, minute_finished: bool) {
+        self.store.ingest(snapshot, health, insights, minute_finished);
+        self.refresh();
+        crate::perf::mark("first reading on show");
+    }
+
+    /// Brings everything on show up to date with the store.
+    pub fn refresh(&mut self) {
+        self.refresh_status_item();
+        if self.store.window_visible {
+            if self.last_page != Some(self.store.page) {
+                self.last_page = Some(self.store.page);
+                pages::page_changed(self);
+                if let Some(w) = &self.window {
+                    w.scroll_to(0.0);
+                }
+            }
+            self.layout();
+            self.redraw(Surface::Sidebar);
+            self.redraw(Surface::Page);
+        }
+    }
+
+    /// A later look at a surface's spare pixel buffers, from the canvas itself.
+    pub fn settle_buffers(&self, surface: Surface) {
+        if let Some(v) = self.canvas(surface) {
+            v.settle_done();
+        }
+    }
+
+    pub fn redraw(&self, surface: Surface) {
+        if let Some(v) = self.canvas(surface) {
+            v.setNeedsDisplay(true);
+        }
+    }
+
+    fn canvas(&self, surface: Surface) -> Option<&CanvasView> {
+        let w = self.window.as_ref()?;
+        Some(match surface {
+            Surface::Sidebar => &w.sidebar,
+            Surface::Page => &w.page,
+        })
+    }
+
+    /// Renders a surface: measuring when `dry`, drawing otherwise. Returns its height.
+    fn render(&mut self, surface: Surface, bounds: Rect, dry: bool) -> f64 {
+        let started = crate::perf::enabled().then(std::time::Instant::now);
+        let state = self.surfaces.entry(surface).or_default();
+        let (mouse, pressed) = (state.mouse, state.pressed);
+        let mut views = std::mem::take(&mut self.views);
+        let (h, hits) = {
+            let mut ui = Ui::new(dry, mouse, pressed, &mut views);
+            let h = match surface {
+                Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
+                Surface::Page => pages::render_page(self, &mut ui, bounds),
+            };
+            (h, ui.hits)
+        };
+        self.views = views;
+        if !dry {
+            let rects: Vec<Rect> = hits.iter().filter(|h| h.tip.is_some()).map(|h| h.rect).collect();
+            if let Some(v) = self.canvas(surface) {
+                v.set_tip_rects(rects);
+            }
+            self.surfaces.entry(surface).or_default().hits = hits;
+        }
+        if let Some(started) = started {
+            crate::perf::record(surface, self.store.page, dry, started.elapsed(), h);
+        }
+        h
+    }
+
+    /// Sizes the page to its content, and places its native fields.
+    pub fn layout(&mut self) {
+        let Some((scroll, page)) = self.window.as_ref().map(|w| (w.scroll.clone(), w.page.clone())) else { return };
+        let size = scroll.contentSize();
+        let bounds = Rect::new(0.0, 0.0, size.width, size.height);
+        // As tall as what the page shows, not the window: below a short page the scroll view's
+        // own background, the same shade, fills in, and the canvas has that many fewer pixels to
+        // paint and keep. A snapshot keeps the window's full height.
+        let content = self.render(Surface::Page, bounds, true).ceil();
+        let h = if snapshot::active() { content.max(size.height) } else { content.max(1.0) };
+        let frame = page.frame();
+        if (frame.size.height - h).abs() > 0.5 || (frame.size.width - size.width).abs() > 0.5 {
+            page.setFrameSize(NSSize::new(size.width, h));
+        }
+        pages::place_native(self);
+        if self.store.apps_requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
+            self.store.apps_requests.scroll = false;
+            let visible = scroll.contentView().bounds();
+            let top = visible.origin.y;
+            let bottom = top + visible.size.height;
+            let target = if y < top + 40.0 {
+                Some((y - 60.0).max(0.0))
+            } else if y + h > bottom - 20.0 {
+                Some((y + h - visible.size.height + 40.0).max(0.0))
+            } else {
+                None
+            };
+            if let (Some(t), Some(w)) = (target, &self.window) {
+                w.scroll_to(t);
+            }
+        }
+    }
+
+    // MARK: The menu bar item
+
+    fn build_status_item(&mut self) {
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
+        if let Some(button) = item.button(self.mtm) {
+            with_delegate(|d| unsafe { button.setTarget(Some(d)) });
+            unsafe { button.setAction(Some(sel!(statusClicked:))) };
+            button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown);
+        }
+        self.status_item = Some(item);
+        self.refresh_status_item();
+    }
+
+    pub fn refresh_status_item(&mut self) {
+        let Some(item) = self.status_item.clone() else { return };
+        let Some(button) = item.button(self.mtm) else { return };
+        let label = crate::status::accessibility_label(&self.store);
+        let dark = button.effectiveAppearance().name().to_string().contains("Dark");
+        let look = crate::status::look(&self.store, dark);
+        let key = look.key();
+        // A new image is drawn only when it would look different: macOS then redraws the item
+        // in every display's menu bar. The spoken label follows every reading by itself.
+        let (same_look, same_label) = match &self.status_drawn {
+            Some((k, l)) => (*k == key && button.image().is_some(), *l == label),
+            None => (false, false),
+        };
+        if !same_look {
+            button.setImage(Some(&crate::status::image(&look)));
+        }
+        if !same_label {
+            button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+        }
+        self.status_drawn = Some((key, label));
+    }
+
+    pub fn settings_changed(&mut self) {
+        self.store.settings.save();
+        crate::hotkey::apply(self.store.settings.hotkey);
+        crate::app_icon::show(&self.store.settings.app_icon, false);
+        self.store.update_options();
+        self.status_drawn = None;
+        self.refresh();
+    }
+
+    /// A click on the menu bar item shows its menu, or, when Settings says so, a left click
+    /// opens the window. A right or control click always shows the menu.
+    fn status_clicked(&mut self) {
+        let event = NSApplication::sharedApplication(self.mtm).currentEvent();
+        let plain_left = event.is_some_and(|e| e.r#type() == NSEventType::LeftMouseDown && !e.modifierFlags().contains(NSEventModifierFlags::Control));
+        if self.store.settings.click_opens_window && plain_left {
+            self.show_window();
+        } else {
+            self.show_status_menu();
+        }
+    }
+
+    pub fn toggle_pause(&mut self) {
+        let p = !self.store.paused;
+        self.store.set_paused(p);
+        self.status_drawn = None;
+        self.refresh();
+    }
+
+    pub fn quit(&mut self) {
+        let app = NSApplication::sharedApplication(self.mtm);
+        post(move |_| app.terminate(None));
+    }
+
+    // MARK: The window
+
+    pub fn show_window(&mut self) {
+        let ns_app = NSApplication::sharedApplication(self.mtm);
+        ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        crate::app_icon::show(&self.store.settings.app_icon, true);
+        if self.window.is_none() {
+            self.window = Some(self.build_window());
+        }
+        self.window_changed(WindowChange::Shown);
+        self.last_page = None;
+        if let Some(w) = &self.window {
+            w.window.makeKeyAndOrderFront(None);
+            w.window.makeFirstResponder(Some(&*w.sidebar));
+        }
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
+        self.refresh();
+    }
+
+    /// Moves the keyboard from the Apps search into its list, opening the first row if none is.
+    pub fn focus_apps_list(&mut self) {
+        if self.store.page != Page::Apps {
+            return;
+        }
+        if let Some(first) = self.page_state.apps.order.first().cloned() {
+            if pages::apps::open_app(self).is_none() {
+                self.store.selection = Some(crate::store::Selection::App(first));
+            }
+            self.store.apps_requests.scroll = true;
+        }
+        if let Some(w) = &self.window {
+            w.window.makeFirstResponder(Some(&*w.page));
+        }
+        self.refresh();
+    }
+
+    pub fn show_page(&mut self, page: Page) {
+        self.store.go(page);
+        self.show_window();
+    }
+
+    fn build_window(&self) -> MainWindow {
+        let mtm = self.mtm;
+        let style = NSWindowStyleMask::Titled
+            | NSWindowStyleMask::Closable
+            | NSWindowStyleMask::Miniaturizable
+            | NSWindowStyleMask::Resizable
+            | NSWindowStyleMask::FullSizeContentView;
+        let window = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1180.0, 780.0)),
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { window.setReleasedWhenClosed(false) };
+        window.setTitle(ns_string!("Velm"));
+        window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        window.setTitlebarAppearsTransparent(true);
+        window.setMovableByWindowBackground(false);
+        window.setExcludedFromWindowsMenu(true);
+        window.setMinSize(NSSize::new(920.0, 600.0));
+        window.setBackgroundColor(Some(&shade::BASE.ns()));
+        window.setTabbingMode(NSWindowTabbingMode::Disallowed);
+        window.center();
+        window.setFrameAutosaveName(ns_string!("VelmMainWindow"));
+        with_delegate_class(|d| window.setDelegate(Some(ProtocolObject::from_ref(d))));
+
+        let content = window.contentView().unwrap();
+        let bounds = content.bounds();
+        let sidebar = CanvasView::new(mtm, Surface::Sidebar);
+        sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR_WIDTH, bounds.size.height)));
+        sidebar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
+        content.addSubview(&sidebar);
+
+        let scroll = NSScrollView::initWithFrame(
+            NSScrollView::alloc(mtm),
+            NSRect::new(NSPoint::new(SIDEBAR_WIDTH, 0.0), NSSize::new(bounds.size.width - SIDEBAR_WIDTH, bounds.size.height)),
+        );
+        scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
+        scroll.setDrawsBackground(true);
+        scroll.setBackgroundColor(&shade::BASE.ns());
+        scroll.setAutomaticallyAdjustsContentInsets(false);
+        let page = CanvasView::new(mtm, Surface::Page);
+        page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
+        scroll.setDocumentView(Some(&page));
+        content.addSubview(&scroll);
+        // What the pointer rests on is looked at again as the page scrolls under it.
+        let clip = scroll.contentView();
+        clip.setPostsBoundsChangedNotifications(true);
+        with_delegate(|d| unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                d,
+                sel!(pageScrolled:),
+                Some(NSViewBoundsDidChangeNotification),
+                Some(&clip),
+            );
+        });
+
+        MainWindow { window, sidebar, page, scroll }
+    }
+
+    /// The one place that decides whether the window is on show, which sets how fast and how
+    /// much Velm samples (`Store::update_options`). Shown and restored count at once: AppKit
+    /// reports the window uncovered only a moment later, and the page has to draw now.
+    fn window_changed(&mut self, change: WindowChange) {
+        let visible = match change {
+            WindowChange::Shown | WindowChange::Restored => true,
+            WindowChange::Closed | WindowChange::Minimized => false,
+            WindowChange::Occlusion => {
+                // A minimized window keeps its own state until it is restored.
+                let Some(w) = self.window.as_ref().map(|w| &w.window).filter(|w| !w.isMiniaturized()) else { return };
+                w.isVisible() && w.occlusionState().contains(NSWindowOcclusionState::Visible)
+            }
+        };
+        let uncovered = visible && !self.store.window_visible;
+        self.store.set_window_visible(visible);
+        // `show_window` draws for itself once the window is in front.
+        if (uncovered && change == WindowChange::Occlusion) || change == WindowChange::Restored {
+            self.refresh();
+        }
+    }
+
+    fn window_closed(&mut self) {
+        self.window_changed(WindowChange::Closed);
+        // A closed window is let go entirely, once it is off screen: the window server holds
+        // on to a kept window's last frame, tens of megabytes, for as long as it exists. It is
+        // built again, where it was, the next time it is asked for.
+        post(|app| {
+            if app.window.as_ref().is_some_and(|w| w.window.isVisible()) {
+                return;
+            }
+            let Some(w) = app.window.take() else { return };
+            w.window.setDelegate(None);
+            with_delegate(|d| unsafe {
+                NSNotificationCenter::defaultCenter().removeObserver_name_object(
+                    d,
+                    Some(NSViewBoundsDidChangeNotification),
+                    Some(&w.scroll.contentView()),
+                );
+            });
+            for field in app.fields.values() {
+                field.removeFromSuperview();
+            }
+            if let Some(s) = app.surfaces.get_mut(&Surface::Page) {
+                s.hits.clear();
+            }
+        });
+        if self.store.settings.hide_dock_icon {
+            let ns_app = NSApplication::sharedApplication(self.mtm);
+            post(move |_| {
+                ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+            });
+        }
+    }
+
+    /// `velm://open` shows the window, optionally on a page, with Apps filtered or its busiest
+    /// app selected.
+    fn open_link(&mut self, url: &str, attempt: u32) {
+        let Some(VelmLink { page, filter, select_top }) = VelmLink::parse(url) else { return };
+        if filter.is_some() || select_top {
+            // The busiest app can't be picked before the first reading: try again shortly.
+            if select_top && !self.store.has_data && attempt < 40 {
+                let url = url.to_string();
+                dispatch_after(0.25, move || post(move |app| app.open_link(&url, attempt + 1)));
+                return;
+            }
+            let busiest = if select_top { self.busiest_app_matching(filter.as_deref().unwrap_or("")) } else { None };
+            match busiest {
+                Some(id) => self.store.reveal_app(&id),
+                None => self.store.go(Page::Apps),
+            }
+            if let Some(f) = filter {
+                pages::apps::set_search(self, f);
+            }
+        } else if let Some(p) = page {
+            self.store.go(p);
+        }
+        self.show_window();
+    }
+
+    /// The app using the most CPU of those `filter` matches, matched the way the Apps page
+    /// matches, so the app picked is one it lists.
+    fn busiest_app_matching(&self, filter: &str) -> Option<String> {
+        let query = ProcessQuery::new(filter);
+        let s = &self.store.snapshot;
+        let by_pid: HashMap<_, _> = s.processes.processes.iter().map(|p| (p.pid, p)).collect();
+        let ports = pages::apps::ports_by_pid(s);
+        s.processes
+            .apps
+            .iter()
+            .filter(|a| {
+                let members: Vec<_> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
+                query.is_empty() || query.matches(&pages::apps::app_subject(a, &members, &ports), false, false)
+            })
+            .max_by(|a, b| a.cpu.total_cmp(&b.cpu))
+            .map(|a| a.id.clone())
+    }
+}
+
+// MARK: - Entry points from the canvas views
+
+pub fn draw(surface: Surface, bounds: Rect) {
+    // The page canvas fills the whole of its frame, which may be taller than its content.
+    if with(|app| app.render(surface, bounds, false)).is_none() {
+        post(move |app| app.redraw(surface));
+    }
+}
+
+/// The region at a point: the topmost one that does something, or else the topmost one there.
+fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
+    hits.iter()
+        .rev()
+        .find(|h| h.rect.contains(p) && (h.click.is_some() || h.menu.is_some() || h.tip.is_some()))
+        .or_else(|| hits.iter().rev().find(|h| h.rect.contains(p)))
+}
+
+/// The tooltip of the region at a point of a surface: the topmost region there, so a control
+/// drawn over a row speaks for itself, and says nothing when it has nothing to say.
+pub fn tip_at(surface: Surface, p: Point) -> Option<String> {
+    with(|app| app.surfaces.get(&surface).and_then(|s| top_hit(&s.hits, p)).and_then(|h| h.tip.clone())).flatten()
+}
+
+pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
+    let mut run: Option<Action> = None;
+    with(|app| {
+        let state = app.surfaces.entry(surface).or_default();
+        let before_top = state.top;
+        state.mouse = if kind == MouseKind::Exit { None } else { Some(p) };
+        let hit = state.mouse.and_then(|m| top_hit(&state.hits, m)).cloned();
+        state.top = hit.as_ref().map(|h| h.id);
+        match kind {
+            MouseKind::Down => {
+                state.pressed = hit.as_ref().filter(|h| h.click.is_some()).map(|h| h.id);
+            }
+            MouseKind::Up => {
+                if let (Some(pid), Some(h)) = (state.pressed, &hit) && h.id == pid {
+                    run = h.click.clone();
+                }
+                state.pressed = None;
+            }
+            MouseKind::Right => {
+                run = hit.as_ref().and_then(|h| h.menu.clone());
+            }
+            _ => {}
+        }
+        let moved_top = before_top != state.top;
+        let live = hit.as_ref().is_some_and(|h| h.click.is_none() && h.menu.is_none());
+        // A chart under the pointer is redrawn as the pointer moves along it.
+        if moved_top || live || kind != MouseKind::Move {
+            app.redraw(surface);
+        }
+    });
+    if let Some(a) = run {
+        post(move |app| {
+            a(app);
+            app.refresh();
+        });
+    }
+}
+
+pub fn key(surface: Surface, event: &NSEvent) -> bool {
+    let code = event.keyCode();
+    with(|app| pages::key(app, surface, code)).unwrap_or(false)
+}

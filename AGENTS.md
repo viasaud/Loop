@@ -13,8 +13,8 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
 | --- | --- |
 | `crates/velm-core` | Every reading of the Mac, grouping, history, alerts, filters. No UI. Talks to CoreFoundation, IOKit, libproc and sysctl directly. |
 | `crates/velm-core/tests` | Its tests; `examples/bench.rs` times each reading. |
-| `crates/velm/src/store.rs` | The one `Store` on the main thread, and the sampling thread. |
-| `crates/velm/src/app.rs` | The delegate, window, menu bar item, and the plumbing to the views. |
+| `crates/velm/src/store` | The one `Store` on the main thread (`mod.rs`), the sampling thread (`sampling.rs`), the alert log, chart series, the stretch on battery. |
+| `crates/velm/src/app` | The window and menu bar item (`mod.rs`), the delegate and launch, menus, dialogs, how work reaches the app (`dispatch.rs`), snapshot mode. |
 | `crates/velm/src/pages` | One file per page; each draws itself from the store on every pass. |
 | `crates/velm/src/ui` | Painter, widgets, charts, theme (the Vesper palette), the IOSurface canvas. |
 | `Scripts` | `build.sh` (the app bundle), `check.sh` (the gate), `perf.sh` (whole-build costs). |
