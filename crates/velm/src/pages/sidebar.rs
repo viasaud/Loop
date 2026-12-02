@@ -45,7 +45,7 @@ fn items(app: &App) -> Vec<Item> {
     if s.gpu.available {
         items.push(item(Page::Gpu, fmt::percent(s.gpu.utilization)));
     }
-    items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} free", fmt::storage(b.available))).unwrap_or_default()));
+    items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} available", fmt::storage(b.available))).unwrap_or_default()));
     items.push(item(Page::Network, flow_network(&s.network).0));
     if s.battery.present {
         items.push(Item { symbol: Some("minus.plus.batteryblock"), ..item(Page::Battery, format!("{}%", s.battery.percent)) });

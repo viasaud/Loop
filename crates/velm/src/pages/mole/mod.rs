@@ -397,7 +397,9 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let total = freeable(m);
     let checking = m.dry_runs.asking();
     let (headline, dot) = if total > 0 {
-        (format!("{} to free", fmt::storage(total)), if total >= 1_000_000_000 { status::WARNING } else { status::GOOD })
+        // While some dry runs are still out, what is known so far is only the least of it.
+        let lead = if checking { "At least " } else { "" };
+        (format!("{lead}{} to free", fmt::storage(total)), if total >= 1_000_000_000 { status::WARNING } else { status::GOOD })
     } else if checking {
         ("Checking what Mole can free".to_string(), shade::TEXT3)
     } else {

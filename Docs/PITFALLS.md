@@ -43,6 +43,13 @@ struct has switches, grep for who sets each one; a switch set one way everywhere
 after switching to it, before a reading taken with that page's options arrives. Launch with
 `--tab <page>` when checking readings only that page asks for (every sensor, clock speeds).
 
+**Hidden snapshots showed pages that were still loading, or empty.** With `--hidden` the window
+did not exist until the moment of saving, so no page was drawn before then: the Developer page
+showed "0 agents" while one ran, Network never started counting each app's traffic, and the Battery
+page's sums only began as its picture was taken. A page's own readings and its background work
+start only once it is on show. Snapshot mode now opens its window at the first pass; before
+reporting a loading state from a picture, check whether the page was ever drawn before it.
+
 ## Tools on this Mac
 
 **`pkill -f 'cat' -U 501 -x` quit every app in /Applications.** BSD `pkill` stops reading options

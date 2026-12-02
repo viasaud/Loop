@@ -59,7 +59,7 @@ fn charge_caption(b: &BatterySnapshot) -> String {
     let flow = b.battery_power();
     if (b.is_charging || !b.on_ac) && flow.abs() >= 0.1 {
         // Voltage × current at the battery: positive into it, negative out of it.
-        parts.push(format!("{} {}", if flow > 0.0 { "in" } else { "out" }, fmt::power(flow.abs())));
+        parts.push(format!("{} {}", if flow > 0.0 { "taking" } else { "drawing" }, fmt::power(flow.abs())));
     }
     if !condition_is_good(b)
         && let Some(c) = &b.condition
@@ -379,13 +379,13 @@ fn sleep_table(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     let mut facts: Vec<(String, String)> = vec![
         ("Time asleep".into(), format!("{} in {} sleeps", fmt::duration(s.asleep), s.sleeps)),
-        ("Wakes by user".into(), fmt::count(s.wakes_by_person)),
-        ("Wakes not by user".into(), fmt::count(s.wakes_on_its_own)),
+        ("Woken by you".into(), fmt::count(s.wakes_by_person)),
+        ("Woke on its own".into(), fmt::count(s.wakes_on_its_own)),
     ];
     if let Some((cause, n)) = s.causes.first() {
-        facts.push(("Top wake reason".into(), format!("{cause} ({n})")));
+        facts.push(("Top wake reason".into(), format!("{cause}, {n} times")));
     }
-    fact_rows(ui, &format!("Sleep since {} (power log)", fmt::when_minute(since, app.store.snapshot.date)), &facts, x, y, w)
+    fact_rows(ui, "Sleep in the last 24 hours", &facts, x, y, w)
 }
 
 #[cfg(test)]

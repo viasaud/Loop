@@ -458,7 +458,7 @@ fn draw_area(ui: &Ui, points: &[Point], plot: Rect, color: Color, stepped: bool,
     area.line_to(Point::new(points[points.len() - 1].x, plot.max_y()));
     area.line_to(Point::new(points[0].x, plot.max_y()));
     area.close();
-    let (top, bottom) = if solid { (0.62, 0.3) } else if stepped { (0.3, 0.03) } else { (0.24, 0.03) };
+    let (top, bottom) = if solid { (0.42, 0.1) } else if stepped { (0.3, 0.03) } else { (0.24, 0.03) };
     ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), plot.y, plot.max_y());
 }
 

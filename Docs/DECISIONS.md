@@ -36,6 +36,7 @@ can be revisited; change this page with the code when one is.
 | D3 | Pages are drawn from the store on every pass and keep only view choices; a measuring pass runs before each paint. | One source of truth. The measuring pass also places native fields and settles requests (reveal a row, hold the order under the pointer), so it is not merged into the paint. |
 | D4 | No animation for live readings, page changes or anything done from the keyboard; a chart's scale eases. | Motion that carries no meaning costs frames and attention. |
 | D5 | The window is let go entirely when closed, and rebuilt where it was. | A closed window should cost nothing. |
+| D6 | The CPU page lists the cores in the kernel's CPU order, 0 up, each kind of core under its own head where its first core falls; on Apple silicon that puts the slower tier first. | It is the numbering Activity Monitor and every tool use, so a core named here is the same core named there; fastest-first made the numbers run 10 to 14, then 0 to 9. |
 
 ## State
 

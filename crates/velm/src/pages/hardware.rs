@@ -29,7 +29,7 @@ pub fn cpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut stats = vec![
         Stat::peak(st, MetricKey::Cpu, range, share),
         Stat::average(st, MetricKey::Cpu, range, share),
-        Stat::new("Load avg", format!("{:.2}", cpu.load1), format!("getloadavg(): {:.2} (1m), {:.2} (5m), {:.2} (15m), over {} logical CPUs", cpu.load1, cpu.load5, cpu.load15, cpu.cores.len())),
+        Stat::new("Load, 1 min", format!("{:.2}", cpu.load1), format!("getloadavg(): {:.2} (1m), {:.2} (5m), {:.2} (15m), over {} logical CPUs", cpu.load1, cpu.load5, cpu.load15, cpu.cores.len())),
     ];
     if let Some(p) = cpu.power {
         stats.push(Stat::new("Power", fmt::power(p), "CPU Energy over the last sample · IOReport Energy Model"));
@@ -72,7 +72,7 @@ pub fn memory(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         None => (
             share(m.used_fraction()),
             pressure,
-            format!("{} used of {} · pressure {} · {}% available (kern.memorystatus_level)", fmt::bytes(m.used()), fmt::capacity(m.total), m.pressure.label().to_lowercase(), m.available_percent),
+            format!("{} used of {} · pressure {} · {}% available", fmt::bytes(m.used()), fmt::capacity(m.total), m.pressure.label().to_lowercase(), m.available_percent),
         ),
     };
     let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, y, w);
@@ -104,7 +104,7 @@ pub fn gpu(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => (share(v[0]), load_color(v[0]), time_label(date, range.seconds())),
-        None => (share(now), load_color(now), "Device Utilization % (IOAccelerator)".to_string()),
+        None => (share(now), load_color(now), "Share of time the GPU was busy".to_string()),
     };
     let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, y, w);
     let mac_total = st.snapshot.memory.total;
@@ -428,7 +428,7 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let read = |reading: Option<(f64, &[f64])>| match reading {
         Some((date, v)) => (t(v[0]), heat_color(v[0]), time_label(date, range.seconds())),
         None if hottest.is_none() => (thermal.label().into(), dot, "No temperature sensors read · thermal state from ProcessInfo".into()),
-        None => (t(now), dot, format!("{} · hottest of {} {of} · {state}", s.hottest().map_or("", |h| h.name.as_str()), fmt::count(count as i64))),
+        None => (t(now), dot, format!("Hottest of {} {of}{} · {state}", fmt::count(count as i64), s.hottest().map_or(String::new(), |h| format!(", on the {}", h.group.label())))),
     };
     let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
     // On the left the temperatures, then the lid and the light; on the right the fans, then
@@ -441,6 +441,15 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     lead_h + beside(ui, x, y + lead_h, w, metrics::MIN_COLUMN, |ui, x, y, w| stack(ui, x, y, w, &[&temperatures, &surroundings]), |ui, x, y, w| stack(ui, x, y, w, &[&fans, &ports]))
 }
 
+/// What a port's power-delivery controller calls its partner, as a person would write it:
+/// "pd charger" is a PD charger.
+fn partner_name(raw: &str) -> String {
+    match raw.strip_prefix("pd ") {
+        Some(rest) => format!("PD {rest}"),
+        None => raw.to_string(),
+    }
+}
+
 /// Each USB-C port: what its power-delivery controller calls the partner, the bus voltage, and
 /// the power on it, whichever way it flows.
 fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
@@ -448,7 +457,7 @@ fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
         let live = port.is_live();
         let watts = port.watts();
         let name = match (&port.partner, live) {
-            (Some(p), true) => format!("Port {} · {p}", port.id),
+            (Some(p), true) => format!("Port {} · {}", port.id, partner_name(p)),
             _ => format!("Port {}", port.id),
         };
         let (amount, figure, tip) = if live {

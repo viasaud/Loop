@@ -480,7 +480,7 @@ pub fn health(snapshot: &Snapshot, insights: &[Insight]) -> Health {
         format!("thermal state {}", snapshot.sensors.thermal.label().to_lowercase()),
     ];
     if let Some(boot) = snapshot.disk.boot().filter(|b| b.total > 0) {
-        figures.push(format!("startup disk {:.1}% free", boot.available as f64 / boot.total as f64 * 100.0));
+        figures.push(format!("startup disk {:.1}% available", boot.available as f64 / boot.total as f64 * 100.0));
     }
     h.detail = figures.join(" · ");
     if let Some(i) = insights.first() {

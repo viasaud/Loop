@@ -55,22 +55,28 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     });
     MOUSE.with(|m| m.set(mouse));
     ACTIVE.with(|s| s.set(true));
+    // Read as if the window were open from the start, even with `--hidden`: a page's own
+    // readings (agents, each app's traffic, every sensor) are taken only while it is on show.
+    app.store.set_window_visible(true);
     if args.iter().any(|a| a == "--gallery") {
         crate::pages::gallery::enable();
     }
-    // Each page drawn once now, so what its pages read in the background (the Battery
-    // page's apps and sleep blockers) is in by the time it is saved.
-    dispatch_after(2.0, {
+    // The window opened, and each page drawn, now and again shortly before saving, so what its
+    // pages read in the background (the Battery page's apps and sleep blockers) is in by the
+    // time it is saved. A launch with `--hidden` has no window to draw in until then, and some
+    // of it can only start once the readings it sums are in.
+    for at in [2.0, (wait - 3.0).max(2.5)] {
         let only = only.clone();
-        move || {
+        dispatch_after(at, move || {
             post(move |app| {
+                app.open_for_snapshot(size);
                 for p in pages(app, only.as_deref()) {
                     app.store.go(p);
                     app.refresh();
                 }
             })
-        }
-    });
+        });
+    }
     dispatch_after(wait, move || post(move |app| app.write_snapshots(&dir, size, only.as_deref())));
 }
 
@@ -89,10 +95,7 @@ impl App {
                 write_png(&rep, &format!("{dir}/{name}.png"));
             }
         }
-        self.show_window();
-        if let Some(w) = &self.window {
-            w.window.setContentSize(NSSize::new(size.0, size.1));
-        }
+        self.open_for_snapshot(size);
         for p in pages(self, only) {
             self.store.go(p);
             self.refresh();
@@ -130,6 +133,14 @@ impl App {
             }
             std::process::exit(0);
         });
+    }
+
+    /// Shows the window at the size the pictures are saved at.
+    fn open_for_snapshot(&mut self, size: (f64, f64)) {
+        self.show_window();
+        if let Some(w) = &self.window {
+            w.window.setContentSize(NSSize::new(size.0, size.1));
+        }
     }
 
     /// Opens a page to be saved, with the pointer where it was asked to rest, if anywhere.

@@ -356,11 +356,14 @@ pub fn draw_cells(ui: &Ui, cells: &[Cell], x: f64, y: f64, h: f64, gap: f64, typ
 
 /// What something running costs, as two cells: its share of the whole processor, then its memory.
 pub fn usage_cells(cpu_share: f64, memory: u64, ink: Color) -> Vec<Cell> {
-    vec![Cell::Text(percent_text(cpu_share * 100.0), ink, 56.0), Cell::Text(velm_core::format::bytes(memory), ink, 80.0)]
+    vec![Cell::Text(percent_text(cpu_share * 100.0), ink, USAGE_CPU_W), Cell::Text(velm_core::format::bytes(memory), ink, USAGE_MEMORY_W)]
 }
 
+const USAGE_CPU_W: f64 = 56.0;
+/// The width of `usage_cells`' memory figure, the last of them.
+pub const USAGE_MEMORY_W: f64 = 80.0;
 /// The width of `usage_cells`, side by side.
-pub const USAGE_W: f64 = 56.0 + 80.0;
+pub const USAGE_W: f64 = USAGE_CPU_W + USAGE_MEMORY_W;
 
 /// One row of a page's table: what leads it, its name and something quieter after it, and its
 /// cells at the trailing edge, `trailing` in from it to leave room for controls the row's page
@@ -452,8 +455,9 @@ pub fn core_list_width(cols: usize) -> f64 {
 }
 
 /// The cores as the Apps page lists apps: each a name, a tick meter and its share, in the
-/// colour of its load. Grouped by core type, fastest first, each group under a table head
-/// naming it with its average; the rows flow into as many columns as fit.
+/// colour of its load. Grouped by core type in the kernel's CPU order (on Apple silicon the
+/// slower tier comes first), so the numbers read up from 0 as Activity Monitor's do; each group
+/// under a table head naming it with its average, the rows flowing into as many columns as fit.
 /// With `clocks`, each group's head also gives the speed its cores ran at.
 pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[velm_core::models::ClusterClock], x: f64, y: f64, w: f64) -> f64 {
     use velm_core::models::CoreKind;
@@ -461,9 +465,13 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
     let cols = (1..=3).rev().find(|n| core_list_width(*n) <= w).unwrap_or(1);
     let col_gap = CORE_COL_GAP;
     let cw = (w - col_gap * (cols - 1) as f64) / cols as f64;
-    let mut kinds: Vec<CoreKind> = cores.iter().map(|c| c.kind).collect();
-    kinds.sort_by_key(|k| std::cmp::Reverse(*k));
-    kinds.dedup();
+    // Each kind once, where its first core comes.
+    let mut kinds: Vec<CoreKind> = Vec::new();
+    for c in cores {
+        if !kinds.contains(&c.kind) {
+            kinds.push(c.kind);
+        }
+    }
     let mut cy = y;
     for (gi, kind) in kinds.iter().enumerate() {
         // Each core keeps the kernel's logical CPU number (0 up), not a count within its group.
@@ -474,7 +482,7 @@ pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[v
         let avg = group.iter().map(|(_, c)| c.total()).sum::<f64>() / group.len().max(1) as f64;
         // The group's name is the table's head, its average quietly after it, then its clock.
         let name = format!("{} cores ({})", kind.label(), group.len());
-        let mut after = percent_text(avg * 100.0);
+        let mut after = format!("average {}", percent_text(avg * 100.0));
         let clock = clocks.iter().find(|c| c.kind == *kind);
         if let Some(c) = clock {
             after = format!("{after} · {}", velm_core::format::clock(c.mhz));

@@ -3,7 +3,7 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{cpu_capacity, percent_text, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_W};
+use super::common::{cpu_capacity, percent_text, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_MEMORY_W, USAGE_W};
 use super::text::plural;
 use crate::app::{ask, App, Pending};
 use crate::shell;
@@ -249,6 +249,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             continue;
         }
         cy += metrics::SECTION_GAP;
+        usage_heads(ui, x, cy, w);
         cy += table(ui, title, None, "", list.iter(), x, cy, w, |ui, r, ry| row(ui, r, now, cap, x, ry, w));
     }
     cy += metrics::SECTION_GAP;
@@ -307,6 +308,26 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
 /// The gap between the switch and the remove slot.
 const SWITCH_GAP: f64 = 12.0;
 
+/// Where a row's switch ends: just before its remove button.
+fn switch_right(x: f64, w: f64) -> f64 {
+    icon_slot(x, w, 0.0, 0).x - SWITCH_GAP
+}
+
+/// Where a row's CPU and memory end: clear of its switch.
+fn usage_right(x: f64, w: f64) -> f64 {
+    switch_right(x, w) - TOGGLE_W - 20.0
+}
+
+/// "CPU" and "Memory" on a section's head line, each over the right edge of its figures.
+fn usage_heads(ui: &Ui, x: f64, y: f64, w: f64) {
+    let typo = Typo::CAPTION_STRONG;
+    let ty = y + (20.0 - line_height(typo)) / 2.0;
+    let right = usage_right(x, w);
+    for (label, edge) in [("CPU", right - USAGE_MEMORY_W), ("Memory", right)] {
+        ui.p.text(label, typo, shade::TEXT3, edge - ui.p.text_width(label, typo), ty);
+    }
+}
+
 /// One item: its icon, its name and who made it, what it costs while it runs (or that it isn't
 /// running), a switch, and a way to remove it. The row opens its process in Apps while it runs.
 fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
@@ -330,10 +351,10 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         vec![Cell::Text(state.into(), shade::TEXT3, USAGE_W)]
     };
     let remove = icon_slot(x, w, mid, 0);
-    let switch_right = remove.x - SWITCH_GAP;
+    let switch_right = switch_right(x, w);
     let name_ink = if r.on() { shade::TEXT } else { shade::TEXT2 };
     let aside_ink = if r.doubtful { status::WARNING } else { shade::TEXT3 };
-    let trailing = x + w - switch_right + TOGGLE_W + 20.0;
+    let trailing = x + w - usage_right(x, w);
     let line = Line { key: format!("bg.{}", item.id), lead: Lead::App(icon.as_deref()), name: &r.title, name_ink, aside, aside_ink, cells, gap: 0.0, trailing, tip: Some(tooltip(r, now)), click, menu: Some(row_menu(r)) };
     table_row(ui, line, x, y, w);
 
