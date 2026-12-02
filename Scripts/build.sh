@@ -37,8 +37,8 @@ VERSION="$(awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { pr
 cp Resources/Assets.car Resources/AppIcon.icns "$APP/Contents/Resources/"
 # The other icons Settings offers, which Velm shows in the Dock while it runs.
 cp -R Resources/Icons "$APP/Contents/Resources/"
-# The typefaces, Geist Sans and Geist Mono, with their licence (SIL Open Font License), registered by
-# Velm at launch.
+# The typeface, OpenMono's and OpenMono Kinky's 180 styles as WOFF2, with their licence (SIL Open
+# Font License); Velm registers each style the first time it draws in it.
 cp -R Resources/Fonts "$APP/Contents/Resources/"
 
 # Copied files can carry extended attributes (provenance, Finder information) that make codesign

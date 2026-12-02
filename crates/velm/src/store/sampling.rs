@@ -153,6 +153,9 @@ impl Store {
                 None
             },
             sensors: if sensors_open { SensorScope::All } else { SensorScope::Chip },
+            // The sidebar shows free space whenever the window is open; with it closed only
+            // the low-disk alert reads it, and what can be purged is asked every five minutes.
+            purgeable_interval: if visible { 20.0 } else { 300.0 },
         }
     }
 

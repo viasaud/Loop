@@ -2,14 +2,14 @@
 //! big figure over its line with supporting figures beside it, then a table of the page's own
 //! beside the apps using the most of it. The Battery page and the gallery are laid out the same way.
 
-use super::common::{app_list, range_tabs, rows_level_with, side_stat, side_stat_height, table_head, TABLE_HEAD_H};
+use super::common::{app_list, range_tabs, rows_level_with, side_stat, table_head, TABLE_HEAD_H};
 use super::past;
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange, Store};
 use crate::ui::chart::{time_weighted, TimeChart};
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Point;
-use crate::ui::paint::{baseline, line_height};
+use crate::ui::geom::{Point, Rect};
+use crate::ui::paint::{baseline, cap_height, line_height, Align, Truncate};
 use crate::ui::theme::{ds, metrics, size, Color, Typo};
 use crate::ui::widgets::{page_header, two_columns, DOT};
 use velm_core::format as fmt;
@@ -95,26 +95,27 @@ pub fn lead_over(
     }
 
     let (value, dot, caption) = read(reading.as_ref().map(|(date, values)| (*date, values.as_slice())));
-    // The dot sits level with the middle of the figures, the way the Overview's verdict does.
+    // The dot and the figure are the pieces of one row, centred on the middle of the figure's
+    // capitals where the figure's line would put them, the way the Overview's verdict does.
     let indent = DOT * 2.0 + size::GAP_HALF;
-    let digits_mid = head_y + baseline(FIGURE) - FIGURE.size * 0.36;
-    crate::ui::widgets::dot(ui, Point::new(x + DOT, digits_mid), Some(dot));
-    ui.p.text(&value, FIGURE, ds::GRAY_1000, x + indent - 2.0, head_y);
+    let mid = ((head_y + baseline(FIGURE) - cap_height(FIGURE) / 2.0) * 2.0).round() / 2.0;
+    crate::ui::widgets::dot(ui, Point::new(x + DOT, mid), Some(dot));
+    ui.p.text_in(&value, FIGURE, ds::GRAY_1000, Rect::new(x + indent, mid - dh / 2.0, w - indent, dh), Align::Left, Truncate::Tail);
     ui.p.text(&caption, CAPTION, ds::GRAY_900, x + indent, head_y + dh);
 
-    // The supporting figures, on the right, level with the bottom of the headline; the last
+    // The supporting figures, on the right, their figures on the caption's baseline; the last
     // listed at the far right.
-    let sy = head_y + head_h - side_stat_height();
+    let caption_baseline = head_y + dh + baseline(CAPTION);
     let mut sx = x + w;
     for s in stats.iter().rev() {
-        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, sy) + size::GAP_DOUBLE;
+        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, caption_baseline) + size::GAP_DOUBLE;
     }
     (cy - y, reading.map(|r| r.0))
 }
 
-/// A hardware page's headline figure (`heading-48`, set as a figure) and the line under it
+/// A hardware page's headline figure (`heading-48`) and the line under it
 /// (`label-14`).
-const FIGURE: Typo = Typo::HEADING_48.figure();
+const FIGURE: Typo = Typo::HEADING_48;
 const CAPTION: Typo = Typo::LABEL_14;
 
 /// Below a hardware page's line: a table of its own on the left beside the apps using the most

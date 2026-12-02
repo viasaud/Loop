@@ -1,7 +1,7 @@
 //! Preferences, kept in the user defaults under the same keys the Swift app used.
 
 use objc2::rc::Retained;
-use objc2_foundation::{NSArray, NSData, NSString, NSUserDefaults};
+use objc2_foundation::{NSArray, NSData, NSLocale, NSString, NSUserDefaults};
 use velm_core::insights::InsightThresholds;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,6 +116,17 @@ pub fn set_string(k: &str, v: &str) {
     unsafe { defaults().setObject_forKey(Some(&NSString::from_str(v)), &key(k)) };
 }
 
+/// A list of strings from the defaults; empty if there is none.
+fn get_strings(k: &str) -> Vec<String> {
+    defaults().stringArrayForKey(&key(k)).map(|a| a.iter().map(|s| s.to_string()).collect()).unwrap_or_default()
+}
+
+fn set_strings<S: AsRef<str>>(k: &str, v: &[S]) {
+    let names: Vec<Retained<NSString>> = v.iter().map(|s| NSString::from_str(s.as_ref())).collect();
+    let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
+    unsafe { defaults().setObject_forKey(Some(&NSArray::from_slice(&refs)), &key(k)) };
+}
+
 pub fn get_data(k: &str) -> Option<Vec<u8>> {
     defaults().dataForKey(&key(k)).map(|d| d.to_vec())
 }
@@ -126,6 +137,19 @@ pub fn set_data(k: &str, v: Option<&[u8]>) {
         None => defaults().removeObjectForKey(&key(k)),
     }
 }
+
+/// Whether the Mac shows temperatures in Fahrenheit: the unit chosen in Language & Region, or
+/// failing that the one its region uses.
+fn system_fahrenheit() -> bool {
+    match get_string("AppleTemperatureUnit").as_deref() {
+        Some("Fahrenheit") => true,
+        Some("Celsius") => false,
+        _ => NSLocale::currentLocale().regionCode().is_some_and(|r| FAHRENHEIT_REGIONS.contains(&r.to_string().as_str())),
+    }
+}
+
+/// The regions that give the weather in Fahrenheit.
+const FAHRENHEIT_REGIONS: [&str; 8] = ["US", "BS", "BZ", "KY", "LR", "PW", "FM", "MH"];
 
 /// Which of Geist's themes the window is drawn in: the system's appearance, or one chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,11 +180,29 @@ impl ThemeChoice {
     }
 }
 
+/// The font's style as saved; a family, width or weight OpenMono doesn't have is its default.
+/// The alternate letters are kept by their feature tags.
+fn load_font() -> crate::ui::font::Style {
+    use crate::ui::font::{Family, Style, Width, ALTERNATES, WEIGHTS};
+    let weight = get_i64("fontWeight", 400);
+    let alternates = get_strings("fontAlternates");
+    Style {
+        family: get_string("fontFamily").and_then(|f| Family::parse(&f)).unwrap_or(Family::OpenMono),
+        width: get_string("fontWidth").and_then(|w| Width::parse(&w)).unwrap_or(Width::Normal),
+        weight: WEIGHTS.iter().map(|w| w.0).find(|w| i64::from(*w) == weight).unwrap_or(400),
+        italic: get_bool("fontItalic", false),
+        ligatures: get_bool("fontLigatures", false),
+        alternates: ALTERNATES.map(|a| alternates.iter().any(|t| t == a.0)),
+    }
+}
+
 /// Preferences, persisted in the user defaults.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Light, dark, or as the system is.
     pub theme: ThemeChoice,
+    /// The width, weight and slant of OpenMono the window is set in.
+    pub font: crate::ui::font::Style,
     pub update_interval: f64,
     pub fahrenheit: bool,
     pub menu_bar_readings: Vec<MenuBarReading>,
@@ -198,16 +240,13 @@ pub struct Settings {
 impl Settings {
     pub fn load() -> Settings {
         let readings = if has("menuBarReadings") {
-            defaults()
-                .stringArrayForKey(&key("menuBarReadings"))
-                .map(|a| a.iter().filter_map(|s| MenuBarReading::parse(&s.to_string())).collect())
-                .unwrap_or_default()
+            get_strings("menuBarReadings").iter().filter_map(|s| MenuBarReading::parse(s)).collect()
         } else {
             vec![MenuBarReading::Cpu, MenuBarReading::Memory]
         };
         let s = Settings {
             update_interval: get_f64("updateInterval", 2.0),
-            fahrenheit: get_bool("fahrenheit", false),
+            fahrenheit: get_bool("fahrenheit", system_fahrenheit()),
             menu_bar_readings: readings,
             notifications: get_bool("notifications", false),
             hide_dock_icon: get_bool("hideDockIcon", true),
@@ -217,14 +256,12 @@ impl Settings {
             hot_alert_celsius: get_f64("hotAlertCelsius", 95.0),
             growth_alert_mb: get_f64("growthAlertMB", 1024.0),
             low_disk_percent: get_f64("lowDiskPercent", 10.0),
-            muted_alerts: defaults()
-                .stringArrayForKey(&key("mutedAlerts"))
-                .map(|a| a.iter().map(|s| s.to_string()).collect())
-                .unwrap_or_default(),
-            open_last_page: get_bool("openLastPage", false),
+            muted_alerts: get_strings("mutedAlerts"),
+            open_last_page: get_bool("openLastPage", true),
             theme: get_string("theme").and_then(|t| ThemeChoice::parse(&t)).unwrap_or(ThemeChoice::System),
+            font: load_font(),
             click_opens_window: get_bool("clickOpensWindow", false),
-            slow_on_battery: get_bool("slowOnBattery", false),
+            slow_on_battery: get_bool("slowOnBattery", true),
             network_bits: get_bool("networkBits", false),
             hotkey: get_i64("hotkey", 0),
             cpu_alert_seconds: get_f64("cpuAlertSeconds", 120.0),
@@ -239,9 +276,7 @@ impl Settings {
     pub fn save(&self) {
         set_f64("updateInterval", self.update_interval);
         set_bool("fahrenheit", self.fahrenheit);
-        let names: Vec<Retained<NSString>> = self.menu_bar_readings.iter().map(|r| NSString::from_str(r.raw())).collect();
-        let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
-        unsafe { defaults().setObject_forKey(Some(&NSArray::from_slice(&refs)), &key("menuBarReadings")) };
+        set_strings("menuBarReadings", &self.menu_bar_readings.iter().map(|r| r.raw()).collect::<Vec<_>>());
         set_bool("notifications", self.notifications);
         set_bool("hideDockIcon", self.hide_dock_icon);
         set_bool("openWindowAtLaunch", self.open_window_at_launch);
@@ -250,11 +285,16 @@ impl Settings {
         set_f64("hotAlertCelsius", self.hot_alert_celsius);
         set_f64("growthAlertMB", self.growth_alert_mb);
         set_f64("lowDiskPercent", self.low_disk_percent);
-        let muted: Vec<Retained<NSString>> = self.muted_alerts.iter().map(|m| NSString::from_str(m)).collect();
-        let refs: Vec<&NSString> = muted.iter().map(|n| &**n).collect();
-        unsafe { defaults().setObject_forKey(Some(&NSArray::from_slice(&refs)), &key("mutedAlerts")) };
+        set_strings("mutedAlerts", &self.muted_alerts);
         set_bool("openLastPage", self.open_last_page);
         set_string("theme", self.theme.raw());
+        set_string("fontWidth", self.font.width.raw());
+        set_i64("fontWeight", i64::from(self.font.weight));
+        set_bool("fontItalic", self.font.italic);
+        set_string("fontFamily", self.font.family.raw());
+        set_bool("fontLigatures", self.font.ligatures);
+        let chosen = crate::ui::font::ALTERNATES.iter().zip(self.font.alternates).filter(|(_, on)| *on).map(|(a, _)| a.0);
+        set_strings("fontAlternates", &chosen.collect::<Vec<_>>());
         set_bool("clickOpensWindow", self.click_opens_window);
         set_bool("slowOnBattery", self.slow_on_battery);
         set_bool("networkBits", self.network_bits);

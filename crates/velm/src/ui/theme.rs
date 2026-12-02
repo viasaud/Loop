@@ -290,84 +290,72 @@ pub mod icon {
     pub const STROKE: f64 = 1.5;
 }
 
-/// The two Geist typefaces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Family {
-    Sans,
-    Mono,
-}
-
-/// Which group of Geist's type classes a style is from; it decides what `strong` does, and
-/// whether figures are tabular. `Figure` is a heading set as a number (see `Typo::figure`).
+/// Which group of Geist's type classes a style is from; it decides what `strong` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Heading,
-    Figure,
     Button,
     Label,
     Copy,
 }
 
-/// One of Geist's type classes: a typeface, size, line height, weight and letter spacing.
+/// One of Geist's type classes: a size, line height and weight, all set in OpenMono (`font`).
+/// Geist's negative letter spacing on headings is left out: it is drawn for Geist Sans, and a
+/// monospaced face's letters and digits run into each other under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typo {
-    pub family: Family,
     pub kind: Kind,
     pub size: f64,
     /// The line it sits in, as Geist's `line-height`; text is centred in it as CSS centres it.
     pub line: f64,
-    /// The `wght` axis of the variable face: 400, 500, 550, 600 or 700.
+    /// Geist's weight for the class: 400, 500, 550, 600 or 700, moved with the weight chosen in
+    /// Settings (`font::Style`).
     pub weight: u16,
-    /// Letter spacing in points (`letter-spacing`), negative on headings.
-    pub tracking: f64,
 }
 
 /// What tells two styles apart for anything cached per style.
-pub type TypoKey = (Family, Kind, u64, u16, u64);
+pub type TypoKey = (Kind, u64, u16);
 
-const fn style(family: Family, kind: Kind, size: f64, line: f64, weight: u16, tracking: f64) -> Typo {
-    Typo { family, kind, size, line, weight, tracking }
+const fn style(kind: Kind, size: f64, line: f64, weight: u16) -> Typo {
+    Typo { kind, size, line, weight }
 }
-const fn heading(size: f64, line: f64, tracking: f64) -> Typo {
-    style(Family::Sans, Kind::Heading, size, line, 600, tracking)
+const fn heading(size: f64, line: f64) -> Typo {
+    style(Kind::Heading, size, line, 600)
 }
 const fn label(size: f64, line: f64) -> Typo {
-    style(Family::Sans, Kind::Label, size, line, 400, 0.0)
+    style(Kind::Label, size, line, 400)
 }
 const fn copy(size: f64, line: f64) -> Typo {
-    style(Family::Sans, Kind::Copy, size, line, 400, 0.0)
+    style(Kind::Copy, size, line, 400)
 }
 
 // The full set of classes is kept, like the colour scales, so a piece of the interface takes the
 // class that fits it.
 #[allow(dead_code)]
 impl Typo {
-    pub const HEADING_72: Typo = heading(72.0, 72.0, -4.32);
-    pub const HEADING_64: Typo = heading(64.0, 64.0, -3.84);
-    pub const HEADING_56: Typo = heading(56.0, 56.0, -3.36);
-    pub const HEADING_48: Typo = heading(48.0, 56.0, -2.88);
-    pub const HEADING_40: Typo = heading(40.0, 48.0, -2.4);
-    pub const HEADING_32: Typo = heading(32.0, 40.0, -1.28);
-    pub const HEADING_24: Typo = heading(24.0, 32.0, -0.96);
-    pub const HEADING_20: Typo = heading(20.0, 26.0, -0.4);
-    pub const HEADING_16: Typo = heading(16.0, 24.0, -0.32);
-    pub const HEADING_14: Typo = heading(14.0, 20.0, -0.28);
+    pub const HEADING_72: Typo = heading(72.0, 72.0);
+    pub const HEADING_64: Typo = heading(64.0, 64.0);
+    pub const HEADING_56: Typo = heading(56.0, 56.0);
+    pub const HEADING_48: Typo = heading(48.0, 56.0);
+    pub const HEADING_40: Typo = heading(40.0, 48.0);
+    pub const HEADING_32: Typo = heading(32.0, 40.0);
+    pub const HEADING_24: Typo = heading(24.0, 32.0);
+    pub const HEADING_20: Typo = heading(20.0, 26.0);
+    pub const HEADING_16: Typo = heading(16.0, 24.0);
+    pub const HEADING_14: Typo = heading(14.0, 20.0);
 
-    pub const BUTTON_16: Typo = style(Family::Sans, Kind::Button, 16.0, 20.0, 500, 0.0);
-    pub const BUTTON_14: Typo = style(Family::Sans, Kind::Button, 14.0, 20.0, 500, 0.0);
+    pub const BUTTON_16: Typo = style(Kind::Button, 16.0, 20.0, 500);
+    pub const BUTTON_14: Typo = style(Kind::Button, 14.0, 20.0, 500);
     /// Only inside a field.
-    pub const BUTTON_12: Typo = style(Family::Sans, Kind::Button, 12.0, 16.0, 500, 0.0);
+    pub const BUTTON_12: Typo = style(Kind::Button, 12.0, 16.0, 500);
 
     pub const LABEL_20: Typo = label(20.0, 32.0);
     pub const LABEL_18: Typo = label(18.0, 20.0);
     pub const LABEL_16: Typo = label(16.0, 20.0);
     /// Geist's most common label, the one menus use.
     pub const LABEL_14: Typo = label(14.0, 20.0);
-    pub const LABEL_14_MONO: Typo = style(Family::Mono, Kind::Label, 14.0, 20.0, 400, 0.0);
     pub const LABEL_13: Typo = label(13.0, 16.0);
-    pub const LABEL_13_MONO: Typo = style(Family::Mono, Kind::Label, 13.0, 20.0, 400, 0.0);
     pub const LABEL_12: Typo = label(12.0, 16.0);
-    pub const LABEL_12_MONO: Typo = style(Family::Mono, Kind::Label, 12.0, 16.0, 400, 0.0);
 
     pub const COPY_24: Typo = copy(24.0, 36.0);
     pub const COPY_20: Typo = copy(20.0, 36.0);
@@ -375,9 +363,7 @@ impl Typo {
     pub const COPY_16: Typo = copy(16.0, 24.0);
     /// Geist's most common body text.
     pub const COPY_14: Typo = copy(14.0, 20.0);
-    pub const COPY_14_MONO: Typo = style(Family::Mono, Kind::Copy, 14.0, 20.0, 400, 0.0);
     pub const COPY_13: Typo = copy(13.0, 18.0);
-    pub const COPY_13_MONO: Typo = style(Family::Mono, Kind::Copy, 13.0, 18.0, 400, 0.0);
 
     /// Geist's Strong modifier: a label goes to 500, copy to 550, a heading down to 500 (a
     /// heading's Strong is its quieter subtitle, drawn in gray 900).
@@ -385,18 +371,9 @@ impl Typo {
         let weight = match self.kind {
             Kind::Copy => 550,
             Kind::Label | Kind::Heading => 500,
-            Kind::Figure | Kind::Button => self.weight,
+            Kind::Button => self.weight,
         };
         Typo { weight, ..self }
-    }
-
-    /// A heading class set as a number (a page's hero figure, a tile's, a stat's): its size, line
-    /// height and weight, without its negative letter spacing and with tabular figures. Geist's
-    /// heading spacing tightens words; digits and a decimal point collide under it (at
-    /// `heading-48`, −0.06 em ran "57.79%" together), and a live number must not shift as it
-    /// changes.
-    pub const fn figure(self) -> Typo {
-        Typo { kind: Kind::Figure, tracking: 0.0, ..self }
     }
 
     /// The next heading class down, for a headline that must shrink to fit; None at the smallest.
@@ -410,7 +387,7 @@ impl Typo {
     }
 
     pub fn key(self) -> TypoKey {
-        (self.family, self.kind, self.size.to_bits(), self.weight, self.tracking.to_bits())
+        (self.kind, self.size.to_bits(), self.weight)
     }
 }
 

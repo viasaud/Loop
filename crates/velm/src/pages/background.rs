@@ -9,7 +9,8 @@ use crate::app::{ask, App, Pending};
 use crate::shell;
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
-use crate::ui::paint::line_height;
+use crate::ui::geom::Rect;
+use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{ds, metrics, role, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
@@ -321,10 +322,11 @@ fn usage_right(x: f64, w: f64) -> f64 {
 /// "CPU" and "Memory" on a section's head line, each over the right edge of its figures.
 fn usage_heads(ui: &Ui, x: f64, y: f64, w: f64) {
     let typo = Typo::LABEL_13;
-    let ty = y + (20.0 - line_height(typo)) / 2.0;
     let right = usage_right(x, w);
-    for (label, edge) in [("CPU", right - USAGE_MEMORY_W), ("Memory", right)] {
-        ui.p.text(label, typo, ds::GRAY_900, edge - ui.p.text_width(label, typo), ty);
+    // Set right-aligned on the figures' own edge: placing a label by its rounded-up width left
+    // it up to a point short of them.
+    for (label, edge, col) in [("CPU", right - USAGE_MEMORY_W, USAGE_W - USAGE_MEMORY_W), ("Memory", right, USAGE_MEMORY_W)] {
+        ui.p.text_in(label, typo, ds::GRAY_900, Rect::new(edge - col, y, col, 20.0), Align::Right, Truncate::Tail);
     }
 }
 

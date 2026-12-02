@@ -3,6 +3,7 @@ pub mod chart;
 pub mod ctx;
 pub mod font;
 pub mod geom;
+pub mod guides;
 pub mod icons;
 pub mod paint;
 pub mod theme;

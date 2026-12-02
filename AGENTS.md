@@ -17,7 +17,7 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
 | `crates/velm/src/app` | The window and menu bar item (`mod.rs`), the delegate and launch, menus, dialogs, how work reaches the app (`dispatch.rs`), snapshot mode. |
 | `crates/velm/src/pages` | One file per page (a folder when it has parts, as Apps and Mole do); each draws itself from the store on every pass. |
 | `crates/velm/src/ui` | Painter, widgets, charts, theme (Vercel's Geist design system), the IOSurface canvas. |
-| `Scripts` | `build.sh` (the app bundle), `check.sh` (the gate), `perf.sh` (whole-build costs). |
+| `Scripts` | `build.sh` (the app bundle), `check.sh` (the gate), `perf.sh` (whole-build costs), `guides.sh` and `guides-all.sh` (pages with alignment guides). |
 
 ## Done means
 
@@ -29,6 +29,15 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
   when what it shows depends on the page (clock speeds, every sensor). Check both Geist themes
   (`--theme light`, `--theme dark`); each run also saves the window under a sample menu and
   tooltip (`menu.png`, `tooltip.png`).
+- Alignment is checked the same way: `--guides` draws a red line at every element's edges and
+  middles or baselines and saves `<page>.guides.txt` beside each picture, each line with what
+  drew it: a row's pieces share one middle line, text read together one baseline (DECISIONS D11).
+  `Scripts/guides.sh <folder> <page,page> [dark|light]` builds and saves pages that way, one
+  launch at a time however many agents call it; `Scripts/guides-all.sh <folder> [theme]` saves
+  every page. A
+  layout change should leave fewer lines, never more, but a lower count is not a fix by itself:
+  look at the picture for gaps and orphaned items a count can't see, and never leave empty space
+  to line rows up with the column beside them.
 - Every commit bumps `version` under `[workspace.package]` in the root `Cargo.toml`, the only
   place it lives: `1.<big>.<small>`, a feature or page bumps the middle number, anything else the
   last. Never 2.x unless told.

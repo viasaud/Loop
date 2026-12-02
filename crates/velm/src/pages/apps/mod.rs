@@ -11,10 +11,10 @@ use crate::store::{AppMetric, AppSection, Selection};
 use crate::ui::chart::step_chart;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::paint::{centred_baseline, line_height, Align, Truncate};
 use crate::ui::theme::{ds, material, metrics, size, Typo};
 use crate::ui::widgets::{
-    badge, badge_width, button, button_icon, button_icon_width, button_width, card_surface, disclosure, empty_state, icon_only_button, on_baseline,
+    badge, badge_width, button, button_icon, button_icon_width, button_width, card_surface, disclosure, empty_state, icon_only_button,
     page_header, popover_surface, row_button, rule, show_more, tag, Tone,
 };
 use std::collections::{HashMap, HashSet};
@@ -40,8 +40,8 @@ const NAME_COLUMN: f64 = INSET + ICON + ICON_GAP;
 const ROW_H: f64 = 44.0;
 /// A process's row, in an opened app.
 const PROC_ROW: f64 = 28.0;
-/// A process's number: code more than a figure, so Geist Mono.
-const PID: Typo = Typo::LABEL_12_MONO;
+/// A process's number.
+const PID: Typo = Typo::LABEL_12;
 
 pub fn section_of(a: &AppGroup) -> AppSection {
     if a.is_system {
@@ -280,8 +280,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, size::SMALL));
         if !unread.is_empty() {
             let text = format!("Not understood: {}", unread.join(", "));
-            let tw = ui.p.text_width(&text, Typo::LABEL_13);
-            ui.p.text(&text, Typo::LABEL_13, ds::AMBER_900, right - fw - 12.0 - tw, ty + (size::SMALL - line_height(Typo::LABEL_13)) / 2.0);
+            // Right-aligned to the field's gap, centred on the field like the title beside it.
+            let note = Rect::new(x, ty, (right - fw - 12.0 - x).max(0.0), size::SMALL);
+            ui.p.text_in(&text, Typo::LABEL_13, ds::AMBER_900, note, Align::Right, Truncate::Tail);
         }
     });
 
@@ -305,9 +306,36 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }, x, cy, w);
     debug_assert!(ui.dry() || (cy - list_top).abs() < 0.5, "the list starts where the hover zone does");
 
+    let (h, open_y) = sections(app, ui, &l, lx, cy, lw, cols_x);
+    cy += h;
+    if l.order.is_empty() && l.filtering {
+        cy += 60.0;
+        let msg = format!("Nothing matches “{}”", st.search);
+        cy += empty_state(ui, "apps.showall", &msg, "Try a broader search, or show everything.", Some(("Show All", action(|app: &mut App| set_search(app, String::new())))), x, cy, w);
+    }
+    if st.show_filter_help {
+        filter_help(ui, x + w - 380.0, y + 40.0, x, w);
+    }
+    // Where the open row ended up, for scrolling it into view once the page is laid out.
+    if let Some(o) = open_y.filter(|_| !ui.dry()) {
+        crate::app::post(move |app| {
+            app.page_state.apps.open_y = Some(o);
+            if app.store.apps_requests.scroll {
+                app.layout();
+            }
+        });
+    }
+    cy - y
+}
+
+/// Each section of the list: its foldable head (unless it is the only one, or the plain list of
+/// apps), then its rows, the open one set apart. Returns the height, and where the open row is
+/// and how tall.
+fn sections(app: &App, ui: &mut Ui, l: &Listing, lx: f64, y: f64, lw: f64, cols_x: f64) -> (f64, Option<(f64, f64)>) {
     let open = open_app(app);
-    let by_pid: HashMap<Pid, &ProcessSample> = st.snapshot.processes.processes.iter().map(|p| (p.pid, p)).collect();
+    let by_pid: HashMap<Pid, &ProcessSample> = app.store.snapshot.processes.processes.iter().map(|p| (p.pid, p)).collect();
     let mut open_y = None;
+    let mut cy = y;
     for (si, (kind, apps, is_open)) in l.sections.iter().enumerate() {
         if *kind != AppSection::Apps || (l.sections.len() > 1 && l.filtering) {
             if si > 0 {
@@ -339,24 +367,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             }
         }
     }
-    if l.order.is_empty() && l.filtering {
-        cy += 60.0;
-        let msg = format!("Nothing matches “{}”", st.search);
-        cy += empty_state(ui, "apps.showall", &msg, "Try a broader search, or show everything.", Some(("Show All", action(|app: &mut App| set_search(app, String::new())))), x, cy, w);
-    }
-    if st.show_filter_help {
-        filter_help(ui, x + w - 380.0, y + 40.0, x, w);
-    }
-    // Where the open row ended up, for scrolling it into view once the page is laid out.
-    if let Some(o) = open_y.filter(|_| !ui.dry()) {
-        crate::app::post(move |app| {
-            app.page_state.apps.open_y = Some(o);
-            if app.store.apps_requests.scroll {
-                app.layout();
-            }
-        });
-    }
-    cy - y
+    (cy - y, open_y)
 }
 
 fn app_row(app: &App, ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&ProcessSample], by_pid: &HashMap<Pid, &ProcessSample>, x: f64, y: f64, w: f64, cols_x: f64) -> f64 {
@@ -433,7 +444,8 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     for (i, (title, value, values, min_span, full)) in trends.iter().enumerate() {
         let r = cols[i];
         step_chart(ui, &format!("apps.trend.{}.{title}", a.id), values, value, *full, *min_span, 60, r);
-        ui.p.text(title, Typo::LABEL_12, ds::GRAY_900, r.x, r.y + (20.0 - line_height(Typo::LABEL_12)) / 2.0);
+        // On the chart's label row, centred with the figure the chart sets at its marker.
+        ui.p.text_in(title, Typo::LABEL_12, ds::GRAY_900, Rect::new(r.x, r.y, r.w, 20.0), Align::Left, Truncate::Tail);
     }
     cy += 60.0 + 14.0;
     // Tags, then actions.
@@ -518,10 +530,11 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &Pro
         let mp = (*p).clone();
         ui.menu(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
         let mut nx = x;
-        nx += ui.p.text_in(&name, Typo::LABEL_13, ds::GRAY_1000, Rect::new(nx, cy, room, PROC_ROW), Align::Left, Truncate::Tail) + 8.0;
-        // The number sits on the name's baseline, not merely centred beside it.
+        let row = Rect::new(nx, cy, room, PROC_ROW);
+        nx += ui.p.text_in(&name, Typo::LABEL_13, ds::GRAY_1000, row, Align::Left, Truncate::Tail) + 8.0;
+        // The number reads on from the name, so it sits on the name's baseline.
         let pw = ui.p.text_width(&pid, PID);
-        ui.p.text_in(&pid, PID, ds::GRAY_900, on_baseline(ui, cy, PROC_ROW, Typo::LABEL_13, PID, nx, pw + 1.0), Align::Left, Truncate::Tail);
+        ui.p.text_at_baseline(&pid, PID, ds::GRAY_900, Rect::new(nx, cy, pw + 1.0, PROC_ROW), centred_baseline(row, Typo::LABEL_13), Align::Left, Truncate::Tail);
         nx += pw + 8.0;
         if p.is_suspended {
             badge(ui, "Suspended", Tone::Amber, nx, cy + (PROC_ROW - size::TINY) / 2.0);

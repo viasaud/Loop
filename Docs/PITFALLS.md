@@ -62,6 +62,34 @@ and it shipped anyway because the value was Geist's own. A heading's negative sp
 words; a number set in a heading class (`Typo::figure`) drops it. Look at large type at full
 resolution, cropped, before calling it done, and believe the picture over the token.
 
+**Text was centred by the wrong box, then fixed the wrong way.** `text_in` centred each line's
+whole glyph box, so in the sidebar every name sat a point below its icon and the smaller figure at
+the row's end a point above the name's baseline. Putting the figure on the name's baseline only
+moved the problem: a figure at the far end of a row is a piece of its own, centred like the icon.
+Decide first whether text is a row's piece (centre it, by its capitals: `text_in`) or reads on
+from other text (share its baseline: `text_at_baseline`), as DECISIONS D11 says.
+
+**Rows were lined up across columns by leaving empty bands.** To cut the guide count,
+Settings rounded every section and noted row up to a 48-point grid, and Specs, Sensors and
+Disk pushed each table down to the 40-point rows beside it: a band of nothing under the app icon's
+name, between "Keep for" and its note and "Clear history", and an empty row before headings. A
+lower count is not better layout. Blocks follow each other at the normal gap; never round a
+height up or push a block down to match the column beside it.
+
+**The search field's text sat 2.5 points above the title beside it.** `widgets::input` centred
+the native field's frame in the input, but AppKit sets that field's baseline a point short of an
+ascender below the frame's top, not where `text_in` would. The guides can't see it: the text is
+AppKit's, not Velm's canvas. Text that a native view draws is placed from where that view puts
+its baseline, measured from a snapshot's pixels against canvas text in the same row.
+
+**A one-point ring cost as much as filling the card it edged.** Core Graphics works out a
+shape's coverage across every row of its whole box, so the two rings around each card and the
+card's own fill were a third of the Overview's painting. They are now drawn in pieces clipped to
+the corners and sides (DECISIONS D12). Clipping is not free of side effects: a clipped fill whose
+edge falls between pixels rounds that edge's coverage one step in 255 differently, which only a
+byte-for-byte test caught. Prove a drawing shortcut keeps every pixel with such a test, not by
+looking.
+
 **Charts and breakdowns drew from one pool of colours.** The Disk page showed purple for both
 its reads and macOS's share of the disk, and blue for writes, apps and data, and the busy dot.
 Colours had been chosen piece by piece, never as one system with one job per hue. A new colour use
@@ -74,6 +102,27 @@ the pages used 90%, 20% and memory pressure, so the gauge could turn red over a 
 was well; the Overview's memory line had drifted the same way. A surface that colours a reading
 takes the colour from the function its page uses (`load_state`, `charge_color`, `sensors_dot`,
 `pressure_severity`), never from limits of its own.
+
+**Mole's last line gave the disk a second free-space figure.** A finished Clean showed Mole's
+own "Free space: 782.55GB (+621.8MB)" while the sidebar said "796 GB free": Mole counts as `df`
+does, Velm as Finder does (with what macOS can purge), and Mole writes sizes its own way. Text
+from another tool that names a reading Velm already shows is reworded (`closing` on the Mole
+page): keep what only that tool knows, here the change, and write sizes with `fmt::storage`.
+
+**A font format cost 5 MB of memory a face.** OpenMono went in as WOFF2, a fifth of the
+TrueType files' size, and Core Text reads it directly, but holds each face registered that way
+unpacked in Velm's own memory: the menu bar item alone went from 20 MB to 27, the window from about
+42 to 58. A TrueType file it maps from disk instead. Measure memory after adding a resource Core
+Text or AppKit loads, not only the files' size.
+
+**A font without a `meta` table cost 3.4 MB in every process.** The first time Core Text drew
+OpenMono's glyphs it asked which scripts the face is designed for, found no `meta` table, and
+worked them out by building a character set for each of hundreds of languages and testing the
+face against it, then kept them all: 305 sets of 10 KB, in the menu bar item as much as the
+window. The TrueType copy Velm writes now carries a `meta` table naming Latin, Greek, Cyrillic and
+Armenian, and the item went from 21 MB to 18. When a system framework's memory shows up under
+Velm's own drawing, follow the allocation's stack to the end before assuming it is the cost of
+drawing.
 
 ## Tools on this Mac
 

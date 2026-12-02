@@ -163,11 +163,18 @@ impl App {
         let mut views = std::mem::take(&mut self.views);
         let (h, hits) = {
             let mut ui = Ui::new(dry, mouse, pressed, &mut views);
+            let guided = !dry && surface != Surface::Overlay && crate::ui::guides::enabled();
+            if guided {
+                crate::ui::guides::begin();
+            }
             let h = match surface {
                 Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
                 Surface::Overlay => overlay::render(self, &mut ui, bounds),
             };
+            if guided {
+                crate::ui::guides::finish(&ui.p, bounds, if surface == Surface::Page { "page" } else { "sidebar" });
+            }
             (h, ui.hits)
         };
         self.views = views;
@@ -282,12 +289,14 @@ impl App {
         post(move |_| app.terminate(None));
     }
 
-    /// Draws in the Geist theme the person chose, or the system's: native parts (scrollers,
-    /// fields, dialogs) follow it through the app's appearance, and every surface is painted again
-    /// when it changes. Called at launch, when Settings change and when macOS changes appearance.
+    /// Draws in the style of OpenMono and the Geist theme the person chose, or the system's
+    /// theme: native parts (scrollers, fields, dialogs) follow it through the app's appearance,
+    /// and every surface is painted again when it changes. Called at launch, when Settings change
+    /// and when macOS changes appearance.
     pub fn apply_appearance(&mut self) {
         use crate::settings::ThemeChoice;
         use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua};
+        crate::ui::font::set_style(self.store.settings.font);
         let ns_app = NSApplication::sharedApplication(self.mtm);
         let choice = self.store.settings.theme;
         let named = match choice {

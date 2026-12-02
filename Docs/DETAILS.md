@@ -143,9 +143,13 @@ cargo build --profile perf                           # a release build with symb
 tells a reading that works from one that waits on the kernel or a sensor. `Scripts/perf.sh` runs
 whole builds one at a time, with only the menu bar item and with the window open on a few pages,
 and prints the processor share and memory of each; given an older build first, it compares the
-two. On an M5 Pro MacBook, version 1.2.13 uses about 0.3% of one core with only the menu bar item
+two. On an M5 Pro MacBook, version 1.2.13 used about 0.3% of one core with only the menu bar item
 on show, and 0.9% to 1.6% with the window open (the CPU page most, for its clock speeds), in
-21 MB and about 40 MB.
+21 MB and about 40 MB. Version 1.4, on battery (readings every 5 seconds, the default there),
+uses 0.2% in 18 MB with only the menu bar item, and 0.4% to 0.7% in 39 to 43 MB with the window
+open. A window's footprint moves by 9 MB with whether it holds two pixel buffers or three when
+measured, and a build run from `target/` reads default settings, not the installed app's, so
+compare builds side by side in one run rather than against figures written down.
 
 ## How state changes
 
@@ -223,17 +227,21 @@ not print them), in Display P3 as a Mac's display shows them:
   past a threshold its dot, line and meter turn amber, then red. Green is kept for a real
   all-clear: no alerts, a listener only this Mac can reach, a job done. The menu bar item's gauges
   are drawn in the menu bar's own ink until a reading needs attention.
-- **Type**: Geist Sans, with Geist Mono for code (a process number, an address and port). Every
-  style is one of Geist's classes (`heading-*`, `label-*`, `copy-*`, `button-*`) with its size,
-  line height, weight and letter spacing. Each piece takes the class made for it: a page's name
+- **Type**: OpenMono for everything, as chosen in Settings under a preview of the style: the
+  family (OpenMono, or OpenMono Kinky with eleven letters curved, tailed and looped), the width
+  (five, Normal to Ultra-condensed), the weight (Thin to Black), the slant, code ligatures (off
+  unless chosen, so a name shows "->" as typed) and OpenMono's four alternate letters. Every style is one of Geist's classes
+  (`heading-*`, `label-*`, `copy-*`, `button-*`) with its size and line height; its weight moves
+  with the chosen weight, a heavier class staying that much heavier, and Geist's negative letter
+  spacing is left out, as it runs monospaced letters together. Each piece takes the class made for it: a page's name
   `heading-24`, the hero sentence `heading-32` and hero figure `heading-48`, supporting figures
   `heading-24` over a `label-14` name (Overview's tiles and each page's stats alike), table rows
   `label-14` with their secondary text the same size in gray, table heads, footnotes and nested
-  rows `label-13`, axes and small marks `label-12`, sentences `copy-14` to `copy-16`. Labels,
-  copy and buttons use tabular figures (`tnum`) so a number in a column or changing in place
-  doesn't shift; headings of words keep Geist's proportional figures and tight spacing. A number
-  set in a heading class (the hero, a tile, a stat) takes the class's size and weight but not its
-  negative spacing, which runs digits together, and keeps tabular figures (`Typo::figure`). The menu bar item's stacked letters are the one thing smaller than the scale.
+  rows `label-13`, axes and small marks `label-12`, sentences `copy-14` (the line under a page's
+  headline included, the size of the line under a hardware page's figure). The headline sentence
+  is Medium, not its class's Semibold: a long sentence of semibold monospace at 32 points shouts;
+  figures stay Semibold. Every figure is tabular, as every glyph is one width. The menu bar item's
+  stacked letters are the one thing smaller than the scale.
 - **Components** are Geist's, built to its markup: the material surfaces (radius 6, 12 for a
   floating panel, a one-point border ring), buttons (secondary, 32 tall), the switch for two or
   three choices, the select for more, checkboxes for any number, secondary tabs for a chart's
@@ -247,9 +255,10 @@ not print them), in Display P3 as a Mac's display shows them:
 Icons are [Hugeicons](https://hugeicons.com) from the free stroke-rounded set (MIT, © 2025
 Hugeicons), kept in `crates/velm-core/src/hugeicons.rs` and keyed by the SF Symbol each replaces,
 drawn at Geist's icon size (16 points, 14 beside small text) and 1.5-point line in Geist's icon
-grays; Geist's own icon set is not published under a licence an open-source app can ship. The typefaces
-ship inside the app as variable fonts under the SIL Open Font License (`Resources/Fonts`), so every
-Geist weight is exact.
+grays; Geist's own icon set is not published under a licence an open-source app can ship. OpenMono's
+and OpenMono Kinky's 180 styles ship inside the app as WOFF2 under the SIL Open Font License (`Resources/Fonts`); each
+style drawn is copied out once as TrueType into Velm's caches, which Core Text maps rather than
+holds unpacked in memory.
 
 Motion is kept to a minimum: live readings, page changes and anything done from the keyboard are
 never animated, and a chart's scale eases towards a new range rather than jumping.

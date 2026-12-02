@@ -14,8 +14,8 @@ use velm_core::format as fmt;
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
 
-/// An address and port: code, so Geist Mono.
-const PORT: Typo = Typo::LABEL_14_MONO;
+/// An address and port.
+const PORT: Typo = Typo::LABEL_14;
 
 /// The room a row's two icon buttons take at its trailing edge, with the gap before them.
 const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;

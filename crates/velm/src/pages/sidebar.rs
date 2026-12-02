@@ -7,7 +7,7 @@ use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{ds, material, severity_color, size, Typo};
-use crate::ui::widgets::{dot, icon_only_button, nav_head, nav_row, rule, NAV_ROW};
+use crate::ui::widgets::{dot, icon_only_button, nav_head, nav_row, rule, NAV_ICON_MID, NAV_PAD, NAV_ROW, NAV_TEXT_X};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
@@ -45,7 +45,7 @@ fn items(app: &App) -> Vec<Item> {
     if s.gpu.available {
         items.push(item(Page::Gpu, fmt::percent(s.gpu.utilization)));
     }
-    items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} available", fmt::storage(b.available))).unwrap_or_default()));
+    items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} free", fmt::storage(b.available))).unwrap_or_default()));
     items.push(item(Page::Network, flow_network(&s.network).0));
     if s.battery.present {
         items.push(Item { symbol: Some("minus.plus.batteryblock"), ..item(Page::Battery, format!("{}%", s.battery.percent)) });
@@ -63,6 +63,9 @@ fn items(app: &App) -> Vec<Item> {
     items
 }
 
+/// The rows' inset from the sidebar's edges.
+const ROW_X: f64 = 8.0;
+
 pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
         // Geist's secondary background beside the page's own, a divider between them.
@@ -70,8 +73,8 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         ui.p.vline(bounds.max_x() - 1.0, bounds.y, bounds.h, material::DIVIDER);
     }
     let store = &app.store;
-    let x = 8.0;
-    let w = bounds.w - 16.0 - 1.0;
+    let x = ROW_X;
+    let w = bounds.w - ROW_X * 2.0 - 1.0;
     let current = store.page;
     let page_row = |ui: &mut Ui, y: f64, page: Page, value: &str, symbol: Option<&str>| {
         let r = Rect::new(x, y, w, NAV_ROW);
@@ -107,8 +110,12 @@ fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
     let store = &app.store;
     let paused = store.paused;
     rule(ui, 0.0, fy, bounds.w - 1.0);
-    dot(ui, Point::new(17.0 + 8.0, fy + 22.0), if paused { None } else { Some(severity_color(store.health.severity)) });
-    let hr = Rect::new(17.0 + 24.0, fy + 8.0, bounds.w - 17.0 * 2.0 - 24.0 - 30.0, 28.0);
+    // On the rows' grid: the dot centred under their icons, the words on their names' edge, the
+    // button ending where their figures end.
+    let (icon_mid, name_x, right) = (ROW_X + NAV_ICON_MID, ROW_X + NAV_TEXT_X, bounds.w - 1.0 - ROW_X - NAV_PAD);
+    dot(ui, Point::new(icon_mid, fy + 22.0), if paused { None } else { Some(severity_color(store.health.severity)) });
+    let br = Rect::new(right - size::TINY, fy + 22.0 - size::TINY / 2.0, size::TINY, size::TINY);
+    let hr = Rect::new(name_x, fy + 8.0, br.x - 8.0 - name_x, 28.0);
     let worst = store.insights.iter().filter(|i| i.severity >= Severity::Warning).max_by_key(|i| i.severity).map(|i| (i.id.clone(), i.app_id.clone()));
     let open = action(move |app: &mut App| match &worst {
         Some((id, a)) => app.store.open_alert(id, a.as_deref()),
@@ -120,7 +127,6 @@ fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
     }
     let headline = if paused { "Readings paused" } else { store.health.headline.as_str() };
     ui.p.text_in(headline, Typo::LABEL_14.strong(), ds::GRAY_1000, hr, Align::Left, Truncate::Tail);
-    let br = Rect::new(bounds.w - 17.0 - size::TINY, fy + 22.0 - size::TINY / 2.0, size::TINY, size::TINY);
     icon_only_button(ui, "sidebar.pause", br, if paused { "play.fill" } else { "pause.fill" }, Some(action(|app: &mut App| app.toggle_pause())));
     ui.tip(if paused { "Resume readings" } else { "Pause readings" });
 }

@@ -91,10 +91,21 @@ fn text_width(text: &str, typo: Typo) -> f64 {
     crate::ui::paint::Painter::new(true).text_width(text, typo)
 }
 
+/// A tip's size: one line up to `TIP_MAX_W`, and past it wrapped and only as wide as its lines
+/// need, the narrowest width that still takes no more lines.
 fn tip_size(text: &str) -> (f64, f64) {
+    let p = crate::ui::paint::Painter::new(true);
     let one_line = text_width(text, TIP_TYPO);
-    let w = one_line.min(TIP_MAX_W);
-    let h = crate::ui::paint::Painter::new(true).paragraph(text, TIP_TYPO, ds::GRAY_1000, 0.0, 0.0, w, 0);
+    let mut w = one_line.min(TIP_MAX_W);
+    let h = p.paragraph(text, TIP_TYPO, ds::GRAY_1000, 0.0, 0.0, w, 0);
+    if one_line > TIP_MAX_W {
+        let (mut narrow, mut wide) = (0.0_f64, w.ceil());
+        while wide - narrow > 1.0 {
+            let mid = ((narrow + wide) / 2.0).floor();
+            if p.paragraph(text, TIP_TYPO, ds::GRAY_1000, 0.0, 0.0, mid, 0) <= h { wide = mid } else { narrow = mid }
+        }
+        w = wide;
+    }
     (w + TIP_PAD_X * 2.0, h.max(line_height(TIP_TYPO)) + TIP_PAD_Y * 2.0)
 }
 

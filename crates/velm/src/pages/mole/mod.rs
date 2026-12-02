@@ -6,18 +6,18 @@
 mod dry_runs;
 
 use dry_runs::DryRuns;
-use super::common::{flip, table_head, table_row, Cell, Lead, Row};
+use super::common::{flip, table_head, table_row, Cell, Lead, Row, HEAD_ROW};
 use super::text::plural;
 use crate::app::App;
 use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{ds, metrics, role, size, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{
-    chevron, detail_line, dotted_line, icon_button, icon_slot, icon_slots_width, link, page_header, button, button_width, quiet_line, quiet_row, rule,
-    show_more, status_note, verdict, Bit, DETAIL_LINE,
+    chevron, detail_line, dotted_line, dotted_line_in, icon_button, icon_slot, icon_slots_width, link_at, page_header, button, button_width, quiet_line, quiet_row, rule,
+    show_more_in, status_note, verdict, Bit, DETAIL_LINE,
 };
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
@@ -71,6 +71,37 @@ fn updated_to(text: &str) -> Option<String> {
     line.split([' ', ',']).rev().find(|w| w.starts_with(|c: char| c.is_ascii_digit())).map(str::to_owned)
 }
 
+/// Mole's closing line, said as Velm says it. Mole counts free space as `df` does, without what
+/// macOS can purge, so its "Free space: 782.55GB (+621.8MB)" disagrees with the Finder figure
+/// the sidebar shows: only the change is kept ("Freed 622 MB"), a "Free:" figure inside a line
+/// is dropped, and every other size is written the way Velm writes sizes.
+fn closing(summary: &str) -> String {
+    let lines: Vec<String> = summary.lines().map(bare).filter(|l| !l.is_empty()).collect();
+    for line in lines.iter().rev() {
+        let Some(rest) = line.strip_prefix("Free space:") else {
+            let kept: Vec<&str> = line.split(" | ").filter(|part| !part.starts_with("Free:")).collect();
+            return sizes(&kept.join(" · "));
+        };
+        // Nothing gained (or the disk filled meanwhile): the line before says what Mole did.
+        if let Some(gain) = rest.split_once("(+").and_then(|(_, d)| mole::bytes(d.trim_end_matches(')'))) {
+            return format!("Freed {}", fmt::storage(gain));
+        }
+    }
+    "Nothing freed".to_string()
+}
+
+/// Mole's sizes ("621.8MB") in a line rewritten as Velm writes them ("622 MB").
+fn sizes(line: &str) -> String {
+    let word = |w: &str| {
+        let size = w.trim_end_matches([',', '.', '+', ')']);
+        match mole::bytes(size) {
+            Some(b) if size.starts_with(|c: char| c.is_ascii_digit()) => w.replacen(size, &fmt::storage(b), 1),
+            _ => w.to_string(),
+        }
+    };
+    line.split(' ').map(word).collect::<Vec<_>>().join(" ")
+}
+
 /// How a run went, in a few words. An update says what it did; anything else, Mole's last line.
 fn result_of(work: &Work, outcome: &Outcome) -> Result {
     let tip = outcome.last_lines(6).lines().map(bare).collect::<Vec<_>>().join("\n");
@@ -83,7 +114,7 @@ fn result_of(work: &Work, outcome: &Outcome) -> Result {
             }
         }
         Work::Update => "Couldn't update".to_string(),
-        _ => bare(outcome.summary().lines().next_back().unwrap_or("")),
+        _ => closing(&outcome.summary()),
     };
     Result { ok: outcome.ok(), text, tip }
 }
@@ -433,6 +464,9 @@ const FIGURE_W: f64 = 150.0;
 /// What a row keeps clear at its trailing edge: its chevron, then one icon button.
 const TRAILING: f64 = icon_slots_width(1) + 22.0;
 
+/// The space between two rows, as every table leaves it: rows run on the list's pitch.
+const ROW_GAP: f64 = metrics::LIST_PITCH - LIST_ROW;
+
 fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y;
@@ -440,13 +474,12 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if !m.dry_runs.asking() && !m.busy() {
         let label = "Check again";
         let lw = ui.p.text_width(label, Typo::LABEL_13);
-        let ty = cy + (20.0 - line_height(Typo::LABEL_13)) / 2.0;
-        link(ui, "mole.check", label, Typo::LABEL_13, x + w - lw, ty, Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
+        link_at(ui, "mole.check", label, Typo::LABEL_13, Rect::new(x + w - lw, cy, lw, HEAD_ROW), Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
     }
     cy += head;
     for (i, t) in Task::ALL.into_iter().enumerate() {
         if i > 0 {
-            cy += 2.0;
+            cy += ROW_GAP;
         }
         cy += job_row(m, ui, t, x, cy, w);
     }
@@ -541,7 +574,6 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
     let more = r.findings.len().saturating_sub(MOST);
     if more > 0 || r.list_file.is_some() {
         cy += 4.0;
-        let ty = cy + (LINE - line_height(Typo::LABEL_13)) / 2.0;
         let more_text = format!("and {more} more");
         let mut bits = Vec::new();
         if more > 0 {
@@ -553,7 +585,7 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
             let f = file;
             bits.push(Bit::Link(&key, "Full list", Some(&tip), action(move |_| crate::app::reveal_in_finder(&f))));
         }
-        dotted_line(ui, Typo::LABEL_13, None, bits, x, ty, w);
+        dotted_line_in(ui, Typo::LABEL_13, None, bits, Rect::new(x, cy, w, LINE));
         cy += LINE;
     }
     cy + 8.0 - y
@@ -589,14 +621,13 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let hidden = if f.is_empty() && !m.show_all { shown.len().saturating_sub(FIRST_APPS) } else { 0 };
     for (i, a) in shown.iter().take(shown.len() - hidden).enumerate() {
         if i > 0 {
-            cy += 2.0;
+            cy += ROW_GAP;
         }
         cy += app_row(app, ui, a, x, cy, w);
     }
     if hidden > 0 || (m.show_all && f.is_empty() && shown.len() > FIRST_APPS) {
-        cy += 8.0;
-        let ty = cy + (LIST_ROW - line_height(Typo::LABEL_14)) / 2.0;
-        show_more(ui, "mole.all", shown.len(), hidden == 0, x + 30.0, ty, action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all));
+        cy += ROW_GAP;
+        show_more_in(ui, "mole.all", shown.len(), hidden == 0, Rect::new(x + 30.0, cy, w - 30.0, LIST_ROW), action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all));
         cy += LIST_ROW;
     }
     cy - y
@@ -736,9 +767,8 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     button(ui, "mole.install", Rect::new(ix, cy, w1, size::SMALL), label, !m.busy(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
     ui.tip(how);
     let mut lx = ix + w1 + 16.0;
-    let ty = cy + (size::SMALL - line_height(Typo::LABEL_14)) / 2.0;
-    lx += link(ui, "mole.check.install", "Check again", Typo::LABEL_14, lx, ty, None, Some(action(refresh))) + 16.0;
-    link(ui, "mole.about", "About Mole", Typo::LABEL_14, lx, ty, Some(mole::HOMEPAGE), Some(action(|_| crate::app::open_url(mole::HOMEPAGE))));
+    lx += link_at(ui, "mole.check.install", "Check again", Typo::LABEL_14, Rect::new(lx, cy, 0.0, size::SMALL), None, Some(action(refresh))) + 16.0;
+    link_at(ui, "mole.about", "About Mole", Typo::LABEL_14, Rect::new(lx, cy, 0.0, size::SMALL), Some(mole::HOMEPAGE), Some(action(|_| crate::app::open_url(mole::HOMEPAGE))));
     cy += size::SMALL + 10.0;
     if installing {
         cy += quiet_line(ui, m.progress(), ix, cy, w - 22.0) + 6.0;
@@ -750,7 +780,24 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::updated_to;
+    use super::{closing, updated_to};
+
+    #[test]
+    fn a_clean_says_what_it_freed_not_mole_s_free_space() {
+        assert_eq!(closing("Removed: 621.8MB · 12 items\nFree space: 782.55GB (+621.8MB)"), "Freed 622 MB");
+        // No gain measured: what Mole removed, in Velm's sizes.
+        assert_eq!(closing("Removed: 621.8MB · 12 items\nFree space: 782.55GB"), "Removed: 622 MB · 12 items");
+        assert_eq!(closing("Removed: 1.5GB\nFree space: 782.55GB (-2.1GB)"), "Removed: 2 GB");
+        assert_eq!(closing("System was already clean; no additional space freed.\nFree space: Unknown"), "System was already clean; no additional space freed.");
+        assert_eq!(closing("Free space: 782.55GB"), "Nothing freed");
+    }
+
+    #[test]
+    fn other_jobs_drop_free_figures_and_use_velm_s_sizes() {
+        assert_eq!(closing("Estimated space freed: 1.2GB | Items: 3 | Free: 700.1GB"), "Estimated space freed: 1 GB · Items: 3");
+        assert_eq!(closing("Removed 2 installers, freed 450MB"), "Removed 2 installers, freed 450 MB");
+        assert_eq!(closing("Applied 9 optimizations"), "Applied 9 optimizations");
+    }
 
     #[test]
     fn an_update_names_the_version_it_reached() {

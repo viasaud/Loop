@@ -41,6 +41,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if ui.dry() {
         FIELDS.with(|f| f.borrow_mut().clear());
     } else {
+        let _mute = crate::ui::guides::mute();
         ui.p.fill_rect(bounds, ds::BACKGROUND_100);
     }
     if !app.store.has_data {

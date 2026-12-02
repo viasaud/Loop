@@ -5,10 +5,10 @@ use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{line_height, Align, Truncate};
+use crate::ui::paint::{self, line_height, Align, Truncate};
 use crate::ui::chart::load_meter;
-use crate::ui::theme::{ds, icon, material, metrics, size, Color, Typo};
-use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, sort_head, tabs_at_right};
+use crate::ui::theme::{ds, icon, metrics, size, Color, Typo};
+use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, Block};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -108,6 +108,9 @@ pub fn tip_if_cut(ui: &mut Ui, text: &str, typo: Typo, room: f64) {
 
 pub const COLUMNS: [AppMetric; 3] = [AppMetric::Cpu, AppMetric::Gpu, AppMetric::Memory];
 pub const TICKS: usize = 16;
+/// A tick's height: the capitals of the `label-14` figure beside it and the status dot
+/// (`DOT * 2`), so a row's dot, meter and figure share one top and one baseline.
+pub const TICK_H: f64 = 10.0;
 pub const METER_W: f64 = TICKS as f64 * 2.0 + (TICKS - 1) as f64 * 2.0;
 /// Room for a figure: a share ("100.00%") or a rate ("816 KB/s") at `label-14`.
 pub const VALUE_W: f64 = 68.0;
@@ -126,7 +129,8 @@ const TRACK: Color = ds::GRAY_ALPHA_400;
 /// A meter of discrete ticks: as many lit as the share they stand for.
 pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
     let lit = if fraction <= 0.0 { 0 } else { (fraction.min(1.0) * TICKS as f64).ceil() as usize }.min(TICKS);
-    let tick = |i: usize| Rect::new(x + i as f64 * 4.0, cy - 7.0, 2.0, 14.0);
+    let tick = |i: usize| Rect::new(x + i as f64 * 4.0, cy - TICK_H / 2.0, 2.0, TICK_H);
+    let _whole = crate::ui::guides::note_whole(Rect::new(x, cy - TICK_H / 2.0, METER_W, TICK_H), "meter");
     ui.p.fill_rounds((0..lit).map(tick), 1.0, color.alpha(alpha));
     ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, TRACK.alpha(alpha));
 }
@@ -189,17 +193,46 @@ fn small_icon(full: &NSImage, points: f64) -> Option<Retained<NSImage>> {
     Some(image)
 }
 
-/// An app's icon; background services and icon-less helpers get a quiet glyph instead.
+/// An app's icon; background services and icon-less helpers get a quiet glyph instead, drawn as
+/// an icon of the same size so its box is a bundle icon's box (`placeholder_icon`).
 pub fn app_icon(ui: &Ui, bundle: Option<&str>, x: f64, cy: f64, size: f64) {
-    if let Some(img) = bundle.and_then(|b| bundle_icon(b, size)) {
+    if let Some(img) = bundle.and_then(|b| bundle_icon(b, size)).or_else(|| placeholder_icon(size)) {
         ui.p.image(&img, Rect::new(x, cy - size / 2.0, size, size), 1.0);
-        return;
     }
-    let s = size * 0.9;
-    let r = Rect::new(x + (size - s) / 2.0, cy - s / 2.0, s, s);
-    ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_100);
-    ui.p.stroke_round(r, material::BASE_RADIUS, ds::GRAY_400, 1.0);
-    ui.p.symbol("gearshape.fill", icon::SMALL, ds::GRAY_900, Point::new(r.mid_x(), r.mid_y()));
+}
+
+thread_local! {
+    /// The glyph for an app without an icon, at each size and in each theme it is drawn in.
+    static PLACEHOLDERS: RefCell<HashMap<(u64, bool), Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
+}
+
+/// The quiet glyph standing in for an app's icon, as one bitmap `points` across at Retina
+/// resolution: a tile as big as the one inside a bundle's icon (824 of its 1,024 points, rounded
+/// as the tile is) with the glyph as tall as the meters beside it, and the same clear margin
+/// around it, so it lines up with real icons as one of them would.
+fn placeholder_icon(points: f64) -> Option<Retained<NSImage>> {
+    let key = (points.to_bits(), crate::ui::theme::is_dark());
+    if let Some(i) = PLACEHOLDERS.with(|c| c.borrow().get(&key).cloned()) {
+        return i;
+    }
+    let size = NSSize::new(points, points);
+    let pixels = (points * 2.0).round().max(1.0) as isize;
+    let image = crate::ui::paint::bitmap(pixels, pixels, Some(size), |_| {
+        let p = crate::ui::paint::Painter::new(false);
+        let s = (points * 0.8).round();
+        let r = Rect::new((points - s) / 2.0, (points - s) / 2.0, s, s);
+        let radius = (s * 0.225).round();
+        p.fill_round(r, radius, ds::GRAY_100);
+        p.stroke_round(r, radius, ds::GRAY_400, 1.0);
+        p.symbol("gearshape.fill", points / 2.0, ds::GRAY_900, Point::new(r.mid_x(), r.mid_y()));
+    })
+    .map(|rep| {
+        let image = NSImage::initWithSize(NSImage::alloc(), size);
+        image.addRepresentation(&rep);
+        image
+    });
+    PLACEHOLDERS.with(|c| c.borrow_mut().insert(key, image.clone()));
+    image
 }
 
 // MARK: Top apps
@@ -293,20 +326,19 @@ pub enum Lead<'a> {
 }
 
 impl Lead<'_> {
-    /// How far in from the row's edge its name starts.
-    pub fn inset(&self) -> f64 {
-        match self {
-            Lead::Dot(_) => 22.0,
-            _ => 30.0,
-        }
-    }
+    /// The box every lead is centred in at a row's leading edge: an app icon's 20 points, so a
+    /// table mixing icons, symbols and dots keeps one edge for its names (`NAME_INSET`).
+    pub const BOX: f64 = 20.0;
+    /// How far in from the row's edge its name starts, whatever leads it.
+    pub const NAME_INSET: f64 = Self::BOX + 10.0;
 
-    /// Draws the lead at the row's edge, centred on `mid`.
+    /// Draws the lead in its box at the row's edge, centred on `mid`.
     pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
+        let centre = Point::new(x + Self::BOX / 2.0, mid);
         match *self {
-            Lead::App(bundle) => app_icon(ui, bundle, x, mid, 20.0),
-            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, ds::GRAY_900, Point::new(x + 10.0, mid)),
-            Lead::Dot(c) => dot(ui, Point::new(x + 5.0, mid), c),
+            Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
+            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, ds::GRAY_900, centre),
+            Lead::Dot(c) => dot(ui, centre, c),
         }
     }
 }
@@ -345,6 +377,7 @@ pub fn draw_cells(ui: &Ui, cells: &[Cell], x: f64, y: f64, h: f64, gap: f64, typ
     for c in cells {
         match c {
             Cell::Figure(f) => figure_cell(ui, f, cx, y + h / 2.0, typo),
+            Cell::Text(text, _, _) if text.is_empty() => {}
             Cell::Text(text, ink, w) => {
                 ui.p.text_in(text, typo, *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
             }
@@ -408,10 +441,16 @@ pub fn table_row(ui: &mut Ui, row: Row, x: f64, y: f64, w: f64) -> f64 {
     let rh = metrics::LIST_ROW;
     let mid = y + rh / 2.0;
     list_row(ui, &row.key, x, y, w, row.click);
-    let name_x = x + row.lead.inset();
+    let name_x = x + Lead::NAME_INSET;
     let right = x + w - row.trailing;
     let cells_x = right - cells_width(&row.cells, row.gap);
-    let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x - name_x - COLUMN_GAP };
+    // A leading words cell is right-aligned in its column: the name and the aside may run on
+    // until its words begin, not only to the column's edge.
+    let slack = match row.cells.first() {
+        Some(Cell::Text(text, _, cw)) => (cw - ui.p.text_width(text, Typo::LABEL_14)).max(0.0),
+        _ => 0.0,
+    };
+    let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x + slack - name_x - COLUMN_GAP };
     match &row.tip {
         Some(t) => ui.tip(t),
         None => tip_if_cut(ui, row.name, Typo::LABEL_14, room),
@@ -435,7 +474,7 @@ pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Act
             sort_head(ui, &format!("{key}.name"), "Name", by_name, true, name_x, y, click);
         }
         None => {
-            ui.p.text("Name", Typo::LABEL_13, ds::GRAY_900, name_x, y + (20.0 - line_height(Typo::LABEL_13)) / 2.0);
+            ui.p.text_in("Name", Typo::LABEL_13, ds::GRAY_900, Rect::new(name_x, y, (cols_x - COLUMN_GAP - name_x).max(0.0), HEAD_ROW), Align::Left, Truncate::Tail);
         }
     }
     for (i, c) in COLUMNS.iter().enumerate() {
@@ -564,7 +603,7 @@ pub fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
     if ui.dry() {
         return;
     }
-    let tick_h = 14.0;
+    let _whole = crate::ui::guides::note_whole(Rect::new(x, mid - TICK_H / 2.0, w, TICK_H), "strip");
     // Flush with the column at both ends, the ticks about four points apart, each on a whole
     // device pixel so none of them blurs.
     let n = ((w + 2.0) / 4.0).round().max(2.0) as usize;
@@ -579,14 +618,16 @@ pub fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
     for i in 0..n {
         let at = (i as f64 + 0.5) / n as f64;
         let color = ends.iter().position(|e| at < *e).map_or(TRACK, |k| parts[k].1);
-        ui.p.fill_round(Rect::new(x + (i as f64 * step * 2.0).round() / 2.0, mid - tick_h / 2.0, 2.0, tick_h), 1.0, color);
+        ui.p.fill_round(Rect::new(x + (i as f64 * step * 2.0).round() / 2.0, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
     }
 }
 
 // MARK: Tables
 
 /// The height of a `table_head`.
-pub const TABLE_HEAD_H: f64 = 20.0 + 6.0 + 1.0 + 4.0;
+/// Its names' middle then sits `LIST_PITCH` above the first row's, on the rows' own grid, so a
+/// head lines up with the rows of a list beside it.
+pub const TABLE_HEAD_H: f64 = HEAD_ROW + 6.0 + 1.0 + 5.0;
 
 /// How many rows run about as long as `h`, so a list beside a column ends level with it.
 pub fn rows_level_with(h: f64) -> usize {
@@ -596,24 +637,28 @@ pub fn rows_level_with(h: f64) -> usize {
 /// A table's head, as the Apps page and the Overview draw it: quiet column names over a
 /// hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
 pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> f64 {
-    let h = 20.0;
+    let h = HEAD_ROW;
     let typo = Typo::LABEL_13;
-    let ch = line_height(typo);
-    ui.p.text(left, typo, ds::GRAY_900, x, y + (h - ch) / 2.0);
+    let left_w = if right.is_some() { w - COLUMN_W - COLUMN_GAP } else { w };
+    ui.p.text_in(left, typo, ds::GRAY_900, Rect::new(x, y, left_w.max(0.0), h), Align::Left, Truncate::Tail);
     if let Some(r) = right {
         // Over the figure column's meter, where the Apps page puts it.
-        ui.p.text(r, typo, ds::GRAY_900, x + w - COLUMN_W, y + (h - ch) / 2.0);
+        ui.p.text_in(r, typo, ds::GRAY_900, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Left, Truncate::Tail);
     }
     rule(ui, x, y + h + 6.0, w);
     TABLE_HEAD_H
 }
+
+/// The row a table's column names are centred in, at the top of a `table_head`.
+pub const HEAD_ROW: f64 = 20.0;
 
 /// `table_head` with a figure quietly after the table's name, as the CPU page heads each kind
 /// of core with its average. Returns the height, and the width of the name and figure.
 pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> (f64, f64) {
     let typo = Typo::LABEL_13;
     let nw = ui.p.text_width(name, typo);
-    let aw = ui.p.text(after, typo, ds::GRAY_1000, x + nw + 8.0, y + (20.0 - line_height(typo)) / 2.0);
+    // The same size as the name, so centred in the head's row it shares the name's baseline.
+    let aw = ui.p.text_in(after, typo, ds::GRAY_1000, Rect::new(x + nw + 8.0, y, ui.p.text_width(after, typo), HEAD_ROW), Align::Left, Truncate::Tail);
     (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
 }
 
@@ -636,6 +681,21 @@ pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, item
     head + if body > 0.0 || empty.is_empty() { body } else { quiet_row(ui, empty, x, y + head, w) }
 }
 
+/// Blocks one under another, `SECTION_GAP` apart, an empty one leaving no gap. They are never
+/// pushed down to the grid of a list beside them: the empty band that leaves reads as a
+/// mistake, rows a little off the next column's don't. Returns the height.
+pub fn table_stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64 {
+    let mut cy = y;
+    for block in blocks {
+        let top = if cy > y { cy + metrics::SECTION_GAP } else { cy };
+        let h = block(ui, x, top, w);
+        if h > 0.0 {
+            cy = top + h;
+        }
+    }
+    cy - y
+}
+
 /// Facts as a table on the app list's grid: each name quiet on the left, its value on the right.
 pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
     table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| {
@@ -647,37 +707,37 @@ pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y
     })
 }
 
-/// A supporting figure for the headline row: its name (`label-14`, secondary), the figure under
-/// it (`heading-24`), right-aligned to `x_right`. Returns its width.
-pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_right: f64, y: f64) -> f64 {
-    let lh = line_height(STAT_LABEL);
-    let vh = line_height(STAT_VALUE);
+/// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure
+/// (`heading-24`), right-aligned to `x_right`, the figure standing on `baseline` and the name on
+/// its own baseline the two lines' pitch above. Returns its width.
+pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_right: f64, baseline: f64) -> f64 {
     let w = ui.p.text_width(label, STAT_LABEL).max(ui.p.text_width(value, STAT_VALUE));
-    ui.p.text_in(label, STAT_LABEL, ds::GRAY_900, Rect::new(x_right - w, y, w, lh), Align::Right, Truncate::Tail);
-    ui.p.text_in(value, STAT_VALUE, ds::GRAY_1000, Rect::new(x_right - w, y + lh + size::UNIT, w, vh), Align::Right, Truncate::Tail);
+    // As two lines stack: the name's line, a unit's gap, the figure's line.
+    let pitch = line_height(STAT_LABEL) + size::UNIT + paint::baseline(STAT_VALUE) - paint::baseline(STAT_LABEL);
+    let label_baseline = baseline - pitch;
+    let column = Rect::new(x_right - w, label_baseline, w, 0.0);
+    ui.p.text_at_baseline(label, STAT_LABEL, ds::GRAY_900, column, label_baseline, Align::Right, Truncate::Tail);
+    ui.p.text_at_baseline(value, STAT_VALUE, ds::GRAY_1000, column, baseline, Align::Right, Truncate::Tail);
     if let Some(t) = tip {
-        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, y, w, lh + size::UNIT + vh), None);
+        let top = label_baseline - paint::baseline(STAT_LABEL);
+        let bottom = baseline - paint::baseline(STAT_VALUE) + line_height(STAT_VALUE);
+        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, top, w, bottom - top), None);
         ui.tip(t);
     }
     w
 }
 
-/// The height of a `side_stat`.
-pub fn side_stat_height() -> f64 {
-    line_height(STAT_LABEL) + size::UNIT + line_height(STAT_VALUE)
-}
-
 /// A supporting figure's name and value: the same pair as an Overview tile's.
 const STAT_LABEL: Typo = Typo::LABEL_14;
-const STAT_VALUE: Typo = Typo::HEADING_24.figure();
+const STAT_VALUE: Typo = Typo::HEADING_24;
 
-/// The range choices, as Geist's secondary tabs (sibling views of one page), ending at `x_right`.
+/// The range choices, as the same Geist switch Settings uses for a choice, ending at `x_right`.
 /// Returns its width.
 pub fn range_tabs(ui: &mut Ui, page: Page, ranges: &[ChartRange], x_right: f64, y: f64, current: ChartRange) -> f64 {
     let labels: Vec<String> = ranges.iter().map(|r| r.raw().to_string()).collect();
     let selected = ranges.iter().position(|r| *r == current).unwrap_or(0);
     let ranges = ranges.to_vec();
-    tabs_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + size::SMALL / 2.0, &labels, selected, move |i| {
+    segments_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + size::SMALL / 2.0, &labels, selected, move |i| {
         let range = ranges[i];
         action(move |app: &mut App| {
             app.store.ranges.insert(page, range);

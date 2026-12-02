@@ -3,6 +3,7 @@
 //! so a layout can be worked out with the same code that draws it.
 
 use super::font::font;
+use super::guides;
 use super::geom::{Point, Rect};
 use super::theme::{Color, Typo, TypoKey};
 use objc2::rc::Retained;
@@ -10,7 +11,7 @@ use objc2::AnyThread;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSBezierPath, NSColor, NSCompositingOperation, NSFont, NSFontAttributeName,
-    NSBaselineOffsetAttributeName, NSForegroundColorAttributeName, NSGradient, NSGraphicsContext, NSImage, NSKernAttributeName,
+    NSBaselineOffsetAttributeName, NSForegroundColorAttributeName, NSGradient, NSGraphicsContext, NSImage,
     NSLineBreakMode, NSLineCapStyle, NSLineJoinStyle, NSMutableParagraphStyle, NSParagraphStyleAttributeName,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSString};
@@ -199,6 +200,11 @@ thread_local! {
     static TEXT: std::cell::RefCell<TextCache> = std::cell::RefCell::new(TextCache::default());
 }
 
+/// Empties the text cache, once text is set in another style of the typeface.
+pub fn forget_text() {
+    TEXT.with(|c| *c.borrow_mut() = TextCache::default());
+}
+
 fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
     TEXT.with(|c| {
         let mut c = c.borrow_mut();
@@ -209,7 +215,7 @@ fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
     })
 }
 
-/// Text attributes: the style's face and letter spacing, a colour, and how a line ends. With
+/// Text attributes: the style's face, a colour, and how a line ends. With
 /// `wrapped`, lines take the style's full line height, the glyphs centred in each.
 fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align, wrapped: bool) -> Retained<NSDictionary<NSString, AnyObject>> {
     let key = (typo.key(), color.now().map(f64::to_bits), truncate, align, wrapped);
@@ -219,13 +225,12 @@ fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align
     let f: Retained<NSFont> = font(typo);
     let c: Retained<NSColor> = color.ns();
     let style = paragraph_style(truncate, align, wrapped.then_some(typo.line));
-    let kern = NSNumber::new_f64(typo.tracking);
     // A fixed line puts what it adds above the glyphs; raising them by half of it centres them.
     let raise = NSNumber::new_f64(if wrapped { half_leading(typo) } else { 0.0 });
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
         NSDictionary::from_slices(
-            &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSKernAttributeName, NSBaselineOffsetAttributeName],
-            &[f.as_ref() as &AnyObject, c.as_ref() as &AnyObject, style.as_ref() as &AnyObject, kern.as_ref() as &AnyObject, raise.as_ref() as &AnyObject],
+            &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSBaselineOffsetAttributeName],
+            &[f.as_ref() as &AnyObject, c.as_ref() as &AnyObject, style.as_ref() as &AnyObject, raise.as_ref() as &AnyObject],
         )
     };
     with_text_cache(|c| c.attributes.insert(key, attrs.clone()));
@@ -278,6 +283,67 @@ pub fn ascender(typo: Typo) -> f64 {
 /// How far the baseline sits below `y` for text drawn by `Painter::text` at `y`.
 pub fn baseline(typo: Typo) -> f64 {
     half_leading(typo) + ascender(typo)
+}
+
+/// The height of a face's capitals: the part of a line the eye takes as its middle.
+pub fn cap_height(typo: Typo) -> f64 {
+    font(typo).capHeight()
+}
+
+/// Where `text_in` puts the baseline of a line in `r`: its capitals' middle on the box's middle
+/// (to the half point), so text of any size centres on the same line as an icon or a control
+/// beside it. Centring the face's whole glyph box instead sets the capitals a point low, and
+/// text of two sizes a point apart.
+pub fn centred_baseline(r: Rect, typo: Typo) -> f64 {
+    ((r.mid_y() + cap_height(typo) / 2.0) * 2.0).round() / 2.0
+}
+
+fn align_edge(r: Rect, align: Align) -> f64 {
+    match align {
+        Align::Left => r.x,
+        Align::Center => r.mid_x(),
+        Align::Right => r.max_x(),
+    }
+}
+
+/// Draws a large rounded rectangle's shape in nine pieces instead of one, for the same pixels in
+/// a fraction of the time: Core Graphics works out a shape's coverage across every row of its
+/// whole box, so a one-point ring around a card cost as much as filling the card. `draw` paints
+/// the whole shape, and is clipped in turn to each corner and each side, `reach` deep from the
+/// edge of `r`; `inside` fills what lies further in, if anything does (a fill, not a ring).
+///
+/// The cuts are on whole points, which are whole pixels at every scale a Mac draws at, so no
+/// pixel is shared between two pieces. A stroke's pixels come out exactly as drawn whole; a
+/// fill's do only when its own edges are on whole points too (`fill_round` checks).
+/// Returns false, drawing nothing, when the shape is too small for pieces to save anything.
+fn in_pieces(r: Rect, reach: f64, draw: impl Fn(), inside: Option<impl Fn(Rect)>) -> bool {
+    let (x0, y0, x1, y1) = (r.x.floor(), r.y.floor(), r.max_x().ceil(), r.max_y().ceil());
+    let (left, top) = ((r.x + reach).ceil(), (r.y + reach).ceil());
+    let (right, bottom) = ((r.max_x() - reach).floor(), (r.max_y() - reach).floor());
+    // Below a few thousand square points, the pieces' own cost is more than they save.
+    if right - left < 16.0 || bottom - top < 16.0 || r.w * r.h < 4000.0 {
+        return false;
+    }
+    let cells = [
+        Rect::new(x0, y0, left - x0, top - y0),
+        Rect::new(left, y0, right - left, top - y0),
+        Rect::new(right, y0, x1 - right, top - y0),
+        Rect::new(x0, top, left - x0, bottom - top),
+        Rect::new(right, top, x1 - right, bottom - top),
+        Rect::new(x0, bottom, left - x0, y1 - bottom),
+        Rect::new(left, bottom, right - left, y1 - bottom),
+        Rect::new(right, bottom, x1 - right, y1 - bottom),
+    ];
+    for cell in cells {
+        NSGraphicsContext::saveGraphicsState_class();
+        NSBezierPath::clipRect(cell.ns());
+        draw();
+        NSGraphicsContext::restoreGraphicsState_class();
+    }
+    if let Some(inside) = inside {
+        inside(Rect::new(left, top, right - left, bottom - top));
+    }
+    true
 }
 
 pub struct Painter {
@@ -338,6 +404,7 @@ impl Painter {
         if self.dry || color.is_clear() {
             return;
         }
+        guides::note_box(r, "fill");
         color.ns().setFill();
         NSBezierPath::fillRect(r.ns());
     }
@@ -346,7 +413,15 @@ impl Painter {
         if self.dry || color.is_clear() {
             return;
         }
-        self.fill(&Path::round(r, radius), color);
+        guides::note_box(r, "round");
+        let path = Path::round(r, radius);
+        color.ns().setFill();
+        // A fill whose edges fall between pixels is drawn whole: clipped, its edges' partial
+        // coverage rounds a step differently. A ring keeps every pixel either way.
+        let on_points = [r.x, r.y, r.max_x(), r.max_y()].iter().all(|v| v.fract() == 0.0);
+        if !(on_points && in_pieces(r, radius, || path.0.fill(), Some(|inside: Rect| NSBezierPath::fillRect(inside.ns())))) {
+            path.0.fill();
+        }
     }
     /// Several rounded rectangles of one colour, filled as one shape.
     pub fn fill_rounds(&self, rects: impl IntoIterator<Item = Rect>, radius: f64, color: Color) {
@@ -354,9 +429,14 @@ impl Painter {
             return;
         }
         let path = Path::new();
+        let mut union: Option<Rect> = None;
         for r in rects {
+            union = Some(union.map_or(r, |u| u.union(r)));
             let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
             path.0.appendBezierPathWithRoundedRect_xRadius_yRadius(r.ns(), radius, radius);
+        }
+        if let Some(u) = union {
+            guides::note_box(u, "rounds");
         }
         self.fill(&path, color);
     }
@@ -386,19 +466,25 @@ impl Painter {
         if self.dry {
             return;
         }
+        guides::note_box(r, "stroke");
         let half = width / 2.0;
         let inner = r.inset(half, half);
         let path = Path::round(inner, (radius - half).max(0.0));
         color.ns().setStroke();
         path.0.setLineWidth(width);
-        path.0.stroke();
+        // The ink lies within `width` of the edge, and the corners curve within `radius` of it.
+        if !in_pieces(r, radius.max(width), || path.0.stroke(), None::<fn(Rect)>) {
+            path.0.stroke();
+        }
     }
 
     pub fn circle(&self, center: Point, radius: f64, color: Color) {
         if self.dry {
             return;
         }
-        self.fill(&Path::oval(Rect::new(center.x - radius, center.y - radius, radius * 2.0, radius * 2.0)), color);
+        let r = Rect::new(center.x - radius, center.y - radius, radius * 2.0, radius * 2.0);
+        guides::note_mark(r, "circle");
+        self.fill(&Path::oval(r), color);
     }
 
     /// A one-point hairline across, on whole pixels so it is sharp.
@@ -476,19 +562,40 @@ impl Painter {
     pub fn text(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64) -> f64 {
         let (w, _) = text_size(text, typo);
         if !self.dry {
+            guides::note_text(text, x, y + baseline(typo), "baseline");
             attributed(text, typo, color, None, Align::Left).drawAtPoint(Point::new(x, y + half_leading(typo)).ns());
         }
         w
     }
 
-    /// One line of text vertically centred in `r`, aligned and truncated to fit its width.
+    /// One line of text vertically centred in `r` (`centred_baseline`), aligned and truncated to
+    /// fit its width. For the separate pieces of a row: a name, a figure at its end, a button's
+    /// label. Text read on with other text goes on that text's baseline (`text_at_baseline`).
     pub fn text_in(&self, text: &str, typo: Typo, color: Color, r: Rect, align: Align, truncate: Truncate) -> f64 {
-        let (w, h) = text_size(text, typo);
+        let w = text_size(text, typo).0;
         if !self.dry {
-            let y = r.y + ((r.h - h) / 2.0).round();
-            attributed(text, typo, color, Some(truncate), align).drawInRect(Rect::new(r.x, y, r.w, h).ns());
+            guides::note_text(text, align_edge(r, align), r.mid_y(), "middle");
+            self.draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
         }
         w.min(r.w)
+    }
+
+    /// One line of text with its baseline at `baseline`, across `r`'s width (its height is
+    /// ignored), aligned and truncated to fit. For text read on with other text in another size:
+    /// a figure's unit, the number after a name, a caption on a heading's line.
+    pub fn text_at_baseline(&self, text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) -> f64 {
+        let w = text_size(text, typo).0;
+        if !self.dry {
+            guides::note_text(text, align_edge(r, align), baseline, "baseline");
+            self.draw_line(text, typo, color, r, baseline, align, truncate);
+        }
+        w.min(r.w)
+    }
+
+    fn draw_line(&self, text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) {
+        let h = text_size(text, typo).1;
+        let y = baseline - ascender(typo);
+        attributed(text, typo, color, Some(truncate), align).drawInRect(Rect::new(r.x, y, r.w, h).ns());
     }
 
     /// Wrapped text within a width. Returns the height used. `max_lines` of 0 means no limit.
@@ -516,6 +623,7 @@ impl Painter {
             } else {
                 opts
             };
+            guides::note_text(text, x, y + baseline(typo), "baseline");
             let t = attributed_as(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left, true);
             t.drawWithRect_options_context(Rect::new(x, y, w, h).ns(), opts, None);
         }
@@ -527,6 +635,7 @@ impl Painter {
         if self.dry {
             return;
         }
+        guides::note_mark(r, "image");
         unsafe {
             image.drawInRect_fromRect_operation_fraction_respectFlipped_hints(
                 r.ns(),
@@ -554,9 +663,69 @@ pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSi
         rep.setSize(size);
     }
     let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    // What is drawn into a picture is not on the page, wherever its own origin puts it.
+    let _mute = guides::mute();
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&ctx));
     draw(&ctx);
     NSGraphicsContext::restoreGraphicsState_class();
     Some(rep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::theme::Color;
+
+    /// The pixels of shapes drawn by `draw` over an opaque ground, at `scale` pixels a point.
+    fn pixels(scale: f64, draw: impl FnOnce(&Painter)) -> Vec<u8> {
+        let (w, h) = (400.0, 300.0);
+        let rep = bitmap((w * scale) as isize, (h * scale) as isize, Some(objc2_foundation::NSSize::new(w, h)), |_| {
+            let p = Painter::new(false);
+            Color::rgba(0.95, 0.95, 0.95, 1.0).ns().setFill();
+            NSBezierPath::fillRect(Rect::new(0.0, 0.0, w, h).ns());
+            draw(&p);
+        })
+        .expect("a bitmap");
+        let len = (rep.bytesPerRow() * rep.pixelsHigh()) as usize;
+        unsafe { std::slice::from_raw_parts(rep.bitmapData(), len) }.to_vec()
+    }
+
+    /// Cards and controls as pages draw them: on whole points and off them, translucent or not,
+    /// rings of one and four points.
+    const SHAPES: [(Rect, f64, f64); 5] = [
+        (Rect { x: 20.0, y: 20.0, w: 300.0, h: 120.0 }, 12.0, 1.0),
+        (Rect { x: 10.5, y: 150.25, w: 250.75, h: 90.5 }, 8.0, 1.0),
+        (Rect { x: 40.25, y: 30.75, w: 140.5, h: 200.25 }, 6.5, 4.0),
+        (Rect { x: 200.0, y: 160.0, w: 180.0, h: 120.0 }, 0.0, 1.0),
+        (Rect { x: 300.5, y: 10.5, w: 60.0, h: 60.0 }, 30.0, 2.0),
+    ];
+
+    #[test]
+    fn large_rounded_shapes_drawn_in_pieces_keep_every_pixel() {
+        let colors = [Color::rgba(0.1, 0.2, 0.3, 1.0), Color::rgba(0.9, 0.1, 0.2, 0.45)];
+        for scale in [1.0, 2.0] {
+            for color in colors {
+                let pieces = pixels(scale, |p| {
+                    for (r, radius, width) in SHAPES {
+                        p.fill_round(r, radius, color);
+                        p.stroke_round(r, radius, color.alpha(0.6), width);
+                    }
+                });
+                let whole = pixels(scale, |_| {
+                    for (r, radius, width) in SHAPES {
+                        color.ns().setFill();
+                        Path::round(r, radius).0.fill();
+                        let half = width / 2.0;
+                        let ring = Path::round(r.inset(half, half), (radius - half).max(0.0));
+                        color.alpha(0.6).ns().setStroke();
+                        ring.0.setLineWidth(width);
+                        ring.0.stroke();
+                    }
+                });
+                let differ = pieces.iter().zip(&whole).filter(|(a, b)| a != b).count();
+                assert_eq!(differ, 0, "{differ} bytes differ at {scale}x");
+            }
+        }
+    }
 }

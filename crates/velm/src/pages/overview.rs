@@ -8,7 +8,7 @@ use crate::store::AppMetric;
 use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{line_height, Path};
+use crate::ui::paint::{baseline, line_height, Align, Path, Truncate};
 use crate::ui::theme::{ds, material, metrics, pressure_severity, role, severity_color, severity_text, Color, Typo};
 use crate::ui::widgets::{self, card, card_surface, heading, quiet_row, row_button};
 use velm_core::link::PageId as Page;
@@ -29,7 +29,7 @@ fn overview_metric() -> AppMetric {
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     cy += verdict(app, ui, x, cy, w);
-    cy += 26.0;
+    cy += metrics::SECTION_GAP;
     cy += readings(app, ui, x, cy, w);
     cy += metrics::GAP;
     cy += busiest(app, ui, x, cy, w);
@@ -62,8 +62,8 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if warnings.len() > 1 {
         let text = if warnings.len() == 2 { "1 more active alert".to_string() } else { format!("{} more active alerts", warnings.len() - 1) };
         // Listed under the busiest apps, in the alerts.
-        ui.p.text(&text, Typo::COPY_16, ds::GRAY_900, x + 22.0, y + h + 8.0);
-        h += 8.0 + line_height(Typo::COPY_16);
+        ui.p.text(&text, Typo::COPY_14, ds::GRAY_900, x + 22.0, y + h + 8.0);
+        h += 8.0 + line_height(Typo::COPY_14);
     }
     h
 }
@@ -111,7 +111,7 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, calm()));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
-    let h = 16.0 + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;
+    let h = pad + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;
     if ui.dry() {
         return h;
     }
@@ -131,14 +131,16 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         // edge, and a long figure must not run into the next one.
         ui.p.save();
         ui.p.clip(Rect::new(c.x + 0.5, c.y, c.w - 0.5, c.h));
-        let mut ty = c.y + 16.0;
+        // The card's own padding above the name, as `card` pads the busiest apps below it.
+        let mut ty = c.y + pad;
         ui.p.text(item.label, TILE_LABEL, ds::GRAY_900, c.x + pad, ty);
         ty += line_height(TILE_LABEL) + 4.0;
         let ink = item.alert.map_or(ds::GRAY_1000, severity_text);
         let vw = ui.p.text(&item.value, TILE_VALUE, ink, c.x + pad, ty);
         if let Some(a) = item.aside.as_ref().filter(|a| vw + 8.0 + ui.p.text_width(a, TILE_LABEL) <= c.w - pad * 2.0) {
-            let base = crate::ui::paint::baseline(TILE_VALUE) - crate::ui::paint::baseline(TILE_LABEL);
-            ui.p.text(a, TILE_LABEL, ds::GRAY_900, c.x + pad + vw + 8.0, ty + base);
+            // Read on from the figure ("43.48% 10.44 GB"): on its baseline.
+            let ax = c.x + pad + vw + 8.0;
+            ui.p.text_at_baseline(a, TILE_LABEL, ds::GRAY_900, Rect::new(ax, ty, c.max_x() - pad - ax, line_height(TILE_VALUE)), ty + baseline(TILE_VALUE), Align::Left, Truncate::Tail);
         }
         ty += line_height(TILE_VALUE) + 12.0;
         live_line(ui, &format!("overview.line.{}", item.label), &item.trend, &item.zones, item.min_span, Rect::new(c.x, ty, c.w, line_h));
@@ -151,7 +153,7 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// A reading tile's name (`label-14`, secondary) and its figure (`heading-24`): the same pair as
 /// a page's supporting figures (`common::side_stat`).
 const TILE_LABEL: Typo = Typo::LABEL_14;
-const TILE_VALUE: Typo = Typo::HEADING_24.figure();
+const TILE_VALUE: Typo = Typo::HEADING_24;
 
 /// The last minute and a half as one unbroken stepped line (each reading holds until the next)
 /// over a soft fill, each stretch in the colour of its zone, the latest reading at the right

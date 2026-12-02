@@ -62,6 +62,15 @@ fn main() {
     let mut disk = DiskSampler::default();
     time("disk (throughput)", || keep(disk.sample(1.0, sys::now())));
     time("disk volumes (every 20 s)", || keep(velm_core::disk::read_volumes()));
+    // The same, with what can be purged taken from the last ask, as with the window closed.
+    let mut volumes_only = DiskSampler::default();
+    volumes_only.purgeable_interval = f64::INFINITY;
+    volumes_only.sample(1.0, sys::now());
+    let mut volume_clock = 0.0;
+    time("  without asking what can be purged", || {
+        volume_clock += 21.0;
+        keep(volumes_only.sample(1.0, sys::now() + volume_clock))
+    });
     let mut network = NetworkSampler::default();
     time("network (throughput)", || keep(network.sample(1.0, sys::now())));
     let mut battery = BatterySampler::default();
@@ -105,7 +114,7 @@ fn main() {
     time("what keeps the Mac awake", || keep(sleep::current_blockers()));
 
     println!();
-    let hidden = SamplerOptions { process_interval: 5.0, restricted_interval: 10.0, sensor_interval: 30.0, ..SamplerOptions::default() };
+    let hidden = SamplerOptions { process_interval: 5.0, restricted_interval: 10.0, sensor_interval: 30.0, purgeable_interval: 300.0, ..SamplerOptions::default() };
     let open = SamplerOptions { sensor_interval: 5.0, ..SamplerOptions::default() };
     let developer = SamplerOptions { developer: true, ..open.clone() };
     for (name, options) in [("whole sample, menu bar only", hidden), ("whole sample, window open", open), ("whole sample, Developer page", developer)] {

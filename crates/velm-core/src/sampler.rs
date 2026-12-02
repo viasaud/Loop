@@ -37,6 +37,9 @@ pub struct SamplerOptions {
     pub chip: Option<ChipPart>,
     /// Which sensors to read: every one only for the Sensors page.
     pub sensors: SensorScope,
+    /// The least time between two asks for what each volume could purge, the costly part of
+    /// reading free space: often while the window shows free space, seldom for the alert alone.
+    pub purgeable_interval: f64,
 }
 
 impl Default for SamplerOptions {
@@ -50,6 +53,7 @@ impl Default for SamplerOptions {
             smc_interval: 30.0,
             chip: None,
             sensors: SensorScope::Chip,
+            purgeable_interval: 20.0,
         }
     }
 }
@@ -113,6 +117,7 @@ impl Sampler {
         s.cpu = self.cpu.sample();
         s.memory = self.memory.sample();
         s.gpu = self.gpu.sample();
+        self.disk.purgeable_interval = options.purgeable_interval;
         s.disk = self.disk.sample(interval, now);
         s.network = self.network.sample(interval, now);
         s.sensors = self.sensors.sample(now, options.sensor_interval, options.smc_interval, options.sensors);

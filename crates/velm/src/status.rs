@@ -248,9 +248,9 @@ fn image_now(look: &Look) -> Retained<NSImage> {
 /// A reading's tile: up to three letters stacked down its left, and a gauge filled to its
 /// fraction on the right.
 fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fill: Color) {
-    // The menu bar's 22 points leave room for letters smaller than any Geist class: Geist Mono
-    // at its bold weight, the one place Velm steps outside the type scale.
-    let typo = Typo { size: 7.0, line: 7.0, weight: 700, ..Typo::LABEL_12_MONO };
+    // The menu bar's 22 points leave room for letters smaller than any Geist class: bold, the
+    // one place Velm steps outside the type scale.
+    let typo = Typo { size: 7.0, line: 7.0, weight: 700, ..Typo::LABEL_12 };
     let label_font = font(typo);
     let bottom = (HEIGHT - GAUGE_H) / 2.0;
     let column = SIDE - GAUGE_W - 3.0;

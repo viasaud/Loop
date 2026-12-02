@@ -15,6 +15,14 @@ pub struct DiskSampler {
     /// Read once: the drive does not change while the Mac runs.
     drive: Option<Option<DriveInfo>>,
     volumes_refreshed: Date,
+    /// The least time between two asks for what each volume could purge. The ask goes through
+    /// macOS's cache-delete service and is nearly all of a volume reading's cost (9 ms of
+    /// processor of 9.2 on an M5 Pro), while what can be purged moves slowly; in between, the
+    /// last answer is added to the free space read fresh.
+    pub purgeable_interval: f64,
+    /// What each volume could purge, by mount point, and when that was asked.
+    purgeable: Vec<(String, u64)>,
+    purgeable_refreshed: Date,
 }
 
 impl Default for DiskSampler {
@@ -28,6 +36,9 @@ impl Default for DiskSampler {
             startup: None,
             drive: None,
             volumes_refreshed: DISTANT_PAST,
+            purgeable_interval: 0.0,
+            purgeable: Vec::new(),
+            purgeable_refreshed: DISTANT_PAST,
         }
     }
 }
@@ -36,7 +47,7 @@ impl DiskSampler {
     pub fn sample(&mut self, interval: f64, now: Date) -> DiskSnapshot {
         let mut snapshot = DiskSnapshot::default();
         if now - self.volumes_refreshed > 20.0 {
-            self.volumes = read_volumes();
+            self.refresh_volumes(now);
             self.startup = read_startup_layout();
             self.volumes_refreshed = now;
         }
@@ -66,6 +77,23 @@ impl DiskSampler {
         snapshot.total_written = write.saturating_sub(self.first_write);
         snapshot
     }
+
+    /// Reads the volumes again, asking what each could purge only once `purgeable_interval`
+    /// has passed since the last ask.
+    fn refresh_volumes(&mut self, now: Date) {
+        let ask = now - self.purgeable_refreshed >= self.purgeable_interval;
+        let mut volumes = volumes(ask);
+        if ask {
+            self.purgeable = volumes.iter().map(|(path, v)| (path.clone(), v.purgeable())).collect();
+            self.purgeable_refreshed = now;
+        } else {
+            for (path, v) in &mut volumes {
+                let purgeable = self.purgeable.iter().find(|(p, _)| p == path).map_or(0, |(_, bytes)| *bytes);
+                v.available = (v.free + purgeable).min(v.total);
+            }
+        }
+        self.volumes = volumes.into_iter().map(|(_, v)| v).collect();
+    }
 }
 
 #[allow(non_upper_case_globals)]
@@ -94,6 +122,12 @@ fn resource(url: CFTypeRef, key: CFTypeRef) -> Option<Value> {
 
 /// Every mounted volume a person would see in Finder, the startup disk first.
 pub fn read_volumes() -> Vec<VolumeInfo> {
+    volumes(true).into_iter().map(|(_, v)| v).collect()
+}
+
+/// Every volume a person would see, with its mount point, the startup disk first. Without
+/// `purgeable`, what macOS could purge is not asked, and `available` is the free space alone.
+fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
     let mut result = Vec::new();
     unsafe {
         let mut mounts: *mut libc::statfs = std::ptr::null_mut();
@@ -113,11 +147,11 @@ pub fn read_volumes() -> Vec<VolumeInfo> {
                 continue;
             }
             let free = resource(url.0, kCFURLVolumeAvailableCapacityKey).and_then(|v| v.as_u64()).unwrap_or(0);
-            let important = resource(url.0, kCFURLVolumeAvailableCapacityForImportantUsageKey).and_then(|v| v.as_i64()).unwrap_or(0);
+            let important = if purgeable { resource(url.0, kCFURLVolumeAvailableCapacityForImportantUsageKey).and_then(|v| v.as_i64()).unwrap_or(0) } else { 0 };
             let available = if important > 0 { important as u64 } else { free };
             let flag = |key| matches!(resource(url.0, key), Some(Value::Bool(true)));
             let last = path.rsplit('/').find(|s| !s.is_empty()).unwrap_or("/").to_string();
-            result.push(VolumeInfo {
+            result.push((path.clone(), VolumeInfo {
                 name: resource(url.0, kCFURLVolumeNameKey).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or(last),
                 total,
                 available: available.min(total),
@@ -129,10 +163,10 @@ pub fn read_volumes() -> Vec<VolumeInfo> {
                 file_system: resource(url.0, kCFURLVolumeLocalizedFormatDescriptionKey)
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default(),
-            });
+            }));
         }
     }
-    result.sort_by(|a, b| (!a.is_boot, &a.name).cmp(&(!b.is_boot, &b.name)));
+    result.sort_by(|(_, a), (_, b)| (!a.is_boot, &a.name).cmp(&(!b.is_boot, &b.name)));
     result
 }
 

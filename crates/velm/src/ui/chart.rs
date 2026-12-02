@@ -293,6 +293,7 @@ impl TimeChart<'_> {
             return (self.height, None);
         }
         let area = Rect::new(x, y, w, self.height);
+        let _whole = crate::ui::guides::note_whole(area, "chart");
         let top_pad = line_height(AXIS) + 6.0;
         let plot = Rect::new(x, y + top_pad, w.max(1.0), (self.height - top_pad).max(1.0));
         let key = id(self.key);
@@ -369,14 +370,16 @@ impl TimeChart<'_> {
         let top_y = plot.y.round() + 0.5;
         dashed_rule(ui, plot, top_y);
         let label = axis_label(&(self.format)(view.top), view.top == 0.0);
-        let label_y = top_y - caption_h - 3.0;
-        ui.p.text(&label, AXIS, ds::GRAY_900, plot.max_x() - ui.p.text_width(&label, AXIS), label_y);
+        // The figure, the keys and their names are the pieces of one row over the top line,
+        // all centred on its middle.
+        let row = Rect::new(plot.x, top_y - caption_h - 3.0, plot.w, caption_h);
+        ui.p.text_in(&label, AXIS, ds::GRAY_900, row, Align::Right, Truncate::Tail);
         if view.series.len() > 1 {
             let mut kx = plot.x;
             for s in view.series.iter().rev() {
                 let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
-                kx += series_key(ui, color, kx, label_y + caption_h / 2.0) + 6.0;
-                kx += ui.p.text(&s.name, AXIS, ds::GRAY_1000, kx, label_y) + 16.0;
+                kx += series_key(ui, color, kx, row.mid_y()) + 6.0;
+                kx += ui.p.text_in(&s.name, AXIS, ds::GRAY_1000, Rect::new(kx, row.y, ui.p.text_width(&s.name, AXIS), row.h), Align::Left, Truncate::Tail) + 16.0;
             }
         }
     }
@@ -547,6 +550,7 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, full: f64
     if ui.dry() {
         return;
     }
+    let _whole = crate::ui::guides::note_whole(r, "step chart");
     let label_h = 20.0;
     let plot_top = r.y + label_h + 4.0;
     let plot_h = (r.max_y() - plot_top - 1.0).max(1.0);

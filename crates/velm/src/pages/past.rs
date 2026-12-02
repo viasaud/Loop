@@ -32,14 +32,18 @@ pub fn axis(ui: &mut Ui, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
     let ty = y + 10.0;
     let now_w = ui.p.text_width("now", AXIS);
     let mut last_edge = x - 8.0;
-    for (at, label) in ticks(window, start) {
-        let lx = x + (at - start) / window * w;
-        let half = ui.p.text_width(&label, AXIS) / 2.0;
-        if lx - half <= last_edge + 12.0 || lx + half >= x + w - now_w - 12.0 {
-            continue;
+    {
+        // Where the clock's names fall follows the time, not the layout.
+        let _mute = crate::ui::guides::mute();
+        for (at, label) in ticks(window, start) {
+            let lx = x + (at - start) / window * w;
+            let half = ui.p.text_width(&label, AXIS) / 2.0;
+            if lx - half <= last_edge + 12.0 || lx + half >= x + w - now_w - 12.0 {
+                continue;
+            }
+            ui.p.text(&label, AXIS, ds::GRAY_900, lx - half, ty);
+            last_edge = lx + half;
         }
-        ui.p.text(&label, AXIS, ds::GRAY_900, lx - half, ty);
-        last_edge = lx + half;
     }
     ui.p.text("now", AXIS, ds::GRAY_900, x + w - now_w, ty);
     h

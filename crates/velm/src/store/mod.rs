@@ -388,9 +388,9 @@ impl Store {
 
     // MARK: Chart ranges
 
-    /// The range a live page's chart is set to: five minutes until one is chosen, fifteen on Sensors.
+    /// The range a live page's chart is set to: one minute until one is chosen, fifteen on Sensors.
     pub fn chart_range(&self, page: Page) -> ChartRange {
-        let chosen = self.ranges.get(&page).copied().unwrap_or(if page == Page::Sensors { ChartRange::Fifteen } else { ChartRange::Five });
+        let chosen = self.ranges.get(&page).copied().unwrap_or(if page == Page::Sensors { ChartRange::Fifteen } else { ChartRange::Minute });
         // A long range the kept history no longer reaches falls back to the longest it does.
         let ranges = self.page_ranges(page);
         if ranges.contains(&chosen) || chosen.is_live() { chosen } else { ranges.last().copied().unwrap_or(ChartRange::Hour) }

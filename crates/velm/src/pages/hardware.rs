@@ -1,6 +1,6 @@
 //! The hardware pages: CPU, memory, GPU, disk, network and sensors.
 
-use super::common::{core_list, core_list_width, fact_rows, kind_table, percent_text, Figure, Kind};
+use super::common::{core_list, core_list_width, fact_rows, kind_table, percent_text, table_stack, Figure, Kind};
 use super::lead::{beside_top_apps, lead, Stat};
 use super::text::{self, flow_parts, flow_total};
 use crate::app::App;
@@ -10,7 +10,7 @@ use crate::ui::ctx::Ui;
 use crate::ui::theme::metrics;
 use crate::ui::theme::{kind, pressure_severity, role, series, severity_color, Color};
 use velm_core::insights::Severity;
-use crate::ui::widgets::{beside, stack};
+use crate::ui::widgets::beside;
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::history::{MetricKey, TimedValue};
@@ -447,13 +447,13 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     };
     let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
     // On the left the temperatures, then the lid and the light; on the right the fans, then
-    // the USB-C ports.
+    // the USB-C ports: each on the rows' grid, so the two columns' rows run level.
     let facts = surroundings(s);
     let temperatures = |ui: &mut Ui, x, y, w| temperature_table(ui, s, f, x, y, w);
     let surroundings = |ui: &mut Ui, x, y, w| if facts.is_empty() { 0.0 } else { fact_rows(ui, "Lid and light", &facts, x, y, w) };
     let fans = |ui: &mut Ui, x, y, w| fan_table(ui, s, x, y, w);
     let ports = |ui: &mut Ui, x, y, w| if s.ports.is_empty() { 0.0 } else { port_table(ui, s, x, y, w) };
-    lead_h + beside(ui, x, y + lead_h, w, metrics::MIN_COLUMN, |ui, x, y, w| stack(ui, x, y, w, &[&temperatures, &surroundings]), |ui, x, y, w| stack(ui, x, y, w, &[&fans, &ports]))
+    lead_h + beside(ui, x, y + lead_h, w, metrics::MIN_COLUMN, |ui, x, y, w| table_stack(ui, x, y, w, &[&temperatures, &surroundings]), |ui, x, y, w| table_stack(ui, x, y, w, &[&fans, &ports]))
 }
 
 /// What a port's power-delivery controller calls its partner, as a person would write it:

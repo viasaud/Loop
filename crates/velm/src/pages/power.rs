@@ -1,7 +1,7 @@
 //! The Battery page (Power on a Mac without one), laid out as the hardware pages are: the
 //! charge as one big figure over its line, then one table beside the apps behind it.
 
-use super::common::{app_row, fact_rows, kind_rows, rows, table_head, table_head_with, table_row, Cell, Figure, Kind, Lead, Row, COLUMN_W};
+use super::common::{app_row, fact_rows, kind_rows, rows, table_head, table_head_with, table_row, table_stack, Cell, Figure, Kind, Lead, Row, COLUMN_W};
 use super::lead::{beside_list, beside_top_apps, lead_over, Stat};
 use super::text::battery_status;
 use crate::app::App;
@@ -10,7 +10,7 @@ use crate::ui::chart::{time_label, time_weighted, zone_color, Scale, Series, Tim
 use crate::ui::ctx::{action, Ui};
 use crate::ui::theme::{ds, kind, metrics, role, series, Color};
 use crate::ui::theme::metrics::LIST_PITCH;
-use crate::ui::widgets::{quiet_row, stack, Block};
+use crate::ui::widgets::{quiet_row, Block};
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
 use velm_core::format as fmt;
@@ -157,7 +157,7 @@ fn left_stack(app: &App, ui: &mut Ui, first: Option<Block>, x: f64, y: f64, w: f
     let none = |_: &mut Ui, _, _, _| 0.0;
     let blockers = |ui: &mut Ui, x, y, w| blockers(app, ui, x, y, w);
     let sleep = |ui: &mut Ui, x, y, w| sleep_table(app, ui, x, y, w);
-    stack(ui, x, y, w, &[first.unwrap_or(&none), &blockers, &sleep])
+    table_stack(ui, x, y, w, &[first.unwrap_or(&none), &blockers, &sleep])
 }
 
 /// What the battery is doing now, for when there is no time on battery to show. Its condition

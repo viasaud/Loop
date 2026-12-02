@@ -1,9 +1,12 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 1180x900]
-//! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300] [--theme light] [--gallery]`
+//! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300] [--theme light]
+//! [--font kinky,condensed,300,italic,ligatures,cv01] [--gallery] [--guides]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
-//! for that many seconds; with the pages' charts over that range, in that Geist theme, and the
-//! pointer resting at that point of the page. The menu bar item and the whole window (also under
-//! a sample menu and tooltip) are saved too, then Velm quits.
+//! for that many seconds; with the pages' charts over that range, in that Geist theme and style
+//! of OpenMono, and the pointer resting at that point of the page. The menu bar item and the whole
+//! window (also under a sample menu and tooltip) are saved too, then Velm quits. With `--guides`,
+//! each picture carries a red line at every element's edge, and its list is saved beside it (see
+//! `ui::guides`).
 
 use super::delegate::arg;
 use super::{dispatch_after, post, with, App};
@@ -28,6 +31,27 @@ pub(super) fn active() -> bool {
     ACTIVE.with(Cell::get)
 }
 
+/// `--font kinky,condensed,300,italic,ligatures,cv01`: a family, a width, the weight of ordinary
+/// text, `italic`, `ligatures` and alternate letters by tag, each optional and in any order.
+fn font_arg(style: &mut crate::ui::font::Style, spec: &str) {
+    use crate::ui::font::{Family, Width, ALTERNATES, WEIGHTS};
+    for part in spec.split(',') {
+        if let Some(family) = Family::parse(part) {
+            style.family = family;
+        } else if let Some(w) = Width::parse(part) {
+            style.width = w;
+        } else if let Some(w) = WEIGHTS.iter().find(|w| w.0.to_string() == part) {
+            style.weight = w.0;
+        } else if let Some(i) = ALTERNATES.iter().position(|a| a.0 == part) {
+            style.alternates[i] = true;
+        } else if part == "italic" {
+            style.italic = true;
+        } else if part == "ligatures" {
+            style.ligatures = true;
+        }
+    }
+}
+
 /// Sets up the snapshots `args` ask for, if any. Debug builds only.
 pub(super) fn start(app: &mut App, args: &[String]) {
     if !cfg!(debug_assertions) {
@@ -45,11 +69,15 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         .unwrap_or((1180.0, 900.0));
     let only: Option<Vec<Page>> = arg(args, "--only").map(|s| s.split(',').filter_map(Page::parse).collect());
     let wait = arg(args, "--wait").and_then(|s| s.parse::<f64>().ok()).unwrap_or(10.0);
-    // `--theme light|dark` draws in that Geist theme for this run only; nothing is saved.
+    // `--theme light|dark` and `--font` (`font_arg`) draw in that Geist theme and style of
+    // OpenMono for this run only; nothing is saved.
     if let Some(t) = arg(args, "--theme") {
         app.store.settings.theme = if t == "light" { crate::settings::ThemeChoice::Light } else { crate::settings::ThemeChoice::Dark };
-        app.apply_appearance();
     }
+    if let Some(f) = arg(args, "--font") {
+        font_arg(&mut app.store.settings.font, f);
+    }
+    app.apply_appearance();
     if let Some(r) = arg(args, "--range").and_then(ChartRange::parse) {
         for p in Page::ALL {
             app.store.ranges.insert(p, r);
@@ -64,6 +92,9 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     // Read as if the window were open from the start, even with `--hidden`: a page's own
     // readings (agents, each app's traffic, every sensor) are taken only while it is on show.
     app.store.set_window_visible(true);
+    if args.iter().any(|a| a == "--guides") {
+        crate::ui::guides::enable();
+    }
     if args.iter().any(|a| a == "--gallery") {
         crate::pages::gallery::enable();
     }
@@ -127,6 +158,9 @@ impl App {
                 let rep = page.bitmapImageRepForCachingDisplayInRect(page.bounds()).unwrap_or(rep);
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
                 write_png(&rep, &path);
+                if let Some(report) = crate::ui::guides::report("page") {
+                    let _ = std::fs::write(path.replace(".png", ".guides.txt"), report);
+                }
             }
             // The whole window too, sidebar and all, on the last page saved.
             let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
@@ -135,6 +169,9 @@ impl App {
                 if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
                     view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
                     write_png(&rep, &window_path);
+                }
+                if let Some(report) = crate::ui::guides::report("sidebar") {
+                    let _ = std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report);
                 }
                 // The window again under a menu, and under a tooltip, as Velm draws them.
                 for (name, open) in overlay_samples() {

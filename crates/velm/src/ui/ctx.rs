@@ -92,6 +92,8 @@ impl<'a> Ui<'a> {
     pub fn measure(&mut self, f: impl FnOnce(&mut Ui) -> f64) -> f64 {
         let was = self.p.dry;
         self.p.dry = true;
+        // Nothing measured is on the page: it leaves no guides.
+        let _mute = super::guides::mute();
         let h = f(self);
         self.p.dry = was;
         h
