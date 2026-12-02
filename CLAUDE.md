@@ -1,0 +1,2 @@
+@AGENTS.md
+@Docs/PITFALLS.md

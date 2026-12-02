@@ -101,7 +101,9 @@ crates/velm              The app: store, window, menu bar item, pages, drawn wit
   src/bin/make-icon.rs   Redraws the app icon.
 Resources                Info.plist, the typeface and the icon (AppIcon.icon is the source; the rest is compiled).
 Scripts                  build.sh, check.sh (the definition of done), perf.sh
-Docs                     This page, DECISIONS.md (what Velm is built on, and why), and the README's pictures.
+Docs                     This page, DECISIONS.md (what Velm is built on, and why), PITFALLS.md
+                         (mistakes already made), and the README's pictures.
+AGENTS.md, CLAUDE.md     The brief coding agents read first; .claude/skills holds their workflows.
 ```
 
 ## How it stays light
