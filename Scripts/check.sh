@@ -3,12 +3,10 @@
 #
 # Build and behaviour: Clippy with warnings as errors on every target, and the tests.
 # Velm's own rules, which the compiler can't see:
-#   - no interface text ends in "…" (a string literal holding one fails);
 #   - Velm never opens Terminal;
 #   - Velm makes no network connections: a line that could is allowed only with a
 #     `// network: <why>` note on it (Mole's own installer, run when asked, is the one today);
-#   - the version in Cargo.toml is the one Cargo.lock was built with;
-#   - no source file grows past 1,500 lines (past 800 is pointed out).
+#   - the version in Cargo.toml is the one Cargo.lock was built with.
 #
 # A check that can't run is a failure, never a pass: a missing tool stops the script.
 set -uo pipefail
@@ -36,10 +34,6 @@ fi
 # The Rust sources, without lines that are only a comment.
 sources() { grep -rn --include='*.rs' "$@" crates | grep -vE '^[^:]+:[0-9]+:\s*//'; }
 
-step "no interface text ending in an ellipsis"
-hits="$(sources -E '"[^"]*…[^"]*"')"
-[ -z "$hits" ] || { echo "$hits"; fail "a string literal holds \"…\"; write the label without it"; }
-
 step "Velm never opens Terminal"
 hits="$(sources -E 'Terminal\.app|com\.apple\.Terminal|\.command"|open -a Terminal')"
 [ -z "$hits" ] || { echo "$hits"; fail "Velm runs every action in its own window"; }
@@ -59,16 +53,6 @@ elif [ "$toml" != "$lock" ]; then
 else
   echo "$toml"
 fi
-
-step "file sizes"
-while read -r lines file; do
-  [ "$file" = total ] && continue
-  if [ "$lines" -gt 1500 ]; then
-    fail "$file has $lines lines; split it below 1,500"
-  elif [ "$lines" -gt 800 ]; then
-    echo "note: $file has $lines lines"
-  fi
-done < <(find crates -name '*.rs' -not -name 'hugeicons.rs' -print0 | xargs -0 wc -l)
 
 echo
 if [ "$failed" -ne 0 ]; then

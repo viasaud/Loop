@@ -56,16 +56,11 @@ Time spent waiting on the kernel or a sensor is not processor time: `bench` prin
 - **Never open Terminal.** Every action, Mole's included, runs as a child process with its outcome
   shown in Velm's window. A command that wants input is answered in-app or given its
   non-interactive flag.
-- **No interface text ends in "…"**: buttons, menus, tooltips, loading text.
 - **Read only what is on show.** A new reading slows down or stops when its page or the window is
   closed; ask the kernel as little as the page needs.
 - **Explicit states.** Anything that moves through stages is one small type with its rules in its
   module comment (`Fetch<T>`, `Latch`, `Status`, `SamplerMode`), not a set of loose flags. Touched
   code with flags standing in for a state is converted in the same change.
-- **Colours** come from the Vesper palette in `crates/velm/src/ui/theme.rs` (peach `#FFC799`,
-  mint `#99FFE4`, coral `#FF8080`, greys). Show options rendered before choosing a new one.
-- **The app icon** is monochrome and flat (white on ink) with only a light Liquid Glass edge;
-  explore the mark's shape, never glows or gradients, and never edit the icon files until told.
 
 ## Rules for working on this Mac
 

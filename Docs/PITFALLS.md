@@ -43,10 +43,3 @@ after switching to it, before a reading taken with that page's options arrives. 
 at the first pattern, so `-U 501 -x` became more patterns, and `-f` matched "cat" inside
 "/Applications". Record `$!` and kill that PID; never kill by name or pattern.
 
-**`cat > file` with no input hung the shell** until its timeout. Write files with a heredoc or
-the editor, never a bare `cat >`.
-
-**`log show` failed with "too many arguments".** In zsh, `log` is a builtin; use `/usr/bin/log`.
-
-**`ps -o time=` has 10 ms resolution.** Measure processor share over tens of seconds, and compare
-builds in the same run, one after another.

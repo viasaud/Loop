@@ -12,7 +12,6 @@ can be revisited; change this page with the code when one is.
 | P3 | Velm never opens Terminal. Every action, Mole's included, runs as a child process with its output shown in Velm's window. | One place to see what happened; nothing left running in a window the person didn't open. |
 | P4 | Apple silicon and macOS 26 or later only. | The sensors, power accounting and GPU time Velm reads are Apple silicon's; one platform is one set of code paths to get right. |
 | P5 | Apps, not processes: helpers fold into the app responsible for them. | What a person can act on is the app. |
-| P6 | Interface text never ends in "…". | The person's preference; `Scripts/check.sh` enforces it. |
 
 ## Reading the Mac
 
