@@ -299,8 +299,9 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     cy += table_head(ui, "History", None, x, cy, w);
     let days = app.store.settings.history_days;
-    let oldest = app.store.minute_records.first().map(|r| r.timestamp);
-    let saved = app.store.minute_records.len();
+    let records = app.store.minute_records();
+    let oldest = records.first().map(|r| r.timestamp);
+    let saved = records.len();
     let now = app.store.snapshot.date;
     let options = [7, 30, 90, 365];
     let dsel = options.iter().position(|d| *d == days).unwrap_or(1);

@@ -863,6 +863,28 @@ fn insights_round_trip_as_swift_wrote_them() {
 }
 
 #[test]
+fn a_finished_minute_is_appended_in_place_when_nothing_else_holds_the_history() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    let store = HistoryStore::new(None, 30, true);
+    let values = HashMap::from([(MetricKey::Cpu, 0.5)]);
+    let t = 1_800_000_000.0;
+    store.add(t, &values);
+    assert!(store.add(t + 60.0, &values).is_some());
+    let first = Arc::as_ptr(&store.snapshot());
+    // Nobody holds a copy: the next minute goes onto the same list.
+    assert!(store.add(t + 120.0, &values).is_some());
+    let second = store.snapshot();
+    assert_eq!(Arc::as_ptr(&second), first);
+    assert_eq!(second.len(), 2);
+    // A copy held across a minute makes the next append copy everything, which is why the
+    // app asks for the list each time rather than keeping one.
+    assert!(store.add(t + 180.0, &values).is_some());
+    assert_ne!(Arc::as_ptr(&store.snapshot()), Arc::as_ptr(&second));
+    assert_eq!(second.len(), 2);
+}
+
+#[test]
 fn the_fast_map_is_a_map() {
     use velm_core::fasthash::{map_with_capacity, FastMap};
     let mut m: FastMap<String, usize> = map_with_capacity(4);

@@ -308,7 +308,6 @@ pub struct Store {
     pub health: Health,
     pub insights: Vec<Insight>,
     pub events: Vec<InsightEvent>,
-    pub minute_records: Arc<Vec<MinuteRecord>>,
     pub has_data: bool,
     /// Readings taken in a row with per-app traffic on: see `per_app_network_ready`.
     pub per_app_network_ticks: u32,
@@ -397,7 +396,6 @@ impl Store {
             health: Health::default(),
             insights: Vec::new(),
             events: Vec::new(),
-            minute_records: history.snapshot(),
             has_data: false,
             per_app_network_ticks: 0,
             page: Page::Overview,
@@ -629,10 +627,6 @@ impl Store {
                 b.push(TimedValue { date: self.snapshot.date, value });
             }
         }
-        // The history's own array; it is copied at most once a minute.
-        if minute_finished {
-            self.minute_records = self.history.snapshot();
-        }
         self.process_trail.push(self.snapshot.processes.processes.len() as f64);
         // A short trail for every app, so the details show a trend the moment one is selected.
         let mut alive = HashSet::new();
@@ -774,7 +768,6 @@ impl Store {
         self.history.clear();
         self.app_history.clear();
         self.app_usage_cache.borrow_mut().clear();
-        self.minute_records = self.history.snapshot();
         self.history_cache.borrow_mut().clear();
         self.events.clear();
         self.save_events();
@@ -901,10 +894,10 @@ impl Store {
         // on every range, so a range never starts blank just because Velm was relaunched.
         let live_start = points.first().map_or(self.snapshot.date, |p| p.date);
         if live_start - cutoff > 30.0 {
-            let recs = &self.minute_records;
+            let recs = self.minute_records();
             let mut earlier = Vec::new();
             // From the minute that covers the left edge: its point may sit just before it.
-            let mut i = history::first_index(recs, cutoff - 60.0 + anchor);
+            let mut i = history::first_index(&recs, cutoff - 60.0 + anchor);
             while i < recs.len() && recs[i].timestamp + 60.0 <= live_start {
                 let v = recs[i].value(key);
                 if v.is_finite() {
@@ -918,8 +911,17 @@ impl Store {
         points
     }
 
+    /// Every saved minute, oldest first, as the history holds it now. Asked for each time
+    /// rather than kept: the sampling thread appends a minute in place only while nothing else
+    /// holds the list, and a copy kept here made every minute's append copy the whole history
+    /// (3 MB a minute at 30 days, 38 MB at a year).
+    pub fn minute_records(&self) -> Arc<Vec<MinuteRecord>> {
+        self.history.snapshot()
+    }
+
     fn stamp(&self) -> f64 {
-        self.minute_records.last().map_or(0.0, |r| r.timestamp) + self.minute_records.len() as f64 + (self.snapshot.date / 60.0).floor()
+        let recs = self.minute_records();
+        recs.last().map_or(0.0, |r| r.timestamp) + recs.len() as f64 + (self.snapshot.date / 60.0).floor()
     }
 
     fn cached_history(&self, key: MetricKey, range: ChartRange, max_points: usize) -> HistoryCache {
@@ -929,8 +931,8 @@ impl Store {
             return c.clone();
         }
         let since = self.snapshot.date - range.seconds();
-        let recs = &self.minute_records;
-        let points = history::series(recs, key, since, max_points, key == MetricKey::Battery);
+        let recs = self.minute_records();
+        let points = history::series(&recs, key, since, max_points, key == MetricKey::Battery);
         let entry = (stamp, points);
         self.history_cache.borrow_mut().insert(name, entry.clone());
         entry
@@ -1070,7 +1072,6 @@ impl Store {
         self.history.set_retention(days);
         self.app_history.set_retention(days);
         self.app_usage_cache.borrow_mut().clear();
-        self.minute_records = self.history.snapshot();
         self.history_cache.borrow_mut().clear();
         let cutoff = sys::now() - days as f64 * 86400.0;
         self.events.retain(|e| e.date >= cutoff);
@@ -1091,7 +1092,7 @@ impl Store {
 
     /// How far back the saved history reaches, in seconds.
     pub fn recorded_span(&self) -> f64 {
-        self.minute_records.first().map_or(0.0, |r| self.snapshot.date - r.timestamp)
+        self.minute_records().first().map_or(0.0, |r| self.snapshot.date - r.timestamp)
     }
 
     // MARK: App history
@@ -1138,7 +1139,7 @@ impl Store {
         let log_read = self.sleep_log.read_at();
         let fresh = self.last_on_ac.is_none() || minute_finished || log_read != self.discharge_log_seen;
         self.discharge_log_seen = log_read;
-        let records = self.minute_records.clone();
+        let records = self.minute_records();
         let after = discharge::update(
             before.clone(),
             battery,
@@ -1168,7 +1169,7 @@ impl Store {
     pub fn power_minutes(&self, start: Date, end: Date) -> Vec<(f64, f64)> {
         let (from, to) = (start - 60.0, end);
         let mut out: Vec<(f64, f64)> = Vec::new();
-        for r in self.minute_records.iter().rev() {
+        for r in self.minute_records().iter().rev() {
             if r.timestamp < from {
                 break;
             }
@@ -1194,7 +1195,7 @@ impl Store {
             let store = self.app_history.clone();
             let start = session.start;
             let asleep = sleep::asleep_intervals(self.sleep_events());
-            let records = self.minute_records.clone();
+            let records = self.minute_records();
             let work = move || {
                 // Every measured app's watts in a minute, from the saved minutes.
                 let all_apps = |minute: f64| {
