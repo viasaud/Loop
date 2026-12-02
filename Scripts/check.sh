@@ -6,7 +6,8 @@
 #   - Velm never opens Terminal;
 #   - Velm makes no network connections: a line that could is allowed only with a
 #     `// network: <why>` note on it (Mole's own installer, run when asked, is the one today);
-#   - the version in Cargo.toml is the one Cargo.lock was built with.
+#   - the version in Cargo.toml is the one Cargo.lock was built with;
+#   - no source file grows past 1,500 lines (past 800 is pointed out).
 #
 # A check that can't run is a failure, never a pass: a missing tool stops the script.
 set -uo pipefail
@@ -53,6 +54,16 @@ elif [ "$toml" != "$lock" ]; then
 else
   echo "$toml"
 fi
+
+step "file sizes"
+while read -r lines file; do
+  [ "$file" = total ] && continue
+  if [ "$lines" -gt 1500 ]; then
+    fail "$file has $lines lines; split it below 1,500"
+  elif [ "$lines" -gt 800 ]; then
+    echo "note: $file has $lines lines"
+  fi
+done < <(find crates -name '*.rs' -not -name 'hugeicons.rs' -print0 | xargs -0 wc -l)
 
 echo
 if [ "$failed" -ne 0 ]; then

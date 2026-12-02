@@ -78,7 +78,8 @@ Scripts/check.sh            # what every change must pass
 
 `Scripts/check.sh` is the definition of done: Clippy with warnings as errors, the tests, and
 Velm's own rules that a compiler can't see (never opening Terminal, no network connections
-outside Mole's installer, one version). A check that can't run fails rather than passing.
+outside Mole's installer, one version, no source file past 1,500 lines). A check that can't run
+fails rather than passing.
 
 The bundle is signed with the first Developer ID or Apple Development certificate in the keychain
 (or the one named in `VELM_SIGN_IDENTITY`), so privacy grants such as Full Disk Access survive a
