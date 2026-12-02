@@ -1,0 +1,13 @@
+# Calls Velm routes through one place of its own, so each is easy to find and check. Clippy fails
+# the gate on any of these; a line that truly needs one carries `#[allow(...)]` with its reason.
+
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "run programs through velm_core::sys::run_tool (a timeout, a clean environment); a program that must be driven or waited on by a person gets an #[allow] saying why" },
+  { path = "std::thread::spawn", reason = "name the thread with velm_core::sys::spawn (or app::job), so it shows by name in sample, Instruments and crash reports" },
+]
+
+disallowed-types = [
+  { path = "std::net::TcpStream", reason = "Velm makes no network connections" },
+  { path = "std::net::TcpListener", reason = "Velm makes no network connections" },
+  { path = "std::net::UdpSocket", reason = "Velm makes no network connections" },
+]

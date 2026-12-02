@@ -133,7 +133,7 @@ impl BatterySampler {
             return;
         }
         let profiler = Arc::downgrade(&self.profiler);
-        std::thread::spawn(move || {
+        crate::sys::spawn("velm.battery-profiler", move || {
             let (health, condition) = run_profiler();
             if let Some(p) = profiler.upgrade() {
                 let mut p = p.lock().unwrap();

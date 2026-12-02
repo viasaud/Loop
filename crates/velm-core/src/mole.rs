@@ -139,6 +139,8 @@ fn environment(command: &mut Command, terminal: &str) {
 
 /// Runs Mole with no terminal attached and returns its exit status and what it printed, ANSI
 /// colour removed.
+// Its own child process rather than `sys::run_tool`: the exit status matters, and both streams.
+#[allow(clippy::disallowed_methods)]
 pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
     let mut command = Command::new(path);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -148,7 +150,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     let mut stderr = child.stderr.take()?;
     let collected = Arc::new(Mutex::new(Vec::new()));
     let (c1, c2) = (collected.clone(), collected.clone());
-    let t1 = std::thread::spawn(move || {
+    let t1 = sys::spawn("velm.mole.stdout", move || {
         let mut buf = [0u8; 8192];
         while let Ok(n) = stdout.read(&mut buf) {
             if n == 0 {
@@ -157,7 +159,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
             c1.lock().unwrap().extend_from_slice(&buf[..n]);
         }
     });
-    let t2 = std::thread::spawn(move || {
+    let t2 = sys::spawn("velm.mole.stderr", move || {
         let mut buf = [0u8; 8192];
         while let Ok(n) = stderr.read(&mut buf) {
             if n == 0 {
@@ -757,6 +759,9 @@ fn next_prompt<'a>(fresh: &str, step: Option<&'a Rule>, always: &'a [Rule]) -> O
 /// and answers its prompts as the job says: keys, a checked Enter, or a password asked for in
 /// Velm's window. `progress` hears the line Mole is on; `password` gets whether the last one was
 /// wrong, and returns None to cancel.
+// Its own child process: Mole is driven on a pseudo-terminal, answered as it asks, for as long
+// as the person's job takes, which `sys::run_tool`'s timeout would cut short.
+#[allow(clippy::disallowed_methods)]
 pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), password: &mut dyn FnMut(bool) -> Option<String>) -> Outcome {
     let mut command = Command::new("/usr/bin/script");
     command.args(["-q", "/dev/null", &job.program]).args(&job.args);
@@ -772,7 +777,7 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
     let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
     for mut stream in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
         let b = buffer.clone();
-        std::thread::spawn(move || {
+        sys::spawn("velm.mole.output", move || {
             let mut chunk = [0u8; 4096];
             while let Ok(n) = stream.read(&mut chunk) {
                 if n == 0 {

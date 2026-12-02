@@ -10,6 +10,9 @@
 //!
 //! Usage: cargo run --bin make-icon      (needs Xcode 26 or later)
 
+// A tool run by hand that drives Xcode's own tools to the end, so it runs them itself.
+#![allow(clippy::disallowed_methods)]
+
 use objc2::AnyThread;
 use objc2_app_kit::{
     NSAffineTransformNSAppKitAdditions, NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation,

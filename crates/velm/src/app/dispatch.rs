@@ -43,7 +43,7 @@ pub fn post_send(f: impl FnOnce(&mut App) + Send + 'static) {
 
 /// Runs a one-off job on a thread of its own, then gives back what it freed.
 pub fn job(f: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(move || {
+    velm_core::sys::spawn("velm.job", move || {
         f();
         velm_core::sys::trim_heap();
     });

@@ -4,12 +4,17 @@
 use velm_core::background::shell_quote;
 
 /// Runs a command; true when it exited cleanly.
+// Its own child process: only the exit status matters (`sys::run_tool` keeps what was printed).
+#[allow(clippy::disallowed_methods)]
 pub fn run(command: &[String]) -> bool {
     let Some((program, args)) = command.split_first() else { return false };
     std::process::Command::new(program).args(args).output().is_ok_and(|o| o.status.success())
 }
 
 /// What osascript answered, or why it didn't: None when the person pressed Cancel.
+// Its own child process, with no timeout: a script may be waiting on macOS's password prompt,
+// which the person answers in their own time.
+#[allow(clippy::disallowed_methods)]
 pub fn osascript(script: &str) -> Result<String, Option<String>> {
     match std::process::Command::new("/usr/bin/osascript").args(["-e", script]).output() {
         Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),

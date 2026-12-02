@@ -1,0 +1,6 @@
+[toolchain]
+# The Rust every build and `Scripts/check.sh` use, the same on any Mac: rustup fetches it, and
+# Clippy with it, on the first cargo command. Move it on deliberately, then run the gate.
+channel = "1.100.1"
+components = ["clippy"]
+targets = ["aarch64-apple-darwin"]

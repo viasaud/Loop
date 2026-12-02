@@ -393,7 +393,7 @@ impl SensorSampler {
 fn find_smc_temperatures() -> Option<std::sync::mpsc::Receiver<Vec<SmcTemperature>>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name("velm-smc-keys".into())
+        .name("velm.smc-keys".into())
         .spawn(move || {
             let Some(mut smc) = Smc::open() else { return };
             let found = smc
