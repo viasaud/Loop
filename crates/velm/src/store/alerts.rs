@@ -188,7 +188,7 @@ impl Store {
                 id: "battery.charged".into(),
                 severity: Severity::Info,
                 title: format!("Battery charged to {limit}%"),
-                detail: "Unplug now to spare the battery the top of its charge.".into(),
+                detail: "Unplug now to keep the battery from charging any higher.".into(),
                 symbol: "battery.100percent".into(),
                 since: date,
                 app_id: None,

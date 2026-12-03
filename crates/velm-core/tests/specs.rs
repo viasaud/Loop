@@ -1,4 +1,5 @@
-//! The Specs page's facts: the battery's capacities, and its link.
+//! The Specs page's facts: the battery's capacities, and its link. The SSD's health log is
+//! checked in disk.rs.
 
 use velm_core::cf::{Dict, Value};
 use velm_core::link::PageId;
@@ -28,27 +29,17 @@ fn specs_has_a_link() {
 }
 
 #[test]
-fn ssd_health_log_is_read_from_its_fields() {
-    use velm_core::nvme::DriveHealth;
-    let mut log = vec![0u8; 512];
-    log[0] = 0b0000_0101; // spare low, reliability degraded
-    log[3] = 100;
-    log[4] = 99;
-    log[5] = 3;
-    log[48..56].copy_from_slice(&20_947_232u64.to_le_bytes()); // data units written
-    log[128..136].copy_from_slice(&110u64.to_le_bytes());
-    log[144..152].copy_from_slice(&11u64.to_le_bytes());
-    let h = DriveHealth::parse(&log).unwrap();
-    assert_eq!((h.percent_used, h.available_spare, h.spare_threshold), (3, 100, 99));
-    assert_eq!(h.bytes_written, 20_947_232u128 * 512_000);
-    assert_eq!((h.power_on_hours, h.unsafe_shutdowns, h.media_errors), (110, 11, 0));
-    assert_eq!(h.warnings(), vec!["spare space low", "reliability degraded"]);
-    assert!(DriveHealth::parse(&log[..100]).is_none());
-}
-
-#[test]
 fn a_panel_knows_its_diagonal() {
     let p = velm_core::display::Panel { size_mm: (301.78, 195.99), ..Default::default() };
     assert_eq!(format!("{:.1}", p.inches().unwrap()), "14.2");
     assert!(velm_core::display::Panel::default().inches().is_none());
+}
+
+#[test]
+fn mac_title_splits_apples_name() {
+    use velm_core::specs::title_from;
+    let t = title_from("MacBook Pro (14-inch, M5 Pro)", Some("24 GB".into()), Some("macOS 27.2.1".into()));
+    assert_eq!((t.name.as_str(), t.details.as_str()), ("MacBook Pro", "14-inch · M5 Pro · 24 GB · macOS 27.2.1"));
+    let t = title_from("Mac17,9", None, Some("macOS 27.2.1".into()));
+    assert_eq!((t.name.as_str(), t.details.as_str()), ("Mac17,9", "macOS 27.2.1"));
 }

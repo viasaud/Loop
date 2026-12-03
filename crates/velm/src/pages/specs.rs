@@ -2,6 +2,8 @@
 //! can keep to what changes.
 
 use super::common::fact_rows;
+use super::hardware::{big, count128};
+use super::text::capitalized;
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::metrics;
@@ -36,7 +38,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut sections: Vec<(&str, Facts)> = vec![
         ("Mac", mac(specs)),
         ("Processor", processor(specs)),
-        ("Graphics", graphics(specs, s.gpu.max_mhz)),
+        ("Graphics", graphics(specs, s.gpu.states.as_ref().and_then(|g| g.max_mhz))),
         ("Memory", memory(specs)),
         ("Storage", storage(&s.disk)),
         ("SSD health", drive_health(specs)),
@@ -111,7 +113,7 @@ fn graphics(s: &MacSpecs, max_mhz: Option<f64>) -> Facts {
         f.push(fact("Cores", c.to_string()));
     }
     if let Some(m) = s.gpu_max_mhz.or(max_mhz).filter(|m| *m > 0.0) {
-        f.push(fact("Top speed", fmt::clock(m)));
+        f.push(fact("Clock speed", format!("Up to {}", fmt::clock(m))));
     }
     f
 }
@@ -142,7 +144,7 @@ fn storage(d: &DiskSnapshot) -> Facts {
         f.push(fact("Format", if encrypted { format!("{}, encrypted", boot.file_system) } else { boot.file_system.clone() }));
     }
     let size = d.drive.as_ref().map_or(0, |dr| dr.size);
-    f.push(fact("Capacity", if size > boot.total { format!("{} ({} for macOS)", fmt::storage(size), fmt::storage(boot.total)) } else { fmt::storage(boot.total) }));
+    f.push(fact("Capacity", if size > boot.total { format!("{} ({} usable)", fmt::storage(size), fmt::storage(boot.total)) } else { fmt::storage(boot.total) }));
     if let Some(trim) = d.drive.as_ref().and_then(|dr| dr.trim) {
         f.push(fact("TRIM", if trim { "On" } else { "Off" }));
     }
@@ -156,20 +158,16 @@ fn drive_health(s: &MacSpecs) -> Facts {
     let mut f = Vec::new();
     let warnings = h.warnings();
     if !warnings.is_empty() {
-        let mut w = warnings.join(", ");
-        w[..1].make_ascii_uppercase();
-        f.push(fact("Warning", w));
+        f.push(fact("Warning", capitalized(&warnings.join(", "))));
     }
     f.push(fact("Wear", format!("{}% of rated life used", h.percent_used)));
-    f.push(fact("Spare space", format!("{}% left, warns below {}%", h.available_spare, h.spare_threshold)));
-    let big = |b: u128| fmt::storage(b.min(u64::MAX as u128) as u64);
-    f.push(fact("Written", big(h.bytes_written)));
-    f.push(fact("Read", big(h.bytes_read)));
-    let count = |n: u128| fmt::count(n.min(i64::MAX as u128) as i64);
-    f.push(fact("Powered on", format!("{} hours", count(h.power_on_hours))));
-    f.push(fact("Power cycles", count(h.power_cycles)));
-    f.push(fact("Unsafe shutdowns", count(h.unsafe_shutdowns)));
-    f.push(fact("Media errors", count(h.media_errors)));
+    f.push(fact("Spare space", format!("{}% left, warning below {}%", h.available_spare, h.spare_threshold)));
+    f.push(fact("Data written", big(h.bytes_written)));
+    f.push(fact("Data read", big(h.bytes_read)));
+    f.push(fact("Time powered on", format!("{} {}", count128(h.power_on_hours), if h.power_on_hours == 1 { "hour" } else { "hours" })));
+    f.push(fact("Power cycles", count128(h.power_cycles)));
+    f.push(fact("Unsafe shutdowns", count128(h.unsafe_shutdowns)));
+    f.push(fact("Media errors", count128(h.media_errors)));
     f
 }
 
@@ -215,7 +213,7 @@ fn displays(app: &App) -> Vec<(String, Facts)> {
                 Some(p) => {
                     f.push(fact("Resolution", format!("{} × {}", p.native.0, p.native.1)));
                     if let Some(inches) = p.inches() {
-                        f.push(fact("Size", format!("{inches:.1}-inch")));
+                        f.push(fact("Size", format!("{inches:.1} inches")));
                     }
                     let fastest = p.max_hz.max(screen.maximumFramesPerSecond() as f64);
                     if fastest > 0.0 {
@@ -230,7 +228,7 @@ fn displays(app: &App) -> Vec<(String, Facts)> {
                         } else {
                             format!("Up to {fastest:.0} Hz")
                         };
-                        f.push(fact("Refresh", value));
+                        f.push(fact("Refresh rate", value));
                     }
                     f.push(fact("Looks like", format!("{} × {}", p.looks_like.0, p.looks_like.1)));
                 }

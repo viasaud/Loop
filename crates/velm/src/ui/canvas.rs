@@ -41,6 +41,13 @@ pub struct CanvasIvars {
     shown: Cell<Option<usize>>,
     /// A later look at the buffers off screen is due, to let macOS reclaim them once free.
     settle_pending: Cell<bool>,
+    /// A menu or tooltip's first frame fades in, starting this many points below where it ends.
+    appear: Cell<Option<f64>>,
+    /// A closed menu or tooltip fading out: it takes no more pointer events.
+    leaving: Cell<bool>,
+    /// While something on the surface is moving (`ui::motion`), the display's own clock, which
+    /// asks for a frame each time the screen is about to show one; none while nothing moves.
+    ticker: RefCell<Option<Retained<objc2_quartz_core::CADisplayLink>>>,
 }
 
 define_class!(
@@ -163,6 +170,12 @@ define_class!(
             unsafe { msg_send![super(self), hitTest: point] }
         }
 
+        /// The display is about to show a frame, and something on the surface is moving.
+        #[unsafe(method(tick:))]
+        fn tick(&self, _link: &AnyObject) {
+            crate::app::frame_due(self.ivars().surface.get());
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             if !crate::app::key(self.ivars().surface.get(), event) {
@@ -181,6 +194,9 @@ impl CanvasView {
             buffers: RefCell::new(Vec::new()),
             shown: Cell::new(None),
             settle_pending: Cell::new(false),
+            appear: Cell::new(None),
+            leaving: Cell::new(false),
+            ticker: RefCell::new(None),
         });
         let view: Retained<CanvasView> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         // Painted again as the window is resized, never shown stretched.
@@ -190,6 +206,45 @@ impl CanvasView {
 
     pub fn set_passes_clicks(&self, passes: bool) {
         self.ivars().passes_clicks.set(passes);
+    }
+
+    /// Asks for a frame at each of the display's frames while `moving`, at up to 60 a second, and
+    /// stops asking when not. The clock holds the view, so it is let go, not paused, when still.
+    pub fn keep_moving(&self, moving: bool) {
+        let mut ticker = self.ivars().ticker.borrow_mut();
+        match (moving, ticker.is_some()) {
+            (true, false) => {
+                let link: Option<Retained<objc2_quartz_core::CADisplayLink>> = unsafe { msg_send![self, displayLinkWithTarget: self, selector: objc2::sel!(tick:)] };
+                if let Some(link) = link {
+                    link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange { minimum: 30.0, maximum: 60.0, preferred: 60.0 });
+                    unsafe { link.addToRunLoop_forMode(&objc2_foundation::NSRunLoop::mainRunLoop(), objc2_foundation::NSRunLoopCommonModes) };
+                    *ticker = Some(link);
+                }
+            }
+            (false, true) => {
+                if let Some(link) = ticker.take() {
+                    link.invalidate();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Fades the first frame in, starting `from_y` points below where it ends (above when
+    /// negative).
+    pub fn appear_from(&self, from_y: f64) {
+        self.ivars().appear.set(Some(from_y));
+    }
+
+    /// Fades the view out where it is, deaf to the pointer; its owner takes it away after
+    /// `motion::VANISH`.
+    pub fn vanish(&self) {
+        self.ivars().leaving.set(true);
+        self.ivars().passes_clicks.set(true);
+        let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
+        if !layer.is_null() {
+            unsafe { super::motion::vanish(layer) };
+        }
     }
 
     fn paint_layer(&self) {
@@ -249,6 +304,9 @@ impl CanvasView {
             let _: () = msg_send![layer, setContentsScale: scale];
             let _: () = msg_send![layer, setOpaque: !overlay];
             let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
+            if let Some(from_y) = self.ivars().appear.take() {
+                super::motion::appear(layer, from_y);
+            }
         }
         self.ivars().shown.set(Some(index));
         if crate::perf::enabled() {
@@ -286,6 +344,9 @@ impl CanvasView {
     }
 
     fn mouse(&self, kind: MouseKind, event: &NSEvent) {
+        if self.ivars().leaving.get() {
+            return;
+        }
         let p = self.convertPoint_fromView(event.locationInWindow(), None);
         crate::app::mouse(self.ivars().surface.get(), kind, Point::new(p.x, p.y));
     }

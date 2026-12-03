@@ -6,7 +6,7 @@ use super::common::{app_row, cpu_capacity, flip, percent_text, table, Figure, Le
 use super::text::{capitalized, plural};
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
-use crate::ui::chart::time_label;
+use crate::ui::chart::{time_label, AXIS};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Path, Truncate};
@@ -118,7 +118,7 @@ pub fn range_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: C
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
     ranked.truncate(count);
     let top = ranked.first().map_or(1.0, |a| value(a).max(f64::MIN_POSITIVE));
-    let empty = if all.is_some() { format!("No per-app samples saved in the last {}", range.raw()) } else { format!("Summing saved minutes, last {}", range.raw()) };
+    let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
     table(ui, "Top apps", Some(title), &empty, ranked, x, y, w, |ui, a, cy| usage_row(app, ui, key, metric, &a.id, &a.name, text(a), value(a) / top, x, cy, w))
 }
 
@@ -153,8 +153,8 @@ fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Char
     apps.sort_by(|a, b| b.1.total_cmp(&a.1));
     apps.truncate(count);
     let top = apps.first().map_or(1.0, |a| a.1.max(f64::MIN_POSITIVE));
-    let head = format!("Busiest at {}", time_label(moment, range.seconds()));
-    let empty = format!("No per-app samples saved for {}", time::format(moment, "%H:%M"));
+    let head = format!("Top apps at {}", time_label(moment, range.seconds()));
+    let empty = format!("No app usage recorded at {}", time::format(moment, "%H:%M"));
     table(ui, &head, Some(title), &empty, apps, x, y, w, |ui, (a, v, t), cy| usage_row(app, ui, key, metric, &a.id, &a.name, t, v / top, x, cy, w))
 }
 
@@ -179,7 +179,7 @@ fn alert_kind(id: &str) -> &'static str {
     match id {
         "cpu.saturated" => "total CPU",
         "memory.pressure" => "memory pressure",
-        "thermal" => "thermal",
+        "thermal" => "heat",
         "disk.low" => "disk",
         _ if id.starts_with("growth.") => "memory growth",
         _ if id.starts_with("cpu.") => "CPU",
@@ -222,7 +222,8 @@ fn alert_groups(events: &[InsightEvent]) -> Vec<AlertGroup<'_>> {
     groups
 }
 
-/// A group's alerts counted by kind, most frequent first: "3 alerts: CPU ×2, memory growth ×1".
+/// A group's alerts counted by kind, most frequent first: "3 alerts: 2 CPU, 1 memory growth",
+/// or "2 CPU alerts" when they are all of one kind.
 fn kinds_summary(g: &AlertGroup) -> String {
     let mut kinds: Vec<(&str, usize)> = Vec::new();
     for e in &g.events {
@@ -233,7 +234,10 @@ fn kinds_summary(g: &AlertGroup) -> String {
         }
     }
     kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
-    let counted: Vec<String> = kinds.iter().map(|(k, n)| format!("{k} ×{n}")).collect();
+    if let [(k, n)] = kinds.as_slice() {
+        return plural(*n, &format!("{k} alert"));
+    }
+    let counted: Vec<String> = kinds.iter().map(|(k, n)| format!("{n} {k}")).collect();
     format!("{}: {}", plural(g.events.len(), "alert"), counted.join(", "))
 }
 
@@ -305,7 +309,7 @@ fn group_row(ui: &mut Ui, g: &AlertGroup, open: bool, flag: String, now: f64, co
     let sw = ui.p.text_in(&kinds_summary(g), Typo::LABEL_14, ds::GRAY_900, summary_at, Align::Left, Truncate::Tail);
     chevron(ui, open, sx + sw + 10.0, mid, if hover { ds::GRAY_1000 } else { ds::GRAY_900 });
     let open_since = g.events.iter().filter(|e| e.is_open()).map(|e| e.date).reduce(f64::min);
-    let when = open_since.map_or_else(|| format!("Last {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
+    let when = open_since.map_or_else(|| format!("Last alert at {}", fmt::when(g.latest(), now)), |d| format!("Active since {}", fmt::when(d, now)));
     let worst = g.events.iter().filter(|e| e.is_open()).map(|e| e.insight.severity).max();
     let when_at = Rect::new(cols.when_x, cy, cols.when_w, LIST_ROW);
     ui.p.text_in(&when, Typo::LABEL_14, worst.map_or(ds::GRAY_900, active_ink), when_at, Align::Right, Truncate::Tail);
@@ -317,16 +321,18 @@ fn event_row(ui: &mut Ui, e: &InsightEvent, group: &str, now: f64, cols: &AlertC
     let (iid, iapp) = (e.insight.id.clone(), e.insight.app_id.clone());
     list_row(ui, &format!("alert.{}", e.id), cols.name_x, cy, right - cols.name_x, Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))));
     let began = fmt::when(e.date, now);
-    let lasted = match e.status {
-        Status::Quit(end) => format!("{began} to {} (Velm quit), {}", fmt::when(end, now), fmt::duration(end - e.date)),
-        Status::Cleared(end) => format!("{began} to {}, {}", fmt::when(end, now), fmt::duration(end - e.date)),
-        Status::Open => format!("Since {began}, {} so far", fmt::duration(now - e.date)),
+    // The row gives when it began and how long it lasted: the tip, what it found and when it
+    // ended.
+    let ended = match e.status {
+        Status::Quit(end) => format!("\nEnded at {} when Velm quit", fmt::when(end, now)),
+        Status::Cleared(end) => format!("\nEnded at {}", fmt::when(end, now)),
+        Status::Open => String::new(),
     };
-    ui.tip(&format!("{}\n{lasted}", e.insight.detail));
+    ui.tip(&format!("{}{ended}", e.insight.detail));
     // Without the app's name in front, the rest starts the line, so it starts with a capital.
     let title = capitalized(e.insight.title.strip_prefix(&format!("{group}: ")).unwrap_or(&e.insight.title));
     ui.p.text_in(&title, Typo::LABEL_14, ds::GRAY_1000, Rect::new(cols.name_x, cy, (cols.text_right - cols.name_x).max(0.0), LIST_ROW), Align::Left, Truncate::Tail);
-    let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began}, {}", fmt::duration(end - e.date)));
+    let when = e.ended().map_or_else(|| format!("Active since {began}"), |end| format!("{began} for {}", fmt::duration(end - e.date)));
     let ink = if e.is_open() { active_ink(e.insight.severity) } else { ds::GRAY_900 };
     let when_at = Rect::new(cols.when_x, cy, cols.when_w, LIST_ROW);
     ui.p.text_in(&when, Typo::LABEL_14, ink, when_at, Align::Right, Truncate::Tail);
@@ -358,9 +364,6 @@ fn active_ink(s: Severity) -> crate::ui::theme::Color {
     if s >= Severity::Warning { severity_text(s) } else { ds::GRAY_900 }
 }
 
-/// The moments named under a long chart: an axis's figures, as the chart's own.
-const AXIS: Typo = Typo::LABEL_12;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,8 +386,8 @@ mod tests {
         assert_eq!(groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Alpha", "System"], "a group with an open alert leads");
         let alpha: Vec<f64> = groups[0].events.iter().map(|e| e.date).collect();
         assert_eq!(alpha, [200.0, 250.0, 100.0], "open first, then newest");
-        assert_eq!(kinds_summary(&groups[0]), "3 alerts: CPU ×2, memory growth ×1");
-        assert_eq!(kinds_summary(&groups[1]), "1 alert: thermal ×1");
+        assert_eq!(kinds_summary(&groups[0]), "3 alerts: 2 CPU, 1 memory growth");
+        assert_eq!(kinds_summary(&groups[1]), "1 heat alert");
     }
 
     #[test]

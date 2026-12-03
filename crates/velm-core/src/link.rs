@@ -20,44 +20,41 @@ pub enum PageId {
 }
 
 impl PageId {
-    pub const ALL: [PageId; 14] = [
-        PageId::Overview,
-        PageId::Apps,
-        PageId::Cpu,
-        PageId::Memory,
-        PageId::Gpu,
-        PageId::Disk,
-        PageId::Network,
-        PageId::Battery,
-        PageId::Sensors,
-        PageId::Specs,
-        PageId::Developer,
-        PageId::Background,
-        PageId::Mole,
-        PageId::Settings,
+    /// Every page with the name it goes by in settings and links.
+    const NAMES: [(PageId, &'static str); 14] = [
+        (PageId::Overview, "overview"),
+        (PageId::Apps, "apps"),
+        (PageId::Cpu, "cpu"),
+        (PageId::Memory, "memory"),
+        (PageId::Gpu, "gpu"),
+        (PageId::Disk, "disk"),
+        (PageId::Network, "network"),
+        (PageId::Battery, "battery"),
+        (PageId::Sensors, "sensors"),
+        (PageId::Specs, "specs"),
+        (PageId::Developer, "developer"),
+        (PageId::Background, "background"),
+        (PageId::Mole, "mole"),
+        (PageId::Settings, "settings"),
     ];
 
-    pub fn raw(self) -> &'static str {
-        match self {
-            PageId::Overview => "overview",
-            PageId::Apps => "apps",
-            PageId::Cpu => "cpu",
-            PageId::Memory => "memory",
-            PageId::Gpu => "gpu",
-            PageId::Disk => "disk",
-            PageId::Network => "network",
-            PageId::Battery => "battery",
-            PageId::Sensors => "sensors",
-            PageId::Specs => "specs",
-            PageId::Developer => "developer",
-            PageId::Background => "background",
-            PageId::Mole => "mole",
-            PageId::Settings => "settings",
+    /// Every page, in the sidebar's order.
+    pub const ALL: [PageId; 14] = {
+        let mut all = [PageId::Overview; 14];
+        let mut i = 0;
+        while i < all.len() {
+            all[i] = Self::NAMES[i].0;
+            i += 1;
         }
+        all
+    };
+
+    pub fn raw(self) -> &'static str {
+        Self::NAMES.iter().find(|(p, _)| *p == self).map_or("", |(_, name)| name)
     }
 
     pub fn parse(s: &str) -> Option<PageId> {
-        PageId::ALL.iter().copied().find(|p| p.raw() == s)
+        Self::NAMES.iter().find(|(_, name)| *name == s).map(|(p, _)| *p)
     }
 }
 

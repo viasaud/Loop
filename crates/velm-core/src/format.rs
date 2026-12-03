@@ -2,6 +2,9 @@
 
 use crate::sys::Date;
 
+/// Decimals shown in each unit, smallest first; the last holds for any unit past the table.
+const DECIMALS: [usize; 5] = [0, 0, 1, 2, 2];
+
 fn fixed(value: f64, decimals: usize) -> String {
     format!("{:.*}", decimals, value)
 }
@@ -14,7 +17,7 @@ pub fn bytes(value: u64) -> String {
 }
 
 pub fn bytes_f(value: f64) -> String {
-    scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"], &[0, 0, 1, 2, 2, 2])
+    scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"])
 }
 
 /// A fixed capacity such as installed memory: a round number is shown round ("24 GB").
@@ -47,41 +50,47 @@ pub fn storage(value: u64) -> String {
 /// Transfer rate in bytes per second.
 pub fn rate(bytes_per_second: f64) -> String {
     // Never bytes: under a kilobyte a second is said as that, so one row never mixes units.
-    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
-        return "0 KB/s".into();
-    }
-    if bytes_per_second < 1024.0 {
-        return "<1 KB/s".into();
-    }
-    scaled(bytes_per_second.max(0.0), 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"], &[0, 0, 1, 2, 2])
+    rate_in(bytes_per_second, 1.0, 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"], "KB/s")
 }
 
-/// Two rates and their total, rounded so that the total shown is exactly the sum of the two
-/// parts shown beside it. All three share the unit the total calls for.
+/// A rate given in bytes a second, taken as `factor` of the unit counted in steps of `base`;
+/// nothing is "0", under one of the first unit above bytes "<1".
+fn rate_in(bytes_per_second: f64, factor: f64, base: f64, units: &[&str; 5], first: &str) -> String {
+    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
+        return format!("0 {first}");
+    }
+    let value = bytes_per_second * factor;
+    if value < base {
+        return format!("<1 {first}");
+    }
+    scaled(value, base, units)
+}
+
+/// Two rates and their total, all three in the unit the total calls for. The total is the sum
+/// rounded, as `rate` would write it, so it never reads above a peak of the same moment; the
+/// parts are rounded to add up to it, the step left over going to the part nearest the next.
 pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
     parts(first, second, 1.0, 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"])
 }
 
 fn parts(first: f64, second: f64, factor: f64, base: f64, units: &[&str; 5]) -> (String, String, String) {
-    let decimals = [0usize, 0, 1, 2, 2];
     let clean = |v: f64| if v.is_finite() { v.max(0.0) * factor } else { 0.0 };
     let (a, b) = (clean(first), clean(second));
-    let mut divisor = 1.0;
-    let mut i = 0;
-    while i < units.len() - 1 {
-        let scale = 10f64.powi(decimals[i] as i32);
-        let shown = (a / divisor * scale).round() / scale + (b / divisor * scale).round() / scale;
-        if shown < 1000.0 {
-            break;
+    let (i, divisor) = unit_step(a + b, base, units.len());
+    let scale = 10f64.powi(DECIMALS[i] as i32);
+    // In steps of the last digit shown.
+    let (sa, sb) = (a / divisor * scale, b / divisor * scale);
+    let total = (sa + sb).round();
+    let (mut ra, mut rb) = (sa.floor(), sb.floor());
+    let mut left = total - ra - rb;
+    for first_gets in if sa.fract() >= sb.fract() { [true, false] } else { [false, true] } {
+        if left >= 1.0 {
+            if first_gets { ra += 1.0 } else { rb += 1.0 }
+            left -= 1.0;
         }
-        divisor *= base;
-        i += 1;
     }
-    let scale = 10f64.powi(decimals[i] as i32);
-    let ra = (a / divisor * scale).round() / scale;
-    let rb = (b / divisor * scale).round() / scale;
-    let text = |v: f64| format!("{} {}", fixed(v, decimals[i]), units[i]);
-    (text(ra + rb), text(ra), text(rb))
+    let text = |v: f64| format!("{} {}", fixed(v / scale, DECIMALS[i]), units[i]);
+    (text(total), text(ra), text(rb))
 }
 
 static NETWORK_BITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -102,14 +111,7 @@ pub fn net_rate(bytes_per_second: f64) -> String {
     if !network_bits() {
         return rate(bytes_per_second);
     }
-    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
-        return "0 Kbps".into();
-    }
-    let bits = bytes_per_second * 8.0;
-    if bits < 1000.0 {
-        return "<1 Kbps".into();
-    }
-    scaled(bits, 1000.0, &BIT_UNITS, &[0, 0, 1, 2, 2])
+    rate_in(bytes_per_second, 8.0, 1000.0, &BIT_UNITS, "Kbps")
 }
 
 /// `rate_parts` for the network, in the unit chosen for it.
@@ -117,21 +119,26 @@ pub fn net_rate_parts(first: f64, second: f64) -> (String, String, String) {
     if network_bits() { parts(first, second, 8.0, 1000.0, &BIT_UNITS) } else { rate_parts(first, second) }
 }
 
-fn scaled(value: f64, base: f64, units: &[&str], decimals: &[usize]) -> String {
-    let mut v = if value.is_finite() { value.max(0.0) } else { 0.0 };
-    let mut i = 0;
-    let dec = |i: usize| decimals[i.min(decimals.len() - 1)];
-    // Step up a unit before a figure needs four digits: 0.99 GB reads better than 1010 MB. The
-    // test is on the figure as it will be printed, so 999.96 MB never comes out as "1000.0 MB".
-    while i < units.len() - 1 {
-        let scale = 10f64.powi(dec(i) as i32);
-        if (v * scale).round() / scale < 1000.0 {
+/// The unit a figure is shown in and what to divide it by: it steps up a unit before a figure
+/// needs four digits, so 0.99 GB reads better than 1010 MB. The test is on the figure as it will
+/// be printed, so 999.96 MB never comes out as "1000.0 MB".
+fn unit_step(value: f64, base: f64, units: usize) -> (usize, f64) {
+    let (mut i, mut divisor) = (0, 1.0);
+    while i < units - 1 {
+        let scale = 10f64.powi(DECIMALS[i.min(DECIMALS.len() - 1)] as i32);
+        if (value / divisor * scale).round() / scale < 1000.0 {
             break;
         }
-        v /= base;
+        divisor *= base;
         i += 1;
     }
-    format!("{} {}", fixed(v, dec(i)), units[i])
+    (i, divisor)
+}
+
+fn scaled(value: f64, base: f64, units: &[&str]) -> String {
+    let v = if value.is_finite() { value.max(0.0) } else { 0.0 };
+    let (i, divisor) = unit_step(v, base, units.len());
+    format!("{} {}", fixed(v / divisor, DECIMALS[i.min(DECIMALS.len() - 1)]), units[i])
 }
 
 /// Up to three significant figures with no trailing zeros: 24, 9.5, 1.37.
@@ -233,6 +240,18 @@ pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
         return format!("{}°F", (celsius * 9.0 / 5.0 + 32.0).round() as i64);
     }
     format!("{}°C", celsius.round() as i64)
+}
+
+/// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
+/// steps of about 0.08 °C and the SMC's in finer ones, so a tenth is what they truly resolve.
+pub fn temperature_tenths(celsius: f64, fahrenheit: bool) -> String {
+    if !celsius.is_finite() {
+        return "—".into();
+    }
+    let (value, unit) = if fahrenheit { (celsius * 9.0 / 5.0 + 32.0, 'F') } else { (celsius, 'C') };
+    // Rounded first, so a reading a hair under zero is "0.0", never "-0.0".
+    let tenths = (value * 10.0).round() / 10.0 + 0.0;
+    format!("{tenths:.1}°{unit}")
 }
 
 /// Power in watts: two decimals below ten, one above. People compare these with the charger's

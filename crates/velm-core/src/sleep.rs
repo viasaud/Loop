@@ -192,13 +192,13 @@ impl WakeCause {
 
     pub fn text(&self) -> String {
         match self {
-            WakeCause::You => "HID activity (keyboard or trackpad)".into(),
-            WakeCause::Lid => "Lid open".into(),
+            WakeCause::You => "Keyboard or trackpad".into(),
+            WakeCause::Lid => "Lid opened".into(),
             WakeCause::PowerButton => "Power button".into(),
             WakeCause::Scheduled(who) => who.clone(),
-            WakeCause::Network => "Network wake (TCP keepalive or Wake on LAN)".into(),
+            WakeCause::Network => "Network traffic or Wake on LAN".into(),
             WakeCause::Device(what) => what.clone(),
-            WakeCause::Power => "Power source change".into(),
+            WakeCause::Power => "Power source changed".into(),
             WakeCause::Other(raw) => {
                 if raw.is_empty() {
                     "No reason logged".into()
@@ -451,10 +451,10 @@ pub fn wake_cause(raw: &str, requested_by: Option<&str>, request: Option<&str>) 
     }
     // The chip that does both: either could have woken it.
     if lower.contains("wifibt") || lower.contains("wifi") {
-        return WakeCause::Device("Wi-Fi/Bluetooth (wifibt)".into());
+        return WakeCause::Device("Wi-Fi or Bluetooth".into());
     }
     if lower.contains("xhc") || lower.contains("usb") {
-        return WakeCause::Device("USB device (XHC)".into());
+        return WakeCause::Device("USB device".into());
     }
     if lower.contains("bluetooth") || lower.contains("bt.") {
         return WakeCause::Device("Bluetooth device".into());
@@ -472,12 +472,12 @@ pub fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &s
     match requested_by {
         Some("dasd") => {
             // "com.apple.dasd:501:com.apple.Backup.Hourly": the task is the last part.
-            info.split(':').rfind(|s| !s.is_empty()).filter(|t| t.contains('.')).map_or_else(|| "dasd (scheduled background tasks)".into(), |task| format!("dasd: {task}"))
+            info.split(':').rfind(|s| !s.is_empty()).filter(|t| t.contains('.')).map_or_else(|| "Scheduled background task".into(), |task| format!("Background task: {task}"))
         }
-        Some(process) if info.is_empty() => format!("{process} (scheduled wake)"),
+        Some(process) if info.is_empty() => format!("Scheduled by {process}"),
         Some(process) => format!("{process}: {info}"),
         None => {
-            if raw.contains("maintenance") { "Maintenance wake (no request logged)".into() } else { "RTC wake (no request logged)".into() }
+            if raw.contains("maintenance") { "Maintenance (no request logged)".into() } else { "Scheduled wake (no request logged)".into() }
         }
     }
 }

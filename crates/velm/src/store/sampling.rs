@@ -156,6 +156,11 @@ impl Store {
             // The sidebar shows free space whenever the window is open; with it closed only
             // the low-disk alert reads it, and what can be purged is asked every five minutes.
             purgeable_interval: if visible { 20.0 } else { 300.0 },
+            // The SSD's temperature and lifetime counts, for its page alone.
+            drive_health: on_page(Page::Disk).then_some(30.0),
+            memory_detail: on_page(Page::Memory),
+            battery_detail: on_page(Page::Battery),
+            network_detail: on_page(Page::Network),
         }
     }
 

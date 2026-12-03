@@ -144,6 +144,65 @@ pub fn parse(data: &[u8], carried: Option<WakeRequest>, size: i64, modified: f64
     Some(Entry { size, modified, events: parser.events, trailing: parser.next_request })
 }
 
+fn be_u16(raw: &[u8], at: usize) -> usize {
+    u16::from_be_bytes(crate::sys::rd(raw, at)) as usize
+}
+
+fn be_u32(raw: &[u8], at: usize) -> usize {
+    u32::from_be_bytes(crate::sys::rd(raw, at)) as usize
+}
+
+fn be_u64(raw: &[u8], at: usize) -> u64 {
+    u64::from_be_bytes(crate::sys::rd(raw, at))
+}
+
+fn clamp(v: u64) -> usize {
+    v.min(usize::MAX as u64) as usize
+}
+
+/// A store file's strings by reference. They are shared between records, so each is decoded at
+/// most once.
+struct Strings<'a> {
+    raw: &'a [u8],
+    cache: HashMap<u64, Option<String>>,
+}
+
+impl Strings<'_> {
+    fn get(&mut self, reference: u64) -> Option<String> {
+        if reference == 0 {
+            return None;
+        }
+        if let Some(k) = self.cache.get(&reference) {
+            return k.clone();
+        }
+        let text = if reference & (1 << 63) != 0 {
+            let length = ((reference >> 56) & 0x7f) as usize;
+            if length > 7 {
+                return None;
+            }
+            let bytes: Vec<u8> = (0..length).map(|i| (reference >> (48 - 8 * i as u64)) as u8).collect();
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        } else {
+            let (raw, count) = (self.raw, self.raw.len());
+            let offset = clamp(reference);
+            if offset < 80 || offset + 6 > count {
+                return None;
+            }
+            let length = be_u32(raw, offset + 2);
+            if length > count - offset - 6 {
+                return None;
+            }
+            let mut end = offset + 6 + length;
+            while end > offset + 6 && raw[end - 1] == 0 {
+                end -= 1;
+            }
+            Some(String::from_utf8_lossy(&raw[offset + 6..end]).into_owned())
+        };
+        self.cache.insert(reference, text.clone());
+        text
+    }
+}
+
 /// Calls `body` with each message whose `com.apple.iokit.domain` is one of `domains`, in the
 /// order written. Every other message is skipped without decoding its strings. False when
 /// `data` is not a store file.
@@ -162,45 +221,9 @@ pub fn for_each_message(
     if count < 80 || !raw.starts_with(b"ASL DB") {
         return false;
     }
-    let u16_at = |at: usize| u16::from_be_bytes([raw[at], raw[at + 1]]) as usize;
-    let u32_at = |at: usize| u32::from_be_bytes(raw[at..at + 4].try_into().unwrap()) as usize;
-    let u64_at = |at: usize| u64::from_be_bytes(raw[at..at + 8].try_into().unwrap());
-    let clamp = |v: u64| v.min(usize::MAX as u64) as usize;
-
-    // Strings are shared between records, so each is decoded at most once.
-    let mut cache: HashMap<u64, Option<String>> = HashMap::new();
-    let mut string = |reference: u64| -> Option<String> {
-        if reference == 0 {
-            return None;
-        }
-        if let Some(k) = cache.get(&reference) {
-            return k.clone();
-        }
-        let text = if reference & (1 << 63) != 0 {
-            let length = ((reference >> 56) & 0x7f) as usize;
-            if length > 7 {
-                return None;
-            }
-            let bytes: Vec<u8> = (0..length).map(|i| (reference >> (48 - 8 * i as u64)) as u8).collect();
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        } else {
-            let offset = clamp(reference);
-            if offset < 80 || offset + 6 > count {
-                return None;
-            }
-            let length = u32_at(offset + 2);
-            if length > count - offset - 6 {
-                return None;
-            }
-            let mut end = offset + 6 + length;
-            while end > offset + 6 && raw[end - 1] == 0 {
-                end -= 1;
-            }
-            Some(String::from_utf8_lossy(&raw[offset + 6..end]).into_owned())
-        };
-        cache.insert(reference, text.clone());
-        text
-    };
+    let (u16_at, u32_at, u64_at) = (|at| be_u16(raw, at), |at| be_u32(raw, at), |at| be_u64(raw, at));
+    let mut strings = Strings { raw, cache: HashMap::new() };
+    let mut string = |reference: u64| strings.get(reference);
 
     // The key's references, once found, are recognised without decoding again.
     let mut domain_keys: HashSet<u64> = HashSet::new();

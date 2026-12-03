@@ -1,4 +1,4 @@
-//! Drawing primitives over AppKit: filled and stroked shapes, smooth lines, gradients, text and
+//! Drawing primitives over AppKit: filled and stroked shapes, lines, gradients, text and
 //! images, in a flipped space. A painter in measuring mode draws nothing and only answers sizes,
 //! so a layout can be worked out with the same code that draws it.
 
@@ -100,55 +100,6 @@ impl Path {
         }
         corners
     }
-
-    /// A monotone cubic curve through the points: smooth, but it never overshoots a reading.
-    pub fn smooth(points: &[Point]) -> Path {
-        let path = Path::new();
-        let Some(first) = points.first() else { return path };
-        path.move_to(*first);
-        let n = points.len();
-        if n <= 2 {
-            for p in &points[1..] {
-                path.line_to(*p);
-            }
-            return path;
-        }
-        let mut slopes = vec![0.0; n - 1];
-        for i in 0..n - 1 {
-            let dx = points[i + 1].x - points[i].x;
-            slopes[i] = if dx == 0.0 { 0.0 } else { (points[i + 1].y - points[i].y) / dx };
-        }
-        let mut t = vec![0.0; n];
-        t[0] = slopes[0];
-        t[n - 1] = slopes[n - 2];
-        for i in 1..n - 1 {
-            t[i] = if slopes[i - 1] * slopes[i] <= 0.0 { 0.0 } else { (slopes[i - 1] + slopes[i]) / 2.0 };
-        }
-        for i in 0..n - 1 {
-            if slopes[i] == 0.0 {
-                t[i] = 0.0;
-                t[i + 1] = 0.0;
-                continue;
-            }
-            let a = t[i] / slopes[i];
-            let b = t[i + 1] / slopes[i];
-            let sum = a * a + b * b;
-            if sum > 9.0 {
-                let k = 3.0 / sum.sqrt();
-                t[i] = k * a * slopes[i];
-                t[i + 1] = k * b * slopes[i];
-            }
-        }
-        for i in 0..n - 1 {
-            let dx = (points[i + 1].x - points[i].x) / 3.0;
-            path.curve_to(
-                points[i + 1],
-                Point::new(points[i].x + dx, points[i].y + t[i] * dx),
-                Point::new(points[i + 1].x - dx, points[i + 1].y - t[i + 1] * dx),
-            );
-        }
-        path
-    }
 }
 
 thread_local! {
@@ -194,6 +145,8 @@ struct TextCache {
     attributes: std::collections::HashMap<(TypoKey, [u64; 4], Option<Truncate>, Align, bool), Retained<NSDictionary<NSString, AnyObject>>>,
     sizes: std::collections::HashMap<(String, TypoKey), (f64, f64)>,
     paragraphs: std::collections::HashMap<(String, TypoKey, u64), f64>,
+    /// Each first glyph's left side bearing in a style (`ink_inset`).
+    insets: std::collections::HashMap<(char, TypoKey), f64>,
 }
 
 thread_local! {
@@ -256,6 +209,25 @@ fn text_size(text: &str, typo: Typo) -> (f64, f64) {
     let s = (size.width, size.height);
     with_text_cache(|c| c.sizes.insert(key, s));
     s
+}
+
+/// How far right of where its line starts a text's ink begins: its first glyph's left side
+/// bearing, from the glyph's own bounds (`UsesDeviceMetrics`). It grows with the size: in
+/// OpenMono a 48-point figure's is 3.5 points against 1 for the 14-point caption under it, which
+/// shows as an indent.
+pub fn ink_inset(text: &str, typo: Typo) -> f64 {
+    use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
+    let Some(first) = text.chars().next() else { return 0.0 };
+    let key = (first, typo.key());
+    if let Some(i) = with_text_cache(|c| c.insets.get(&key).copied()) {
+        return i;
+    }
+    let glyph = attributed(&first.to_string(), typo, Color::WHITE, None, Align::Left);
+    let bounds = glyph.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(10_000.0, 10_000.0), NSStringDrawingOptions::UsesDeviceMetrics | NSStringDrawingOptions::UsesLineFragmentOrigin, None);
+    // A space has no ink: nothing to line up.
+    let inset = if bounds.size.width > 0.0 { bounds.origin.x } else { 0.0 };
+    with_text_cache(|c| c.insets.insert(key, inset));
+    inset
 }
 
 /// What one line of text in a style occupies: its Geist line height.
@@ -365,25 +337,22 @@ impl Painter {
     }
 
     pub fn stroke(&self, path: &Path, color: Color, width: f64) {
-        if self.dry || color.is_clear() {
-            return;
-        }
-        color.ns().setStroke();
-        path.0.setLineWidth(width);
-        path.0.setLineCapStyle(NSLineCapStyle::Round);
-        path.0.setLineJoinStyle(NSLineJoinStyle::Round);
-        path.0.stroke();
+        self.stroke_with(path, color, width, NSLineCapStyle::Round, NSLineJoinStyle::Round);
     }
 
     /// A stroke with square ends and sharp corners, as the spark is drawn.
     pub fn stroke_square(&self, path: &Path, color: Color, width: f64) {
+        self.stroke_with(path, color, width, NSLineCapStyle::Square, NSLineJoinStyle::Miter);
+    }
+
+    fn stroke_with(&self, path: &Path, color: Color, width: f64, cap: NSLineCapStyle, join: NSLineJoinStyle) {
         if self.dry || color.is_clear() {
             return;
         }
         color.ns().setStroke();
         path.0.setLineWidth(width);
-        path.0.setLineCapStyle(NSLineCapStyle::Square);
-        path.0.setLineJoinStyle(NSLineJoinStyle::Miter);
+        path.0.setLineCapStyle(cap);
+        path.0.setLineJoinStyle(join);
         path.0.stroke();
     }
 
@@ -547,14 +516,9 @@ impl Painter {
         }
     }
 
-    /// Measures a single line of text.
-    pub fn measure(&self, text: &str, typo: Typo) -> (f64, f64) {
-        let (w, h) = text_size(text, typo);
-        (w.ceil(), h.ceil())
-    }
-
+    /// The width of a single line of text.
     pub fn text_width(&self, text: &str, typo: Typo) -> f64 {
-        self.measure(text, typo).0
+        text_size(text, typo).0.ceil()
     }
 
     /// Draws one line of text in a line `line_height(typo)` tall whose top-left is (x, y).
@@ -576,6 +540,19 @@ impl Painter {
         if !self.dry {
             guides::note_text(text, align_edge(r, align), r.mid_y(), "middle");
             self.draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
+        }
+        w.min(r.w)
+    }
+
+    /// `text_in`, left-aligned, moved so its first glyph's ink starts at `ink_x` rather than its
+    /// line at `r.x`: for large type over smaller text, whose bearings differ (`ink_inset`), so
+    /// the two read as starting at one edge. The guide stays at `r.x`, the column's edge.
+    pub fn text_in_inked(&self, text: &str, typo: Typo, color: Color, r: Rect, ink_x: f64, truncate: Truncate) -> f64 {
+        let w = text_size(text, typo).0;
+        if !self.dry {
+            guides::note_text(text, r.x, r.mid_y(), "middle");
+            let dx = ink_x - ink_inset(text, typo) - r.x;
+            self.draw_line(text, typo, color, Rect::new(r.x + dx, r.y, r.w - dx, r.h), centred_baseline(r, typo), Align::Left, truncate);
         }
         w.min(r.w)
     }

@@ -55,9 +55,6 @@ pub struct TimeChart<'a> {
     /// not taken for a missing one. Empty says nothing.
     pub quiet_text: &'a str,
     pub height: f64,
-    /// Each reading holds level until the next, corners softly rounded, as the Overview draws
-    /// its lines.
-    pub stepped: bool,
     /// Colours by value, from the bottom up: (the value a colour starts at, the colour). When
     /// set, each stretch of the line takes the colour of its own reading, so only the part of
     /// the line that ran high turns red.
@@ -81,7 +78,6 @@ impl<'a> TimeChart<'a> {
             empty_text: "No readings yet",
             quiet_text: "",
             height: 170.0,
-            stepped: false,
             zones: Vec::new(),
             layered: false,
         }
@@ -93,7 +89,7 @@ impl<'a> TimeChart<'a> {
 pub const WASH: f64 = 0.2;
 
 /// An axis's figures and a chart's series names: Geist's smallest label.
-const AXIS: Typo = Typo::LABEL_12;
+pub(crate) const AXIS: Typo = Typo::LABEL_12;
 
 /// Which zone a value falls in: the last whose start it has reached.
 pub fn zone_of(zones: &[(f64, Color)], value: f64) -> usize {
@@ -394,7 +390,7 @@ impl TimeChart<'_> {
         let text = if points().next().is_none() {
             self.empty_text.to_string()
         } else if !self.quiet_text.is_empty() && points().all(|p| p.value - self.baseline <= span * 0.01) {
-            format!("{}: every sample under {}", self.quiet_text, (self.format)(self.baseline + span * 0.01))
+            format!("{}: all readings under {}", self.quiet_text, (self.format)(self.baseline + span * 0.01))
         } else {
             return;
         };
@@ -416,7 +412,7 @@ impl TimeChart<'_> {
             for run in s.points.chunk_by(|a, b| b.date - a.date <= threshold) {
                 let pts: Vec<Point> = run.iter().map(|p| Point::new(frame.x(p.date), frame.y(p.value))).collect();
                 if self.zones.is_empty() {
-                    draw_line(ui, &pts, plot, s.color, wash, self.stepped, solid);
+                    draw_line(ui, &pts, plot, s.color, wash, solid);
                     continue;
                 }
                 // The line and the wash under it, drawn once per zone and kept to that zone's
@@ -429,7 +425,7 @@ impl TimeChart<'_> {
                     let (from, to) = (from.round(), to.round());
                     ui.p.save();
                     ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
-                    draw_line(ui, &pts, plot, self.zones[z].1, self.zones[z].1, self.stepped, solid);
+                    draw_line(ui, &pts, plot, self.zones[z].1, self.zones[z].1, solid);
                     ui.p.restore();
                 }
             }
@@ -450,37 +446,26 @@ fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
     ui.p.circle(at, dot, color);
 }
 
-/// A line through the points, filled down to the plot's floor with a fading gradient in `wash`.
-/// `solid`: a line drawn over another, filled more solidly so the two read
-/// apart.
-fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, stepped: bool, solid: bool) {
+/// A stepped line through the points, filled down to the plot's floor with a fading gradient in
+/// `wash`. `solid`: a line drawn over another, filled more solidly so the two read apart.
+fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, solid: bool) {
     let Some(first) = points.first() else { return };
     if points.len() == 1 {
-        ui.p.circle(*first, 4.0, ds::BACKGROUND_100);
-        ui.p.circle(*first, 2.5, color);
-        return;
-    }
-    draw_area(ui, points, plot, wash, stepped, solid);
-    let line = if stepped { Path::rounded(&Path::step_corners(points), 2.5) } else { Path::smooth(points) };
-    ui.p.stroke(&line, color, 1.6);
-}
-
-/// The wash under a line, fading toward the floor.
-fn draw_area(ui: &Ui, points: &[Point], plot: Rect, color: Color, stepped: bool, solid: bool) {
-    if points.len() < 2 {
+        marker(ui, *first, 4.0, 2.5, color);
         return;
     }
     // A stepped line has more corners than readings.
-    let corners = if stepped { Path::step_corners(points) } else { Vec::new() };
-    let area = if stepped { Path::rounded(&corners, 2.5) } else { Path::smooth(points) };
-    let points: &[Point] = if stepped { &corners } else { points };
-    area.line_to(Point::new(points[points.len() - 1].x, plot.max_y()));
-    area.line_to(Point::new(points[0].x, plot.max_y()));
+    let corners = Path::step_corners(points);
+    let line = Path::rounded(&corners, 2.5);
+    let area = Path::rounded(&corners, 2.5);
+    area.line_to(Point::new(corners[corners.len() - 1].x, plot.max_y()));
+    area.line_to(Point::new(corners[0].x, plot.max_y()));
     area.close();
     // A tint of the line's level, so the wash reads as ground rather than a block; a line drawn
     // over another is filled more firmly to stand apart.
     let (top, bottom) = if solid { (0.3, 0.06) } else { (WASH, 0.0) };
-    ui.p.fill_gradient(&area, color.alpha(top), color.alpha(bottom), plot.y, plot.max_y());
+    ui.p.fill_gradient(&area, wash.alpha(top), wash.alpha(bottom), plot.y, plot.max_y());
+    ui.p.stroke(&line, color, 1.6);
 }
 
 /// Scale bounds for a sparkline: the range this window of readings would be drawn over alone.

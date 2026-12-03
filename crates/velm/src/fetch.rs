@@ -73,6 +73,11 @@ impl<T> Fetch<T> {
         if self.is_due(max_age) { self.begin() } else { None }
     }
 
+    /// `begin` when `force`, otherwise `begin_if_due`.
+    pub fn begin_forced_or_due(&mut self, force: bool, max_age: f64) -> Option<Ticket> {
+        if force { self.begin() } else { self.begin_if_due(max_age) }
+    }
+
     /// Takes in what a read found. False, and nothing changes, when a change made here since the
     /// read began has retired its ticket.
     pub fn finish(&mut self, ticket: Ticket, value: T) -> bool {

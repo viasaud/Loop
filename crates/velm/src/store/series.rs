@@ -35,21 +35,46 @@ fn keep_peaks(points: &[TimedValue], step: f64) -> Vec<TimedValue> {
     kept
 }
 
+/// Whether a metric's reading is a total over the time since the one before (a load from the
+/// kernel's tick counts, a rate from byte counts), rather than a level at its moment.
+fn measured_over_stretch(key: MetricKey) -> bool {
+    matches!(key, MetricKey::Cpu | MetricKey::CpuUser | MetricKey::CpuSystem | MetricKey::DiskRead | MetricKey::DiskWrite | MetricKey::NetDown | MetricKey::NetUp)
+}
+
+/// The longest stretch a reading is drawn back over: a reading after a pause covers the whole
+/// pause, but a line held flat across it would claim to know how the time went.
+const LONGEST_STRETCH: f64 = 15.0;
+
+/// Readings of stretches, for a line that holds each point until the next: each moved back to
+/// where its stretch began (the reading before's moment, at most `longest` earlier), and the
+/// latest also kept at its own moment, so it holds up to now instead of having no width. The
+/// first reading's stretch began before the list, so it is left out.
+pub fn held_over(points: &[TimedValue], longest: f64) -> Vec<TimedValue> {
+    let mut held: Vec<TimedValue> = points.windows(2).map(|w| TimedValue { date: w[0].date.max(w[1].date - longest), value: w[1].value }).collect();
+    held.extend(points.last());
+    held
+}
+
 impl Store {
     /// Chart-ready points for one metric over a range, oldest first. Each stretch of time keeps
     /// its highest real sample, at the moment it was taken.
     pub fn series(&self, key: MetricKey, range: ChartRange, max_points: usize) -> Vec<TimedValue> {
-        self.series_anchored(key, range, max_points, 30.0)
+        self.series_anchored(key, range, max_points, false)
     }
 
-    /// The same, for a stepped line: each saved minute starts at the start of its minute and
-    /// holds to the next, so it lines up with the live readings after it and across ranges.
+    /// The same, for a stepped line, where each point holds until the next: each saved minute
+    /// starts at the start of its minute, and each live reading of a load or a rate at the
+    /// start of the stretch it was measured over (see `held_over`), so the line shows every
+    /// reading over the time it covers, the latest included.
     pub fn series_steps(&self, key: MetricKey, range: ChartRange, max_points: usize) -> Vec<TimedValue> {
-        self.series_anchored(key, range, max_points, 0.0)
+        self.series_anchored(key, range, max_points, true)
     }
 
-    /// `anchor`: where within its minute a saved minute's point sits, in seconds.
-    fn series_anchored(&self, key: MetricKey, range: ChartRange, max_points: usize, anchor: f64) -> Vec<TimedValue> {
+    /// `stepped`: a line that holds each point until the next, which has its live readings of a
+    /// stretch moved to where the stretch began, and a saved minute's point at the start of its
+    /// minute rather than 30 seconds in.
+    fn series_anchored(&self, key: MetricKey, range: ChartRange, max_points: usize, stepped: bool) -> Vec<TimedValue> {
+        let anchor = if stepped { 0.0 } else { 30.0 };
         if !range.is_live() {
             let mut points = self.history_points(key, range, max_points);
             if let Some(last) = self.live.get(&key).and_then(|l| l.last()) && points.last().is_none_or(|p| last.date > p.date) {
@@ -61,6 +86,9 @@ impl Store {
         let mut points = self.live.get(&key).map(|l| l.since(|p| p.date >= cutoff)).unwrap_or_default();
         if points.len() > max_points && max_points > 0 {
             points = keep_peaks(&points, range.seconds() / max_points as f64);
+        }
+        if stepped && measured_over_stretch(key) {
+            points = held_over(&points, LONGEST_STRETCH);
         }
         // Live samples only reach back to when Velm opened; the saved minutes fill in before,
         // on every range, so a range never starts blank just because Velm was relaunched.
@@ -124,12 +152,12 @@ impl Store {
         self.app_trails.get(app).map(history::RingBuffer::elements).unwrap_or_default()
     }
 
-    /// "last 5m", or "since 14:02:31" while the readings do not yet reach back that far.
+    /// "in the last 5 minutes", or "since 14:02:31" while the readings do not yet reach back that far.
     pub fn span_label(&self, range: ChartRange) -> String {
         if range.seconds() < 300.0 && let Some(first) = self.first_reading && self.snapshot.date - first < range.seconds() - 5.0 {
             return format!("since {}", velm_core::time::format(first, "%H:%M:%S"));
         }
-        format!("last {}", range.raw())
+        format!("in the last {}", range.phrase())
     }
 
     /// How far back the saved history reaches, in seconds.
@@ -160,5 +188,37 @@ mod tests {
         // Nothing to thin: every point is its own stretch.
         assert_eq!(keep_peaks(&points[..2], 1.0), points[..2].to_vec());
         assert!(keep_peaks(&[], 10.0).is_empty());
+    }
+
+    #[test]
+    fn a_stretchs_reading_holds_over_the_stretch() {
+        // Readings a second apart: each covers the second before it.
+        let held = held_over(&[at(10.0, 0.1), at(11.0, 0.2), at(12.0, 0.3)], 15.0);
+        // 0.2 was measured from 10 to 11, 0.3 from 11 to 12, and the latest holds up to now.
+        assert_eq!(held, vec![at(10.0, 0.2), at(11.0, 0.3), at(12.0, 0.3)]);
+    }
+
+    #[test]
+    fn a_reading_after_a_pause_is_not_drawn_across_it() {
+        let held = held_over(&[at(0.0, 0.1), at(100.0, 0.5)], 15.0);
+        assert_eq!(held, vec![at(85.0, 0.5), at(100.0, 0.5)]);
+    }
+
+    #[test]
+    fn only_readings_of_a_stretch_are_moved_back() {
+        // Totals over the time since the reading before: the CPU's tick counts, bytes moved.
+        for key in [MetricKey::Cpu, MetricKey::CpuUser, MetricKey::CpuSystem, MetricKey::DiskRead, MetricKey::DiskWrite, MetricKey::NetDown, MetricKey::NetUp] {
+            assert!(measured_over_stretch(key), "{key:?}");
+        }
+        // Levels at their moment.
+        for key in [MetricKey::Memory, MetricKey::MemoryPressure, MetricKey::Swap, MetricKey::Temperature, MetricKey::Battery, MetricKey::Fan] {
+            assert!(!measured_over_stretch(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn one_reading_or_none() {
+        assert_eq!(held_over(&[at(5.0, 0.4)], 15.0), vec![at(5.0, 0.4)]);
+        assert!(held_over(&[], 15.0).is_empty());
     }
 }

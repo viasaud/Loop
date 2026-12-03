@@ -1,6 +1,5 @@
 //! Formatting, history, filters, parsers, grouping, insights and a live sample.
 
-use velm_core::battery::parse_profiler;
 use velm_core::format as fmt;
 use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord, RingBuffer};
 use velm_core::insights::{Insight, InsightEngine, Severity};
@@ -9,7 +8,6 @@ use velm_core::network::parse_nettop_line;
 use velm_core::processes::{self, bundle_path, display_name, is_loopback_v4, is_loopback_v6, is_system_path};
 use velm_core::query::{self, ProcessQuery, QuerySubject};
 use velm_core::sampler::{Sampler, SamplerOptions};
-use velm_core::sensors::{describe, plain};
 use velm_core::sys;
 use std::collections::HashMap;
 
@@ -62,11 +60,18 @@ fn a_figure_is_never_printed_with_four_digits() {
 
 #[test]
 fn a_total_is_the_sum_of_the_parts_shown_beside_it() {
-    // 2.6 and 5.6 KB/s each round up; their total must read 9, not 8.
-    let (total, first, second) = fmt::rate_parts(2.6 * 1024.0, 5.6 * 1024.0);
-    assert_eq!(first, "3 KB/s");
-    assert_eq!(second, "6 KB/s");
-    assert_eq!(total, "9 KB/s");
+    // 2.6 and 5.6 KB/s make 8.2: the total reads 8, as `rate` would write it, and only one
+    // part is rounded up so that the two still add up to it.
+    let (total, first, second) = fmt::rate_parts(2.6 * 1024.0, 5.7 * 1024.0);
+    assert_eq!(total, fmt::rate(8.3 * 1024.0));
+    assert_eq!((total.as_str(), first.as_str(), second.as_str()), ("8 KB/s", "2 KB/s", "6 KB/s"));
+    // The Disk page read 182.2 + 57.5 = 239.7 MB/s beside a peak of 239.6 at the same moment.
+    let mb = 1024.0 * 1024.0;
+    let (total, first, second) = fmt::rate_parts(182.24 * mb, 57.45 * mb);
+    assert_eq!((total.as_str(), first.as_str(), second.as_str()), ("239.7 MB/s", "182.2 MB/s", "57.5 MB/s"));
+    let (total, first, second) = fmt::rate_parts(182.16 * mb, 57.44 * mb);
+    assert_eq!(total, fmt::rate(239.6 * mb));
+    assert_eq!((first.as_str(), second.as_str()), ("182.2 MB/s", "57.4 MB/s"));
     // All three share the total's unit.
     let (total, first, second) = fmt::rate_parts(1.26 * 1024.0 * 1024.0, 300.0 * 1024.0);
     assert_eq!(total, "1.6 MB/s");
@@ -472,35 +477,6 @@ fn nettop_rows() {
 }
 
 #[test]
-fn battery_health_from_profiler() {
-    let json = r#"{"SPPowerDataType":[{"_name":"spbattery_information","sppower_battery_health_info":{"sppower_battery_cycle_count":54,"sppower_battery_health":"Good","sppower_battery_health_maximum_capacity":"98%"}}]}"#;
-    let (health, condition) = parse_profiler(json.as_bytes());
-    assert_eq!(health, Some(98));
-    assert_eq!(condition.as_deref(), Some("Good"));
-    assert_eq!(parse_profiler(b"{}").0, None);
-    assert_eq!(parse_profiler(b"").0, None);
-    assert_eq!(parse_profiler(b"[1,2,3]").1, None);
-}
-
-#[test]
-fn smc_temperature_keys() {
-    use velm_core::sensors::describe_smc;
-    assert_eq!(describe_smc("Tg1Y").unwrap(), ("GPU sensor Tg1Y".to_string(), SensorGroup::Gpu));
-    assert_eq!(describe_smc("Tp0C").unwrap().1, SensorGroup::Cpu);
-    assert_eq!(describe_smc("Tm2n").unwrap().1, SensorGroup::Cpu);
-    assert_eq!(describe_smc("Ts0a").unwrap().1, SensorGroup::Cpu);
-    assert_eq!(describe_smc("Ts1P").unwrap(), ("Palm rest 2".to_string(), SensorGroup::Enclosure));
-    assert_eq!(describe_smc("TB0T").unwrap(), ("Battery cell 1".to_string(), SensorGroup::Battery));
-    assert_eq!(describe_smc("TN03").unwrap(), ("SSD flash 4".to_string(), SensorGroup::Storage));
-    assert_eq!(describe_smc("TW0P").unwrap().1, SensorGroup::Wireless);
-    assert_eq!(describe_smc("TCHP").unwrap().1, SensorGroup::Charger);
-    // Copies of the HID dies, limits and keys of unknown meaning are left out.
-    for key in ["TPD0", "TRDX", "TUD4", "TVMX", "TR0Z", "TaLP", "TD00", "PSTR", "Tg"] {
-        assert!(describe_smc(key).is_none(), "{key}");
-    }
-}
-
-#[test]
 fn clock_speeds_read_naturally() {
     assert_eq!(velm_core::format::clock(338.0), "338 MHz");
     assert_eq!(velm_core::format::clock(999.6), "1.00 GHz");
@@ -524,36 +500,6 @@ fn speed_tables_are_matched_to_clusters() {
     assert_eq!(choose_table(&tables, "MCPU", 15, true).unwrap()[0], 1344.0);
     assert!(choose_table(&tables, "MCPU", 7, true).is_none());
     assert_eq!(choose_table(&tables, "GPU", 15, false).unwrap(), vec![338.0, 1620.0]);
-}
-
-#[test]
-fn the_headline_is_the_chip() {
-    let mut s = velm_core::models::SensorSnapshot {
-        temperatures: vec![
-            TemperatureReading { name: "Chip die 1".into(), group: SensorGroup::Cpu, celsius: 41.0 },
-            TemperatureReading { name: "Charger".into(), group: SensorGroup::Charger, celsius: 52.0 },
-        ],
-        ..Default::default()
-    };
-    assert_eq!(s.hottest().unwrap().name, "Chip die 1");
-    assert_eq!(s.chip_count(), 1);
-    s.temperatures.remove(0);
-    assert_eq!(s.hottest().unwrap().name, "Charger");
-}
-
-#[test]
-fn sensor_names() {
-    assert_eq!(describe("PMU tdie6").unwrap(), ("Chip die 6".to_string(), SensorGroup::Cpu));
-    assert_eq!(describe("NAND CH0 temp").unwrap().1, SensorGroup::Storage);
-    assert_eq!(describe("gas gauge battery").unwrap().0, "Battery");
-    // Calibration channels are not real temperatures.
-    assert!(describe("PMU tcal").is_none());
-    // Vendor names become something a person can read, and keep their number.
-    assert_eq!(describe("GPU MTR Temp Sensor1").unwrap(), ("Graphics 1".to_string(), SensorGroup::Gpu));
-    assert_eq!(describe("SOC MTR Temp Sensor2").unwrap().0, "Chip 2");
-    assert_eq!(plain("Ambient MTR Temp Sensor3"), "Ambient 3");
-    assert_eq!(plain("AIRFLOW"), "Airflow");
-    assert_eq!(plain("sensor"), "Sensor");
 }
 
 #[test]
@@ -684,8 +630,8 @@ fn snapshot(at: f64, apps: Vec<ProcessSample>, pressure: MemoryPressure, cpu: f6
     s.memory.app = 6 << 30;
     s.memory.pressure = pressure;
     // Eight cores, so a share of the Mac comes out the same on any machine the tests run on.
-    s.cpu.cores = vec![CoreLoad { kind: CoreKind::Performance, user: 0.0, system: 0.0 }; 8];
-    s.processes = std::sync::Arc::new(ProcessSnapshot { apps: processes::group(&apps), processes: apps });
+    s.cpu.cores = vec![CoreLoad { kind: CoreKind::Performance, cluster: 0, user: 0.0, system: 0.0, residency: None }; 8];
+    s.processes = std::sync::Arc::new(ProcessSnapshot { apps: processes::group(&apps), processes: apps, ..Default::default() });
     s
 }
 
@@ -755,7 +701,7 @@ fn heat_has_to_last_and_has_to_clear_properly() {
     let mut hot = |celsius: f64, after: f64| -> Vec<Insight> {
         let mut s = quiet(start + after);
         s.sensors.temperatures =
-            vec![TemperatureReading { name: "Chip die 1".into(), group: SensorGroup::Cpu, celsius }];
+            vec![TemperatureReading::new("Chip die 1", SensorGroup::Cpu, celsius)];
         engine.evaluate(&s).1
     };
     // One hot reading is not an alert; half a minute of them is.
@@ -777,20 +723,19 @@ fn alerts_use_the_chosen_temperature_unit() {
     engine.thresholds.fahrenheit = true;
     let mut s = quiet(sys::now());
     s.sensors.temperatures =
-        vec![TemperatureReading { name: "Chip die 1".into(), group: SensorGroup::Cpu, celsius: 110.0 }];
+        vec![TemperatureReading::new("Chip die 1", SensorGroup::Cpu, 110.0)];
     assert!(engine.evaluate(&s).1[0].detail.contains("230°F"));
 }
 
 #[test]
 fn alert_text_does_not_go_stale() {
-    // The wording carries no running duration, only the clock time it began, so a logged alert
-    // never reads "for 2m" an hour on.
+    // The wording carries no running duration, so a logged alert never reads "for 2m" an hour
+    // on; when it began is the alert's own date, which its row shows.
     let mut engine = InsightEngine::new();
     let start = sys::now();
     engine.evaluate(&with_apps(start, hog(180.0)));
     let detail = engine.evaluate(&with_apps(start + 3600.0, hog(180.0))).1[0].detail.clone();
-    let began = velm_core::time::format(start, "%H:%M:%S");
-    assert_eq!(detail, format!("22.50% of the Mac's CPU; at or above 10% since {began}."));
+    assert_eq!(detail, "Using 22.50% of the Mac's CPU.");
 }
 
 #[test]
@@ -858,22 +803,6 @@ fn the_fast_map_is_a_map() {
     short.insert("a\0", 2);
     short.insert("", 3);
     assert_eq!((short["a"], short["a\0"], short[""]), (1, 2, 3));
-}
-
-#[test]
-fn only_the_sensors_page_reads_every_sensor() {
-    use velm_core::sensors::SensorScope;
-    for g in SensorGroup::ALL {
-        assert!(SensorScope::All.reads(g));
-    }
-    // What the sidebar, menu bar, history and heat alert need: the chip, and the battery for
-    // when its gauge reports no temperature.
-    assert!(SensorScope::Chip.reads(SensorGroup::Cpu));
-    assert!(SensorScope::Chip.reads(SensorGroup::Gpu));
-    assert!(SensorScope::Chip.reads(SensorGroup::Battery));
-    for g in [SensorGroup::Storage, SensorGroup::Wireless, SensorGroup::Charger, SensorGroup::Enclosure, SensorGroup::Other] {
-        assert!(!SensorScope::Chip.reads(g), "{g:?}");
-    }
 }
 
 // MARK: - Live system

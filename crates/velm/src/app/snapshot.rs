@@ -69,8 +69,8 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         .unwrap_or((1180.0, 900.0));
     let only: Option<Vec<Page>> = arg(args, "--only").map(|s| s.split(',').filter_map(Page::parse).collect());
     let wait = arg(args, "--wait").and_then(|s| s.parse::<f64>().ok()).unwrap_or(10.0);
-    // `--theme light|dark` and `--font` (`font_arg`) draw in that Geist theme and style of
-    // OpenMono for this run only; nothing is saved.
+    // `--theme light|dark` and `--font` (`font_arg`) draw light or dark, in that style of
+    // OpenMono, for this run only; nothing is saved.
     if let Some(t) = arg(args, "--theme") {
         app.store.settings.theme = if t == "light" { crate::settings::ThemeChoice::Light } else { crate::settings::ThemeChoice::Dark };
     }
@@ -161,6 +161,9 @@ impl App {
                 if let Some(report) = crate::ui::guides::report("page") {
                     let _ = std::fs::write(path.replace(".png", ".guides.txt"), report);
                 }
+                if let Some(tips) = crate::ui::guides::report_tips("page") {
+                    let _ = std::fs::write(path.replace(".png", ".tips.txt"), tips);
+                }
             }
             // The whole window too, sidebar and all, on the last page saved.
             let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
@@ -172,6 +175,9 @@ impl App {
                 }
                 if let Some(report) = crate::ui::guides::report("sidebar") {
                     let _ = std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report);
+                }
+                if let Some(tips) = crate::ui::guides::report_tips("sidebar") {
+                    let _ = std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips);
                 }
                 // The window again under a menu, and under a tooltip, as Velm draws them.
                 for (name, open) in overlay_samples() {
@@ -231,7 +237,7 @@ fn overlay_samples() -> Vec<(&'static str, Box<dyn Fn() -> super::overlay::Overl
                 keyed: Some(1),
             }),
         ),
-        ("tooltip", Box::new(|| Overlay::Tip { text: "Bytes read, all IOBlockStorageDriver disks".into(), anchor: Rect::new(560.0, 220.0, 120.0, 36.0), region: 0 })),
+        ("tooltip", Box::new(|| Overlay::Tip { text: "Bytes read from all disks".into(), anchor: Rect::new(560.0, 220.0, 120.0, 36.0), region: 0 })),
     ]
 }
 

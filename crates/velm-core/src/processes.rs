@@ -5,6 +5,7 @@ use crate::gputime;
 use crate::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Uid};
 use crate::sys::{self, sysctl, Date, DISTANT_PAST};
 use crate::fasthash::{self, FastMap};
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::sync::{Mutex, OnceLock};
@@ -35,20 +36,17 @@ const INI_IPV4: u8 = 1;
 const INI_IPV6: u8 = 2;
 const SSTOP: u8 = 4;
 
-fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
-    buf[at..at + N].try_into().unwrap()
-}
 fn u64_at(b: &[u8], at: usize) -> u64 {
-    u64::from_ne_bytes(rd(b, at))
+    u64::from_ne_bytes(sys::rd(b, at))
 }
 fn i64_at(b: &[u8], at: usize) -> i64 {
-    i64::from_ne_bytes(rd(b, at))
+    i64::from_ne_bytes(sys::rd(b, at))
 }
 fn i32_at(b: &[u8], at: usize) -> i32 {
-    i32::from_ne_bytes(rd(b, at))
+    i32::from_ne_bytes(sys::rd(b, at))
 }
 fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_ne_bytes(rd(b, at))
+    u32::from_ne_bytes(sys::rd(b, at))
 }
 fn cstr_at(b: &[u8], at: usize, max: usize) -> String {
     let end = (at + max).min(b.len());
@@ -73,41 +71,19 @@ pub struct KinfoProc {
 /// more room rather than reported as a Mac with nothing running.
 pub fn list_all() -> Option<Vec<KinfoProc>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
-    let mut headroom = 64usize;
-    for _ in 0..4 {
-        let mut size = 0usize;
-        unsafe {
-            if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
-                return None;
-            }
-            let capacity = size / KINFO_PROC_SIZE + headroom;
-            let mut buf = vec![0u8; capacity * KINFO_PROC_SIZE];
-            size = buf.len();
-            if libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) == 0 {
-                let n = size / KINFO_PROC_SIZE;
-                return Some(
-                    (0..n)
-                        .map(|i| {
-                            let b = &buf[i * KINFO_PROC_SIZE..(i + 1) * KINFO_PROC_SIZE];
-                            KinfoProc {
-                                start: i64_at(b, 0) as f64 + i32_at(b, 8) as f64 / 1_000_000.0,
-                                stat: b[36],
-                                pid: i32_at(b, 40),
-                                comm: cstr_at(b, 243, 17),
-                                uid: u32_at(b, 420),
-                                ppid: i32_at(b, 560),
-                            }
-                        })
-                        .collect(),
-                );
-            }
-            if sys::errno() != libc::ENOMEM {
-                return None;
-            }
-        }
-        headroom *= 4;
-    }
-    None
+    let buf = sysctl::mib_bytes(&mut mib, 64 * KINFO_PROC_SIZE)?;
+    Some(
+        buf.as_chunks::<KINFO_PROC_SIZE>().0.iter()
+            .map(|b| KinfoProc {
+                start: i64_at(b, 0) as f64 + i32_at(b, 8) as f64 / 1_000_000.0,
+                stat: b[36],
+                pid: i32_at(b, 40),
+                comm: cstr_at(b, 243, 17),
+                uid: u32_at(b, 420),
+                ppid: i32_at(b, 560),
+            })
+            .collect(),
+    )
 }
 
 pub fn timebase() -> f64 {
@@ -177,7 +153,7 @@ pub fn working_directory(pid: Pid) -> Option<String> {
 /// only the arguments are decoded, and the rest is discarded with the buffer.
 pub fn arguments(pid: Pid) -> Vec<String> {
     let mut mib = [libc::CTL_KERN, 49 /* KERN_PROCARGS2 */, pid];
-    let Some(buffer) = sysctl::mib_bytes(&mut mib) else { return Vec::new() };
+    let Some(buffer) = sysctl::mib_bytes(&mut mib, 0) else { return Vec::new() };
     parse_procargs(&buffer)
 }
 
@@ -387,12 +363,91 @@ struct Static {
     refused_as: Option<Uid>,
 }
 
+/// A counter's change a second over `seconds`; 0 when it went back, which a process's own
+/// counts never do unless they are not its own.
+pub fn counter_rate(now: u64, then: u64, seconds: f64) -> f64 {
+    match now.checked_sub(then) {
+        Some(change) if seconds > 0.0 => change as f64 / seconds,
+        _ => 0.0,
+    }
+}
+
+/// What stays the same for a process's life, read the first time it is seen: a number seen with
+/// another start time is a new process. Returns whether it is new, and what is known of it.
+fn remember<'a>(statics: &'a mut FastMap<Pid, Static>, info: &KinfoProc, my_uid: Uid) -> (bool, &'a mut Static) {
+    let pid = info.pid;
+    let entry = match statics.entry(pid) {
+        Entry::Occupied(known) if (known.get().start - info.start).abs() < 0.001 => return (false, known.into_mut()),
+        entry => entry,
+    };
+    let p = path(pid);
+    let name = if pid == 0 {
+        "kernel_task".to_string()
+    } else if p.is_empty() {
+        info.comm.clone()
+    } else {
+        display_name(&p)
+    };
+    let is_system = is_system_path(&p) || (info.uid != my_uid && info.uid < 500);
+    let fixed = Static { start: info.start, name, path: p, responsible: responsible(pid), user: user_name(info.uid), is_system, refused_as: None };
+    (true, entry.insert_entry(fixed).into_mut())
+}
+
+impl Static {
+    /// The kernel's accounting for the process. One it refused is not asked again while it has
+    /// the same owner.
+    fn accounting(&mut self, info: &KinfoProc, my_uid: Uid) -> Option<Rusage> {
+        if self.refused_as == Some(info.uid) {
+            return None;
+        }
+        let read = rusage(info.pid);
+        if read.is_none() && info.uid != my_uid {
+            self.refused_as = Some(info.uid);
+        }
+        read
+    }
+
+    /// A sample of the process with what is known of it for life, and nothing measured yet.
+    fn sample(&self, info: &KinfoProc) -> ProcessSample {
+        let mut s = ProcessSample::blank(info.pid, &self.name, &self.path);
+        s.ppid = info.ppid;
+        s.responsible_pid = self.responsible;
+        s.uid = info.uid;
+        s.user = self.user.clone();
+        s.start_time = info.start;
+        s.is_suspended = info.stat == SSTOP;
+        s.is_system = self.is_system;
+        s
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Counters {
     cpu_time: f64,
     disk_read: u64,
     disk_written: u64,
     energy: u64,
+}
+
+impl Counters {
+    /// The counts in the kernel's accounting; `timebase` is nanoseconds a tick.
+    fn of(u: &Rusage, timebase: f64) -> Self {
+        Counters { cpu_time: (u.user_time + u.system_time) as f64 * timebase / 1e9, disk_read: u.diskio_bytesread, disk_written: u.diskio_byteswritten, energy: u.energy_nj }
+    }
+
+    /// Sets the sample's rates over the `interval` seconds since `prev`, unless the counts went
+    /// back.
+    fn rates_since(&self, prev: &Counters, interval: f64, s: &mut ProcessSample) {
+        if self.cpu_time < prev.cpu_time {
+            return;
+        }
+        s.cpu = (self.cpu_time - prev.cpu_time) / interval * 100.0;
+        s.disk_read_rate = counter_rate(self.disk_read, prev.disk_read, interval);
+        s.disk_write_rate = counter_rate(self.disk_written, prev.disk_written, interval);
+        if self.energy >= prev.energy {
+            s.power = (self.energy - prev.energy) as f64 / 1e9 / interval;
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -409,6 +464,9 @@ pub struct ProcessSampler {
     /// GPU time each process had used at the last reading, with its start time so a reused
     /// process number never inherits another process's total.
     gpu_times: FastMap<Pid, (Date, u64)>,
+    /// When those GPU times were read. A rate is worked out over the time between two reads of
+    /// its counter, not between two passes of the sampler, which can do other work first.
+    gpu_read: Option<Date>,
     restricted_refreshed: Date,
     pub restricted_interval: f64,
     my_uid: Uid,
@@ -421,6 +479,7 @@ impl Default for ProcessSampler {
             counters: FastMap::default(),
             restricted: FastMap::default(),
             gpu_times: FastMap::default(),
+            gpu_read: None,
             restricted_refreshed: DISTANT_PAST,
             restricted_interval: 3.5,
             my_uid: unsafe { libc::getuid() },
@@ -439,6 +498,12 @@ impl ProcessSampler {
         let mut next_counters = fasthash::map_with_capacity(list.len());
         let gpu_now = gputime::per_process();
         let mut next_gpu = fasthash::map_with_capacity(gpu_now.len());
+        let gpu_read = sys::now();
+        // Only a list read straight after the last one is a measured stretch: `interval` is 0 for
+        // a first reading, or one after the counts were dropped.
+        let gpu_seconds = if interval > 0.0 { self.gpu_read.map_or(0.0, |then| gpu_read - then) } else { 0.0 };
+        let gpu_before = std::mem::take(&mut self.gpu_times);
+        let mut gpu = gputime::Interval::new(&gpu_before, !gpu_now.is_empty(), gpu_seconds);
         let tb = timebase();
 
         for info in &list {
@@ -446,57 +511,16 @@ impl ProcessSampler {
             if pid < 0 || !seen.insert(pid) {
                 continue;
             }
-            let start = info.start;
-            let uid = info.uid;
-            let fresh = self.statics.get(&pid).is_none_or(|known| (known.start - start).abs() >= 0.001);
-            if fresh {
-                let p = path(pid);
-                let name = if pid == 0 {
-                    "kernel_task".to_string()
-                } else if p.is_empty() {
-                    info.comm.clone()
-                } else {
-                    display_name(&p)
-                };
-                let is_system = is_system_path(&p) || (uid != self.my_uid && uid < 500);
-                self.statics.insert(
-                    pid,
-                    Static { start, name, path: p, responsible: responsible(pid), user: user_name(uid), is_system, refused_as: None },
-                );
-            }
-            let fixed = &self.statics[&pid];
-
-            let mut s = ProcessSample::blank(pid, &fixed.name, &fixed.path);
-            s.ppid = info.ppid;
-            s.responsible_pid = fixed.responsible;
-            s.uid = uid;
-            s.user = fixed.user.clone();
-            s.start_time = start;
-            s.is_suspended = info.stat == SSTOP;
-            s.is_system = fixed.is_system;
-
-            let accounting = if fixed.refused_as == Some(uid) { None } else { rusage(pid) };
-            if accounting.is_none() && uid != self.my_uid && fixed.refused_as != Some(uid) && let Some(f) = self.statics.get_mut(&pid) {
-                f.refused_as = Some(uid);
-            }
-            if let Some(u) = accounting {
-                let cpu_time = (u.user_time + u.system_time) as f64 * tb / 1e9;
-                let current = Counters {
-                    cpu_time,
-                    disk_read: u.diskio_bytesread,
-                    disk_written: u.diskio_byteswritten,
-                    energy: u.energy_nj,
-                };
-                next_counters.insert(pid, current);
+            let (fresh, fixed) = remember(&mut self.statics, info, self.my_uid);
+            let mut s = fixed.sample(info);
+            if let Some(u) = fixed.accounting(info, self.my_uid) {
+                let current = Counters::of(&u, tb);
                 s.memory = u.phys_footprint;
-                if let Some(prev) = self.counters.get(&pid) && interval > 0.0 && current.cpu_time >= prev.cpu_time {
-                    s.cpu = (current.cpu_time - prev.cpu_time) / interval * 100.0;
-                    s.disk_read_rate = current.disk_read.wrapping_sub(prev.disk_read) as f64 / interval;
-                    s.disk_write_rate = current.disk_written.wrapping_sub(prev.disk_written) as f64 / interval;
-                    if current.energy >= prev.energy {
-                        s.power = (current.energy - prev.energy) as f64 / 1e9 / interval;
-                    }
+                // A number handed to a new process keeps nothing of the old one's counts.
+                if !fresh && interval > 0.0 && let Some(prev) = self.counters.get(&pid) {
+                    current.rates_since(prev, interval, &mut s);
                 }
+                next_counters.insert(pid, current);
             } else {
                 s.is_restricted = true;
                 if let Some(f) = self.restricted.get(&pid) {
@@ -510,22 +534,23 @@ impl ProcessSampler {
                 s.net_out_rate = up;
             }
             if let Some(&used) = gpu_now.get(&pid) {
-                next_gpu.insert(pid, (start, used));
-                if let Some(&(pstart, pns)) = self.gpu_times.get(&pid) && pstart == start && used >= pns && interval > 0.0 {
-                    // Several queues can run at once, so the raw figure can pass 100; the GPU itself can't.
-                    s.gpu = ((used - pns) as f64 / (interval * 1e9) * 100.0).min(100.0);
+                next_gpu.insert(pid, (info.start, used));
+                if let Some(ns) = gpu.used(pid, info.start, used) {
+                    s.gpu = gpu.percent(ns);
                 }
             }
             samples.push(s);
         }
 
         self.counters = next_counters;
+        let gpu_busy = gpu.busy();
         self.gpu_times = next_gpu;
+        self.gpu_read = Some(gpu_read);
         if self.statics.len() > seen.len() + 256 {
             self.statics.retain(|k, _| seen.contains(k));
         }
         let apps = group(&samples);
-        Some(ProcessSnapshot { processes: samples, apps })
+        Some(ProcessSnapshot { processes: samples, apps, gpu_busy })
     }
 
     /// The kernel only shares detailed accounting for our own processes. `ps` is setuid root, so

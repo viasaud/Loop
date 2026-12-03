@@ -27,14 +27,15 @@ Read before changing anything: [`Docs/PITFALLS.md`](Docs/PITFALLS.md) (mistakes 
   `target/debug/velm --hidden --snapshot <folder> [--only cpu,apps] [--wait 10]`. A page shows
   the readings taken for it only after a reading has come in, so open it at launch with `--tab`
   when what it shows depends on the page (clock speeds, every sensor). Check both Geist themes
-  (`--theme light`, `--theme dark`); each run also saves the window under a sample menu and
+  (`--theme light`, `--theme dark`) when colours change; each run also saves the window under a sample menu and
   tooltip (`menu.png`, `tooltip.png`).
 - Alignment is checked the same way: `--guides` draws a red line at every element's edges and
   middles or baselines and saves `<page>.guides.txt` beside each picture, each line with what
   drew it: a row's pieces share one middle line, text read together one baseline (DECISIONS D11).
   `Scripts/guides.sh <folder> <page,page> [dark|light]` builds and saves pages that way, one
   launch at a time however many agents call it; `Scripts/guides-all.sh <folder> [theme]` saves
-  every page. A
+  every page. The same runs save `<page>.tips.txt`: each tooltip beside the text in its region,
+  marked `!` where it repeats it. A
   layout change should leave fewer lines, never more, but a lower count is not a fix by itself:
   look at the picture for gaps and orphaned items a count can't see, and never leave empty space
   to line rows up with the column beside them.

@@ -2,8 +2,9 @@
 //! the servers you started, a row each; macOS's own listeners get one quiet line at the end.
 
 use super::common::{cpu_capacity, table, table_row, usage_cells, Cell, Lead, Row};
-use super::text::{and_list, plural};
-use crate::app::{ask, App, Pending};
+use super::text::{and_list, capitalized, plural};
+use super::apps::control::ask_to_end;
+use crate::app::App;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
@@ -11,7 +12,6 @@ use crate::ui::theme::{ds, metrics, role, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{self, dotted_line, icon_button, icon_slot, icon_slots_width, page_title, Bit};
 use velm_core::format as fmt;
-use velm_core::inspector::ProcessAction;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
 
 /// An address and port.
@@ -22,14 +22,19 @@ const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;
 
 pub fn developer(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
-    let d = app.store.snapshot.developer.clone();
+    let mut cy = y + page_title(ui, "Developer", x, y, w);
+    // Read only while this page or Apps is open: until the first reading, say so rather than
+    // claim nothing is running.
+    let Some(d) = app.store.snapshot.developer.clone() else {
+        cy += widgets::verdict(ui, "Looking for agents and servers", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
+        return cy - y;
+    };
     let now = app.store.snapshot.date;
     let cap = cpu_capacity(&app.store.snapshot);
     // What you started is the page; what macOS runs for itself is a footnote.
     let mine: Vec<&ListeningPort> = d.ports.iter().filter(|p| !p.is_system).collect();
     let system: Vec<&ListeningPort> = d.ports.iter().filter(|p| p.is_system).collect();
 
-    let mut cy = y + page_title(ui, "Developer", x, y, w);
     cy += verdict(ui, &d, &mine, x, cy, w);
 
     if !d.agents.is_empty() {
@@ -62,25 +67,35 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
     if !servers.is_empty() {
         parts.push(plural(servers.len(), "server"));
     }
-    let headline = if parts.is_empty() { "0 agents, 0 servers".to_string() } else { format!("{} running", parts.join(" and ")) };
+    let headline = if parts.is_empty() { "No agents or servers running".to_string() } else { format!("{} running", parts.join(" and ")) };
 
     let exposed: Vec<String> = mine.iter().filter(|p| !p.is_local_only).map(|p| p.port.to_string()).collect();
     let (detail, dot): (String, Color) = if !exposed.is_empty() {
         let ports = if exposed.len() == 1 { format!("Port {}", exposed[0]) } else { format!("Ports {}", and_list(&exposed)) };
-        let verb = if exposed.len() == 1 { "is" } else { "are" };
-        (format!("{ports} {verb} bound to a non-loopback address: reachable from other hosts unless a firewall blocks it"), role::WARNING)
+        let verb = if exposed.len() == 1 { "accepts" } else { "accept" };
+        (format!("{ports} {verb} connections from other devices unless a firewall blocks them"), role::WARNING)
     } else if parts.is_empty() {
-        ("No agent processes and no TCP listeners owned by your user".into(), role::QUIET)
+        ("No coding agents are open, and nothing you started is listening on a TCP port".into(), role::QUIET)
     } else {
         let mut bits = Vec::new();
         if agents > 0 {
             // Working: at least 1% of one core within the last 15 seconds.
-            bits.push(format!("{working} of {} working (≥ 1% of one core in the last 15s)", plural(agents, "agent")));
+            bits.push(match (agents, working) {
+                (1, 1) => "The agent was busy in the last 15 seconds".to_string(),
+                (1, _) => "The agent has been idle for the last 15 seconds".to_string(),
+                (2, 0) => "Neither agent was busy in the last 15 seconds".to_string(),
+                (2, 2) => "Both agents were busy in the last 15 seconds".to_string(),
+                (_, 0) => format!("None of the {agents} agents were busy in the last 15 seconds"),
+                (_, n) if n == agents => format!("All {agents} agents were busy in the last 15 seconds"),
+                (_, 1) => format!("1 of {agents} agents was busy in the last 15 seconds"),
+                _ => format!("{working} of {agents} agents were busy in the last 15 seconds"),
+            });
         }
         if !servers.is_empty() {
-            bits.push(if servers.len() == 1 { "listener bound to loopback only".into() } else { "all listeners bound to loopback only".to_string() });
+            let which = if servers.len() == 1 { "the server is" } else { "your servers are" };
+            bits.push(format!("{which} only reachable from this Mac"));
         }
-        (bits.join(" · "), role::HEALTHY)
+        (capitalized(&bits.join(", and ")), role::HEALTHY)
     };
     let ink = if exposed.is_empty() { ds::GRAY_900 } else { ds::AMBER_900 };
     widgets::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
@@ -93,38 +108,34 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
     let pid = s.pid;
     let place = if s.project.is_empty() || s.project == "—" { fmt::abbreviate_home(&s.cwd) } else { s.project.clone() };
     let tip = format!(
-        "{} (CPU ≥ 1% of one core in the last 15s: {})\nPID {} · {} subprocesses · started {}\n{}",
-        if s.is_working { "Working" } else { "Idle" },
-        if s.is_working { "yes" } else { "no" },
+        "{}\nPID {} · {} · started at {}{}",
+        if s.is_working { "Busy: used at least 1% of a core in the last 15 seconds" } else { "Idle: used less than 1% of a core in the last 15 seconds" },
         s.pid,
-        s.child_count,
+        plural(s.child_count, "subprocess"),
         fmt::when(s.start_time, now),
-        fmt::abbreviate_home(&s.cwd)
+        // The row names the folder itself when there is no project to name.
+        if place == fmt::abbreviate_home(&s.cwd) { String::new() } else { format!("\n{}", fmt::abbreviate_home(&s.cwd)) }
     );
     let ink = if s.is_working { ds::GRAY_1000 } else { ds::GRAY_900 };
     // The session and its subprocesses.
-    let (lead, aside) = (Lead::Dot(if s.is_working { Some(role::LIVE) } else { None }), format!("{place} · {}", fmt::duration(now - s.start_time)));
+    let (lead, aside) = (Lead::Bare, format!("{place} · {}", fmt::duration(now - s.start_time)));
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
     let row = Row { key: format!("agent.{pid}"), lead, name: &s.agent, aside, cells: usage_cells(s.cpu / cap, s.memory, ink), gap: 0.0, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     table_row(ui, row, x, y, w);
 
     let cwd = s.cwd.clone();
     if !cwd.is_empty() {
-        icon_button(ui, &format!("agent.folder.{pid}"), icon_slot(x, w, mid, 1), "folder", "Show Folder", Some(action(move |_| crate::app::reveal_in_finder(&cwd))));
+        icon_button(ui, &format!("agent.folder.{pid}"), icon_slot(x, w, mid, 1), "folder", "Show folder in Finder", Some(action(move |_| crate::app::reveal_in_finder(&cwd))));
     }
     let (agent, children, start) = (s.agent.clone(), s.child_count, s.start_time);
-    icon_button(ui, &format!("agent.end.{pid}"), icon_slot(x, w, mid, 0), "stop.circle", "End Session", Some(action(move |_| {
-        let mut message = format!("Sends SIGTERM to {agent} (PID {pid}) in {place}.");
-        if children > 0 {
-            message += &format!(" Its {} normally exit with it.", plural(children, "subprocess"));
+    icon_button(ui, &format!("agent.end.{pid}"), icon_slot(x, w, mid, 0), "stop.circle", "End session", Some(action(move |_| {
+        let mut message = format!("Velm will ask {agent} (PID {pid}) in {place} to quit.");
+        match children {
+            0 => {}
+            1 => message += " Its subprocess usually quits with it.",
+            n => message += &format!(" Its {n} subprocesses usually quit with it."),
         }
-        ask(Pending {
-            title: format!("End this {agent} session?"),
-            message,
-            confirm: "End Session".into(),
-            destructive: true,
-            perform: Box::new(move || !ProcessAction::is_still_running(pid, start) || ProcessAction::Terminate.send(pid)),
-        });
+        ask_to_end(format!("End this {agent} session?"), message, "End Session", pid, Some(start));
     })));
 }
 
@@ -147,13 +158,13 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     let mid = y + LIST_ROW / 2.0;
     let (pid, port) = (p.pid, p.port);
     let exposed = !p.is_local_only;
-    let reach = if exposed { "Non-loopback bind: reachable from other hosts unless a firewall blocks it" } else { "Loopback bind: reachable from this Mac only" };
-    let proto = if p.is_ipv6 { "TCP6" } else { "TCP" };
+    let reach = if exposed { "Other devices can connect unless a firewall blocks them" } else { "Only this Mac can connect" };
+    let proto = if p.is_ipv6 { "IPv6" } else { "IPv4" };
     let cwd = p.cwd.as_deref().map(|c| format!("{}\n", fmt::abbreviate_home(c))).unwrap_or_default();
-    let tip = format!("{} · PID {pid} · {proto} {}:{port} LISTEN\n{cwd}{reach}", p.process_name, p.address);
+    let tip = format!("PID {pid}, listening on {proto}\n{cwd}{reach}");
     // The folder it runs from says which project it is; failing that, the app it belongs to.
     let aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name)).unwrap_or_default();
-    let (lead, cells) = (Lead::Dot(Some(if exposed { role::WARNING } else { role::HEALTHY })), vec![Cell::Text(String::new(), ds::GRAY_1000, ADDRESS_W)]);
+    let (lead, cells) = (Lead::Bare, vec![Cell::Text(String::new(), ds::GRAY_1000, ADDRESS_W)]);
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
     let row = Row { key: format!("port.{}", p.id()), lead, name: &p.process_name, aside, cells, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     let addr_x = table_row(ui, row, x, y, w);
@@ -168,26 +179,15 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     }
     let started = app.store.snapshot.processes.process(pid).map(|x| x.start_time);
     let (pname, app_name) = (p.process_name.clone(), p.app_name.clone());
-    icon_button(ui, &format!("port.stop.{}", p.id()), icon_slot(x, w, mid, 0), "stop.circle", "Stop", Some(action(move |_| {
+    icon_button(ui, &format!("port.stop.{}", p.id()), icon_slot(x, w, mid, 0), "stop.circle", "Stop server", Some(action(move |_| {
         let owner = app_name.clone().filter(|a| *a != pname);
-        let mut message = format!("Sends SIGTERM to {pname} (PID {pid}).");
+        let mut message = format!("Velm will ask {pname} (PID {pid}) to quit.");
         match (&owner, &app_name) {
-            (Some(o), _) => message += &format!(" It is part of {o}, which may stop working."),
-            (None, Some(_)) => message += " The app may stop working.",
+            (Some(o), _) => message += &format!(" It's part of {o}, which may stop working."),
+            (None, Some(_)) => message += " This quits the app.",
             _ => {}
         }
-        ask(Pending {
-            title: format!("Stop the server on port {port}?"),
-            message,
-            confirm: "Stop".into(),
-            destructive: true,
-            perform: Box::new(move || {
-                if let Some(s) = started && !ProcessAction::is_still_running(pid, s) {
-                    return true;
-                }
-                ProcessAction::Terminate.send(pid)
-            }),
-        });
+        ask_to_end(format!("Stop the server on port {port}?"), message, "Stop", pid, started);
     })));
 }
 
@@ -219,9 +219,9 @@ fn macos_line(ui: &mut Ui, ports: &[&ListeningPort], x: f64, y: f64, w: f64) -> 
         .map(|(name, pid, list)| {
             let ports = list.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
             let tip = if name.starts_with("AirPlay Receiver") {
-                "AirPlay Receiver listens on all addresses. Click to turn it off in System Settings.".to_string()
+                "Other devices can connect to it. Click to turn it off in System Settings.".to_string()
             } else {
-                format!("macOS process, PID {pid}")
+                format!("Part of macOS (PID {pid})")
             };
             (format!("macos.{name}"), format!("{name} {ports}"), tip)
         })
@@ -239,5 +239,5 @@ fn macos_line(ui: &mut Ui, ports: &[&ListeningPort], x: f64, y: f64, w: f64) -> 
             Bit::Link(key, label, Some(tip.as_str()), click)
         })
         .collect();
-    dotted_line(ui, Typo::LABEL_13, Some("Also listening, macOS processes:"), bits, x, y, w)
+    dotted_line(ui, Typo::LABEL_13, Some("Ports macOS listens on:"), bits, x, y, w)
 }

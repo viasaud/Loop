@@ -26,31 +26,27 @@ pub fn format(date: Date, pattern: &str) -> String {
     }
 }
 
-/// Midnight at the start of the local day containing `date`.
-pub fn start_of_day(date: Date) -> Date {
+/// The time `date` becomes when `change` has adjusted its broken-down local form.
+fn adjusted(date: Date, change: impl FnOnce(&mut libc::tm)) -> Date {
     let mut t = tm(date);
-    t.tm_hour = 0;
-    t.tm_min = 0;
-    t.tm_sec = 0;
+    change(&mut t);
     t.tm_isdst = -1;
     unsafe { libc::mktime(&mut t) as f64 }
+}
+
+/// Midnight at the start of the local day containing `date`.
+pub fn start_of_day(date: Date) -> Date {
+    adjusted(date, |t| (t.tm_hour, t.tm_min, t.tm_sec) = (0, 0, 0))
 }
 
 /// The start of the local hour containing `date`.
 pub fn start_of_hour(date: Date) -> Date {
-    let mut t = tm(date);
-    t.tm_min = 0;
-    t.tm_sec = 0;
-    t.tm_isdst = -1;
-    unsafe { libc::mktime(&mut t) as f64 }
+    adjusted(date, |t| (t.tm_min, t.tm_sec) = (0, 0))
 }
 
 /// The same wall-clock time `days` days later (or earlier), across daylight-saving changes.
 pub fn add_days(date: Date, days: i32) -> Date {
-    let mut t = tm(date);
-    t.tm_mday += days;
-    t.tm_isdst = -1;
-    unsafe { libc::mktime(&mut t) as f64 + date.fract() }
+    adjusted(date, |t| t.tm_mday += days) + date.fract()
 }
 
 pub fn same_day(a: Date, b: Date) -> bool {

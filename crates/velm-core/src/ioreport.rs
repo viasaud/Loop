@@ -11,7 +11,7 @@
 //! stops asking for the CPU's energy when its channel stays empty.
 
 use crate::cf::{self, CFArrayRef, CFDictionaryRef, CFIndex, CFMutableDictionaryRef, CFStringRef, CFTypeRef, Value};
-use crate::models::{ClusterClock, CoreKind};
+use crate::models::{ClusterClock, CoreKind, CoreResidency, GpuStates};
 use crate::sys::{ioreg, sysctl, Date};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -49,6 +49,8 @@ const CPU_STATS: &str = "CPU Stats";
 const CPU_STATES: &str = "CPU Core Performance States";
 const GPU_STATS: &str = "GPU Stats";
 const GPU_STATES: &str = "GPU Performance States";
+const GPU_CONTROLLER: &str = "GPU Power Controller States";
+const GPU_THERMAL: &str = "CLTM-induced GPU Performance States";
 
 /// The part of the chip a page shows: the CPU page its clusters' clocks and power, the GPU page
 /// the GPU's.
@@ -94,9 +96,12 @@ const SILENT_LIMIT: u32 = 5;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChipReading {
     pub clocks: Vec<ClusterClock>,
+    /// Each core's kind and own time, in the channels' order, which is the kernel's CPU order;
+    /// None for a core whose counts did not cover the reading (see `core_residency`).
+    pub cores: Vec<(CoreKind, Option<CoreResidency>)>,
     pub cpu_power: Option<f64>,
-    pub gpu_mhz: Option<f64>,
-    pub gpu_max_mhz: Option<f64>,
+    /// How the GPU spent the sample: its speeds, powered-on time and limits.
+    pub gpu: Option<GpuStates>,
     pub gpu_power: Option<f64>,
 }
 
@@ -116,6 +121,9 @@ pub struct ChipSampler {
     /// The last reading, handed back once when the channels change and the next delta is a
     /// reading away, so the page's figures don't blink.
     last: Option<ChipReading>,
+    /// Each core's counts that fell short of the time that passed, by its place among the
+    /// cores' channels, carried into the next reading (see `CarriedCounts`).
+    carried: Vec<CarriedCounts>,
 }
 
 // The subscription is only used from the thread that owns the sampler.
@@ -124,6 +132,24 @@ unsafe impl Send for ChipSampler {}
 impl Default for ChipSampler {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The channels of an IOReport dictionary (a sample, a delta or a subscription), borrowed from it.
+unsafe fn channels_of(dict: CFTypeRef) -> Option<Vec<CFDictionaryRef>> {
+    unsafe {
+        let key = cf::string("IOReportChannels");
+        let list = cf::CFDictionaryGetValue(dict, key.0) as CFArrayRef;
+        (!list.is_null()).then(|| (0..cf::CFArrayGetCount(list)).map(|i| cf::CFArrayGetValueAtIndex(list, i) as CFDictionaryRef).collect())
+    }
+}
+
+/// A state channel's states by name, each with its residency or, when only the names matter, 0.
+unsafe fn states_of(channel: CFDictionaryRef, residency: bool) -> Vec<(String, f64)> {
+    unsafe {
+        (0..IOReportStateGetCount(channel))
+            .map(|k| (text(IOReportStateGetNameForIndex(channel, k)), if residency { IOReportStateGetResidency(channel, k) as f64 } else { 0.0 }))
+            .collect()
     }
 }
 
@@ -142,6 +168,7 @@ impl ChipSampler {
             counted: [false; 2],
             silent: [0; 2],
             last: None,
+            carried: Vec::new(),
         }
     }
 
@@ -171,7 +198,9 @@ impl ChipSampler {
                 groups.push((CPU_STATS, Some(CPU_STATES)));
             }
             if want.gpu_states {
-                groups.push((GPU_STATS, Some(GPU_STATES)));
+                // One provider: the controller's and the thermal cap's states cost a tenth of a
+                // millisecond more than the speeds alone.
+                groups.extend([(GPU_STATS, Some(GPU_STATES)), (GPU_STATS, Some(GPU_CONTROLLER)), (GPU_STATS, Some(GPU_THERMAL))]);
             }
             let mut merged: Option<cf::Owned> = None;
             for (group, subgroup) in groups {
@@ -185,21 +214,16 @@ impl ChipSampler {
             }
             let merged = merged?;
             // Of the energy model's hundreds of channels, only the part's total is wanted.
-            let key = cf::string("IOReportChannels");
-            let all = cf::CFDictionaryGetValue(merged.0, key.0) as CFArrayRef;
-            if all.is_null() {
-                return None;
-            }
+            let all = channels_of(merged.0)?;
             let keep = cf::Owned::new(CFArrayCreateMutable(cf::kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks))?;
-            for i in 0..cf::CFArrayGetCount(all) {
-                let channel = cf::CFArrayGetValueAtIndex(all, i);
+            for channel in all {
                 let group = text(IOReportChannelGetGroup(channel));
                 let name = text(IOReportChannelGetChannelName(channel));
                 if group != ENERGY || want.energy.is_some_and(|p| name == p.energy_channel()) {
                     CFArrayAppendValue(keep.0, channel);
                 }
             }
-            cf::CFDictionarySetValue(merged.0 as CFMutableDictionaryRef, key.0, keep.0);
+            cf::CFDictionarySetValue(merged.0 as CFMutableDictionaryRef, cf::string("IOReportChannels").0, keep.0);
             let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
             let sub = cf::Owned::new(IOReportCreateSubscription(std::ptr::null(), merged.0 as CFMutableDictionaryRef, &mut subscribed, 0, std::ptr::null()))?;
             let subscribed = cf::Owned::new(subscribed as CFTypeRef)?;
@@ -221,9 +245,14 @@ impl ChipSampler {
         let (_, sub, channels) = self.subscription.as_ref()?;
         let current = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) })?;
         let previous = self.previous.replace((current, now));
-        let Some((before, then)) = previous else { return bridge };
+        let Some((before, then)) = previous else {
+            // A new count: nothing carried belongs to it.
+            self.carried.clear();
+            return bridge;
+        };
         let seconds = now - then;
         if !(0.05..=stale).contains(&seconds) {
+            self.carried.clear();
             return None;
         }
         let after = &self.previous.as_ref()?.0;
@@ -237,14 +266,13 @@ impl ChipSampler {
         let mut reading = ChipReading::default();
         // Per kind of core: residency at each speed, weighted, and in all.
         let mut cores: HashMap<CoreKind, (f64, f64, f64)> = HashMap::new();
+        // The GPU's states, its speed table, its power controller's states and its thermal cap.
+        let (mut gpu_performance, mut gpu_controller, mut gpu_thermal) = (Vec::new(), Vec::new(), Vec::new());
+        let mut gpu_table: Option<Vec<f64>> = None;
+        let mut gpu_ticks: Option<f64> = None;
         unsafe {
-            let key = cf::string("IOReportChannels");
-            let list = cf::CFDictionaryGetValue(delta.0, key.0) as CFArrayRef;
-            if list.is_null() {
-                return reading;
-            }
-            for i in 0..cf::CFArrayGetCount(list) {
-                let channel = cf::CFArrayGetValueAtIndex(list, i);
+            let Some(list) = channels_of(delta.0) else { return reading };
+            for channel in list {
                 let group = text(IOReportChannelGetGroup(channel));
                 let name = text(IOReportChannelGetChannelName(channel));
                 let format = IOReportChannelGetFormat(channel);
@@ -266,26 +294,51 @@ impl ChipSampler {
                     continue;
                 }
                 let subgroup = text(IOReportChannelGetSubGroup(channel));
-                let states: Vec<(String, f64)> = (0..IOReportStateGetCount(channel)).map(|k| (text(IOReportStateGetNameForIndex(channel, k)), IOReportStateGetResidency(channel, k) as f64)).collect();
+                let states = states_of(channel, true);
                 if group == CPU_STATS && subgroup == CPU_STATES {
                     let Some(kind) = self.kind_of(&name) else { continue };
-                    let prefix: String = name.chars().take_while(|c| !c.is_ascii_digit()).collect();
-                    let Some(table) = self.table_for(&prefix, &states, true) else { continue };
-                    let e = cores.entry(kind).or_insert((0.0, 0.0, *table.last().unwrap_or(&0.0)));
-                    for (index, residency) in active(&states).enumerate() {
-                        e.0 += residency * table[index.min(table.len() - 1)];
-                        e.1 += residency;
+                    let prefix = cluster_prefix(&name);
+                    let per_second = counts_per_second(&text(IOReportChannelGetUnitLabel(channel)));
+                    let place = reading.cores.len();
+                    if self.carried.len() <= place {
+                        self.carried.resize_with(place + 1, CarriedCounts::default);
                     }
+                    // Taken out while the speed table, which the sampler holds, is in use.
+                    let mut carried = std::mem::take(&mut self.carried[place]);
+                    let table = self.cpu_table(&prefix, &states);
+                    if let Some(t) = table {
+                        let running: f64 = active(&states).sum();
+                        let e = cores.entry(kind).or_insert((0.0, 0.0, *t.last().unwrap_or(&0.0)));
+                        e.0 += active(&states).enumerate().map(|(index, r)| r * t[index.min(t.len() - 1)]).sum::<f64>();
+                        e.1 += running;
+                    }
+                    let counted = match per_second {
+                        Some(per_second) => carried.add(&states, per_second * seconds, seconds).and_then(|(window, expected, span)| {
+                            core_residency(&window, table.map(Vec::as_slice), Some(expected)).map(|r| CoreResidency { span, ..r })
+                        }),
+                        // A unit not known: the counts are taken as they come, over the reading.
+                        None => core_residency(&states, table.map(Vec::as_slice), None).map(|r| CoreResidency { span: seconds, ..r }),
+                    };
+                    self.carried[place] = carried;
+                    reading.cores.push((kind, counted));
                 } else if group == GPU_STATS && subgroup == GPU_STATES && name == "GPUPH" {
-                    let Some(table) = self.table_for("GPU", &states, false) else { continue };
-                    let (mut weighted, mut total) = (0.0, 0.0);
-                    for (index, residency) in active(&states).enumerate() {
-                        weighted += residency * table[index.min(table.len() - 1)];
-                        total += residency;
-                    }
-                    reading.gpu_max_mhz = table.last().copied();
-                    reading.gpu_mhz = (total > 0.0).then(|| weighted / total);
+                    gpu_table = self.gpu_table(&states).cloned();
+                    gpu_ticks = counts_per_second(&text(IOReportChannelGetUnitLabel(channel)));
+                    gpu_performance = states;
+                } else if group == GPU_STATS && subgroup == GPU_CONTROLLER && name == "PWRCTRL" {
+                    gpu_controller = states;
+                } else if group == GPU_STATS && subgroup == GPU_THERMAL && name == "GPU_CLTM" {
+                    gpu_thermal = states;
                 }
+            }
+        }
+        if let Some(table) = gpu_table {
+            reading.gpu = crate::gpu::states(seconds, gpu_ticks, &gpu_performance, &table, &gpu_controller, &gpu_thermal);
+            // The energy was counted over the same stretch as the states, which time it to the
+            // tick; `seconds` is from the sampler's pass, which can start tens of milliseconds
+            // before this reading.
+            if let (Some(watts), Some(s)) = (reading.gpu_power, &reading.gpu) {
+                reading.gpu_power = Some(watts * seconds / s.seconds);
             }
         }
         let mut clocks: Vec<ClusterClock> = cores.into_iter().filter(|(_, (_, t, _))| *t > 0.0).map(|(kind, (w, t, max))| ClusterClock { kind, mhz: w / t, max_mhz: max }).collect();
@@ -294,28 +347,117 @@ impl ChipSampler {
         reading
     }
 
-    /// A core channel's kind, from its cluster letter: E (efficiency), M (the middle tier on
-    /// chips with super cores), P (the top tier).
+    /// A core channel's kind, from its cluster letter (`CoreKind::from_cluster`).
     fn kind_of(&self, name: &str) -> Option<CoreKind> {
-        match name.chars().next()? {
-            'E' => Some(CoreKind::Efficiency),
-            'P' if self.top_is_super => Some(CoreKind::SuperCore),
-            'M' | 'P' => Some(CoreKind::Performance),
-            _ => None,
-        }
+        CoreKind::from_cluster(name.chars().next()?, self.top_is_super)
     }
 
-    /// The speed table for a cluster with these states, chosen the first time it is asked for.
-    fn table_for(&mut self, prefix: &str, states: &[(String, f64)], cpu: bool) -> Option<&Vec<f64>> {
+    /// The speed table for a CPU cluster with these states, chosen the first time it is asked for.
+    fn cpu_table(&mut self, prefix: &str, states: &[(String, f64)]) -> Option<&Vec<f64>> {
+        self.chosen_table(prefix, states, true)
+    }
+
+    /// The GPU's speed table, chosen the first time it is asked for.
+    fn gpu_table(&mut self, states: &[(String, f64)]) -> Option<&Vec<f64>> {
+        self.chosen_table("GPU", states, false)
+    }
+
+    fn chosen_table(&mut self, prefix: &str, states: &[(String, f64)], cpu: bool) -> Option<&Vec<f64>> {
         let count = active(states).count();
         let tables = &self.tables;
         self.chosen.entry(prefix.to_string()).or_insert_with(|| choose_table(tables, prefix, count, cpu)).as_ref()
     }
 }
 
+/// A core channel's cluster prefix: its name up to the core's number ("PACC0" gives "PACC").
+fn cluster_prefix(name: &str) -> String {
+    name.chars().take_while(|c| !c.is_ascii_digit()).collect()
+}
+
 /// The residency at each speed, slowest first, leaving out the states where the part is off.
 fn active(states: &[(String, f64)]) -> impl Iterator<Item = f64> + '_ {
     states.iter().filter(|(name, _)| !matches!(name.as_str(), "IDLE" | "DOWN" | "OFF")).map(|(_, r)| *r)
+}
+
+/// How far a core's counts may stray from the time that passed and still be believed. A core's
+/// channel is brought up to date when the core changes state, so a reading can carry a few
+/// milliseconds from either side of it; past this, its counts are not of this reading.
+pub const COVERAGE_SLACK: f64 = 0.1;
+
+/// One core's time over a reading, from its channel's states (name, counts) in IOReport's order,
+/// slowest speed first: the shares running and powered down, and with its speed table
+/// (megahertz, slowest first) its clock while running. With `expected`, the counts the time that
+/// passed comes to, a channel whose states sum to more than `COVERAGE_SLACK` away from it gives
+/// None: shares of a stretch that is not this reading's would be precise and wrong.
+pub fn core_residency(states: &[(String, f64)], table: Option<&[f64]>, expected: Option<f64>) -> Option<CoreResidency> {
+    // Each core's channel counts every moment in one state or another, so the shares are of
+    // the states' sum, not of the seconds asked.
+    let whole: f64 = states.iter().map(|s| s.1).sum();
+    if whole <= 0.0 || expected.is_some_and(|e| (whole - e).abs() > e * COVERAGE_SLACK) {
+        return None;
+    }
+    let down: f64 = states.iter().filter(|(n, _)| matches!(n.as_str(), "DOWN" | "OFF")).map(|s| s.1).sum();
+    let running: f64 = active(states).sum();
+    let weighted = table.filter(|t| !t.is_empty()).map(|t| active(states).enumerate().map(|(index, r)| r * t[index.min(t.len() - 1)]).sum::<f64>());
+    Some(CoreResidency { active: running / whole, down: down / whole, mhz: weighted.filter(|_| running > 0.0).map(|w| w / running), span: 0.0 })
+}
+
+/// A state channel's states as IOReport lists them: each name with its counts.
+pub type States = Vec<(String, f64)>;
+
+/// The most readings a core's counts are carried over while they fall short.
+pub const CARRY_READINGS: u32 = 4;
+
+/// One core's counts that fell short of the time that passed, waiting for the rest. A core's
+/// channel is brought up to date only when the core changes state, so a quiet core's counts for
+/// one second can come to 72% of it, and the missing time arrive with the next (113%). The counts
+/// are running totals, so added together over readings they cover the time that passed, give or
+/// take only the lag at the window's end: shares over such a window are exact for it.
+#[derive(Clone, Debug, Default)]
+pub struct CarriedCounts {
+    states: Vec<(String, f64)>,
+    /// The counts the carried readings' time comes to, and that time in seconds.
+    expected: f64,
+    seconds: f64,
+    readings: u32,
+}
+
+impl CarriedCounts {
+    /// Adds a reading's counts, `expected` what its time comes to. Returns the counts of the
+    /// window up to now with what its time comes to and its seconds, once they cover it to
+    /// within `COVERAGE_SLACK`; or once too many readings have been carried, or the counts run
+    /// over, for `core_residency` to turn down. While they fall short, None.
+    pub fn add(&mut self, states: &[(String, f64)], expected: f64, seconds: f64) -> Option<(States, f64, f64)> {
+        let same = self.states.len() == states.len() && self.states.iter().zip(states).all(|(a, b)| a.0 == b.0);
+        let mut window: Vec<(String, f64)> = states.to_vec();
+        if same {
+            for (w, carried) in window.iter_mut().zip(&self.states) {
+                w.1 += carried.1;
+            }
+        } else {
+            *self = CarriedCounts::default();
+        }
+        let (expected, seconds, readings) = (self.expected + expected, self.seconds + seconds, self.readings + 1);
+        let whole: f64 = window.iter().map(|s| s.1).sum();
+        if whole < expected * (1.0 - COVERAGE_SLACK) && readings < CARRY_READINGS {
+            *self = CarriedCounts { states: window, expected, seconds, readings };
+            return None;
+        }
+        *self = CarriedCounts::default();
+        Some((window, expected, seconds))
+    }
+}
+
+/// A state channel's counts a second, from its unit: "24Mticks" is the 24 MHz timebase.
+pub fn counts_per_second(unit: &str) -> Option<f64> {
+    let number = unit.trim().strip_suffix("ticks")?;
+    let (digits, scale) = match number.chars().last()? {
+        'k' | 'K' => (&number[..number.len() - 1], 1e3),
+        'M' => (&number[..number.len() - 1], 1e6),
+        'G' => (&number[..number.len() - 1], 1e9),
+        _ => (number, 1.0),
+    };
+    digits.parse::<f64>().ok().filter(|n| *n > 0.0).map(|n| n * scale)
 }
 
 fn joules_per(unit: &str) -> f64 {
@@ -393,31 +535,25 @@ impl ChipSampler {
         let Some((_, sub, channels)) = self.subscription.as_ref() else { return (cores, gpu) };
         let Some(sample) = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) }) else { return (cores, gpu) };
         unsafe {
-            let key = cf::string("IOReportChannels");
-            let list = cf::CFDictionaryGetValue(sample.0, key.0) as CFArrayRef;
-            if list.is_null() {
-                return (cores, gpu);
-            }
-            for i in 0..cf::CFArrayGetCount(list) {
-                let channel = cf::CFArrayGetValueAtIndex(list, i);
+            let Some(list) = channels_of(sample.0) else { return (cores, gpu) };
+            for channel in list {
                 if IOReportChannelGetFormat(channel) != STATE {
                     continue;
                 }
                 let group = text(IOReportChannelGetGroup(channel));
                 let subgroup = text(IOReportChannelGetSubGroup(channel));
                 let name = text(IOReportChannelGetChannelName(channel));
-                let states: Vec<(String, f64)> = (0..IOReportStateGetCount(channel)).map(|k| (text(IOReportStateGetNameForIndex(channel, k)), 0.0)).collect();
+                let states = states_of(channel, false);
                 if group == CPU_STATS && subgroup == CPU_STATES {
                     let Some(kind) = self.kind_of(&name) else { continue };
                     if cores.iter().any(|(k, _)| *k == kind) {
                         continue;
                     }
-                    let prefix: String = name.chars().take_while(|c| !c.is_ascii_digit()).collect();
-                    if let Some(top) = self.table_for(&prefix, &states, true).and_then(|t| t.last().copied()) {
+                    if let Some(top) = self.cpu_table(&cluster_prefix(&name), &states).and_then(|t| t.last().copied()) {
                         cores.push((kind, top));
                     }
                 } else if group == GPU_STATS && subgroup == GPU_STATES && name == "GPUPH" {
-                    gpu = self.table_for("GPU", &states, false).and_then(|t| t.last().copied());
+                    gpu = self.gpu_table(&states).and_then(|t| t.last().copied());
                 }
             }
         }
@@ -445,3 +581,4 @@ mod tests {
         assert_eq!(chip.wanted(ChipPart::Cpu).energy, Some(ChipPart::Cpu));
     }
 }
+

@@ -174,14 +174,14 @@ impl MinuteRecord {
         let mut records = Vec::with_capacity(count);
         for i in 0..count {
             let base = i * size;
-            let ts = f64::from_bits(u64::from_le_bytes(data[base..base + 8].try_into().unwrap()));
+            let ts = f64::from_bits(u64::from_le_bytes(crate::sys::rd(data, base)));
             if !(ts.is_finite() && ts > 0.0) {
                 continue;
             }
             let mut values = vec![f32::NAN; Self::FIELD_COUNT];
             for (field, v) in values.iter_mut().enumerate().take(stored_fields.min(Self::FIELD_COUNT)) {
                 let o = base + 8 + field * 4;
-                *v = f32::from_bits(u32::from_le_bytes(data[o..o + 4].try_into().unwrap()));
+                *v = f32::from_bits(u32::from_le_bytes(crate::sys::rd(data, o)));
             }
             records.push(MinuteRecord::new(ts, &values));
         }

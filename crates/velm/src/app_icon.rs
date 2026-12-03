@@ -1,10 +1,11 @@
-//! The app icon: the bundle carries White on ink; Settings offers the others, and Velm shows the
-//! one chosen in the Dock while it runs. `make-icon` draws every one of them from the table here.
+//! The app icon: the bundle carries White on ink; Settings offers the others. The one chosen is
+//! shown in the Dock while Velm runs and put on Velm.app itself, so Finder, Launchpad and the Dock
+//! keep it while Velm is closed. `make-icon` draws every one of them from the table here.
 
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSApplication, NSImage};
-use objc2_foundation::NSString;
+use objc2_app_kit::{NSApplication, NSImage, NSWorkspace, NSWorkspaceIconCreationOptions};
+use objc2_foundation::{NSString, NSUserDefaults};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,7 +66,11 @@ fn picture(key: &str) -> Option<PathBuf> {
 thread_local! {
     static IMAGES: RefCell<HashMap<String, Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
     static SHOWN: RefCell<Option<String>> = const { RefCell::new(None) };
+    static ON_BUNDLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// The defaults key holding the icon last put on Velm.app.
+const ON_BUNDLE_KEY: &str = "appIconOnBundle";
 
 /// The icon's picture, with the margin and shadow macOS icons have, loaded once.
 pub fn image(key: &str) -> Option<Retained<NSImage>> {
@@ -93,4 +98,43 @@ pub fn show(key: &str, again: bool) {
     // Setting none brings back the bundle's icon.
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
     SHOWN.with(|s| *s.borrow_mut() = Some(key.to_string()));
+    ON_BUNDLE.with(|c| c.set(put_on_bundle(key, image.as_deref())));
+}
+
+/// Whether the icon chosen is on Velm.app too, and so kept while Velm is closed. A build run from
+/// Cargo has no bundle to put it on.
+pub fn kept_when_closed() -> bool {
+    ON_BUNDLE.with(std::cell::Cell::get)
+}
+
+/// Velm.app, when Velm runs from one.
+fn bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app = exe.parent()?.parent()?.parent()?;
+    (app.extension()? == "app").then(|| app.to_path_buf())
+}
+
+/// Puts the icon chosen on Velm.app itself, as Finder's Get Info does, so Finder, Launchpad and
+/// the Dock show it while Velm is closed; the bundle's own icon needs no custom one, so choosing
+/// it takes the custom one off. Done only when the bundle carries another: the key last put there
+/// is kept in the defaults, and a fresh copy of Velm.app (an update) carries none. A custom icon
+/// adds an `Icon\r` file and Finder information to the bundle, which a strict `codesign --verify`
+/// rejects as detritus; the ordinary check, the one privacy grants such as Full Disk Access rely
+/// on, still passes. Returns whether the bundle now shows `key`.
+fn put_on_bundle(key: &str, image: Option<&NSImage>) -> bool {
+    let Some(app) = bundle() else { return false };
+    let custom = app.join("Icon\r").exists();
+    let wanted = key != DEFAULT;
+    // The defaults directly, not `settings`: `make-icon` builds this file without the app.
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let placed = defaults.stringForKey(&NSString::from_str(ON_BUNDLE_KEY)).map(|s| s.to_string());
+    if custom == wanted && (!wanted || placed.as_deref() == Some(key)) {
+        return true;
+    }
+    let path = NSString::from_str(&app.display().to_string());
+    let ok = NSWorkspace::sharedWorkspace().setIcon_forFile_options(image, &path, NSWorkspaceIconCreationOptions(0));
+    if ok {
+        unsafe { defaults.setObject_forKey(Some(&NSString::from_str(key)), &NSString::from_str(ON_BUNDLE_KEY)) };
+    }
+    ok
 }

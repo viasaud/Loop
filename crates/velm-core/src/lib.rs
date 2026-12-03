@@ -14,6 +14,7 @@ pub mod disk;
 pub mod display;
 pub mod fasthash;
 pub mod format;
+pub mod gpu;
 pub mod gputime;
 pub mod history;
 pub mod hugeicons;

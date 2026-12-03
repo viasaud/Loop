@@ -39,6 +39,8 @@ pub struct ViewState {
     pub bounds: HashMap<u64, (f64, f64)>,
     pub charts: HashMap<u64, super::chart::Hold>,
     pub held_order: HashMap<u64, Vec<String>>,
+    /// What is on its way somewhere (`ui::motion`).
+    pub tweens: super::motion::Tweens,
 }
 
 pub struct Ui<'a> {
@@ -47,11 +49,17 @@ pub struct Ui<'a> {
     pub pressed: Option<u64>,
     pub hits: Vec<Hit>,
     pub state: &'a mut ViewState,
+    /// Nothing moves: a snapshot is drawn where everything belongs.
+    pub still: bool,
+    /// Nothing travels or grows, as the person asked macOS (Reduce Motion); colours still fade.
+    pub reduce: bool,
+    /// What lights under the pointer does so at once: rows passing under it as the page scrolls.
+    pub hover_instant: bool,
 }
 
 impl<'a> Ui<'a> {
     pub fn new(dry: bool, mouse: Option<Point>, pressed: Option<u64>, state: &'a mut ViewState) -> Ui<'a> {
-        Ui { p: Painter::new(dry), mouse, pressed, hits: Vec::new(), state }
+        Ui { p: Painter::new(dry), mouse, pressed, hits: Vec::new(), state, still: false, reduce: false, hover_instant: false }
     }
 
     pub fn dry(&self) -> bool {
@@ -74,18 +82,42 @@ impl<'a> Ui<'a> {
         (self.hovered(r), self.is_pressed(id, r))
     }
 
-    /// Adds a tooltip to the region last registered.
+    /// Adds a tooltip to the region last registered. Measuring registers no region, so it adds
+    /// none either: it would land on whatever region came before.
     pub fn tip(&mut self, text: &str) {
+        if self.p.dry {
+            return;
+        }
         if let Some(h) = self.hits.last_mut() {
             h.tip = Some(text.to_string());
         }
     }
 
-    /// Adds a right-click action to the region last registered.
+    /// Adds a right-click action to the region last registered (none while measuring, as `tip`).
     pub fn menu(&mut self, menu: Action) {
+        if self.p.dry {
+            return;
+        }
         if let Some(h) = self.hits.last_mut() {
             h.menu = Some(menu);
         }
+    }
+
+    /// How lit the region `id` is, 0 to 1: it lights and lets go as the pointer comes and goes.
+    pub fn lit(&mut self, id: u64, hovered: bool) -> f64 {
+        let seconds = if self.hover_instant { 0.0 } else { super::motion::HOVER };
+        self.fade(super::motion::key(id, "lit"), if hovered { 1.0 } else { 0.0 }, seconds)
+    }
+
+    /// A colour or opacity under `key` on its way to `to`, over `seconds` (`ui::motion`).
+    pub fn fade(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
+        self.state.tweens.ease(key, to, if self.still { 0.0 } else { seconds })
+    }
+
+    /// A place or size under `key` on its way to `to`, over `seconds`: at once under Reduce
+    /// Motion.
+    pub fn glide(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
+        self.state.tweens.ease(key, to, if self.still || self.reduce { 0.0 } else { seconds })
     }
 
     /// Runs `f` without drawing, to find out how tall it would be.
@@ -97,5 +129,29 @@ impl<'a> Ui<'a> {
         let h = f(self);
         self.p.dry = was;
         h
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card or an opened row is measured before it is drawn; a tooltip met while measuring
+    /// once landed on the region drawn before it, so the row above said the opened row's words.
+    #[test]
+    fn measuring_leaves_earlier_tips_alone() {
+        let mut state = ViewState::default();
+        let mut ui = Ui::new(false, None, None, &mut state);
+        ui.hit(id("above"), Rect::new(0.0, 0.0, 100.0, 20.0), None);
+        ui.tip("above");
+        ui.measure(|ui| {
+            ui.hit(id("inside"), Rect::new(0.0, 20.0, 100.0, 20.0), None);
+            ui.tip("inside");
+            ui.menu(action(|_| {}));
+            20.0
+        });
+        assert_eq!(ui.hits.len(), 1);
+        assert_eq!(ui.hits[0].tip.as_deref(), Some("above"));
+        assert!(ui.hits[0].menu.is_none());
     }
 }

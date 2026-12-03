@@ -5,6 +5,7 @@ pub mod font;
 pub mod geom;
 pub mod guides;
 pub mod icons;
+pub mod motion;
 pub mod paint;
 pub mod theme;
 pub mod widgets;

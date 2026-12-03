@@ -24,7 +24,7 @@ pub fn ask(p: Pending) {
         if confirm(&p.title, &p.message, &p.confirm, p.destructive) && !(p.perform)() {
             notice(
                 "Couldn't do that",
-                "macOS didn't allow that. Processes that belong to the system or another user can't be controlled without administrator rights.",
+                "macOS didn't allow that. Velm needs administrator rights to control processes that belong to the system or another user.",
             );
         }
         post(App::refresh);

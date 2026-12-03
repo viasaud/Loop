@@ -151,7 +151,7 @@ fn system_fahrenheit() -> bool {
 /// The regions that give the weather in Fahrenheit.
 const FAHRENHEIT_REGIONS: [&str; 8] = ["US", "BS", "BZ", "KY", "LR", "PW", "FM", "MH"];
 
-/// Which of Geist's themes the window is drawn in: the system's appearance, or one chosen.
+/// Whether the window is drawn light or dark: as the system is, or one chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeChoice {
     System,
@@ -161,19 +161,19 @@ pub enum ThemeChoice {
 
 impl ThemeChoice {
     pub const ALL: [ThemeChoice; 3] = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark];
-    fn raw(self) -> &'static str {
+    /// Its name in the defaults, and in Settings.
+    fn names(self) -> (&'static str, &'static str) {
         match self {
-            ThemeChoice::System => "system",
-            ThemeChoice::Light => "light",
-            ThemeChoice::Dark => "dark",
+            ThemeChoice::System => ("system", "System"),
+            ThemeChoice::Light => ("light", "Light"),
+            ThemeChoice::Dark => ("dark", "Dark"),
         }
     }
+    fn raw(self) -> &'static str {
+        self.names().0
+    }
     pub fn label(self) -> &'static str {
-        match self {
-            ThemeChoice::System => "System",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
-        }
+        self.names().1
     }
     fn parse(s: &str) -> Option<ThemeChoice> {
         ThemeChoice::ALL.into_iter().find(|t| t.raw() == s)
@@ -235,7 +235,12 @@ pub struct Settings {
     pub charge_alert: i64,
     /// The icon Velm shows in the Dock, a key in `app_icon::VARIANTS`.
     pub app_icon: String,
+    /// How wide the sidebar's gray runs round the page's panel, in points (`FRAME_WIDTHS`).
+    pub window_frame: i64,
 }
+
+/// The widths the window's frame can be, in points.
+pub const FRAME_WIDTHS: [i64; 6] = [4, 8, 12, 16, 20, 24];
 
 impl Settings {
     pub fn load() -> Settings {
@@ -266,6 +271,7 @@ impl Settings {
             hotkey: get_i64("hotkey", 0),
             cpu_alert_seconds: get_f64("cpuAlertSeconds", 120.0),
             charge_alert: get_i64("chargeAlert", 0),
+            window_frame: Some(get_i64("windowFrame", 12)).filter(|w| FRAME_WIDTHS.contains(w)).unwrap_or(12),
             app_icon: get_string("appIcon").filter(|k| crate::app_icon::variant(k).is_some()).unwrap_or_else(|| crate::app_icon::DEFAULT.to_string()),
         };
         velm_core::format::set_network_bits(s.network_bits);
@@ -303,6 +309,7 @@ impl Settings {
         set_i64("chargeAlert", self.charge_alert);
         velm_core::format::set_network_bits(self.network_bits);
         set_string("appIcon", &self.app_icon);
+        set_i64("windowFrame", self.window_frame);
     }
 
     pub fn toggle(&mut self, reading: MenuBarReading) {
@@ -345,5 +352,45 @@ impl Settings {
             fahrenheit: self.fahrenheit,
             ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every preference written by `save` comes back from `load` unchanged.
+    #[test]
+    fn save_then_load_keeps_every_field() {
+        let font = crate::ui::font::Style { weight: 700, italic: true, ligatures: true, alternates: [true, false, true, false], ..crate::ui::font::Style::DEFAULT };
+        let s = Settings {
+            theme: ThemeChoice::Dark,
+            font,
+            update_interval: 5.0,
+            fahrenheit: true,
+            menu_bar_readings: vec![MenuBarReading::Gpu, MenuBarReading::Battery],
+            notifications: true,
+            hide_dock_icon: false,
+            open_window_at_launch: false,
+            history_days: 90,
+            cpu_alert_percent: 33.0,
+            hot_alert_celsius: 88.0,
+            growth_alert_mb: 512.0,
+            low_disk_percent: 7.0,
+            muted_alerts: vec!["cpu".into(), "disk".into()],
+            open_last_page: false,
+            click_opens_window: true,
+            slow_on_battery: false,
+            network_bits: true,
+            hotkey: 2,
+            cpu_alert_seconds: 60.0,
+            charge_alert: 80,
+            app_icon: crate::app_icon::DEFAULT.to_string(),
+            window_frame: 20,
+        };
+        s.save();
+        let back = Settings::load();
+        velm_core::format::set_network_bits(false);
+        assert_eq!(back, s);
     }
 }

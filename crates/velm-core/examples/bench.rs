@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use velm_core::cpu::CpuSampler;
 use velm_core::ioreport::ChipPart;
 use velm_core::disk::DiskSampler;
-use velm_core::memory::{GpuSampler, MemorySampler};
+use velm_core::gpu::GpuSampler;
+use velm_core::memory::MemorySampler;
 use velm_core::network::NetworkSampler;
 use velm_core::processes::ProcessSampler;
 use velm_core::sampler::{Sampler, SamplerOptions};
@@ -56,28 +57,49 @@ fn main() {
 
     let mut cpu = CpuSampler::new();
     time("cpu (per-core load)", || keep(cpu.sample()));
-    let memory = MemorySampler::new();
-    time("memory", || keep(memory.sample()));
-    time("gpu (utilisation)", || keep(GpuSampler.sample()));
+    let mut memory = MemorySampler::new();
+    time("memory", || keep(memory.sample(sys::now(), false)));
+    time("memory (its page open)", || keep(memory.sample(sys::now(), true)));
+    time("gpu (memory and restarts)", || keep(GpuSampler.sample()));
     let mut disk = DiskSampler::default();
-    time("disk (throughput)", || keep(disk.sample(1.0, sys::now())));
+    time("disk (throughput)", || keep(disk.sample(sys::now())));
     time("disk volumes (every 20 s)", || keep(velm_core::disk::read_volumes()));
+    time("ssd health log (Disk page, every 30 s)", || keep(velm_core::nvme::read_health()));
+    time("startup drive (once)", || keep(velm_core::disk::read_drive()));
     // The same, with what can be purged taken from the last ask, as with the window closed.
     let mut volumes_only = DiskSampler::default();
     volumes_only.purgeable_interval = f64::INFINITY;
-    volumes_only.sample(1.0, sys::now());
+    volumes_only.sample(sys::now());
     let mut volume_clock = 0.0;
     time("  without asking what can be purged", || {
         volume_clock += 21.0;
-        keep(volumes_only.sample(1.0, sys::now() + volume_clock))
+        keep(volumes_only.sample(sys::now() + volume_clock))
     });
     let mut network = NetworkSampler::default();
-    time("network (throughput)", || keep(network.sample(1.0, sys::now())));
+    time("network (throughput)", || keep(network.sample(sys::now(), false)));
+    // The Network page: every link, and the Wi-Fi radio's signal every 2 s, its channel and
+    // the rest with the routing table, lease and link states every 10 s.
+    let mut network_page = NetworkSampler::default();
+    network_page.sample(sys::now(), true);
+    time("network (Network page)", || keep(network_page.sample(sys::now(), true)));
+    let mut network_clock = 0.0;
+    time("  with the Wi-Fi signal (2 s)", || {
+        network_clock += 3.0;
+        keep(network_page.sample(sys::now() + network_clock, true))
+    });
+    time("  with everything (every 10 s)", || {
+        network_clock += 11.0;
+        keep(network_page.sample(sys::now() + network_clock, true))
+    });
     let mut battery = BatterySampler::default();
     let mut far = 0.0;
     time("battery (every 5 s)", || {
         far += 10.0;
-        keep(battery.sample(sys::now() + far))
+        keep(battery.sample(sys::now() + far, false))
+    });
+    time("battery with detail (Battery page)", || {
+        far += 10.0;
+        keep(battery.sample(sys::now() + far, true))
     });
     let mut sensors = SensorSampler::new();
     let mut later = 0.0;

@@ -28,14 +28,14 @@ use crate::store::Store;
 use crate::ui::canvas::{CanvasView, MouseKind, Surface};
 use crate::ui::ctx::{Action, Hit, Ui, ViewState};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::theme::{self, ds, Appearance};
+use crate::ui::theme::{self, ds, material, Appearance};
 use delegate::{with_delegate, with_delegate_class};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{sel, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization,
-    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSEvent, NSEventMask,
+    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSEvent, NSEventMask,
     NSEventModifierFlags, NSEventType, NSScrollView, NSScrollerStyle, NSSearchField, NSStatusBar, NSStatusItem,
     NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
@@ -55,6 +55,10 @@ pub struct SurfaceState {
     pub mouse: Option<Point>,
     pub pressed: Option<u64>,
     pub top: Option<u64>,
+    /// The pointer last moved because the page scrolled under it: what lights does so at once.
+    pub scrolled: bool,
+    /// Something drawn in the last pass was still on its way (`ui::motion`).
+    pub moving: bool,
 }
 
 /// What just happened to the window, as AppKit tells it: see `App::window_changed`.
@@ -74,10 +78,16 @@ pub struct MainWindow {
     sidebar: Retained<CanvasView>,
     page: Retained<CanvasView>,
     scroll: Retained<NSScrollView>,
+    /// The sidebar's gray under the whole window, and the ring around the page's panel: drawn
+    /// views, not the window's background and a layer's border, so a snapshot shows them too.
+    backdrop: Retained<NSBox>,
+    edge: Retained<NSBox>,
     /// A menu or tooltip's canvas while one is open (`overlay`), and under a menu, the view that
     /// catches a click elsewhere.
     overlay: Option<overlay::OverlayView>,
     catcher: Option<overlay::Catcher>,
+    /// The menu or tooltip last closed, while it fades out.
+    leaving: Option<overlay::OverlayView>,
 }
 
 impl MainWindow {
@@ -87,6 +97,52 @@ impl MainWindow {
         clip.scrollToPoint(NSPoint::new(0.0, y));
         self.scroll.reflectScrolledClipView(&clip);
     }
+}
+
+impl MainWindow {
+    /// Colours the window's frame for the theme on show: a view's colour is fixed when set, so
+    /// this runs again when the theme changes.
+    fn paint_frame(&self) {
+        self.window.setBackgroundColor(Some(&ds::BACKGROUND_200.ns()));
+        self.backdrop.setFillColor(&ds::BACKGROUND_200.ns());
+        self.edge.setBorderColor(&material::BORDER.ns());
+        self.scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
+    }
+
+    /// Sets the page's panel `inset` points in from the window's top, right and bottom edges,
+    /// the sidebar's gray running on round it as its frame (Settings, `window_frame`). Its
+    /// one-point ring sits just outside the scroll view, under it, so the ring never takes a
+    /// click and the page inside keeps its full size.
+    fn place_panel(&self, inset: f64) {
+        let Some(content) = self.window.contentView() else { return };
+        let b = content.bounds();
+        let panel = NSRect::new(
+            NSPoint::new(SIDEBAR_WIDTH, inset),
+            NSSize::new((b.size.width - SIDEBAR_WIDTH - inset).max(0.0), (b.size.height - inset * 2.0).max(0.0)),
+        );
+        if self.scroll.frame() == panel {
+            return;
+        }
+        let ring = NSRect::new(
+            NSPoint::new(panel.origin.x - 1.0, panel.origin.y - 1.0),
+            NSSize::new(panel.size.width + 2.0, panel.size.height + 2.0),
+        );
+        self.scroll.setFrame(panel);
+        self.edge.setFrame(ring);
+    }
+}
+
+/// A plain box of colour, drawn by AppKit, that follows the window's size.
+fn frame_box(mtm: MainThreadMarker, frame: NSRect, radius: f64, border: f64) -> Retained<NSBox> {
+    let b = NSBox::initWithFrame(NSBox::alloc(mtm), frame);
+    b.setBoxType(NSBoxType::Custom);
+    b.setTitlePosition(objc2_app_kit::NSTitlePosition::NoTitle);
+    b.setCornerRadius(radius);
+    b.setBorderWidth(border);
+    b.setFillColor(&objc2_app_kit::NSColor::clearColor());
+    b.setBorderColor(&objc2_app_kit::NSColor::clearColor());
+    b.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+    b
 }
 
 pub struct App {
@@ -102,7 +158,7 @@ pub struct App {
     status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
     pub page_state: pages::PageState,
-    /// The Geist theme surfaces were last painted in; None before the first.
+    /// The appearance and theme surfaces were last painted in; None before the first.
     appearance: Option<Appearance>,
     /// The menu or tooltip floating over the window, if any.
     pub overlay: overlay::Overlay,
@@ -122,6 +178,8 @@ impl App {
         if self.store.window_visible {
             if self.last_page != Some(self.store.page) {
                 self.last_page = Some(self.store.page);
+                // A page change shows at once, however it came (DECISIONS D4).
+                self.views.tweens.forget();
                 pages::page_changed(self);
                 if let Some(w) = &self.window {
                     w.scroll_to(0.0);
@@ -138,6 +196,15 @@ impl App {
         if let Some(v) = self.canvas(surface) {
             v.settle_done();
         }
+    }
+
+    /// The display is about to show a frame and something on `surface` is on its way: the page
+    /// is laid out again, as what moves may change its height, and drawn.
+    fn next_frame(&mut self, surface: Surface) {
+        if surface == Surface::Page {
+            self.layout();
+        }
+        self.redraw(surface);
     }
 
     pub fn redraw(&self, surface: Surface) {
@@ -159,10 +226,14 @@ impl App {
     fn render(&mut self, surface: Surface, bounds: Rect, dry: bool) -> f64 {
         let started = crate::perf::enabled().then(std::time::Instant::now);
         let state = self.surfaces.entry(surface).or_default();
-        let (mouse, pressed) = (state.mouse, state.pressed);
+        let (mouse, pressed, scrolled) = (state.mouse, state.pressed, state.scrolled);
         let mut views = std::mem::take(&mut self.views);
+        views.tweens.begin();
         let (h, hits) = {
             let mut ui = Ui::new(dry, mouse, pressed, &mut views);
+            ui.still = snapshot::active();
+            ui.reduce = crate::ui::motion::reduced();
+            ui.hover_instant = scrolled;
             let guided = !dry && surface != Surface::Overlay && crate::ui::guides::enabled();
             if guided {
                 crate::ui::guides::begin();
@@ -173,13 +244,27 @@ impl App {
                 Surface::Overlay => overlay::render(self, &mut ui, bounds),
             };
             if guided {
-                crate::ui::guides::finish(&ui.p, bounds, if surface == Surface::Page { "page" } else { "sidebar" });
+                crate::ui::guides::finish(&ui.p, bounds, if surface == Surface::Page { "page" } else { "sidebar" }, &ui.hits);
             }
             (h, ui.hits)
         };
+        let moving = views.tweens.moving();
         self.views = views;
         if !dry {
-            self.surfaces.entry(surface).or_default().hits = hits;
+            let state = self.surfaces.entry(surface).or_default();
+            state.hits = hits;
+            let stopped = state.moving && !moving;
+            state.moving = moving;
+            if let Some(v) = self.canvas(surface) {
+                v.keep_moving(moving);
+            }
+            // Laid out at its own height again once still: while moving it only grows.
+            if stopped && surface == Surface::Page {
+                post(|app| {
+                    app.layout();
+                    app.redraw(Surface::Page);
+                });
+            }
         }
         if let Some(started) = started {
             crate::perf::record(surface, self.store.page, dry, started.elapsed(), h);
@@ -196,8 +281,17 @@ impl App {
         // own background, the same shade, fills in, and the canvas has that many fewer pixels to
         // paint and keep. A snapshot keeps the window's full height.
         let content = self.render(Surface::Page, bounds, true).ceil();
-        let h = if snapshot::active() { content.max(size.height) } else { content.max(1.0) };
         let frame = page.frame();
+        let moving = self.surfaces.get(&Surface::Page).is_some_and(|s| s.moving);
+        let h = if snapshot::active() {
+            content.max(size.height)
+        } else if moving {
+            // While something moves, the canvas only grows, and in steps, so that its pixels
+            // aren't made anew at every frame; it takes its own height again once still.
+            ((content / 256.0).ceil() * 256.0).max(frame.size.height)
+        } else {
+            content.max(1.0)
+        };
         if (frame.size.height - h).abs() > 0.5 || (frame.size.width - size.width).abs() > 0.5 {
             page.setFrameSize(NSSize::new(size.width, h));
         }
@@ -257,6 +351,9 @@ impl App {
 
     pub fn settings_changed(&mut self) {
         self.store.settings.save();
+        if let Some(w) = &self.window {
+            w.place_panel(self.store.settings.window_frame as f64);
+        }
         self.apply_appearance();
         crate::hotkey::apply(self.store.settings.hotkey);
         crate::app_icon::show(&self.store.settings.app_icon, false);
@@ -319,8 +416,7 @@ impl App {
         self.appearance = Some(appearance);
         theme::set_appearance(appearance);
         if let Some(w) = &self.window {
-            w.window.setBackgroundColor(Some(&ds::BACKGROUND_100.ns()));
-            w.scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
+            w.paint_frame();
         }
         self.redraw(Surface::Sidebar);
         self.redraw(Surface::Page);
@@ -391,7 +487,6 @@ impl App {
         window.setMovableByWindowBackground(false);
         window.setExcludedFromWindowsMenu(true);
         window.setMinSize(NSSize::new(920.0, 600.0));
-        window.setBackgroundColor(Some(&ds::BACKGROUND_100.ns()));
         window.setTabbingMode(NSWindowTabbingMode::Disallowed);
         window.center();
         window.setFrameAutosaveName(ns_string!("VelmMainWindow"));
@@ -399,22 +494,29 @@ impl App {
 
         let content = window.contentView().unwrap();
         let bounds = content.bounds();
+        let backdrop = frame_box(mtm, bounds, 0.0, 0.0);
+        content.addSubview(&backdrop);
         let sidebar = CanvasView::new(mtm, Surface::Sidebar);
         sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR_WIDTH, bounds.size.height)));
         sidebar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
         content.addSubview(&sidebar);
 
-        let scroll = NSScrollView::initWithFrame(
-            NSScrollView::alloc(mtm),
-            NSRect::new(NSPoint::new(SIDEBAR_WIDTH, 0.0), NSSize::new(bounds.size.width - SIDEBAR_WIDTH, bounds.size.height)),
-        );
+        // The page's panel and its ring, placed by `place_panel`.
+        let edge = frame_box(mtm, bounds, material::MEDIUM_RADIUS + 1.0, 1.0);
+        content.addSubview(&edge);
+        let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), bounds);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
         scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.setDrawsBackground(true);
-        scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
         scroll.setAutomaticallyAdjustsContentInsets(false);
+        // The page is clipped to the panel's rounded corners.
+        scroll.setWantsLayer(true);
+        if let Some(layer) = scroll.layer() {
+            layer.setCornerRadius(material::MEDIUM_RADIUS);
+            layer.setMasksToBounds(true);
+        }
         let page = CanvasView::new(mtm, Surface::Page);
         page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
         scroll.setDocumentView(Some(&page));
@@ -431,7 +533,10 @@ impl App {
             );
         });
 
-        MainWindow { window, sidebar, page, scroll, overlay: None, catcher: None }
+        let w = MainWindow { window, sidebar, page, scroll, backdrop, edge, overlay: None, catcher: None, leaving: None };
+        w.paint_frame();
+        w.place_panel(self.store.settings.window_frame as f64);
+        w
     }
 
     /// The one place that decides whether the window is on show, which sets how fast and how
@@ -550,11 +655,18 @@ fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
 }
 
 pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
+    pointer(surface, kind, p, true);
+}
+
+/// What the pointer did, or, with `fades` false, where it now is as the page scrolls under it:
+/// what lights up as rows pass under a scrolling pointer changes at once.
+pub(super) fn pointer(surface: Surface, kind: MouseKind, p: Point, fades: bool) {
     let mut run: Option<Action> = None;
     with(|app| {
         let state = app.surfaces.entry(surface).or_default();
         let before_top = state.top;
         state.mouse = if kind == MouseKind::Exit { None } else { Some(p) };
+        state.scrolled = !fades;
         let hit = state.mouse.and_then(|m| top_hit(&state.hits, m)).cloned();
         state.top = hit.as_ref().map(|h| h.id);
         match kind {
@@ -600,5 +712,15 @@ pub fn key(surface: Surface, event: &NSEvent) -> bool {
     if surface == Surface::Overlay {
         return with(|app| app.overlay_key(code)).unwrap_or(false);
     }
-    with(|app| pages::key(app, surface, code)).unwrap_or(false)
+    with(|app| {
+        // What a key changes shows at once (DECISIONS D4).
+        app.views.tweens.hold_still();
+        pages::key(app, surface, code)
+    })
+    .unwrap_or(false)
+}
+
+/// The display is about to show a frame, and something on `surface` is moving.
+pub fn frame_due(surface: Surface) {
+    with(|app| app.next_frame(surface));
 }

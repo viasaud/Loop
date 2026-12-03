@@ -1,7 +1,7 @@
 //! The battery: charge, health, power flowing in and out, and the time left.
 
 use crate::cf::{self, Dict, DictExt, Value};
-use crate::models::BatterySnapshot;
+use crate::models::{Adapter, BatteryDetail, BatterySnapshot};
 use crate::sys::{self, ioreg, Date, DISTANT_PAST};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,12 +16,14 @@ struct Profiler {
 pub struct BatterySampler {
     cached: BatterySnapshot,
     refreshed: Date,
+    /// Whether the cached reading carries the Battery page's detail.
+    cached_detail: bool,
     profiler: Arc<Mutex<Profiler>>,
 }
 
 impl Default for BatterySampler {
     fn default() -> Self {
-        BatterySampler { cached: BatterySnapshot::default(), refreshed: DISTANT_PAST, profiler: Arc::default() }
+        BatterySampler { cached: BatterySnapshot::default(), refreshed: DISTANT_PAST, cached_detail: false, profiler: Arc::default() }
     }
 }
 
@@ -35,78 +37,39 @@ fn signed(v: Option<&Value>) -> Option<i64> {
 }
 
 impl BatterySampler {
-    pub fn sample(&mut self, now: Date) -> BatterySnapshot {
-        if now - self.refreshed < 5.0 {
+    /// The battery, read again every 5 seconds: the gauge itself updates less often than that.
+    /// With `detail` (the Battery page open) the pack and its cells are read too, at
+    /// once when the page has just opened.
+    pub fn sample(&mut self, now: Date, detail: bool) -> BatterySnapshot {
+        if now - self.refreshed < 5.0 && detail == self.cached_detail {
             return self.cached.clone();
         }
         self.refreshed = now;
-        self.cached = self.read(now);
+        self.cached_detail = detail;
+        self.cached = self.read(now, detail);
         self.cached.clone()
     }
 
-    fn read(&self, now: Date) -> BatterySnapshot {
-        let mut s = BatterySnapshot::default();
+    fn read(&self, now: Date, detail: bool) -> BatterySnapshot {
         let service = ioreg::service("AppleSmartBattery");
         if service == 0 {
-            return s;
+            return BatterySnapshot::default();
         }
         let props = ioreg::properties(service);
         ioreg::release(service);
-        if !props.bool("BatteryInstalled").unwrap_or(!props.is_empty()) {
+        let mut s = from_properties(&props);
+        if !s.present {
             return s;
         }
-
-        s.present = true;
-        let current = props.i64("CurrentCapacity").unwrap_or(0);
-        let max_capacity = props.i64("MaxCapacity").unwrap_or(100);
-        s.percent = if max_capacity > 0 {
-            ((current as f64 / max_capacity as f64 * 100.0).round() as i64).min(100)
-        } else {
-            current
-        };
-        s.is_charging = props.bool("IsCharging").unwrap_or(false);
-        s.on_ac = props.bool("ExternalConnected").unwrap_or(false);
-        s.fully_charged = props.bool("FullyCharged").unwrap_or(false);
-        s.cycle_count = props.i64("CycleCount");
-        s.design_cycles = props.i64("DesignCycleCount9C");
-        s.voltage = props.i64("Voltage").unwrap_or(0) as f64 / 1000.0;
-        s.amperage = signed(props.get("InstantAmperage")).or(signed(props.get("Amperage"))).unwrap_or(0) as f64 / 1000.0;
-
-        let minutes = if s.is_charging {
-            props.i64("AvgTimeToFull")
-        } else if !s.on_ac {
-            props.i64("AvgTimeToEmpty")
-        } else {
-            None
-        };
-        if let Some(m) = minutes.filter(|&m| m > 0 && m < 6000) {
-            s.minutes_remaining = Some(m);
+        if detail {
+            let child = |class: &str| {
+                let mut found = Vec::new();
+                ioreg::for_each(class, |entry| found.push(ioreg::properties(entry)));
+                found
+            };
+            let packs = child("AppleSmartBatteryPack");
+            attach_detail(&mut s, read_detail(&props, packs.first(), &child("AppleSmartBatteryBank")));
         }
-        // Hundredths of a degree Celsius (2919 is 29.19 °C), not the smart battery's tenths of a kelvin.
-        if let Some(c) = props.f64("Temperature").filter(|&c| c > 0.0) {
-            s.temperature = Some(c / 100.0);
-        }
-        s.health_percent = health(&props);
-
-        if let Some(t) = props.dict("PowerTelemetryData") {
-            let power_in = signed(t.get("SystemPowerIn")).unwrap_or(0) as f64 / 1000.0;
-            let load = signed(t.get("SystemLoad")).unwrap_or(0) as f64 / 1000.0;
-            // What the Mac itself uses. Power coming in from the adapter also covers whatever
-            // is going into the battery, which is not the Mac's draw and is reported separately.
-            if load > 0.0 {
-                s.system_power = Some(load);
-            } else if s.on_ac && power_in > 0.0 {
-                s.system_power = Some((power_in - s.battery_power().max(0.0)).max(0.0));
-            }
-        }
-        if !s.on_ac && s.battery_power() < 0.0 {
-            // On battery, what leaves the pack is what the Mac is using.
-            s.system_power = Some(-s.battery_power());
-        }
-        if let Some(w) = props.dict("AdapterDetails").and_then(|a| a.i64("Watts")).filter(|&w| w > 0) {
-            s.adapter_watts = Some(w);
-        }
-
         merge_power_source_info(&mut s);
         self.merge_profiler(&mut s, now);
         s
@@ -144,6 +107,92 @@ impl BatterySampler {
     }
 }
 
+/// The battery from AppleSmartBattery's own properties: everything but the battery menu's
+/// figures (`apply_power_source`), Apple's condition (`system_profiler`) and the page's detail.
+/// Not present when the registry says no battery is installed.
+pub fn from_properties(props: &Dict) -> BatterySnapshot {
+    let mut s = BatterySnapshot::default();
+    if !props.bool("BatteryInstalled").unwrap_or(!props.is_empty()) {
+        return s;
+    }
+    s.present = true;
+    let current = props.i64("CurrentCapacity").unwrap_or(0);
+    let max_capacity = props.i64("MaxCapacity").unwrap_or(100);
+    s.percent = if max_capacity > 0 { (current as f64 / max_capacity as f64 * 100.0).round() as i64 } else { current }.clamp(0, 100);
+    s.is_charging = props.bool("IsCharging").unwrap_or(false);
+    s.on_ac = props.bool("ExternalConnected").unwrap_or(false);
+    s.fully_charged = props.bool("FullyCharged").unwrap_or(false);
+    s.cycle_count = props.i64("CycleCount");
+    s.design_cycles = props.i64("DesignCycleCount9C");
+    s.voltage = props.i64("Voltage").unwrap_or(0) as f64 / 1000.0;
+    s.amperage = signed(props.get("InstantAmperage")).or(signed(props.get("Amperage"))).unwrap_or(0) as f64 / 1000.0;
+
+    // 65535 is the gauge's "no estimate yet".
+    let minutes = if s.is_charging {
+        props.i64("AvgTimeToFull")
+    } else if !s.on_ac {
+        props.i64("AvgTimeToEmpty")
+    } else {
+        None
+    };
+    s.minutes_remaining = minutes.filter(|&m| m > 0 && m < 6000);
+    // Hundredths of a degree Celsius (2919 is 29.19 °C), not the smart battery's tenths of a kelvin.
+    s.temperature = props.f64("Temperature").filter(|&c| c > 0.0).map(|c| c / 100.0);
+    s.health_percent = health(props);
+
+    if let Some(t) = props.dict("PowerTelemetryData") {
+        let power_in = signed(t.get("SystemPowerIn")).unwrap_or(0) as f64 / 1000.0;
+        let load = signed(t.get("SystemLoad")).unwrap_or(0) as f64 / 1000.0;
+        // What the Mac itself uses. Power coming in from the adapter also covers whatever
+        // is going into the battery, which is not the Mac's draw and is reported separately.
+        if load > 0.0 {
+            s.system_power = Some(load);
+        } else if s.on_ac && power_in > 0.0 {
+            s.system_power = Some((power_in - s.battery_power().max(0.0)).max(0.0));
+        }
+    }
+    if !s.on_ac && s.battery_power() < 0.0 {
+        // On battery, what leaves the pack is what the Mac is using.
+        s.system_power = Some(-s.battery_power());
+    }
+    s.adapter_watts = props.dict("AdapterDetails").and_then(|a| a.i64("Watts")).filter(|&w| w > 0);
+    s
+}
+
+/// The page's detail on the reading: the pack's own temperature, to the hundredth, over the
+/// SMC's, and no adapter once it is unplugged (the registry keeps the last one's details).
+pub fn attach_detail(s: &mut BatterySnapshot, mut d: BatteryDetail) {
+    if d.pack_temperature.is_some() {
+        s.temperature = d.pack_temperature;
+    }
+    if !s.on_ac {
+        d.adapter = None;
+    }
+    s.detail = Some(Box::new(d));
+}
+
+/// The battery menu's own figures from an IOPowerSources description, so the two never disagree:
+/// the charge, the time left (none while macOS works it out, or on the adapter without
+/// charging), and the battery's health word when `system_profiler` hasn't given one.
+pub fn apply_power_source(s: &mut BatterySnapshot, d: &Dict) {
+    if d.str("Type") != Some("InternalBattery") {
+        return;
+    }
+    if let Some(h) = d.str("BatteryHealth") && s.condition.is_none() {
+        s.condition = Some(h.to_string());
+    }
+    if let (Some(c), Some(m)) = (d.i64("Current Capacity"), d.i64("Max Capacity")) && m > 0 {
+        s.percent = ((c as f64 / m as f64 * 100.0).round() as i64).clamp(0, 100);
+    }
+    let key = if s.is_charging { "Time to Full Charge" } else { "Time to Empty" };
+    if let Some(m) = d.i64(key) {
+        s.minutes_remaining = (m > 0).then_some(m);
+    }
+    if s.on_ac && !s.is_charging {
+        s.minutes_remaining = None;
+    }
+}
+
 /// Maximum capacity against design, read straight from the battery. Current macOS keeps the
 /// capacities in a `BatteryData` dictionary; older releases put them at the top level.
 ///
@@ -159,30 +208,54 @@ pub fn health(props: &Dict) -> Option<i64> {
     Some(((capacity / design * 100.0).round() as i64).min(100))
 }
 
+/// The Battery page's figures, from AppleSmartBattery's own properties (`top`), its pack node
+/// and each bank of cells. Milli-units become whole ones.
+pub fn read_detail(top: &Dict, pack: Option<&Dict>, banks: &[Dict]) -> BatteryDetail {
+    let empty = Dict::new();
+    let data = top.dict("BatteryData").unwrap_or(&empty);
+    let pack_data = pack.and_then(|p| p.dict("BatteryData")).unwrap_or(&empty);
+    let mah = |key: &str| data.i64(key).or(top.i64(key)).or(pack_data.i64(key)).filter(|&n| n > 0);
+    let milli = |d: &Dict, key: &str| d.i64(key).map(|n| n as f64 / 1000.0);
+    let telemetry = top.dict("PowerTelemetryData").unwrap_or(&empty);
+    let positive = |v: Option<f64>| v.filter(|&v| v > 0.0);
+
+    let adapter = top
+        .dict("AdapterDetails")
+        .filter(|a| a.i64("Watts").is_some_and(|w| w > 0))
+        .map(|a| Adapter { description: a.str("Description").filter(|d| !d.is_empty()).map(str::to_owned), watts: a.i64("Watts") });
+
+    let mut banks: Vec<(i64, f64)> = banks
+        .iter()
+        .filter_map(|b| Some((b.i64("BankID").unwrap_or(0), milli(b.dict("BatteryData")?, "CellVoltage").filter(|&v| v > 0.0)?)))
+        .collect();
+    banks.sort_by_key(|b| b.0);
+    let lifetime = pack_data.dict("LifetimeData").unwrap_or(&empty);
+
+    BatteryDetail {
+        remaining_mah: data.i64("AppleRawCurrentCapacity").or(pack_data.i64("AppleRawCurrentCapacity")).filter(|&n| n >= 0),
+        full_mah: mah("AppleRawMaxCapacity").or(mah("FullChargeCapacity")),
+        design_mah: mah("DesignCapacity"),
+        pack_temperature: pack_data.f64("Temperature").filter(|&t| t > 0.0).map(|t| t / 100.0),
+        input_watts: positive(milli(telemetry, "SystemPowerIn")),
+        mac_watts: positive(milli(telemetry, "SystemLoad")),
+        battery_watts: milli(telemetry, "BatteryPower"),
+        input_volts: positive(milli(telemetry, "SystemVoltageIn")),
+        adapter,
+        thermally_limited: top.dict("ChargerData").and_then(|c| c.i64("TimeChargingThermallyLimited")),
+        cell_volts: banks.into_iter().map(|b| b.1).collect(),
+        coldest: lifetime.f64("MinimumTemperature"),
+        hottest: lifetime.f64("MaximumTemperature"),
+    }
+}
+
 fn merge_power_source_info(s: &mut BatterySnapshot) {
     unsafe {
         let Some(blob) = cf::Owned::new(sys::IOPSCopyPowerSourcesInfo()) else { return };
         let Some(list) = cf::Owned::new(sys::IOPSCopyPowerSourcesList(blob.0)) else { return };
         for i in 0..cf::CFArrayGetCount(list.0) {
             let source = cf::CFArrayGetValueAtIndex(list.0, i);
-            let desc = Value::from_cf(sys::IOPSGetPowerSourceDescription(blob.0, source));
-            let Some(d) = desc.as_dict() else { continue };
-            if d.str("Type") != Some("InternalBattery") {
-                continue;
-            }
-            if let Some(h) = d.str("BatteryHealth") && s.condition.is_none() {
-                s.condition = Some(h.to_string());
-            }
-            if let (Some(c), Some(m)) = (d.i64("Current Capacity"), d.i64("Max Capacity")) && m > 0 {
-                s.percent = ((c as f64 / m as f64 * 100.0).round() as i64).min(100);
-            }
-            // The same estimate the system battery menu shows, so the two never disagree.
-            let key = if s.is_charging { "Time to Full Charge" } else { "Time to Empty" };
-            if let Some(m) = d.i64(key) {
-                s.minutes_remaining = if m > 0 { Some(m) } else { None };
-            }
-            if s.on_ac && !s.is_charging {
-                s.minutes_remaining = None;
+            if let Some(d) = Value::from_cf(sys::IOPSGetPowerSourceDescription(blob.0, source)).as_dict() {
+                apply_power_source(s, d);
             }
         }
     }

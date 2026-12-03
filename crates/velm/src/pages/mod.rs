@@ -3,13 +3,19 @@
 pub mod apps;
 pub mod background;
 pub mod common;
+pub mod cpu;
+pub mod disk;
 pub mod gallery;
+pub mod gpu;
 pub mod hardware;
 pub mod lead;
+pub mod memory;
 pub mod past;
 pub mod mole;
+pub mod network;
 pub mod overview;
 pub mod power;
+pub mod sensors;
 pub mod settings;
 pub mod sidebar;
 pub mod specs;
@@ -45,7 +51,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         ui.p.fill_rect(bounds, ds::BACKGROUND_100);
     }
     if !app.store.has_data {
-        crate::ui::widgets::quiet_row(ui, "Waiting for the first sample", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
+        crate::ui::widgets::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
         return bounds.h;
     }
     let m = metrics::PAGE_MARGIN;
@@ -59,13 +65,13 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     let h = match app.store.page {
         Page::Overview => overview::render(app, ui, x, y, w),
         Page::Apps => apps::render(app, ui, x, y, w),
-        Page::Cpu => hardware::cpu(app, ui, x, y, w),
-        Page::Memory => hardware::memory(app, ui, x, y, w),
-        Page::Gpu => hardware::gpu(app, ui, x, y, w),
-        Page::Disk => hardware::disk(app, ui, x, y, w),
-        Page::Network => hardware::network(app, ui, x, y, w),
+        Page::Cpu => cpu::render(app, ui, x, y, w),
+        Page::Memory => memory::render(app, ui, x, y, w),
+        Page::Gpu => gpu::render(app, ui, x, y, w),
+        Page::Disk => disk::render(app, ui, x, y, w),
+        Page::Network => network::render(app, ui, x, y, w),
         Page::Battery => power::render(app, ui, x, y, w),
-        Page::Sensors => hardware::sensors(app, ui, x, y, w),
+        Page::Sensors => sensors::sensors(app, ui, x, y, w),
         Page::Specs => specs::render(app, ui, x, y, w),
         Page::Developer => tools::developer(app, ui, x, y, w),
         Page::Background => background::render(app, ui, x, y, w),

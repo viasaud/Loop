@@ -36,6 +36,9 @@ use mark::{RAYS, RAY_STROKE, STROKE, TURN_DEGREES, ZIGZAGS};
 const TILE: f64 = 824.0;
 /// How much larger than the mark's grid the icon draws the spark.
 const SCALE: f64 = 1.1;
+/// Half the tile, and its corner radius, on the icon canvas.
+const TILE_HALF: f64 = TILE / 2.0;
+const TILE_CORNER: f64 = 186.0;
 
 fn fail(message: &str) -> ! {
     eprintln!("make-icon: {message}");
@@ -51,9 +54,46 @@ fn color(hex: u32) -> objc2::rc::Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
 }
 
-/// The icon's three layers, top zigzag, bottom zigzag and rays, with their colours and strokes.
-fn layers(v: &Variant) -> [(&'static str, Vec<&'static str>, u32, f64); 3] {
-    [("top", vec![ZIGZAGS[0]], v.spark, STROKE), ("bottom", vec![ZIGZAGS[1]], v.spark, STROKE), ("rays", RAYS.to_vec(), v.spark, RAY_STROKE)]
+/// Thin lines, icon only: each outer end of the spark carried on, straight, past the tile's edge.
+/// The menu bar item draws the spark alone.
+const LINE_STROKE: f64 = 10.0;
+/// How far past the spark each line runs; the tile's edge cuts it short.
+const LINE_LENGTH: f64 = 600.0;
+
+/// The spark's outer ends, each carried on in the direction its stroke was going, as paths.
+/// An end counts as outer when it lies beyond the spark's inner ring, so the inner ends stay put.
+fn edge_lines() -> Vec<String> {
+    let mut lines = Vec::new();
+    let strokes = ZIGZAGS.iter().map(|p| (*p, STROKE)).chain(RAYS.iter().map(|p| (*p, RAY_STROKE)));
+    for (path, width) in strokes {
+        let pts = mark::points(path);
+        let last = pts.len() - 1;
+        for (end, before) in [(pts[0], pts[1]), (pts[last], pts[last - 1])] {
+            let (dx, dy) = (end.0 - before.0, end.1 - before.1);
+            let len = dx.hypot(dy);
+            if (end.0 - 512.0).hypot(end.1 - 512.0) > 300.0 {
+                // One line either side of the stroke, continuing its edges out to the tile.
+                let (ux, uy) = (dx / len, dy / len);
+                let (nx, ny) = (-uy * width / 2.0, ux * width / 2.0);
+                for side in [-1.0, 1.0] {
+                    let start = (end.0 + side * nx, end.1 + side * ny);
+                    let far = (start.0 + ux * LINE_LENGTH, start.1 + uy * LINE_LENGTH);
+                    lines.push(format!("M {} {} L {} {}", start.0, start.1, far.0, far.1));
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// The icon's layers, top zigzag, bottom zigzag, rays and the thin lines, with their colours and strokes.
+fn layers(v: &Variant) -> [(&'static str, Vec<String>, u32, f64); 4] {
+    [
+        ("top", vec![ZIGZAGS[0].to_string()], v.spark, STROKE),
+        ("bottom", vec![ZIGZAGS[1].to_string()], v.spark, STROKE),
+        ("rays", RAYS.iter().map(|p| p.to_string()).collect(), v.spark, RAY_STROKE),
+        ("lines", edge_lines(), v.spark, LINE_STROKE),
+    ]
 }
 
 /// Writes the layered icon document Icon Composer and `actool` read.
@@ -77,6 +117,21 @@ fn document(folder: &Path, v: &Variant) {
             "position": {"scale": SCALE, "translation-in-points": [0, 0]},
         }));
     }
+    // The border, its stroke the same as the thin lines, set just inside the tile's edge. Unturned,
+    // so its corners stay square to the icon: the tile's corner radius, on the layer's own scale.
+    let half = TILE_HALF * SCALE - LINE_STROKE / 2.0;
+    let radius = TILE_CORNER * SCALE - LINE_STROKE / 2.0;
+    let border = format!(
+        "{header}<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{radius}\" fill=\"none\" stroke=\"#{:06x}\" stroke-width=\"{LINE_STROKE}\"/></svg>\n",
+        512.0 - half, 512.0 - half, 2.0 * half, 2.0 * half, v.spark
+    );
+    std::fs::write(assets.join("border.svg"), border).unwrap_or_else(|e| fail(&e.to_string()));
+    entries.push(serde_json::json!({
+        "image-name": "border.svg",
+        "name": "border",
+        "glass": true,
+        "position": {"scale": SCALE, "translation-in-points": [0, 0]},
+    }));
     let (r, g, b) = rgb(v.tile);
     // A solid tile; the strokes are glass, each lit on its own, with little translucency so
     // their colours stay true.
@@ -173,7 +228,17 @@ fn framed(tile: &Path, side: usize) -> Vec<u8> {
 fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
     bitmap(side, || {
         color(v.tile).setFill();
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(TILE, TILE)), 186.0, 186.0).fill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(TILE, TILE)), TILE_CORNER, TILE_CORNER).fill();
+        // The border, drawn before the mark's turn so its corners stay square; as wide as the thin lines.
+        let w = LINE_STROKE * SCALE * TILE / 1024.0;
+        color(v.spark).setStroke();
+        let border = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+            NSRect::new(NSPoint::new(100.0 + w / 2.0, 100.0 + w / 2.0), NSSize::new(TILE - w, TILE - w)),
+            TILE_CORNER - w / 2.0,
+            TILE_CORNER - w / 2.0,
+        );
+        border.setLineWidth(w);
+        border.stroke();
         // The mark is drawn for the full canvas; here it is fitted to the tile, enlarged and turned.
         let m = NSAffineTransform::transform();
         m.translateXBy_yBy(512.0, 512.0);
@@ -184,7 +249,7 @@ fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
         for (_, paths, hex, width) in layers(v) {
             color(hex).setStroke();
             for p in paths {
-                let pts = mark::points(p);
+                let pts = mark::points(&p);
                 let path = NSBezierPath::bezierPath();
                 path.setLineWidth(width);
                 path.setLineCapStyle(NSLineCapStyle::Square);

@@ -4,7 +4,7 @@
 
 use super::menus::{page_from_tag, pause_title, run_menu_action};
 use super::native::SearchField;
-use super::{bundle_identifier, mouse, post, snapshot, with, App, WindowChange};
+use super::{bundle_identifier, pointer, post, snapshot, with, App, WindowChange};
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::ui::canvas::{MouseKind, Surface};
@@ -221,9 +221,9 @@ define_class!(
             let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let p = Point::new(p.x, p.y);
             if Rect::from_ns(page.visibleRect()).contains(p) {
-                mouse(Surface::Page, MouseKind::Move, p);
+                pointer(Surface::Page, MouseKind::Move, p, false);
             } else if with(|app| app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())) == Some(true) {
-                mouse(Surface::Page, MouseKind::Exit, p);
+                pointer(Surface::Page, MouseKind::Exit, p, false);
             }
         }
 

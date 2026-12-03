@@ -55,12 +55,12 @@ pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
 /// The battery's state: the power source, what the battery is doing, and macOS's estimate.
 pub fn battery_status(b: &BatterySnapshot) -> String {
     if b.is_charging {
-        return b.minutes_remaining.map_or("Charging".into(), |m| format!("Charging · {} to full", fmt::duration(m as f64 * 60.0)));
+        return b.minutes_remaining.map_or("Charging".into(), |m| format!("Charging · {} until full", fmt::duration(m as f64 * 60.0)));
     }
     if b.on_ac {
-        return if b.fully_charged { "AC power · fully charged".into() } else { "AC power · not charging".into() };
+        return if b.fully_charged { "Plugged in · fully charged".into() } else { "Plugged in · not charging".into() };
     }
-    b.minutes_remaining.map_or("On battery · estimating time".into(), |m| format!("On battery · {} to empty", fmt::duration(m as f64 * 60.0)))
+    b.minutes_remaining.map_or("On battery · estimating time left".into(), |m| format!("On battery · {} left", fmt::duration(m as f64 * 60.0)))
 }
 
 /// The text with its first letter a capital.
@@ -76,6 +76,17 @@ pub fn plural(n: usize, one: &str) -> String {
         _ if one.ends_with('s') => format!("{n} {one}es"),
         _ => format!("{n} {one}s"),
     }
+}
+
+/// "1 read", "1,233 writes": the count with its thousands separated, `one` made plural unless it is 1.
+pub fn counted(n: u64, one: &str) -> String {
+    format!("{} {one}{}", super::hardware::count(n), if n == 1 { "" } else { "s" })
+}
+
+/// The text with its first letter lower case.
+pub fn decapitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// "3000", "3000 and 8080", "3000, 5173 and 8080".

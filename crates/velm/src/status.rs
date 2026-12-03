@@ -8,7 +8,7 @@ use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
-use crate::pages::hardware::sensors_dot;
+use crate::pages::sensors::sensors_dot;
 use crate::pages::power::charge_color;
 use crate::ui::chart::load_color;
 use crate::ui::theme::{pressure_color, role, subject, with_appearance, Appearance, Color, Typo};
@@ -42,101 +42,66 @@ impl Piece {
     }
 }
 
-/// What each reading says, in the order the menu bar shows them.
-fn readings(store: &Store) -> Vec<(MenuBarReading, String)> {
-    let s = &store.snapshot;
-    let mut out = Vec::new();
-    for r in &store.settings.menu_bar_readings {
-        match r {
-            MenuBarReading::Cpu => out.push((*r, format!("CPU {}", fmt::percent(s.cpu.total())))),
-            MenuBarReading::Memory => out.push((*r, format!("memory {}", fmt::percent(s.memory.used_fraction())))),
-            MenuBarReading::Gpu if s.gpu.available => out.push((*r, format!("GPU {}", fmt::percent(s.gpu.utilization)))),
-            MenuBarReading::Network => out.push((
-                *r,
-                format!("network {} down, {} up", fmt::net_rate(s.network.down_rate), fmt::net_rate(s.network.up_rate)),
-            )),
-            MenuBarReading::Temperature => {
-                if let Some(h) = s.sensors.hottest() {
-                    out.push((*r, format!("temperature {}", fmt::temperature(h.celsius, store.settings.fahrenheit))));
-                }
-            }
-            MenuBarReading::Battery if s.battery.present => out.push((
-                *r,
-                format!("battery {}%{}", s.battery.percent, if s.battery.is_charging { ", charging" } else { "" }),
-            )),
-            MenuBarReading::Power => {
-                if let Some(p) = s.battery.system_power {
-                    out.push((*r, format!("power {} watts", fmt::whole(p))));
-                }
-            }
-            _ => {}
-        }
-    }
-    out
+/// What one reading shows: what is said of it, its letters, how full its gauge is (0 to 1),
+/// and the window's level for it. None while it has nothing to show (no GPU, no battery, no
+/// sensor, no system power).
+struct Shown {
+    spoken: String,
+    letters: &'static str,
+    fraction: f64,
+    /// The window's colour for the reading, of which the menu bar shows only the states: Geist's
+    /// warning amber or error red at the same points the window turns them (a load past 60% and
+    /// 90%, memory under pressure, the chip's heat or macOS's thermal state as the Sensors
+    /// page's dot, the battery under 20% and 10%). Rates have no limit, so network and power
+    /// stay calm, as their pages do.
+    level: Color,
 }
 
-fn letters(r: MenuBarReading, store: &Store) -> &'static str {
-    match r {
-        MenuBarReading::Cpu => "CPU",
-        MenuBarReading::Memory => "RAM",
-        MenuBarReading::Gpu => "GPU",
-        MenuBarReading::Network => "NET",
-        MenuBarReading::Temperature => "TMP",
-        MenuBarReading::Battery => {
-            if store.snapshot.battery.is_charging {
-                "CHG"
-            } else {
-                "BAT"
-            }
-        }
-        MenuBarReading::Power => "PWR",
-    }
-}
-
-/// How full a reading's gauge is, from 0 to 1.
-fn fraction(r: MenuBarReading, store: &Store) -> f64 {
+fn shown(r: MenuBarReading, store: &Store) -> Option<Shown> {
     let s = &store.snapshot;
-    match r {
-        MenuBarReading::Cpu => s.cpu.total(),
-        MenuBarReading::Memory => s.memory.used_fraction(),
-        MenuBarReading::Gpu => s.gpu.utilization,
-        MenuBarReading::Battery => s.battery.percent as f64 / 100.0,
-        // From a cool 30 °C to a hot 100 °C.
-        MenuBarReading::Temperature => (s.sensors.hottest().map_or(30.0, |h| h.celsius) - 30.0) / 70.0,
-        // Of what the charger can give, or of a laptop's usual most when that is not known.
-        MenuBarReading::Power => s.battery.system_power.unwrap_or(0.0) / (s.battery.adapter_watts.unwrap_or(0).max(60) as f64),
+    let (spoken, letters, fraction, level) = match r {
+        MenuBarReading::Cpu => {
+            let f = s.cpu.total();
+            (format!("CPU {}", fmt::percent(f)), "CPU", f, load_color(subject::CPU.main, f))
+        }
+        MenuBarReading::Memory => {
+            let f = s.memory.used_fraction();
+            (format!("memory {}", fmt::percent(f)), "RAM", f, pressure_color(s.memory.pressure))
+        }
+        MenuBarReading::Gpu if s.gpu.available => {
+            let f = s.gpu.utilization;
+            (format!("GPU {}", fmt::percent(f)), "GPU", f, load_color(subject::GPU.main, f))
+        }
         // Each tenfold step is a fifth of the gauge: 1 KB/s is empty and 100 MB/s is full.
         MenuBarReading::Network => {
             let rate = s.network.down_rate + s.network.up_rate;
-            if rate > 1024.0 { (rate / 1024.0).log10() / 5.0 } else { 0.0 }
+            let f = if rate > 1024.0 { (rate / 1024.0).log10() / 5.0 } else { 0.0 };
+            (format!("network {} down and {} up", fmt::net_rate(s.network.down_rate), fmt::net_rate(s.network.up_rate)), "NET", f, role::QUIET)
         }
-    }
-}
-
-/// A gauge's fill: the menu bar's own ink while there is nothing to see, as other items in it
-/// are drawn, and Geist's warning amber or error red at the same points the window turns them:
-/// a load past 60% and 90%, memory under pressure, the chip's heat or macOS's thermal state as
-/// the Sensors page's dot, the battery under 20% and 10%. Rates have no limit, so network and
-/// power stay calm, as their pages do.
-fn level(r: MenuBarReading, store: &Store, f: f64, dark: bool) -> Color {
-    let calm = if dark { Color::WHITE } else { Color::BLACK };
-    let s = &store.snapshot;
-    // The window's level for the reading, of which the menu bar shows only the states.
-    let level = match r {
-        MenuBarReading::Cpu => load_color(subject::CPU.main, f),
-        MenuBarReading::Gpu => load_color(subject::GPU.main, f),
-        MenuBarReading::Memory => pressure_color(s.memory.pressure),
-        MenuBarReading::Temperature => sensors_dot(s.sensors.hottest().map_or(f64::NAN, |h| h.celsius), s.sensors.thermal),
-        MenuBarReading::Battery => charge_color(s.battery.percent as f64),
-        MenuBarReading::Network | MenuBarReading::Power => role::QUIET,
+        MenuBarReading::Temperature => {
+            let h = s.sensors.hottest()?;
+            // From a cool 30 °C to a hot 100 °C.
+            let f = (h.celsius - 30.0) / 70.0;
+            (format!("temperature {}", fmt::temperature(h.celsius, store.settings.fahrenheit)), "TMP", f, sensors_dot(h.celsius, s.sensors.thermal))
+        }
+        MenuBarReading::Battery if s.battery.present => {
+            let b = &s.battery;
+            let spoken = format!("battery {}%{}", b.percent, if b.is_charging { " and charging" } else { "" });
+            (spoken, if b.is_charging { "CHG" } else { "BAT" }, b.percent as f64 / 100.0, charge_color(b.percent as f64))
+        }
+        MenuBarReading::Power => {
+            let p = s.battery.system_power?;
+            // Of what the charger can give, or of a laptop's usual most when that is not known.
+            (format!("power {} watts", fmt::whole(p)), "PWR", p / (s.battery.adapter_watts.unwrap_or(0).max(60) as f64), role::QUIET)
+        }
+        _ => return None,
     };
-    let state = role::state(level);
-    if state == role::QUIET { calm } else { state }
+    Some(Shown { spoken, letters, fraction, level })
 }
 
 pub fn accessibility_label(store: &Store) -> String {
     let paused = if store.paused { ", paused" } else { "" };
-    let spoken: Vec<String> = if store.has_data { readings(store).into_iter().map(|r| r.1).collect() } else { Vec::new() };
+    let spoken: Vec<String> = if store.has_data { store.settings.menu_bar_readings.iter().filter_map(|r| shown(*r, store)).map(|r| r.spoken).collect() } else { Vec::new() };
     if spoken.is_empty() {
         return format!("Velm{paused}. {}.", store.health.headline);
     }
@@ -183,13 +148,15 @@ impl Look {
 /// What the item shows now, in real colours for a dark or a light menu bar.
 pub fn look(store: &Store, dark: bool) -> Look {
     let mut pieces: Vec<Piece> = Vec::new();
-    let shown = if store.has_data { readings(store) } else { Vec::new() };
-    for (r, _) in &shown {
+    let calm = if dark { Color::WHITE } else { Color::BLACK };
+    let readings = store.settings.menu_bar_readings.iter().filter_map(|r| shown(*r, store)).filter(|_| store.has_data);
+    for r in readings {
         if !pieces.is_empty() {
             pieces.push(Piece::Space(GAP));
         }
-        let f = fraction(*r, store);
-        pieces.push(Piece::Tile { letters: letters(*r, store), fraction: f, fill: level(*r, store, f, dark) });
+        // The menu bar's own ink while there is nothing to see, as other items in it are drawn.
+        let state = role::state(r.level);
+        pieces.push(Piece::Tile { letters: r.letters, fraction: r.fraction, fill: if state == role::QUIET { calm } else { state } });
     }
     if pieces.is_empty() {
         pieces.push(Piece::Mark);

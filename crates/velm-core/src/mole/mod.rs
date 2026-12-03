@@ -45,11 +45,11 @@ impl Task {
     /// (raw name, title, what it does, symbol).
     fn info(self) -> (&'static str, &'static str, &'static str, &'static str) {
         match self {
-            Task::Clean => ("clean", "Clean", "Caches, logs and the Trash: system, apps, browsers and developer tools", "sparkles"),
-            Task::Optimize => ("optimize", "Optimize", "Rebuild caches, repair preferences, refresh DNS and databases", "wand.and.stars"),
-            Task::Purge => ("purge", "Project artifacts", "Old node_modules, build folders and other regenerable output", "shippingbox"),
-            Task::Installer => ("installer", "Installer files", "Disk images and installers that have done their job", "opticaldiscdrive"),
-            Task::Slim => ("slim", "Slim apps", "Strip Intel code from universal apps on Apple silicon", "scissors"),
+            Task::Clean => ("clean", "Clean", "Clear system, app, browser and developer tool caches and logs, and empty the Trash", "sparkles"),
+            Task::Optimize => ("optimize", "Optimize", "Rebuild caches, repair preferences, and refresh DNS and databases", "wand.and.stars"),
+            Task::Purge => ("purge", "Project artifacts", "Remove node_modules and build folders your projects can rebuild", "shippingbox"),
+            Task::Installer => ("installer", "Installer files", "Remove disk images and installers you no longer need", "opticaldiscdrive"),
+            Task::Slim => ("slim", "Slim apps", "Remove Intel code that universal apps don't need on Apple silicon", "scissors"),
         }
     }
     pub fn raw(self) -> &'static str {
@@ -143,6 +143,19 @@ fn environment(command: &mut Command, terminal: &str) {
         .current_dir(sys::home_dir());
 }
 
+/// Copies a child's output stream into `into` on a thread of its own, until the stream ends.
+fn collect(name: &str, mut stream: impl Read + Send + 'static, into: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+    sys::spawn(name, move || {
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = stream.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            into.lock().unwrap().extend_from_slice(&buf[..n]);
+        }
+    })
+}
+
 /// Runs Mole with no terminal attached and returns its exit status and what it printed, ANSI
 /// colour removed.
 // Its own child process rather than `sys::run_tool`: the exit status matters, and both streams.
@@ -152,28 +165,11 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     environment(&mut command, "dumb");
     let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let mut stderr = child.stderr.take()?;
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
     let collected = Arc::new(Mutex::new(Vec::new()));
-    let (c1, c2) = (collected.clone(), collected.clone());
-    let t1 = sys::spawn("velm.mole.stdout", move || {
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = stdout.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            c1.lock().unwrap().extend_from_slice(&buf[..n]);
-        }
-    });
-    let t2 = sys::spawn("velm.mole.stderr", move || {
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = stderr.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            c2.lock().unwrap().extend_from_slice(&buf[..n]);
-        }
-    });
+    let t1 = collect("velm.mole.stdout", stdout, collected.clone());
+    let t2 = collect("velm.mole.stderr", stderr, collected.clone());
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -286,6 +282,23 @@ fn says_fine(text: &str) -> bool {
         || t.starts_with("no ")
 }
 
+/// A picker's row (Installer's): "➤ ○ Aside.dmg      210.7MB | Downloads", the arrow marking
+/// the row under the cursor.
+fn picker_row(line: &str) -> Option<Finding> {
+    let row = line.trim_start_matches('➤').trim_start();
+    if !((row.starts_with('○') || row.starts_with('●')) && row.contains(" | ")) {
+        return None;
+    }
+    let row = row.trim_start_matches(['○', '●']).trim();
+    let (left, folder) = row.rsplit_once(" | ").unwrap_or((row, ""));
+    let left = left.trim();
+    let (name, size) = match left.rsplit_once("  ") {
+        Some((n, s)) if bytes(s.trim()).is_some() => (n.trim(), s.trim()),
+        _ => (left, ""),
+    };
+    Some(Finding { group: folder.trim().to_string(), name: name.to_string(), detail: size.to_string(), bytes: bytes(size).unwrap_or(0) })
+}
+
 /// Reads what `<task> --dry-run` printed (as `plain` leaves it).
 pub fn parse_report(text: &str) -> Report {
     let mut r = Report::default();
@@ -296,18 +309,8 @@ pub fn parse_report(text: &str) -> Report {
         if line.is_empty() || line.chars().all(|c| matches!(c, '=' | '-' | '─' | '━')) {
             continue;
         }
-        // A picker's row (Installer's): "➤ ○ Aside.dmg      210.7MB | Downloads", the arrow
-        // marking the row under the cursor.
-        let row = line.trim_start_matches('➤').trim_start();
-        if (row.starts_with('○') || row.starts_with('●')) && row.contains(" | ") {
-            let row = row.trim_start_matches(['○', '●']).trim();
-            let (left, folder) = row.rsplit_once(" | ").unwrap_or((row, ""));
-            let left = left.trim();
-            let (name, size) = match left.rsplit_once("  ") {
-                Some((n, s)) if bytes(s.trim()).is_some() => (n.trim(), s.trim()),
-                _ => (left, ""),
-            };
-            r.findings.push(Finding { group: folder.trim().to_string(), name: name.to_string(), detail: size.to_string(), bytes: bytes(size).unwrap_or(0) });
+        if let Some(finding) = picker_row(line) {
+            r.findings.push(finding);
             continue;
         }
         if let Some(rest) = line.strip_prefix('➤') {

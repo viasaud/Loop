@@ -19,9 +19,15 @@ opens into a full window.
   with its power, disk and network figures and how long it has been running, and lists its
   processes. Quit, force quit, suspend and resume, always after asking; quitting what belongs to
   macOS or another user goes through macOS's own administrator prompt.
-- **Hardware pages** with live charts (1 minute to 1 hour): per-core load by core type, memory
-  breakdown and pressure, GPU, disk throughput and volumes, network with connection details and
-  per-app traffic, battery health and power draw, every temperature sensor and fan. A chart keeps
+- **Hardware pages** with live charts (1 minute to 1 hour): CPU (each core's load grouped by
+  cluster, each core and cluster with its clock, from the chip's own 24 MHz counts
+  while its page is open; the user and system split at any moment of the line),
+  memory
+  (its breakdown down to what is reserved at boot, what macOS will reclaim next, what
+  compression saves, the app memory in swap and how fast pages go to and from the disk, every
+  figure an exact kernel count named on hover), GPU (busy time from every app's GPU time; while its page
+  is open, its clock and power, and only when they happen, heat and power limits and driver
+  restarts), disk (throughput from the drives alone, disk images never counted twice; how long reads and writes take; the startup SSD's temperature, wear and lifetime writes from its own health log, read while the page is open, with rows for errors, heat and health warnings only when there are any; each drive's share when more than one is attached; where the startup disk's space has gone, and other volumes), network (the route to the internet and whether a VPN really carries it; each interface's traffic now and since it attached; the Wi-Fi radio's signal and its quality, signal to noise, rate, channel, standard and security, and when Bluetooth audio shares it; errors and drops while they happen; per-app traffic followed connection by connection, all read while the page is open), battery (while its page is open: the watts coming in from the adapter and how they split between the Mac and the battery, adding up to the milliwatt; the charge and a full charge in milliamp-hours against design; cycles of those rated; how far apart the cells have drifted; and the coldest and hottest the pack has been; each named on hover by the key it comes from), every temperature sensor, read on its own and shown by group to a tenth of a degree, every fan, and macOS's thermal pressure. A chart keeps
   the highest reading in each stretch of time (the lowest, for battery charge), so a spike or a
   dip is never averaged away.
 - **Developer page.** Listening TCP ports with the project behind each and whether other devices
@@ -62,7 +68,7 @@ opens into a full window.
 ## Not included
 
 Fan control, a per-app volume mixer, Docker and Homebrew management, AI plan limits and costs, an
-MCP server, themes beyond Geist's light and dark, and localisation. Fan control needs administrator rights, which Velm
+MCP server, localisation, and themes beyond Geist light and dark. Fan control needs administrator rights, which Velm
 deliberately never asks for.
 
 ## Building
@@ -212,7 +218,9 @@ not print them), in Display P3 as a Mac's display shows them:
 - **Colour**: Geist's scales (gray, gray alpha, blue, red, amber, green, teal, purple, pink), each
   step used for the one job Geist gives it: 100–300 a component's background at rest, under the
   pointer and pressed; 400–600 its border; 700–800 a high-contrast fill; 900 secondary text and
-  icons; 1000 primary. The page is background 100, the sidebar background 200. Every colour holds
+  icons; 1000 primary. The page is background 100, the sidebar background 200, and the sidebar's
+  gray runs on round the page as the window's frame: the page sits in a rounded panel (12-point
+  radius, Geist's border) inset 4 to 24 points, as Settings chooses. Every colour holds
   its light and dark value and is resolved for the theme on show as it is drawn; the menu bar
   item is drawn for the menu bar's own shade.
 - **Every colour has one meaning across the whole app** (`theme::role`, `subject`, `kind`), so a
@@ -221,19 +229,22 @@ not print them), in Display P3 as a Mac's display shows them:
   alert, space Mole can free, a switch that is on) in gray 1000. Each subject has a hue that all
   of its data is drawn in, so each page is in one hue: the CPU blue, the GPU purple, memory teal,
   the disk pink, and two of Velm's own: the network sky, power fuchsia. That hue is its chart's line and the wash
-  under it, its meters' lit ticks, the dot by its page's figure, the icon on its badge in an
-  app's details, and its column in every app list. The sidebar has no colour: its icons are
-  gray, and its footer's dot is gray until an alert is open, then amber or red. The app icon is
+  under it, its meters' lit ticks, its page's big figure (drawn in the
+  colour, with no dot; secondary gray while idle), the icon on its badge in an
+  app's details, and its column in every app list. The sidebar's icons are gray; its one
+  colour is the footer's state icon, a green check with no alerts, an amber or red warning sign
+  while one is open. A page's headline sentence is drawn in its state's colour, with nothing before it; a state elsewhere is marked by an icon in its colour, never a dot (`widgets::state_mark`). The app icon is
   the spark in white on Geist's dark page; Settings offers it on ink and on white, each with the
-  spark in the theme's ink or in blue, teal or pink. A second line drawn over the first (reading, downloading)
+  spark in the theme's ink or in blue, teal or pink. The one chosen is put on Velm.app itself, so Finder,
+  Launchpad and the Dock keep it while Velm is closed (DECISIONS D13). A second line drawn over the first (reading, downloading)
   takes its 1000 step, nearly white in the dark theme and nearly black in the light, over a wash
   still in the hue; a breakdown's parts take its 700, 1000 and 500 steps, the three furthest apart
   (in the dark theme the hue, nearly white, then dark), then gray 600 for what can be handed back and gray 400 for what is free. Amber and red are states: past a threshold a reading's
   line, meter and dot turn amber, then red (red 800, Geist's gauge and error red); words in a
   state's colour take its 900 step. Green is the healthy state: no alerts, a listener only this
   Mac can reach, a job done, and the readings of the Mac's condition rather than its work (heat,
-  fans, the charge), which are their state. A row's dot in a list of conditions speaks only past
-  a threshold. The menu bar item's gauges are drawn in the menu bar's own ink until a reading
+  fans, the charge), which are their state. A breakdown's rows, and readings of a condition, carry no
+  mark before their names: each row's meter, lit in its part's colour or its state's, is its key. The menu bar item's gauges are drawn in the menu bar's own ink until a reading
   needs attention.
 - **Type**: OpenMono for everything, as chosen in Settings under a preview of the style: the
   family (OpenMono, or OpenMono Kinky with eleven letters curved, tailed and looped), the width
@@ -268,8 +279,13 @@ and OpenMono Kinky's 180 styles ship inside the app as WOFF2 under the SIL Open 
 style drawn is copied out once as TrueType into Velm's caches, which Core Text maps rather than
 holds unpacked in memory.
 
-Motion is kept to a minimum: live readings, page changes and anything done from the keyboard are
-never animated, and a chart's scale eases towards a new range rather than jumping.
+Motion is small, and drawn only while something moves (DECISIONS D4): rows and buttons light and
+let go, a toggle's thumb crosses, a switch's choice slides, a checkbox fills, and an app opens on
+Apps in a card that grows with its details while the rows under it make room. The surface asks
+the display for frames, at up to 60 a second, only while something is on its way, and an opening
+costs about 70 ms of processor in all. Menus and tooltips fade in from the side they open from
+and fade out. Live readings, page changes and anything done from the keyboard are never animated,
+a press shows at once, and a chart's scale eases towards a new range rather than jumping.
 
 ## Reviewing the interface
 

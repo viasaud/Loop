@@ -8,7 +8,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{self, line_height, Align, Truncate};
 use crate::ui::chart::load_color;
 use crate::ui::theme::{ds, icon, metrics, size, subject, Color, Hue, Typo};
-use crate::ui::widgets::{dot, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, Block};
+use crate::ui::widgets::{self, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, Block};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -84,6 +84,21 @@ pub struct Figure {
     pub color: Color,
 }
 
+impl Figure {
+    /// A share of a whole (`fraction`, 0 to 1) as a load: quiet when it reads as nothing, else lit
+    /// to its share in `normal`'s hue, turning amber then red past the load thresholds.
+    pub fn load(text: String, fraction: f64, normal: Color) -> Figure {
+        let idle = is_idle(fraction * 100.0);
+        Figure { text, fraction: if idle { 0.0 } else { fraction }, active: !idle, color: load_color(normal, fraction) }
+    }
+
+    /// A reading with a meter in one colour: lit to `fraction` of the whole, at least a tick and
+    /// at most the whole, while `active`; dark otherwise.
+    pub fn steady(text: String, fraction: f64, active: bool, color: Color) -> Figure {
+        Figure { text, fraction: if active { fraction.clamp(0.01, 1.0) } else { 0.0 }, active, color }
+    }
+}
+
 pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     let fraction = (column.value(app) / full(column, s)).min(1.0);
     let share = fraction * 100.0;
@@ -92,7 +107,7 @@ pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
         let active = column.value(app) >= column.floor();
         return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: hue(column).main };
     }
-    Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { fraction }, active: !is_idle(share), color: load_color(hue(column).main, fraction) }
+    Figure::load(percent_text(share), fraction, hue(column).main)
 }
 
 /// Two apps in the order of their names, ignoring case, then of their ids: without making a
@@ -120,8 +135,8 @@ pub fn tip_if_cut(ui: &mut Ui, text: &str, typo: Typo, room: f64) {
 
 pub const COLUMNS: [AppMetric; 3] = [AppMetric::Cpu, AppMetric::Gpu, AppMetric::Memory];
 pub const TICKS: usize = 16;
-/// A tick's height: the capitals of the `label-14` figure beside it and the status dot
-/// (`DOT * 2`), so a row's dot, meter and figure share one top and one baseline.
+/// A tick's height: the capitals of the `label-14` figure beside it, so a row's meter and figure
+/// share one top and one baseline.
 pub const TICK_H: f64 = 10.0;
 pub const METER_W: f64 = TICKS as f64 * 2.0 + (TICKS - 1) as f64 * 2.0;
 /// Room for a figure: a share ("100.00%") or a rate ("816 KB/s") at `label-14`.
@@ -136,7 +151,7 @@ pub fn column_title(c: AppMetric) -> &'static str {
 
 /// The colour of a meter's unlit ticks: the gray alpha Geist leaves a meter's empty track in, so
 /// it sits as quietly on either theme.
-const TRACK: Color = ds::GRAY_ALPHA_400;
+pub const TRACK: Color = ds::GRAY_ALPHA_400;
 
 /// A meter of discrete ticks: as many lit as the share they stand for.
 pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
@@ -293,12 +308,12 @@ pub fn pick_top<'a>(app: &'a App, ui: &mut Ui, key: &str, metric: AppMetric, cou
 pub fn empty_text(app: &App, metric: AppMetric) -> String {
     let store = &app.store;
     if !store.has_data {
-        return "Waiting for the first sample".into();
+        return "Waiting for the first reading".into();
     }
     if metric == AppMetric::Network && !store.app_traffic.ready() {
         // Per-app traffic is a difference between polls, and needs a few before it is trusted.
         let (so_far, needed) = store.app_traffic.progress();
-        return format!("Collecting per-app traffic: sample {so_far} of {needed}");
+        return format!("Measuring each app's traffic ({so_far} of {needed} readings)");
     }
     metric.empty_text().into()
 }
@@ -333,16 +348,25 @@ pub enum Lead<'a> {
     App(Option<&'a str>),
     /// A symbol for what the row is.
     Symbol(&'a str),
-    /// A state's dot, or a part's colour; hollow when None.
-    Dot(Option<Color>),
+    /// Nothing: the name starts at the row's edge. A breakdown's rows, and readings of a
+    /// condition, need no mark before their names; each row's meter, lit in its part's colour or
+    /// its state's, is already its key.
+    Bare,
 }
 
 impl Lead<'_> {
-    /// The box every lead is centred in at a row's leading edge: an app icon's 20 points, so a
-    /// table mixing icons, symbols and dots keeps one edge for its names (`NAME_INSET`).
+    /// The box an icon or symbol is centred in at a row's leading edge: an app icon's 20 points,
+    /// so a table mixing icons and symbols keeps one edge for its names.
     pub const BOX: f64 = 20.0;
-    /// How far in from the row's edge its name starts, whatever leads it.
-    pub const NAME_INSET: f64 = Self::BOX + 10.0;
+
+    /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
+    /// leads it, in line with the table's heading.
+    pub fn name_inset(&self) -> f64 {
+        match self {
+            Lead::Bare => 0.0,
+            _ => Self::BOX + 10.0,
+        }
+    }
 
     /// Draws the lead in its box at the row's edge, centred on `mid`.
     pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
@@ -350,7 +374,7 @@ impl Lead<'_> {
         match *self {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
             Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, ds::GRAY_900, centre),
-            Lead::Dot(c) => dot(ui, centre, c),
+            Lead::Bare => {}
         }
     }
 }
@@ -447,13 +471,13 @@ impl Default for Row<'_> {
 }
 
 /// Draws a table row (see `Row`), `LIST_ROW` tall: it tints under the pointer when it does
-/// something. Without a tip, the name says itself in full on hover when it is cut short.
-/// Returns where its cells begin.
+/// something. On hover the name and aside say themselves in full when cut short, then the tip,
+/// which says only what the row doesn't. Returns where its cells begin.
 pub fn table_row(ui: &mut Ui, row: Row, x: f64, y: f64, w: f64) -> f64 {
     let rh = metrics::LIST_ROW;
     let mid = y + rh / 2.0;
     list_row(ui, &row.key, x, y, w, row.click);
-    let name_x = x + Lead::NAME_INSET;
+    let name_x = x + row.lead.name_inset();
     let right = x + w - row.trailing;
     let cells_x = right - cells_width(&row.cells, row.gap);
     // A leading words cell is right-aligned in its column: the name and the aside may run on
@@ -463,9 +487,11 @@ pub fn table_row(ui: &mut Ui, row: Row, x: f64, y: f64, w: f64) -> f64 {
         _ => 0.0,
     };
     let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x + slack - name_x - COLUMN_GAP };
-    match &row.tip {
-        Some(t) => ui.tip(t),
-        None => tip_if_cut(ui, row.name, Typo::LABEL_14, room),
+    let cut = widgets::cut_from_row(ui, row.name, &row.aside, room);
+    match (cut, row.tip.filter(|t| !t.is_empty())) {
+        (Some(c), Some(t)) => ui.tip(&format!("{c}\n{t}")),
+        (Some(t), None) | (None, Some(t)) => ui.tip(&t),
+        (None, None) => {}
     }
     if let Some(m) = row.menu {
         ui.menu(m);
@@ -496,92 +522,26 @@ pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Act
     TABLE_HEAD_H
 }
 
-const CORE_CELL_MIN: f64 = 64.0 + COLUMN_W;
-const CORE_COL_GAP: f64 = 32.0;
-
-/// The least width that holds the cores in `cols` columns.
-pub fn core_list_width(cols: usize) -> f64 {
-    cols as f64 * CORE_CELL_MIN + (cols.saturating_sub(1)) as f64 * CORE_COL_GAP
-}
-
-/// The cores as the Apps page lists apps: each a name, a tick meter and its share, in the
-/// colour of its load. Grouped by core type in the kernel's CPU order (on Apple silicon the
-/// slower tier comes first), so the numbers read up from 0 as Activity Monitor's do; each group
-/// under a table head naming it with its average, the rows flowing into as many columns as fit.
-/// With `clocks`, each group's head also gives the speed its cores ran at.
-pub fn core_list(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[velm_core::models::ClusterClock], x: f64, y: f64, w: f64) -> f64 {
-    use velm_core::models::CoreKind;
-    let (rh, group_gap) = (26.0, 22.0);
-    let cols = (1..=3).rev().find(|n| core_list_width(*n) <= w).unwrap_or(1);
-    let col_gap = CORE_COL_GAP;
-    let cw = (w - col_gap * (cols - 1) as f64) / cols as f64;
-    // Each kind once, where its first core comes.
-    let mut kinds: Vec<CoreKind> = Vec::new();
-    for c in cores {
-        if !kinds.contains(&c.kind) {
-            kinds.push(c.kind);
-        }
-    }
-    let mut cy = y;
-    for (gi, kind) in kinds.iter().enumerate() {
-        // Each core keeps the kernel's logical CPU number (0 up), not a count within its group.
-        let group: Vec<(usize, &velm_core::models::CoreLoad)> = cores.iter().enumerate().filter(|(_, c)| c.kind == *kind).collect();
-        if gi > 0 {
-            cy += group_gap;
-        }
-        let avg = group.iter().map(|(_, c)| c.total()).sum::<f64>() / group.len().max(1) as f64;
-        // The group's name is the table's head, its average quietly after it, then its clock.
-        let name = format!("{} cores ({})", kind.label(), group.len());
-        let mut after = format!("average {}", percent_text(avg * 100.0));
-        let clock = clocks.iter().find(|c| c.kind == *kind);
-        if let Some(c) = clock {
-            after = format!("{after} · {}", velm_core::format::clock(c.mhz));
-        }
-        let (head, head_w) = table_head_with(ui, &name, &after, None, x, cy, w);
-        if let Some(c) = clock {
-            let tip = format!("{} cores averaged {} while running, of {} at most · IOReport CPU Core Performance States", kind.label(), velm_core::format::clock(c.mhz), velm_core::format::clock(c.max_mhz));
-            ui.hit(id(&format!("cores.clock.{}", kind.label())), Rect::new(x, cy, head_w, 20.0), None);
-            ui.tip(&tip);
-        }
-        cy += head;
-        let rows = group.len().div_ceil(cols);
-        for (i, (cpu, core)) in group.iter().enumerate() {
-            // Down each column, then across, so the numbers read in order.
-            let (col, row) = (i / rows, i % rows);
-            let cx = x + col as f64 * (cw + col_gap);
-            let ry = cy + row as f64 * rh;
-            let load = core.total().clamp(0.0, 1.0);
-            let share = load * 100.0;
-            let f = Figure { text: percent_text(share), fraction: if is_idle(share) { 0.0 } else { load }, active: !is_idle(share), color: load_color(subject::CPU.main, load) };
-            ui.p.text_in(&format!("CPU {cpu}"), Typo::LABEL_14, ds::GRAY_900, Rect::new(cx, ry, cw - COLUMN_W - 8.0, rh), Align::Left, Truncate::Tail);
-            figure_cell(ui, &f, cx + cw - COLUMN_W, ry + rh / 2.0, Typo::LABEL_14);
-        }
-        cy += rows as f64 * rh;
-    }
-    cy - y
-}
-
 // MARK: Breakdowns
 
-/// One row of a breakdown: what it is, how much, what that means on hover, its dot (hollow
-/// when None), and its share as a figure column shows it.
+/// One row of a breakdown: what it is, how much, what that means on hover, and its share as a
+/// figure column shows it, the meter lit in the part's colour as the row's key.
 pub struct Kind {
     pub name: String,
     pub amount: String,
     pub tip: String,
-    pub dot: Option<Color>,
     pub figure: Figure,
 }
 
 impl Kind {
-    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, dot: Option<Color>, figure: Figure) -> Kind {
-        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), dot, figure }
+    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, figure: Figure) -> Kind {
+        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), figure }
     }
 
     /// A kind that is a share of a whole: its figure the share, lit in the kind's colour.
     pub fn share(name: &str, amount: String, tip: impl Into<String>, color: Color, part: f64, whole: f64) -> Kind {
         let fraction = (part / whole).min(1.0);
-        Kind::new(name, amount, tip, Some(color), Figure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
+        Kind::new(name, amount, tip, Figure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
     }
 }
 
@@ -598,7 +558,7 @@ pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, C
     // Each kind: its dot (hollow when it has none), the name, the amount, then its share.
     let mut h = rows(ui, kinds, y, |ui, k, ry| {
         let cells = vec![Cell::Text(k.amount.clone(), ds::GRAY_900, 110.0), Cell::Figure(k.figure.clone())];
-        table_row(ui, Row { key: format!("{key}.{}", k.name), lead: Lead::Dot(k.dot), name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
+        table_row(ui, Row { key: format!("{key}.{}", k.name), lead: Lead::Bare, name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
     });
     if let Some(parts) = whole {
         // Level with the next row of the app list beside it.
@@ -669,9 +629,18 @@ pub const HEAD_ROW: f64 = 20.0;
 pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> (f64, f64) {
     let typo = Typo::LABEL_13;
     let nw = ui.p.text_width(name, typo);
+    let full = ui.p.text_width(after, typo);
+    let right = right.filter(|_| column_name_fits(nw, full, w));
     // The same size as the name, so centred in the head's row it shares the name's baseline.
-    let aw = ui.p.text_in(after, typo, ds::GRAY_1000, Rect::new(x + nw + 8.0, y, ui.p.text_width(after, typo), HEAD_ROW), Align::Left, Truncate::Tail);
+    let aw = ui.p.text_in(after, typo, ds::GRAY_1000, Rect::new(x + nw + 8.0, y, full.min((w - nw - 8.0).max(0.0)), HEAD_ROW), Align::Left, Truncate::Tail);
     (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
+}
+
+/// Whether a figure column's name fits in a head beside the table's name (`name_w` wide) and the
+/// figure after it (`after_w`). The name and its figure come first: a column name they would run
+/// into is left out, as the rows' meters say what the column is.
+pub fn column_name_fits(name_w: f64, after_w: f64, w: f64) -> bool {
+    name_w + 8.0 + after_w <= w - COLUMN_W - COLUMN_GAP
 }
 
 /// A table's rows, one per item, `LIST_ROW` tall and `LIST_PITCH` apart; `row` draws one at
@@ -710,13 +679,59 @@ pub fn table_stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64
 
 /// Facts as a table on the app list's grid: each name quiet on the left, its value on the right.
 pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
-    table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| {
-        let rh = metrics::LIST_ROW;
-        let nw = ui.p.text_width(name, Typo::LABEL_14).min(w * 0.4);
-        ui.p.text_in(name, Typo::LABEL_14, ds::GRAY_900, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
-        let vx = x + nw + 16.0;
-        ui.p.text_in(value, Typo::LABEL_14, ds::GRAY_1000, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
+    table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| fact_row(ui, name, value, x, cy, w))
+}
+
+/// One fact of a `fact_table`: its name, its value, and on hover where the value comes from.
+pub struct Fact {
+    pub name: String,
+    pub value: String,
+    pub tip: String,
+}
+
+impl Fact {
+    pub fn new(name: impl Into<String>, value: impl Into<String>, tip: impl Into<String>) -> Fact {
+        Fact { name: name.into(), value: value.into(), tip: tip.into() }
+    }
+}
+
+/// A menu entry that shows `path` in Finder.
+pub fn reveal_entry(label: &str, path: &str) -> (String, Option<Action>) {
+    let path = path.to_string();
+    (label.into(), Some(action(move |_| crate::app::reveal_in_finder(&path))))
+}
+
+/// `fact_rows` whose rows each say on hover where their value comes from. Nothing, for no facts.
+pub fn fact_table(ui: &mut Ui, key: &str, title: &str, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+    if facts.is_empty() {
+        return 0.0;
+    }
+    table(ui, title, None, "", facts, x, y, w, |ui, f, cy| {
+        fact_row(ui, &f.name, &f.value, x, cy, w);
+        if !f.tip.is_empty() {
+            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(x, cy, w, metrics::LIST_ROW), None);
+            ui.tip(&f.tip);
+        }
     })
+}
+
+/// The tables under a page's top: `first` when there is one, then each section's facts under its
+/// title (a section is its key, title and facts), flowing into two columns where they fit. A
+/// section without facts is left out. Returns their height with the gap above, or 0 for none.
+pub fn tables_below(ui: &mut Ui, x: f64, y: f64, w: f64, first: Option<Block>, sections: &[(&str, &str, Vec<Fact>)]) -> f64 {
+    let tables: Vec<_> = sections.iter().map(|(key, title, facts)| move |ui: &mut Ui, x, y, w| fact_table(ui, key, title, facts, x, y, w)).collect();
+    let blocks = first.into_iter().chain(tables.iter().map(|t| t as Block));
+    let h = widgets::flow_columns(ui, x, y + metrics::SECTION_GAP, w, metrics::MIN_COLUMN, f64::INFINITY, blocks);
+    if h > 0.0 { metrics::SECTION_GAP + h } else { 0.0 }
+}
+
+/// A fact's row: its name quiet on the left, its value on the right.
+fn fact_row(ui: &mut Ui, name: &str, value: &str, x: f64, cy: f64, w: f64) {
+    let rh = metrics::LIST_ROW;
+    let nw = ui.p.text_width(name, Typo::LABEL_14).min(w * 0.4);
+    ui.p.text_in(name, Typo::LABEL_14, ds::GRAY_900, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
+    let vx = x + nw + 16.0;
+    ui.p.text_in(value, Typo::LABEL_14, ds::GRAY_1000, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
 }
 
 /// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure

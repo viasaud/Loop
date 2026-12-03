@@ -9,7 +9,7 @@ use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{baseline, line_height, Align, Path, Truncate};
-use crate::ui::theme::{ds, material, metrics, pressure_color, severity_color, severity_text, subject, Color, Typo};
+use crate::ui::theme::{ds, material, metrics, pressure_color, role, severity_color, severity_text, subject, Color, Typo};
 use crate::ui::widgets::{self, card, card_surface, heading, quiet_row, row_button};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
@@ -19,14 +19,11 @@ use velm_core::insights::Severity;
 const SLOTS: usize = 48;
 
 fn overview_metric() -> AppMetric {
-    match crate::settings::get_string("overviewAppMetric").as_deref() {
-        Some("gpu") => AppMetric::Gpu,
-        Some("memory") => AppMetric::Memory,
-        _ => AppMetric::Cpu,
-    }
+    AppMetric::from_saved(crate::settings::get_string("overviewAppMetric").as_deref())
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    app.store.mac_title.get_or_insert_with(velm_core::specs::mac_title);
     let mut cy = y;
     cy += verdict(app, ui, x, cy, w);
     cy += metrics::SECTION_GAP;
@@ -50,7 +47,8 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 /// How the Mac is, in one sentence, and why. When something needs attention the sentence is
-/// that thing, and clicking it opens what it is about.
+/// that thing, in its state's colour, and clicking it opens what it is about; while nothing
+/// does, it names the Mac.
 fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let health = &app.store.health;
     let warnings: Vec<_> = app.store.insights.iter().filter(|i| i.severity >= Severity::Warning).collect();
@@ -58,7 +56,13 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let (wid, wapp) = (i.id.clone(), i.app_id.clone());
         ("overview.verdict", action(move |app: &mut App| app.store.open_alert(&wid, wapp.as_deref())))
     });
-    let mut h = widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), ds::GRAY_900, link, x, y, w);
+    let mac = app.store.mac_title.as_ref().and_then(|t| t.as_ref()).filter(|_| warnings.is_empty());
+    let mut h = match mac {
+        // The Mac's name is a title, not a state: a size down, in the text's own ink, with what
+        // tells it apart under it.
+        Some(mac) => widgets::verdict_in(ui, Typo { weight: 500, ..Typo::HEADING_24 }, &mac.name, &mac.details, role::QUIET, ds::GRAY_900, None, x, y, w),
+        None => widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), ds::GRAY_900, link, x, y, w),
+    };
     if warnings.len() > 1 {
         let text = if warnings.len() == 2 { "1 more active alert".to_string() } else { format!("{} more active alerts", warnings.len() - 1) };
         // Listed under the busiest apps, in the alerts.
@@ -204,12 +208,7 @@ fn busiest(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     card(ui, x, y, w, 0.0, |ui, x, y, w| {
         let mut cy = y + heading(ui, "Busiest apps", None, x, y) + 12.0;
         cy += common::metric_heads(ui, "overview.col", x + 30.0, None, Some(metric), |c| {
-            let raw = match c {
-                AppMetric::Gpu => "gpu",
-                AppMetric::Memory => "memory",
-                _ => "cpu",
-            };
-            action(move |_app: &mut App| crate::settings::set_string("overviewAppMetric", raw))
+            action(move |_app: &mut App| crate::settings::set_string("overviewAppMetric", c.saved()))
         }, x, cy, w);
         let apps = common::pick_top(app, ui, "overview.busiest", metric, 5, Rect::new(x - 8.0, cy, w + 16.0, 5.0 * metrics::LIST_PITCH), true);
         if apps.is_empty() {

@@ -4,12 +4,13 @@
 //! (P2 in `Docs/DECISIONS.md`).
 
 use crate::app::{ask, App, Pending};
-use crate::pages::text::plural;
+use crate::pages::text::and_list;
 use crate::store::Store;
 use crate::ui::ctx::{action, Action};
 use std::rc::Rc;
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AppGroup, Pid, ProcessSample};
+use velm_core::sys::Date;
 
 /// Something done to a process, and how its dialog names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,12 +34,12 @@ impl Act {
             Act::Resume => ("Resume", "Resume"),
         }
     }
-    fn signal(self) -> (ProcessAction, &'static str) {
+    fn signal(self) -> ProcessAction {
         match self {
-            Act::Quit => (ProcessAction::Terminate, "SIGTERM"),
-            Act::ForceQuit => (ProcessAction::Kill, "SIGKILL"),
-            Act::Suspend => (ProcessAction::Suspend, "SIGSTOP"),
-            Act::Resume => (ProcessAction::Resume, "SIGCONT"),
+            Act::Quit => ProcessAction::Terminate,
+            Act::ForceQuit => ProcessAction::Kill,
+            Act::Suspend => ProcessAction::Suspend,
+            Act::Resume => ProcessAction::Resume,
         }
     }
     /// A dialog for this act, titled "<verb> <name>?". Only force quitting is marked as
@@ -49,8 +50,18 @@ impl Act {
     }
     /// The same, performed by sending this act's signal to each of `targets` still running.
     fn ask_to_signal(self, name: &str, message: String, targets: Vec<ProcessSample>) -> Pending {
-        self.ask(name, message, move || send(self.signal().0, &targets))
+        self.ask(name, message, move || send(self.signal(), &targets))
     }
+}
+
+/// What a control needs to know of its target.
+struct About<'a> {
+    name: &'a str,
+    /// Part of macOS.
+    is_system: bool,
+    /// Not the person's: stopping it takes an administrator.
+    restricted: bool,
+    suspended: bool,
 }
 
 /// What a control acts on.
@@ -66,12 +77,10 @@ impl Target {
         Target::App { app: a.clone(), members: store.processes_in(a).into_iter().cloned().collect() }
     }
 
-    /// Its name, whether it is part of macOS, whether it isn't the person's (stopping it takes
-    /// an administrator), and whether it is suspended.
-    fn about(&self) -> (&str, bool, bool, bool) {
+    fn about(&self) -> About<'_> {
         match self {
-            Target::App { app, .. } => (&app.name, app.is_system, app.is_restricted(), app.is_suspended),
-            Target::Process(p) => (&p.name, p.is_system, p.is_restricted, p.is_suspended),
+            Target::App { app, .. } => About { name: &app.name, is_system: app.is_system, restricted: app.is_restricted(), suspended: app.is_suspended },
+            Target::Process(p) => About { name: &p.name, is_system: p.is_system, restricted: p.is_restricted, suspended: p.is_suspended },
         }
     }
 
@@ -104,7 +113,7 @@ impl Target {
 /// Quits or force quits it, after asking: behind macOS's password prompt when it isn't the
 /// person's.
 pub fn quit(target: &Target, force: bool) {
-    let (name, is_system, restricted, _) = target.about();
+    let About { name, is_system, restricted, .. } = target.about();
     let act = Act::quit(force);
     ask(if restricted { admin_quit(act, name, is_system, target.members()) } else { target.request(act) });
 }
@@ -113,7 +122,7 @@ pub fn quit(target: &Target, force: bool) {
 /// in Finder, copying what names it. `with_quit`: whether to offer plain Quit, which the open
 /// row has a button for.
 pub fn menu(target: Target, with_quit: bool) {
-    let (_, _, restricted, suspended) = target.about();
+    let About { restricted, suspended, .. } = target.about();
     let target = Rc::new(target);
     let entry = |act: Act| -> (String, Option<Action>) {
         let t = target.clone();
@@ -138,7 +147,7 @@ pub fn menu(target: Target, with_quit: bool) {
         Target::Process(p) => (Some(p.path.clone()), "Copy PID", p.pid.to_string()),
     };
     if let Some(path) = path {
-        entries.push(("Show in Finder".into(), Some(action(move |_: &mut App| crate::app::reveal_in_finder(&path)))));
+        entries.push(super::super::common::reveal_entry("Show in Finder", &path));
     }
     entries.push((copy.into(), Some(action(move |_: &mut App| crate::app::copy_to_clipboard(&value)))));
     crate::app::popup_menu(entries);
@@ -151,6 +160,24 @@ fn system_warning(name: &str, is_system: bool) -> String {
 
 fn still_running(p: &ProcessSample) -> bool {
     ProcessAction::is_still_running(p.pid, p.start_time)
+}
+
+/// Velm's own process number, which no control acts on.
+fn own_pid() -> Pid {
+    std::process::id() as Pid
+}
+
+/// Asks to end one process with a quit signal, the way a row's stop button does. `start` is when
+/// the process began, when known: if that process has gone by the time the person confirms,
+/// nothing is sent, as its number may be someone else's by then.
+pub fn ask_to_end(title: String, message: String, confirm: &str, pid: Pid, start: Option<Date>) {
+    ask(Pending {
+        title,
+        message,
+        confirm: confirm.into(),
+        destructive: true,
+        perform: Box::new(move || start.is_some_and(|s| !ProcessAction::is_still_running(pid, s)) || ProcessAction::Terminate.send(pid)),
+    });
 }
 
 /// Sends a signal to each process that is still the one meant.
@@ -172,8 +199,7 @@ fn send(action: ProcessAction, processes: &[ProcessSample]) -> bool {
 
 /// The processes the person can signal themselves: theirs, and not Velm.
 fn owned(members: &[ProcessSample]) -> Vec<ProcessSample> {
-    let me = std::process::id() as Pid;
-    members.iter().filter(|m| !m.is_restricted && m.pid != me).cloned().collect()
+    members.iter().filter(|m| !m.is_restricted && m.pid != own_pid()).cloned().collect()
 }
 
 /// Things an app started that are not part of it: stopping the group stops these too.
@@ -187,15 +213,15 @@ fn also_stops(a: &AppGroup, members: &[ProcessSample]) -> String {
         return String::new();
     }
     let named = outside[..outside.len().min(3)].join(", ");
-    let more = if outside.len() > 3 { format!(" and {} more.", outside.len() - 3) } else { ".".into() };
-    format!(" This includes what it started: {named}{more}")
+    let named = if outside.len() > 3 { format!("{named} and {} more", outside.len() - 3) } else { and_list(&outside) };
+    format!(" That includes processes it started: {named}.")
 }
 
 fn left_alone(members: &[ProcessSample]) -> String {
     match members.len() - owned(members).len() {
         0 => String::new(),
-        1 => " 1 belongs to macOS or another user and is left alone.".into(),
-        n => format!(" {n} belong to macOS or another user and are left alone."),
+        1 => " One more process belongs to macOS or another user, so Velm leaves it alone.".into(),
+        n => format!(" {n} more processes belong to macOS or other users, so Velm leaves them alone."),
     }
 }
 
@@ -205,44 +231,45 @@ fn app_request(act: Act, a: &AppGroup, members: &[ProcessSample]) -> Pending {
     let n = mine.len();
     let warning = system_warning(&a.name, a.is_system);
     let and_more = || format!("{}{}", also_stops(a, members), left_alone(members));
-    // "it stops" for one process, "they stop" for more.
-    let (they, s) = if n == 1 { ("it", "s") } else { ("they", "") };
     match act {
         Act::Quit if a.bundle_path.is_some() => quit_bundled_app(a, members, mine, warning),
         Act::Quit if members.len() > 1 => {
-            let yours = if n == 1 { "the one".to_string() } else { format!("the {n}") };
-            let message = format!("{warning}Sends SIGTERM to {yours} you own.{}", left_alone(members));
-            let title = format!("{n} {} process{}", a.name, if n == 1 { "" } else { "es" });
+            let them = if n == 1 { "it" } else { "them" };
+            let message = format!("{warning}Velm will ask {them} to quit.{}", left_alone(members));
+            let title = format!("{n} {} {}", a.name, if n == 1 { "process" } else { "processes" });
             act.ask_to_signal(&title, message, mine)
         }
-        Act::Quit => act.ask_to_signal(&a.name, format!("{warning}Sends SIGTERM to PID {}.", a.leader_pid), mine),
+        Act::Quit => act.ask_to_signal(&a.name, format!("{warning}Velm will ask process {} to quit.", a.leader_pid), mine),
         Act::ForceQuit => {
-            let kill = if n > 1 { format!("Sends SIGKILL to {n} processes: they stop immediately.") } else { "Sends SIGKILL: it stops immediately.".into() };
-            act.ask_to_signal(&a.name, format!("{warning}{kill}{} Anything unsaved is lost.", and_more()), mine)
+            let kill = if n > 1 { format!("Velm will stop its {n} processes immediately.") } else { "Velm will stop it immediately.".into() };
+            act.ask_to_signal(&a.name, format!("{warning}{kill}{} Any unsaved changes will be lost.", and_more()), mine)
         }
         Act::Suspend => {
-            let freeze = if a.bundle_path.is_some() {
-                format!("Sends SIGSTOP to its {}: {they} stop{s} running until SIGCONT. Its windows won't respond meanwhile.", plural(n, "process"))
-            } else if n > 1 {
-                format!("Sends SIGSTOP to its {n} processes: they stop running until SIGCONT.")
-            } else {
-                "Sends SIGSTOP: the process stops running until SIGCONT.".into()
-            };
+            let mut freeze = if n > 1 { format!("Velm will pause its {n} processes until you resume them.") } else { "Velm will pause it until you resume it.".into() };
+            if a.bundle_path.is_some() {
+                freeze += " Its windows won't respond in the meantime.";
+            }
             act.ask_to_signal(&a.name, format!("{warning}{freeze}{}", and_more()), mine)
         }
-        Act::Resume => act.ask_to_signal(&a.name, format!("Sends SIGCONT to {}: {they} continue{s} where {they} stopped.", plural(n, "process")), mine),
+        Act::Resume => {
+            let message = if n > 1 { format!("Its {n} processes will carry on from where they stopped.") } else { "It will carry on from where it stopped.".into() };
+            act.ask_to_signal(&a.name, message, mine)
+        }
     }
 }
 
 /// A real app is asked to quit the way the Dock asks, and resumed first if it is suspended.
 fn quit_bundled_app(a: &AppGroup, members: &[ProcessSample], mine: Vec<ProcessSample>, mut message: String) -> Pending {
     if a.is_suspended {
-        message += &format!("{} is suspended. Velm resumes it so it can quit. ", a.name);
+        message += &format!("{} is suspended, so Velm will resume it first to let it quit. ", a.name);
     }
-    if a.process_count() > 1 {
-        message += &format!("Its {} processes will close. ", a.process_count());
+    message += "Velm will ask it to quit as the Dock does, and send a quit signal if that fails. ";
+    match a.process_count() {
+        0 | 1 => {}
+        2 => message += "Both of its processes will quit. ",
+        n => message += &format!("All {n} of its processes will quit. "),
     }
-    message += "Velm sends it a quit request, as the Dock's Quit does (SIGTERM if that fails). Unsaved changes may be lost if the app doesn't ask to save them.";
+    message += "If the app doesn't offer to save your changes, they may be lost.";
     let leader = members.iter().find(|m| m.pid == a.leader_pid).or(members.first()).cloned();
     Act::Quit.ask(&a.name, message, move || {
         let Some(leader) = leader.filter(still_running) else { return true };
@@ -258,12 +285,12 @@ fn quit_bundled_app(a: &AppGroup, members: &[ProcessSample], mine: Vec<ProcessSa
 /// One process's dialogs.
 fn process_request(act: Act, p: &ProcessSample) -> Pending {
     let warning = system_warning(&p.name, p.is_system);
-    let (signal, pid) = (act.signal().1, p.pid);
+    let pid = p.pid;
     let message = match act {
-        Act::Quit => format!("{warning}Sends {signal} to PID {pid}."),
-        Act::ForceQuit => format!("{warning}Sends {signal} to PID {pid}: it stops immediately. Anything unsaved is lost."),
-        Act::Suspend => format!("{warning}Sends {signal} to PID {pid}: it stops running until SIGCONT."),
-        Act::Resume => format!("Sends {signal} to PID {pid}."),
+        Act::Quit => format!("{warning}Velm will ask process {pid} to quit."),
+        Act::ForceQuit => format!("{warning}Velm will stop process {pid} immediately. Any unsaved changes will be lost."),
+        Act::Suspend => format!("{warning}Velm will pause process {pid} until you resume it."),
+        Act::Resume => format!("Process {pid} will carry on from where it stopped."),
     };
     act.ask_to_signal(&p.name, message, vec![p.clone()])
 }
@@ -271,15 +298,21 @@ fn process_request(act: Act, p: &ProcessSample) -> Pending {
 /// Quits or force quits processes that belong to macOS or another user. macOS asks for an
 /// administrator's password first; Velm never sees it.
 fn admin_quit(act: Act, name: &str, is_system: bool, members: &[ProcessSample]) -> Pending {
-    let me = std::process::id() as Pid;
-    let targets: Vec<ProcessSample> = members.iter().filter(|m| m.pid > 1 && m.pid != me).cloned().collect();
+    let targets: Vec<ProcessSample> = members.iter().filter(|m| m.pid > 1 && m.pid != own_pid()).cloned().collect();
     let logs_out = if targets.iter().any(|m| m.name == "WindowServer") {
-        "WindowServer draws everything on screen: stopping it logs you out at once, and every app's unsaved work is lost. "
+        "WindowServer draws everything on screen. Stopping it logs you out immediately, and unsaved work in every app will be lost. "
     } else {
         ""
     };
-    let (signal, flag) = act.signal();
-    let sends = if targets.len() > 1 { format!("Sends {flag} to its {} processes. ", targets.len()) } else { format!("Sends {flag}. ") };
+    let signal = act.signal();
+    let who = name.to_string();
+    let n = targets.len();
+    let sends = match (signal == ProcessAction::Kill, n > 1) {
+        (true, true) => format!("Velm will stop its {n} processes immediately. "),
+        (true, false) => "Velm will stop it immediately. ".to_string(),
+        (false, true) => format!("Velm will ask its {n} processes to quit. "),
+        (false, false) => "Velm will ask it to quit. ".to_string(),
+    };
     let message = format!("{logs_out}{}{sends}macOS will ask for an administrator's password.", system_warning(name, is_system && logs_out.is_empty()));
     let ask = act.ask(name, message, move || {
         let pids: Vec<String> = targets.iter().filter(|p| still_running(p)).map(|p| p.pid.to_string()).collect();
@@ -292,7 +325,7 @@ fn admin_quit(act: Act, name: &str, is_system: bool, members: &[ProcessSample]) 
         // The prompt belongs to another process, so Velm keeps drawing while it is open.
         crate::app::job(move || {
             if let Err(Some(e)) = crate::shell::as_root(&command) {
-                crate::shell::report_failure(format!("macOS didn't allow it. {e}"));
+                crate::shell::report_failure(format!("macOS didn't let Velm quit {who}. {e}"));
             }
         });
         true

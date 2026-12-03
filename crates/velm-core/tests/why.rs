@@ -223,7 +223,7 @@ fn sleeps_and_wakes_are_read_with_their_causes() {
     assert_eq!(events[0].on_battery, Some(true));
     // The scheduled wake is put down to the request macOS marked as next.
     assert_eq!(events[1].requested_by.as_deref(), Some("dasd"));
-    assert_eq!(events[1].cause(), WakeCause::Scheduled("dasd: com.apple.GenerativeFunctions.PeriodicTasks.SystemAppInstall.PostBuddy".into()));
+    assert_eq!(events[1].cause(), WakeCause::Scheduled("Background task: com.apple.GenerativeFunctions.PeriodicTasks.SystemAppInstall.PostBuddy".into()));
     assert_eq!(events[3].cause(), WakeCause::Network);
     assert_eq!(events[5].cause(), WakeCause::Lid);
     assert!(events[5].cause().is_person());
@@ -254,12 +254,12 @@ fn entries_before_the_window_are_skipped() {
 fn wake_causes_are_named_from_the_log() {
     assert_eq!(sleep::wake_cause("EC.PwrBtn (User)", None, None), WakeCause::PowerButton);
     assert_eq!(sleep::wake_cause("MTP.DOCK.CHANNELS.AP0.IRQ RTP.multi-touch/HID Activity", None, None), WakeCause::You);
-    assert_eq!(sleep::wake_cause("smc.sysState.Wake wifibt centauri-beta/", None, None), WakeCause::Device("Wi-Fi/Bluetooth (wifibt)".into()));
+    assert_eq!(sleep::wake_cause("smc.sysState.Wake wifibt centauri-beta/", None, None), WakeCause::Device("Wi-Fi or Bluetooth".into()));
     assert_eq!(
         sleep::wake_cause("rtc/Maintenance", Some("mDNSResponder"), Some("DHCP lease renewal")),
         WakeCause::Scheduled("mDNSResponder: DHCP lease renewal".into())
     );
-    assert_eq!(sleep::wake_cause("XHC1 usb", None, None), WakeCause::Device("USB device (XHC)".into()));
+    assert_eq!(sleep::wake_cause("XHC1 usb", None, None), WakeCause::Device("USB device".into()));
     assert_eq!(sleep::sleep_reason("Idle Sleep"), "Idle Sleep");
 }
 
@@ -530,7 +530,7 @@ fn a_store_file_becomes_events() {
     assert_eq!(entry.events[0].on_battery, Some(true));
     // The wake macOS chose, not the first one listed.
     assert_eq!(entry.events[1].requested_by.as_deref(), Some("dasd"));
-    assert_eq!(entry.events[1].cause(), WakeCause::Scheduled("dasd: com.apple.Backup.Hourly".into()));
+    assert_eq!(entry.events[1].cause(), WakeCause::Scheduled("Background task: com.apple.Backup.Hourly".into()));
     assert_eq!(entry.events[2].cause(), WakeCause::Lid);
     assert_eq!(entry.events[2].on_battery, Some(false));
 }

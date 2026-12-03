@@ -56,6 +56,8 @@ pub struct Store {
     pub page: Page,
     /// What the Mac is made of, read when the Specs page opens.
     pub specs: Option<velm_core::specs::MacSpecs>,
+    /// The Mac's name, memory and macOS version, read when the Overview first draws.
+    pub mac_title: Option<Option<velm_core::specs::MacTitle>>,
     pending_page: Option<Page>,
     pub show_filter_help: bool,
     pub apps_requests: AppsRequests,
@@ -101,7 +103,7 @@ pub struct Store {
     pub background_items: Fetch<Vec<BackgroundItem>>,
     /// Items being switched or removed, and whether each should end up on: shown that way until
     /// macOS's list says so.
-    pub background_busy: HashMap<String, bool>,
+    pub background_busy: HashMap<String, crate::pages::background::Change>,
     /// Whether macOS let Velm read its own list (it takes Full Disk Access): when not, the list
     /// is what was last read in full, plus the LaunchAgents and LaunchDaemons folders.
     pub background_complete: bool,
@@ -129,6 +131,7 @@ impl Store {
             app_traffic: AppTraffic::default(),
             page: Page::Overview,
             specs: None,
+            mac_title: None,
             pending_page: None,
             show_filter_help: false,
             apps_requests: AppsRequests::default(),
@@ -435,8 +438,7 @@ impl Store {
 
     /// Reads the power log again if it has not been read for a minute.
     pub fn refresh_sleep_log(&mut self, force: bool) {
-        let ticket = if force { self.sleep_log.begin() } else { self.sleep_log.begin_if_due(60.0) };
-        let Some(ticket) = ticket else { return };
+        let Some(ticket) = self.sleep_log.begin_forced_or_due(force, 60.0) else { return };
         crate::app::job_then(|| sleep::read_sleep_log(7, sys::now()), move |app, events| {
             app.store.sleep_log.finish(ticket, events);
         });
@@ -445,8 +447,7 @@ impl Store {
     /// Checks what is set to open at login or run in the background. While nothing in macOS's
     /// list has changed it costs a few `stat` calls.
     pub fn refresh_background_items(&mut self, force: bool) {
-        let ticket = if force { self.background_items.begin() } else { self.background_items.begin_if_due(3.0) };
-        let Some(ticket) = ticket else { return };
+        let Some(ticket) = self.background_items.begin_forced_or_due(force, 3.0) else { return };
         let show_cached = self.background_items.get().is_none();
         crate::app::job(move || {
             let merged = crate::pages::background::with_turned_off;

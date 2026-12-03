@@ -27,8 +27,10 @@ pub struct DryRuns {
 enum Stage {
     #[default]
     Unasked,
-    /// `left`: the jobs still to answer; `outdated`: a job ran since these began.
-    Asking { left: HashSet<Task>, began: Instant, outdated: bool },
+    /// `left`: the jobs still to answer.
+    Asking { left: HashSet<Task>, began: Instant },
+    /// Asking, and a job ran since these began: ask again after the last answer.
+    AskingOutdated { left: HashSet<Task> },
     Answered { began: Instant },
     Outdated,
 }
@@ -41,25 +43,34 @@ impl DryRuns {
 
     /// Whether any job is still being asked.
     pub fn asking(&self) -> bool {
-        matches!(self.stage, Stage::Asking { .. })
+        self.left().is_some()
     }
+
+    /// The jobs still to answer, while a round is under way.
+    fn left(&self) -> Option<&HashSet<Task>> {
+        match &self.stage {
+            Stage::Asking { left, .. } | Stage::AskingOutdated { left } => Some(left),
+            _ => None,
+        }
+    }
+
 
     /// Whether this job is still being asked.
     pub fn is_asking(&self, t: Task) -> bool {
-        matches!(&self.stage, Stage::Asking { left, .. } if left.contains(&t))
+        self.left().is_some_and(|left| left.contains(&t))
     }
 
     /// Whether to ask again: never asked, out of date, or answered long enough ago (or asked to).
     pub(super) fn due(&self, force: bool) -> bool {
         match &self.stage {
             Stage::Unasked | Stage::Outdated => true,
-            Stage::Asking { .. } => false,
+            Stage::Asking { .. } | Stage::AskingOutdated { .. } => false,
             Stage::Answered { began } => force || began.elapsed() >= FRESH,
         }
     }
 
     pub(super) fn begin(&mut self, jobs: &[Task]) {
-        self.stage = Stage::Asking { left: jobs.iter().copied().collect(), began: Instant::now(), outdated: false };
+        self.stage = Stage::Asking { left: jobs.iter().copied().collect(), began: Instant::now() };
     }
 
     /// Takes in one job's answer; None when Mole gave none. True when it was the last and a job
@@ -69,22 +80,26 @@ impl DryRuns {
             Some(r) => self.reports.insert(t, r),
             None => self.reports.remove(&t),
         };
-        let Stage::Asking { left, began, outdated } = &mut self.stage else { return false };
+        let (left, next) = match &mut self.stage {
+            Stage::Asking { left, began } => (left, Stage::Answered { began: *began }),
+            Stage::AskingOutdated { left } => (left, Stage::Outdated),
+            _ => return false,
+        };
         left.remove(&t);
         if !left.is_empty() {
             return false;
         }
-        let again = *outdated;
-        self.stage = if again { Stage::Outdated } else { Stage::Answered { began: *began } };
+        let again = matches!(next, Stage::Outdated);
+        self.stage = next;
         again
     }
 
     /// A job ran: what was found before it no longer holds.
     pub(super) fn outdate(&mut self) {
-        match &mut self.stage {
-            Stage::Asking { outdated, .. } => *outdated = true,
-            _ => self.stage = Stage::Outdated,
-        }
+        self.stage = match std::mem::take(&mut self.stage) {
+            Stage::Asking { left, .. } | Stage::AskingOutdated { left } => Stage::AskingOutdated { left },
+            _ => Stage::Outdated,
+        };
     }
 }
 

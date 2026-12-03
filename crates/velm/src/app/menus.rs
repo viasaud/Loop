@@ -26,7 +26,7 @@ thread_local! {
 
 /// The pause item's title, which says what choosing it would do.
 pub(super) fn pause_title(paused: bool) -> &'static str {
-    if paused { "Resume Readings" } else { "Pause Readings" }
+    if paused { "Resume Monitoring" } else { "Pause Monitoring" }
 }
 
 /// A View menu item's tag, which names its page.
@@ -39,12 +39,12 @@ pub(super) fn page_from_tag(t: isize) -> Option<Page> {
 }
 
 /// Remembers an action for a menu item, which calls back through the delegate.
-pub fn menu_item(title: &str, enabled: bool, action: Option<Action>) -> Retained<NSMenuItem> {
+pub fn menu_item(title: &str, action: Option<Action>) -> Retained<NSMenuItem> {
     let mtm = MainThreadMarker::new().unwrap();
     let item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), Some(sel!(menuAction:)), ns_string!(""))
     };
-    if let Some(a) = action.filter(|_| enabled) {
+    if let Some(a) = action {
         let tag = NEXT_TAG.with(|t| t.replace(t.get() + 1));
         MENU_ACTIONS.with(|m| m.borrow_mut().insert(tag, a));
         item.setTag(tag);
@@ -81,7 +81,7 @@ impl App {
         use velm_core::mole::Task;
         let mtm = self.mtm;
         let menu = new_menu(mtm);
-        let add = |title: &str, action: Option<Action>| menu.addItem(&menu_item(title, action.is_some(), action));
+        let add = |title: &str, action: Option<Action>| menu.addItem(&menu_item(title, action));
         add("Open Velm", Some(Rc::new(|app: &mut App| app.show_window())));
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         for t in [Task::Clean, Task::Optimize] {

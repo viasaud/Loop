@@ -123,8 +123,8 @@ pub const WEIGHTS: [(u16, &str, &str); 9] = [
 /// what it changes.
 pub const ALTERNATES: [(&str, &str, &str); 4] = [
     ("cv01", "Slashed zero", "A zero with a tall slash, not a dot"),
-    ("cv02", "Single-storey a", "An a drawn as one bowl"),
-    ("cv03", "Tailed f", "An f with a tail, its bar at the height of an x"),
+    ("cv02", "Single-storey a", "An a with a single bowl"),
+    ("cv03", "Tailed f", "An f with a tail and its crossbar at x-height"),
     ("cv04", "Double-storey g", "A g with two bowls"),
 ];
 

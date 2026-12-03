@@ -59,20 +59,20 @@ impl ChartRange {
     pub const LONG_TERM: [ChartRange; 7] =
         [ChartRange::Hour, ChartRange::SixHours, ChartRange::Day, ChartRange::Week, ChartRange::Month, ChartRange::Quarter, ChartRange::Year];
 
-    /// Its name, and how many seconds it spans.
-    fn info(self) -> (&'static str, f64) {
+    /// Its name, how many seconds it spans, and its place in "in the last ...".
+    fn info(self) -> (&'static str, f64, &'static str) {
         const DAY: f64 = 86400.0;
         match self {
-            ChartRange::Minute => ("1m", 60.0),
-            ChartRange::Five => ("5m", 300.0),
-            ChartRange::Fifteen => ("15m", 900.0),
-            ChartRange::Hour => ("1h", 3600.0),
-            ChartRange::SixHours => ("6h", 6.0 * 3600.0),
-            ChartRange::Day => ("24h", DAY),
-            ChartRange::Week => ("7d", 7.0 * DAY),
-            ChartRange::Month => ("30d", 30.0 * DAY),
-            ChartRange::Quarter => ("90d", 90.0 * DAY),
-            ChartRange::Year => ("1y", 365.0 * DAY),
+            ChartRange::Minute => ("1m", 60.0, "minute"),
+            ChartRange::Five => ("5m", 300.0, "5 minutes"),
+            ChartRange::Fifteen => ("15m", 900.0, "15 minutes"),
+            ChartRange::Hour => ("1h", 3600.0, "hour"),
+            ChartRange::SixHours => ("6h", 6.0 * 3600.0, "6 hours"),
+            ChartRange::Day => ("24h", DAY, "24 hours"),
+            ChartRange::Week => ("7d", 7.0 * DAY, "7 days"),
+            ChartRange::Month => ("30d", 30.0 * DAY, "30 days"),
+            ChartRange::Quarter => ("90d", 90.0 * DAY, "90 days"),
+            ChartRange::Year => ("1y", 365.0 * DAY, "year"),
         }
     }
     pub fn raw(self) -> &'static str {
@@ -80,6 +80,9 @@ impl ChartRange {
     }
     pub fn seconds(self) -> f64 {
         self.info().1
+    }
+    pub fn phrase(self) -> &'static str {
+        self.info().2
     }
     /// Ranges up to an hour come from live samples; longer ones from the per-minute history.
     pub fn is_live(self) -> bool {
@@ -106,16 +109,32 @@ impl AppMetric {
     /// display as zero; and what a list says when no app reaches that.
     fn info(self) -> (&'static str, f64, &'static str) {
         match self {
-            AppMetric::Cpu => ("CPU", 0.05, "Every app at 0.00% CPU"),
-            AppMetric::Gpu => ("GPU", 0.005, "Every app at 0.00% GPU"),
-            AppMetric::Memory => ("memory", 1.0, "No process memory read"),
-            AppMetric::Power => ("power", 0.005, "Every app at 0.00 W"),
-            AppMetric::Disk => ("disk activity", 1024.0, "Every app under 1 KB/s disk I/O"),
-            AppMetric::Network => ("traffic", 1024.0, "Every app under 1 KB/s traffic"),
+            AppMetric::Cpu => ("CPU", 0.05, "All apps are at 0.00% CPU"),
+            AppMetric::Gpu => ("GPU", 0.005, "All apps are at 0.00% GPU"),
+            AppMetric::Memory => ("memory", 1.0, "Couldn't read any app's memory"),
+            AppMetric::Power => ("power", 0.005, "All apps are at 0.00 W"),
+            AppMetric::Disk => ("disk activity", 1024.0, "All apps are reading and writing under 1 KB/s"),
+            AppMetric::Network => ("traffic", 1024.0, "All apps are sending and receiving under 1 KB/s"),
         }
     }
     pub fn label(self) -> &'static str {
         self.info().0
+    }
+    /// How a setting keeps it; the Overview offers only these three, so anything else is CPU.
+    pub fn saved(self) -> &'static str {
+        match self {
+            AppMetric::Gpu => "gpu",
+            AppMetric::Memory => "memory",
+            _ => "cpu",
+        }
+    }
+    /// The one a setting kept (`saved`); CPU when it kept nothing or something unknown.
+    pub fn from_saved(saved: Option<&str>) -> AppMetric {
+        match saved {
+            Some("gpu") => AppMetric::Gpu,
+            Some("memory") => AppMetric::Memory,
+            _ => AppMetric::Cpu,
+        }
     }
     pub fn floor(self) -> f64 {
         self.info().1

@@ -3,8 +3,8 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{cpu_capacity, percent_text, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_MEMORY_W, USAGE_W};
-use super::text::plural;
+use super::common::{cpu_capacity, percent_text, reveal_entry, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_MEMORY_W, USAGE_W};
+use super::text::{and_list, plural};
 use crate::app::{ask, App, Pending};
 use crate::shell;
 use crate::store::ChartRange;
@@ -81,17 +81,33 @@ fn set_turned_off(list: &[TurnedOff]) {
     crate::settings::set_string(TURNED_OFF_KEY, &serde_json::to_string(list).unwrap_or_else(|_| "[]".into()));
 }
 
-fn remember_off(name: &str, path: &str) {
+/// Keeps the list of login items Velm turned off: `Some(name)` notes the item at `path` as
+/// turned off under that name, `None` forgets it.
+fn note_off(path: &str, off_as: Option<&str>) {
     let mut list = turned_off();
     list.retain(|t| t.path != path);
-    list.push(TurnedOff { name: name.into(), path: path.into() });
+    list.extend(off_as.map(|name| TurnedOff { name: name.into(), path: path.into() }));
     set_turned_off(&list);
 }
 
-fn forget_off(path: &str) {
-    let mut list = turned_off();
-    list.retain(|t| t.path != path);
-    set_turned_off(&list);
+/// A change under way to an item, and which way it goes. The store keeps one per item until
+/// macOS's list has been read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    TurningOn,
+    TurningOff,
+    /// Being removed: it ends off.
+    Removing,
+}
+
+impl Change {
+    fn turning(on: bool) -> Change {
+        if on { Change::TurningOn } else { Change::TurningOff }
+    }
+    /// The state it is headed for.
+    fn on(self) -> bool {
+        self == Change::TurningOn
+    }
 }
 
 /// macOS's list, with the login items Velm turned off put back in as turned off. One that is a
@@ -144,8 +160,8 @@ struct Row {
     title: String,
     /// Its own name, when the title is its app's.
     helper: Option<String>,
-    /// The state it is headed for while a change is under way.
-    busy: Option<bool>,
+    /// The change under way, whose end state the row shows.
+    busy: Option<Change>,
 }
 
 /// The app an item came with: "Mullvad VPN" for a daemon inside Mullvad VPN.app.
@@ -161,7 +177,7 @@ fn owner_app(item: &BackgroundItem) -> Option<String> {
 }
 
 impl Row {
-    fn new(item: BackgroundItem, running: &Running, usage: &HashMap<String, AppUsage>, busy: &HashMap<String, bool>) -> Row {
+    fn new(item: BackgroundItem, running: &Running, usage: &HashMap<String, AppUsage>, busy: &HashMap<String, Change>) -> Row {
         let (maker, doubtful) = if item.is_unsigned {
             ("Unsigned".to_string(), true)
         } else if let Some(d) = &item.developer {
@@ -184,7 +200,7 @@ impl Row {
         Row { item, procs, usage, maker, doubtful, title, helper, busy }
     }
     fn on(&self) -> bool {
-        self.busy.unwrap_or(self.item.state == ItemState::On)
+        self.busy.map_or(self.item.state == ItemState::On, Change::on)
     }
     fn running(&self) -> bool {
         !self.procs.is_empty()
@@ -229,7 +245,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y + page_title(ui, "Background", x, y, w);
 
     let Some(items) = st.background_items.get() else {
-        cy += verdict(ui, "Reading the background task database", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
+        cy += verdict(ui, "Reading login and background items", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
         return cy - y;
     };
     let usage: HashMap<String, AppUsage> = st.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
@@ -245,7 +261,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         cy += access_line(ui, x + 22.0, cy);
     }
     let now = st.snapshot.date;
-    for (title, list) in [("Login items", &login), ("Launch agents, daemons and background tasks", &other)] {
+    for (title, list) in [("Login items", &login), ("Background items", &other)] {
         if list.is_empty() {
             continue;
         }
@@ -262,7 +278,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Something nobody vouches for comes before anything else.
 fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f64, y: f64, w: f64) -> f64 {
     if rows.is_empty() {
-        return verdict(ui, "0 login items and 0 background items", "None registered with Background Task Management or in the LaunchAgents and LaunchDaemons folders", role::QUIET, ds::GRAY_900, None, x, y, w);
+        return verdict(ui, "No login or background items", "None found in macOS's list or in the LaunchAgents and LaunchDaemons folders", role::QUIET, ds::GRAY_900, None, x, y, w);
     }
     let mut parts = Vec::new();
     if login > 0 {
@@ -275,15 +291,20 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
 
     let doubtful: Vec<&Row> = rows.iter().filter(|r| r.doubtful && r.on()).collect();
     if let [one] = doubtful.as_slice() {
-        let why = if one.item.is_unsigned { "is unsigned" } else { "has no developer name or Team ID in its code signature" };
-        return verdict(ui, &headline, &format!("{} {why}, and is switched on", one.title), role::WARNING, ds::AMBER_900, None, x, y, w);
+        let detail = if one.item.is_unsigned {
+            format!("{} is turned on but isn't signed", one.title)
+        } else {
+            format!("{} is turned on, but its signature has no developer name or Team ID", one.title)
+        };
+        return verdict(ui, &headline, &detail, role::WARNING, ds::AMBER_900, None, x, y, w);
     }
     if doubtful.len() > 1 {
         let unsigned = doubtful.iter().filter(|r| r.item.is_unsigned).count();
+        let unsigned = if unsigned > 0 { format!(" ({unsigned} unsigned)") } else { String::new() };
         return verdict(
             ui,
             &headline,
-            &format!("{} switched-on items lack a developer name or Team ID ({unsigned} unsigned)", doubtful.len()),
+            &format!("{} items are turned on but can't be traced to a developer{unsigned}", doubtful.len()),
             role::WARNING,
             ds::AMBER_900,
             None,
@@ -295,15 +316,18 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
 
     let live: Vec<&Row> = rows.iter().filter(|r| r.running()).collect();
     let off = rows.iter().filter(|r| !r.on()).count();
-    let mut bits = Vec::new();
     let cpu: f64 = live.iter().map(|r| r.cpu()).sum();
     let mem: u64 = live.iter().map(|r| r.memory()).sum();
-    bits.push(format!("{} of {} with a running process", live.len(), rows.len()));
-    if !live.is_empty() {
-        bits.push(format!("CPU {} · memory {}", percent_text(cpu / cap * 100.0), fmt::bytes(mem)));
+    let is = |n: usize| if n == 1 { "is" } else { "are" };
+    let mut detail = if live.is_empty() {
+        "None are running".to_string()
+    } else {
+        format!("{} of {} {} running, using {} CPU and {} of memory", live.len(), rows.len(), is(live.len()), percent_text(cpu / cap * 100.0), fmt::bytes(mem))
+    };
+    if off > 0 {
+        detail += &format!("; {off} {} turned off", is(off));
     }
-    bits.push(format!("{off} off"));
-    verdict(ui, &headline, &bits.join(" · "), role::HEALTHY, ds::GRAY_900, None, x, y, w)
+    verdict(ui, &headline, &detail, role::HEALTHY, ds::GRAY_900, None, x, y, w)
 }
 
 /// The gap between the switch and the remove slot.
@@ -346,7 +370,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         let state = if r.busy.is_some() {
             if r.on() { "Turning on" } else { "Turning off" }
         } else if r.on() {
-            "On · no process"
+            "Not running"
         } else {
             "Off"
         };
@@ -365,50 +389,60 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     let (switch, it, title) = (r.switch(), item.clone(), r.title.clone());
     let click = match switch {
         Switch::Settings => action(|_| open_settings()),
-        _ => action(move |app: &mut App| set_on(app, &it, &title, !on)),
+        _ => switch_action(it, title, on),
     };
     toggle_at_right(ui, &format!("bg.switch.{}", item.id), switch_right, mid, on, r.busy.is_none(), click);
     ui.tip(&match switch {
-        Switch::Settings if item.state == ItemState::OffInSettings => "Switched off in System Settings. Click to open it.".to_string(),
-        Switch::Settings => "Only System Settings can switch this. Click to open it.".to_string(),
-        _ if on && bg::needs_admin(item, false) => "Turn off. macOS asks for your password.".to_string(),
-        _ if bg::needs_admin(item, false) => "Turn on. macOS asks for your password.".to_string(),
+        Switch::Settings if item.state == ItemState::OffInSettings => "Turned off in System Settings. Click to open it.".to_string(),
+        Switch::Settings => "Only System Settings can change this. Click to open it.".to_string(),
+        _ if on && bg::needs_admin(item, false) => "Turn off. macOS will ask for an administrator's password.".to_string(),
+        _ if bg::needs_admin(item, false) => "Turn on. macOS will ask for an administrator's password.".to_string(),
         _ if on => "Turn off".to_string(),
         _ => "Turn on".to_string(),
     });
 
     if let Some(removal) = r.removal().filter(|_| r.busy.is_none()) {
-        let (it, title) = (item.clone(), r.title.clone());
-        icon_button(ui, &format!("bg.remove.{}", item.id), remove, "trash", "Remove", Some(action(move |_| confirm_remove(&it, &title, removal))));
+        icon_button(ui, &format!("bg.remove.{}", item.id), remove, "trash", "Remove", Some(remove_action(item.clone(), r.title.clone(), removal)));
     }
 }
 
-/// What the row leaves out: what kind of item it is, its state, where it lives, and when it last
-/// ran or what it cost this week.
+/// Flips an item that is `on` now, as its switch and its menu do.
+fn switch_action(item: BackgroundItem, title: String, on: bool) -> Action {
+    action(move |app: &mut App| set_on(app, &item, &title, !on))
+}
+
+/// Asks to remove an item, as its button and its menu do.
+fn remove_action(item: BackgroundItem, title: String, removal: Removal) -> Action {
+    action(move |_| confirm_remove(&item, &title, removal))
+}
+
+/// What the row leaves out: what kind of item it is, why it is off when "Off" doesn't say, its
+/// label, where it lives, and when it last ran or what it cost this week. Its title and maker
+/// are on the row.
 fn tooltip(r: &Row, now: f64) -> String {
     let item = &r.item;
     let kind = match item.kind {
         ItemKind::LoginItem => "Login item",
-        ItemKind::Agent => "LaunchAgent (runs as your user)",
-        ItemKind::Daemon => "LaunchDaemon (runs as root, system-wide)",
-        ItemKind::BackgroundTask => "Background task (SMAppService)",
+        ItemKind::Agent => "Launch agent that runs as you",
+        ItemKind::Daemon => "Launch daemon that runs as root for all users",
+        ItemKind::BackgroundTask => "Background task registered by its app",
     };
     let mut bits = vec![kind.to_string()];
-    if item.state != ItemState::On {
+    if !matches!(item.state, ItemState::On | ItemState::Disabled) {
         bits.push(item.state.label().to_string());
     }
     if let Some(l) = item.label.as_ref().filter(|l| **l != r.title) {
         bits.push(l.clone());
     }
-    bits.push(r.maker.clone());
     if let Some(u) = r.usage.as_ref().filter(|u| u.cpu_seconds >= 1.0) {
-        bits.push(format!("CPU time {} over the last 7d", fmt::cpu_time(u.cpu_seconds)));
+        bits.push(format!("{} of CPU time in the last 7 days", fmt::cpu_time(u.cpu_seconds)));
     } else if let (Some(used), false) = (item.last_used, r.running()) {
-        bits.push(format!("Last run {}", fmt::when(used, now)));
+        bits.push(format!("Last ran at {}", fmt::when(used, now)));
     }
     if r.running() {
         let pids: Vec<String> = r.procs.iter().take(4).map(|p| p.pid.to_string()).collect();
-        bits.push(format!("PID {}{}", pids.join(", "), if r.procs.len() > 4 { format!(" and {} more", r.procs.len() - 4) } else { String::new() }));
+        let list = if r.procs.len() > 4 { format!("{} and {} more", pids.join(", "), r.procs.len() - 4) } else { and_list(&pids) };
+        bits.push(format!("{} {list}", if r.procs.len() == 1 { "PID" } else { "PIDs" }));
     }
     if let Some(p) = item.url.as_deref().or(item.executable_path.as_deref()).filter(|p| p.starts_with('/')) {
         bits.push(fmt::abbreviate_home(p));
@@ -429,12 +463,10 @@ fn row_menu(r: &Row) -> Action {
     action(move |_| {
         let mut entries: Vec<(String, Option<Action>)> = Vec::new();
         if switch != Switch::Settings {
-            let (it, t) = (item.clone(), title.clone());
-            entries.push((if on { "Turn Off" } else { "Turn On" }.into(), Some(action(move |app: &mut App| set_on(app, &it, &t, !on)))));
+            entries.push((if on { "Turn Off" } else { "Turn On" }.into(), Some(switch_action(item.clone(), title.clone(), on))));
         }
         if let Some(rm) = removal {
-            let (it, t) = (item.clone(), title.clone());
-            entries.push(("Remove".into(), Some(action(move |_| confirm_remove(&it, &t, rm)))));
+            entries.push(("Remove".into(), Some(remove_action(item.clone(), title.clone(), rm))));
         }
         if !entries.is_empty() {
             entries.push((String::new(), None));
@@ -442,14 +474,14 @@ fn row_menu(r: &Row) -> Action {
         if let Some(pid) = first_pid {
             entries.push(("Show in Apps".to_string(), Some(action(move |app: &mut App| app.store.reveal_process(pid)))));
         }
-        if let Some(p) = reveal.clone() {
-            entries.push(("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&p)))));
+        if let Some(p) = &reveal {
+            entries.push(reveal_entry("Show in Finder", p));
         }
-        if let Some(p) = program.clone() {
-            entries.push(("Show Program in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&p)))));
+        if let Some(p) = &program {
+            entries.push(reveal_entry("Show Program in Finder", p));
         }
         entries.push((String::new(), None));
-        entries.push(("Login Items Settings".into(), Some(action(|_| open_settings()))));
+        entries.push(("Open Login Items & Extensions".into(), Some(action(|_| open_settings()))));
         crate::app::popup_menu(entries);
     })
 }
@@ -460,16 +492,16 @@ fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
     // The same size as the link after it (`allow_link`), so the line reads as one.
     let typo = Typo::LABEL_14;
     let h = line_height(typo);
-    let lead = "Showing the last complete list: reading /private/var/db/com.apple.backgroundtaskmanagement needs Full Disk Access.";
+    let lead = "Showing the last complete list. Velm needs Full Disk Access to read the current one.";
     let lw = ui.p.text(lead, typo, ds::GRAY_900, x, y);
-    let tip = "Open Privacy & Security › Full Disk Access, then switch Velm on. Already on? Remove Velm with − and add it again: the switch belongs to an older build";
+    let tip = "Open Privacy & Security › Full Disk Access and turn Velm on. If it's already on, remove Velm with the − button and add it again: the switch belongs to an older copy of Velm.";
     allow_link(ui, "bg.access", "Allow in System Settings", x + lw + 10.0, y, Some(tip), action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")));
     h
 }
 
 /// One quiet line at the end: where macOS keeps its own switches.
 fn footnote(ui: &mut Ui, x: f64, y: f64) -> f64 {
-    link(ui, "bg.settings", "Login Items Settings", Typo::LABEL_14, x, y, Some("Open Login Items & Extensions in System Settings"), Some(action(|_| open_settings())));
+    link(ui, "bg.settings", "Open Login Items & Extensions", Typo::LABEL_14, x, y, Some("Opens System Settings"), Some(action(|_| open_settings())));
     line_height(Typo::LABEL_14)
 }
 
@@ -499,6 +531,11 @@ fn finish(id: String, failure: Option<String>) {
     }
 }
 
+/// Shows an item as changing until macOS's list has been read again.
+fn mark_busy(app: &mut App, id: &str, change: Change) {
+    app.store.background_busy.insert(id.to_string(), change);
+}
+
 /// Turns an item off or on. A launchd job is switched with `launchctl` (a daemon's behind
 /// macOS's password prompt); a login item is taken out of the list or put back through System
 /// Events, which macOS asks permission for the first time.
@@ -506,7 +543,7 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
     if app.store.background_busy.contains_key(&item.id) {
         return;
     }
-    app.store.background_busy.insert(item.id.clone(), on);
+    mark_busy(app, &item.id, Change::turning(on));
     let (item, title) = (item.clone(), title.to_string());
     let uid = velm_core::sys::user_id();
     crate::app::job(move || {
@@ -514,8 +551,8 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
             let path = item.url.clone().unwrap_or_default();
             let r = if on { add_login_item(&path) } else { remove_login_item(&path, &title) };
             match r {
-                Ok(()) if on => forget_off(&path),
-                Ok(()) => remember_off(&title, &path),
+                Ok(()) if on => note_off(&path, None),
+                Ok(()) => note_off(&path, Some(&title)),
                 Err(_) => {}
             }
             r.err().flatten()
@@ -527,7 +564,7 @@ fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
                     for c in &cmds[1..] {
                         shell::run(c);
                     }
-                    (!ok).then(|| format!("launchctl couldn't turn {title} {}.", if on { "on" } else { "off" }))
+                    (!ok).then(|| format!("Couldn't turn {title} {}.", if on { "on" } else { "off" }))
                 }
                 None => Some(format!("{title} can only be changed in System Settings.")),
             }
@@ -563,7 +600,7 @@ fn remove_login_item(path: &str, name: &str) -> Result<(), Option<String>> {
         Ok(answer) if answer == "ok" => Ok(()),
         Ok(_) => {
             crate::app::post_send(|_| open_settings());
-            Err(Some(format!("{name} manages its own login item, so macOS only lets System Settings change it. Login Items Settings is open: turn it off there.")))
+            Err(Some(format!("{name} manages its own login item, so only System Settings can change it. Login Items & Extensions is now open: turn it off there.")))
         }
         Err(Some(e)) if e.contains("-1743") => Err(Some("Velm needs permission to control System Events. Allow it in System Settings › Privacy & Security › Automation, then try again.".into())),
         Err(e) => Err(e),
@@ -575,9 +612,9 @@ fn remove_login_item(path: &str, name: &str) -> Result<(), Option<String>> {
 fn confirm_remove(item: &BackgroundItem, title: &str, removal: Removal) {
     let admin = removal == Removal::PropertyList && bg::needs_admin(item, true);
     let message = match removal {
-        Removal::LoginItem => format!("{title} no longer opens when you log in. To have it open again, turn it on in its own settings or add it in System Settings."),
+        Removal::LoginItem => format!("{title} will no longer open when you log in. To have it open at login again, turn that on in the app's own settings or add it in System Settings."),
         Removal::PropertyList => format!(
-            "{title} stops now and its property list moves to the Trash, so it won't start again. Reinstalling or updating its app may bring it back.{}",
+            "Velm will stop {title} and move its .plist file to the Trash, so it won't start again. Reinstalling or updating the app may bring it back.{}",
             if admin { " macOS will ask for an administrator's password." } else { "" }
         ),
     };
@@ -591,7 +628,7 @@ fn confirm_remove(item: &BackgroundItem, title: &str, removal: Removal) {
             crate::app::post_send({
                 let id = item.id.clone();
                 move |app| {
-                    app.store.background_busy.insert(id, false);
+                    mark_busy(app, &id, Change::Removing);
                 }
             });
             crate::app::job(move || {
@@ -601,7 +638,7 @@ fn confirm_remove(item: &BackgroundItem, title: &str, removal: Removal) {
                         // One Velm turned off is already out of the list: forgetting it is enough.
                         let r = if item.state == ItemState::Disabled { Ok(()) } else { remove_login_item(&path, &title) };
                         if r.is_ok() {
-                            forget_off(&path);
+                            note_off(&path, None);
                         }
                         r.err().flatten()
                     }

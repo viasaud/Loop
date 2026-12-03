@@ -24,17 +24,10 @@ pub const DISTANT_PAST: Date = -62_135_596_800.0;
 pub mod sysctl {
     use super::*;
 
+    /// A number of four or eight bytes (the kernel's `int` or `long`), widened.
     pub fn int(name: &str) -> Option<i64> {
-        let c = cf::cstr(name);
-        let mut value: i64 = 0;
-        let mut size = std::mem::size_of::<i64>();
-        let r = unsafe {
-            libc::sysctlbyname(c.as_ptr(), &mut value as *mut i64 as *mut c_void, &mut size, std::ptr::null_mut(), 0)
-        };
-        if r != 0 {
-            return None;
-        }
-        if size == 4 { Some(value as i32 as i64) } else { Some(value) }
+        let (value, size) = read(name, 0i64)?;
+        Some(if size == 4 { value as i32 as i64 } else { value })
     }
 
     pub fn string(name: &str) -> Option<String> {
@@ -61,30 +54,50 @@ pub mod sysctl {
 
     /// Reads a fixed-size value.
     pub fn value<T: Copy>(name: &str, initial: T) -> Option<T> {
+        read(name, initial).map(|(value, _)| value)
+    }
+
+    /// A value and how many bytes the kernel filled in.
+    fn read<T: Copy>(name: &str, initial: T) -> Option<(T, usize)> {
         let c = cf::cstr(name);
         let mut value = initial;
         let mut size = std::mem::size_of::<T>();
         let r = unsafe {
             libc::sysctlbyname(c.as_ptr(), &mut value as *mut T as *mut c_void, &mut size, std::ptr::null_mut(), 0)
         };
-        if r == 0 { Some(value) } else { None }
+        if r == 0 { Some((value, size)) } else { None }
     }
 
-    /// A MIB-addressed read into a byte buffer, for the process tables.
-    pub fn mib_bytes(mib: &mut [c_int]) -> Option<Vec<u8>> {
-        unsafe {
+    /// A MIB-addressed read into a byte buffer, sized by a first call plus `headroom` bytes for
+    /// entries that appear between the calls. If the table outgrew that (ENOMEM) it tries again
+    /// with more room. None when the kernel won't say or has nothing.
+    pub fn mib_bytes(mib: &mut [c_int], mut headroom: usize) -> Option<Vec<u8>> {
+        let (ptr, len) = (mib.as_mut_ptr(), mib.len() as u32);
+        for _ in 0..4 {
             let mut size = 0usize;
-            if libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 {
+            let mut buf = unsafe {
+                if libc::sysctl(ptr, len, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+                    return None;
+                }
+                vec![0u8; size + headroom]
+            };
+            size = buf.len();
+            if unsafe { libc::sysctl(ptr, len, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) } == 0 {
+                buf.truncate(size);
+                return Some(buf);
+            }
+            if errno() != libc::ENOMEM {
                 return None;
             }
-            let mut buf = vec![0u8; size];
-            if libc::sysctl(mib.as_mut_ptr(), mib.len() as u32, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) != 0 {
-                return None;
-            }
-            buf.truncate(size);
-            Some(buf)
+            headroom = (headroom * 4).max(4096);
         }
+        None
     }
+}
+
+/// `N` bytes of `buf` from `at`, for `u32::from_le_bytes(sys::rd(b, at))` and the like.
+pub fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
+    buf[at..at + N].try_into().unwrap()
 }
 
 // MARK: - I/O Registry
@@ -151,7 +164,7 @@ pub mod ioreg {
     }
 
     /// Visits every service matching an IOKit class name.
-    pub fn for_each(class_name: &str, mut body: impl FnMut(io_object_t)) {
+    pub fn for_each(class_name: &str, body: impl FnMut(io_object_t)) {
         let c = cf::cstr(class_name);
         unsafe {
             // The matching dictionary is consumed by the call.
@@ -160,6 +173,13 @@ pub mod ioreg {
             if matching.is_null() || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &mut iter) != KERN_SUCCESS {
                 return;
             }
+            drain(iter, body);
+        }
+    }
+
+    /// Visits each entry an iterator yields, releasing each and then the iterator.
+    unsafe fn drain(iter: io_object_t, mut body: impl FnMut(io_object_t)) {
+        unsafe {
             let mut entry = IOIteratorNext(iter);
             while entry != 0 {
                 body(entry);
@@ -171,21 +191,25 @@ pub mod ioreg {
     }
 
     /// Visits each child of an entry in a plane ("IOService", "IODeviceTree").
-    pub fn for_each_child(entry: io_object_t, plane: &str, mut body: impl FnMut(io_object_t)) {
+    pub fn for_each_child(entry: io_object_t, plane: &str, body: impl FnMut(io_object_t)) {
         let p = cf::cstr(plane);
         unsafe {
             let mut iter: io_object_t = 0;
             if IORegistryEntryGetChildIterator(entry, p.as_ptr(), &mut iter) != KERN_SUCCESS {
                 return;
             }
-            let mut child = IOIteratorNext(iter);
-            while child != 0 {
-                body(child);
-                IOObjectRelease(child);
-                child = IOIteratorNext(iter);
-            }
-            IOObjectRelease(iter);
+            drain(iter, body);
         }
+    }
+
+    /// The first service a matching dictionary finds, released by the caller. The call consumes
+    /// the dictionary; a null one (the matching call failed) gives None.
+    pub(crate) fn first_match(matching: CFMutableDictionaryRef) -> Option<io_object_t> {
+        if matching.is_null() {
+            return None;
+        }
+        let entry = unsafe { IOServiceGetMatchingService(kIOMainPortDefault, matching) };
+        (entry != 0).then_some(entry)
     }
 
     /// The single service matching a class name, released by the caller with `IOObjectRelease`.
@@ -221,8 +245,13 @@ pub const CPU_STATE_SYSTEM: usize = 1;
 pub const CPU_STATE_IDLE: usize = 2;
 pub const CPU_STATE_NICE: usize = 3;
 pub const HOST_VM_INFO64: c_int = 4;
+/// `host_statistics`' whole-Mac tick counters: every CPU's user, system, idle and nice together.
+pub const HOST_CPU_LOAD_INFO: c_int = 3;
 
-#[repr(C)]
+/// The kernel's page counts, as `<mach/vm_statistics.h>` declares them in macOS 27 (revision
+/// 6). An older kernel fills only the front of it and says how much in the count it hands back:
+/// see `vm_revision`.
+#[repr(C, align(8))]
 #[derive(Default, Clone, Copy)]
 pub struct vm_statistics64 {
     pub free_count: natural_t,
@@ -240,6 +269,7 @@ pub struct vm_statistics64 {
     pub purges: u64,
     pub purgeable_count: natural_t,
     pub speculative_count: natural_t,
+    // Revision 1.
     pub decompressions: u64,
     pub compressions: u64,
     pub swapins: u64,
@@ -249,6 +279,61 @@ pub struct vm_statistics64 {
     pub external_page_count: natural_t,
     pub internal_page_count: natural_t,
     pub total_uncompressed_pages_in_compressor: u64,
+    // Revision 2.
+    pub swapped_count: u64,
+    // Revision 3: memory tagging.
+    pub total_tag_storage_pages: u64,
+    pub nontag_pageable_tag_storage_pages: u64,
+    pub nontag_wired_tag_storage_pages: u64,
+    pub free_tag_storage_pages: u64,
+    pub tag_storing_tag_storage_pages: u64,
+    pub total_tagged_pages: u64,
+    pub resident_tagged_pages: u64,
+    pub compressed_tagged_pages: u64,
+    pub tagged_compressions: u64,
+    pub tagged_decompressions: u64,
+    pub compressed_tag_storage_bytes: u64,
+    // Revision 4.
+    pub speculative_pages_created: u64,
+    pub speculative_pages_activated: u64,
+    // Revision 5.
+    pub swap_count: u64,
+    // Revision 6.
+    pub empty_tag_storing_tag_storage_pages: u64,
+    pub executable_count: u64,
+    pub shared_region_count: u64,
+    pub boot_stolen_count: u64,
+    pub secluded_count: u64,
+    pub active_internal_count: u64,
+    pub inactive_internal_count: u64,
+    pub active_external_count: u64,
+    pub inactive_external_count: u64,
+    pub purgeable_pageable_count: u64,
+    pub purgeable_wired_count: u64,
+    pub background_internal_count: u64,
+    pub background_external_count: u64,
+    pub donated_count: u64,
+    pub realtime_count: u64,
+    pub max_mem_count: u64,
+    pub phantom_ghosts_found: u64,
+    pub phantom_ghosts_added: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<vm_statistics64>() == 416);
+
+/// Which revision of `vm_statistics64` the kernel filled, from the count of 32-bit words it
+/// handed back (`HOST_VM_INFO64_REV*_COUNT`).
+pub fn vm_revision(words: u32) -> u8 {
+    let offset = |o: usize| (o / 4) as u32;
+    match words {
+        w if w >= offset(std::mem::size_of::<vm_statistics64>()) => 6,
+        w if w >= offset(std::mem::offset_of!(vm_statistics64, executable_count)) => 5,
+        w if w >= offset(std::mem::offset_of!(vm_statistics64, swap_count)) => 4,
+        w if w >= offset(std::mem::offset_of!(vm_statistics64, speculative_pages_created)) => 3,
+        w if w >= offset(std::mem::offset_of!(vm_statistics64, total_tag_storage_pages)) => 2,
+        w if w >= offset(std::mem::offset_of!(vm_statistics64, swapped_count)) => 1,
+        _ => 0,
+    }
 }
 
 #[repr(C)]
@@ -273,6 +358,7 @@ unsafe extern "C" {
     ) -> kern_return_t;
     pub fn vm_deallocate(task: mach_port_t, address: usize, size: usize) -> kern_return_t;
     pub fn host_statistics64(host: mach_port_t, flavor: c_int, info: *mut integer_t, count: *mut u32) -> kern_return_t;
+    pub fn host_statistics(host: mach_port_t, flavor: c_int, info: *mut integer_t, count: *mut u32) -> kern_return_t;
     pub fn host_page_size(host: mach_port_t, size: *mut usize) -> kern_return_t;
     pub fn mach_timebase_info(info: *mut [u32; 2]) -> kern_return_t;
 }
@@ -284,19 +370,33 @@ unsafe extern "C" {
 /// up every reading that queues behind it. Only a tool that exited of its own accord is
 /// believed, whatever its exit status.
 pub fn run_tool(path: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
+    let (pid, output) = spawn_piped(path, args)?;
+    let child = Child { pid, deadline: Instant::now() + timeout };
+    let data = child.output(&output)?;
+    child.exited().then_some(data)
+}
+
+/// A file descriptor, closed when dropped.
+struct Fd(c_int);
+
+impl Drop for Fd {
+    fn drop(&mut self) {
+        unsafe { libc::close(self.0) };
+    }
+}
+
+/// Starts a tool with its output on a pipe and nothing on its input or errors, sharing none of
+/// Velm's other descriptors. Returns its process and the pipe's reading end.
+fn spawn_piped(path: &str, args: &[&str]) -> Option<(libc::pid_t, Fd)> {
+    unsafe extern "C" {
+        fn _NSGetEnviron() -> *mut *const *mut c_char;
+    }
     unsafe {
         let mut ends = [-1 as c_int; 2];
         if libc::pipe(ends.as_mut_ptr()) != 0 {
             return None;
         }
-        let (read_end, write_end) = (ends[0], ends[1]);
-        struct CloseOnDrop(c_int);
-        impl Drop for CloseOnDrop {
-            fn drop(&mut self) {
-                unsafe { libc::close(self.0) };
-            }
-        }
-        let _guard = CloseOnDrop(read_end);
+        let (read_end, write_end) = (Fd(ends[0]), ends[1]);
 
         let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
         let mut attributes: libc::posix_spawnattr_t = std::ptr::null_mut();
@@ -312,76 +412,82 @@ pub fn run_tool(path: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>>
         let owned: Vec<std::ffi::CString> = std::iter::once(path).chain(args.iter().copied()).map(cf::cstr).collect();
         let mut argv: Vec<*mut c_char> = owned.iter().map(|s| s.as_ptr() as *mut c_char).collect();
         argv.push(std::ptr::null_mut());
-        unsafe extern "C" {
-            fn _NSGetEnviron() -> *mut *const *mut c_char;
-        }
         let mut pid: libc::pid_t = 0;
-        let spawned = libc::posix_spawn(
-            &mut pid,
-            path_c.as_ptr(),
-            &actions,
-            &attributes,
-            argv.as_ptr(),
-            *_NSGetEnviron(),
-        );
+        let spawned = libc::posix_spawn(&mut pid, path_c.as_ptr(), &actions, &attributes, argv.as_ptr(), *_NSGetEnviron());
         libc::posix_spawn_file_actions_destroy(&mut actions);
         libc::posix_spawnattr_destroy(&mut attributes);
         libc::close(write_end);
-        if spawned != 0 {
-            return None;
-        }
+        (spawned == 0).then_some((pid, read_end))
+    }
+}
 
-        let deadline = Instant::now() + timeout;
-        let remaining = || -> c_int {
-            let now = Instant::now();
-            if now >= deadline { 0 } else { ((deadline - now).as_millis() as i64 + 1).min(i32::MAX as i64) as c_int }
-        };
-        let abandon = || -> Option<Vec<u8>> {
-            libc::kill(pid, libc::SIGKILL);
+/// A tool `run_tool` started, and the moment it must have finished by.
+struct Child {
+    pid: libc::pid_t,
+    deadline: Instant,
+}
+
+impl Child {
+    /// Milliseconds left until the deadline, rounded up, for `poll`; 0 once it has passed.
+    fn remaining(&self) -> c_int {
+        let now = Instant::now();
+        if now >= self.deadline { 0 } else { ((self.deadline - now).as_millis() as i64 + 1).min(i32::MAX as i64) as c_int }
+    }
+
+    /// Stops the tool and collects it: it ran past its deadline.
+    fn abandon(&self) {
+        unsafe {
+            libc::kill(self.pid, libc::SIGKILL);
             let mut status = 0;
-            while libc::waitpid(pid, &mut status, 0) == -1 && errno() == libc::EINTR {}
-            None
-        };
+            while libc::waitpid(self.pid, &mut status, 0) == -1 && errno() == libc::EINTR {}
+        }
+    }
 
+    /// Everything the tool printed to `pipe` until it closed it; None, with the tool stopped,
+    /// if that takes past the deadline.
+    fn output(&self, pipe: &Fd) -> Option<Vec<u8>> {
         let mut data = Vec::new();
         let mut chunk = [0u8; 16384];
         loop {
-            let mut fd = libc::pollfd { fd: read_end, events: libc::POLLIN, revents: 0 };
-            let wait = remaining();
-            if wait <= 0 {
-                return abandon();
-            }
-            let ready = libc::poll(&mut fd, 1, wait);
+            let mut fd = libc::pollfd { fd: pipe.0, events: libc::POLLIN, revents: 0 };
+            let wait = self.remaining();
+            let ready = if wait > 0 { unsafe { libc::poll(&mut fd, 1, wait) } } else { 0 };
             if ready < 0 && errno() == libc::EINTR {
                 continue;
             }
             if ready <= 0 {
-                return abandon();
+                self.abandon();
+                return None;
             }
-            let count = libc::read(read_end, chunk.as_mut_ptr() as *mut c_void, chunk.len());
+            let count = unsafe { libc::read(pipe.0, chunk.as_mut_ptr() as *mut c_void, chunk.len()) };
             if count < 0 && errno() == libc::EINTR {
                 continue;
             }
             if count <= 0 {
-                break;
+                return Some(data);
             }
             data.extend_from_slice(&chunk[..count as usize]);
         }
+    }
+
+    /// Waits for the tool to end, stopping it at the deadline. Whether it exited of its own
+    /// accord rather than by a signal.
+    fn exited(&self) -> bool {
         let mut status = 0;
         loop {
-            let result = libc::waitpid(pid, &mut status, libc::WNOHANG);
-            if result == pid {
-                break;
+            let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
+            if result == self.pid {
+                return status & 0x7f == 0;
             }
             if result == -1 && errno() != libc::EINTR {
-                return None;
+                return false;
             }
-            if remaining() <= 0 {
-                return abandon();
+            if self.remaining() <= 0 {
+                self.abandon();
+                return false;
             }
-            libc::usleep(500);
+            unsafe { libc::usleep(500) };
         }
-        if status & 0x7f == 0 { Some(data) } else { None }
     }
 }
 

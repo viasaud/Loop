@@ -11,6 +11,7 @@
 //! The marks inside a chart or a meter follow the data, so they are muted and only the whole
 //! chart's box is noted (`note_whole`).
 
+use super::ctx::Hit;
 use super::geom::Rect;
 use super::paint::Painter;
 use super::theme::Color;
@@ -22,6 +23,11 @@ use std::collections::BTreeMap;
 pub struct Guides {
     pub xs: BTreeMap<i64, Vec<String>>,
     pub ys: BTreeMap<i64, Vec<String>>,
+    /// Each line of text drawn, whole, at its aligned edge and the line it is placed by: what a
+    /// tooltip over it is held against (`tips`).
+    pub texts: Vec<(String, f64, f64)>,
+    /// Each tooltip with the text drawn in its region, as `report_tips` writes it.
+    pub tips: String,
 }
 
 thread_local! {
@@ -117,11 +123,37 @@ pub fn note_mark(r: Rect, what: &str) {
 /// when it is centred in a row (`how` "middle"), its baseline when it reads on with other text.
 pub fn note_text(text: &str, edge: f64, y: f64, how: &str) {
     add(&[edge], &[y], || format!("text {:?} {how}", text.chars().take(32).collect::<String>()));
+    if recording() {
+        CURRENT.with(|c| {
+            if let Some(g) = c.borrow_mut().as_mut() {
+                g.texts.push((text.to_string(), edge, y));
+            }
+        });
+    }
+}
+
+/// Each tooltip with the text drawn in its region, a line marked `!` where the tooltip repeats
+/// it: a tip says what the region doesn't (`tips.txt` beside the picture).
+fn tips(g: &Guides, hits: &[Hit]) -> String {
+    let mut out = String::new();
+    for h in hits {
+        let Some(tip) = &h.tip else { continue };
+        let r = h.rect;
+        let inside: Vec<&str> = g.texts.iter().filter(|(_, x, y)| *x >= r.x - 1.0 && *x <= r.max_x() + 1.0 && *y >= r.y - 1.0 && *y <= r.max_y() + 1.0).map(|(t, _, _)| t.as_str()).collect();
+        let repeats: Vec<&str> = inside.iter().copied().filter(|t| t.chars().any(char::is_alphanumeric) && t.chars().count() >= 2 && tip.contains(t)).collect();
+        out.push_str(&format!("{} {:?}\n", if repeats.is_empty() { " " } else { "!" }, tip));
+        out.push_str(&format!("    shows {inside:?}\n"));
+        if !repeats.is_empty() {
+            out.push_str(&format!("    repeats {repeats:?}\n"));
+        }
+    }
+    out
 }
 
 /// Ends the pass: draws a line across `bounds` at every edge recorded, and keeps the list.
-pub fn finish(p: &Painter, bounds: Rect, surface: &'static str) {
-    let Some(g) = CURRENT.with(|c| c.borrow_mut().take()) else { return };
+pub fn finish(p: &Painter, bounds: Rect, surface: &'static str, hits: &[Hit]) {
+    let Some(mut g) = CURRENT.with(|c| c.borrow_mut().take()) else { return };
+    g.tips = tips(&g, hits);
     let red = Color::rgba(1.0, 0.0, 0.0, 0.55);
     for k in g.xs.keys() {
         p.fill_rect(Rect::new(*k as f64 / 2.0 - 0.25, bounds.y, 0.5, bounds.h), red);
@@ -149,4 +181,9 @@ pub fn report(surface: &str) -> Option<String> {
         }
         Some(out)
     })
+}
+
+/// Each tooltip of a surface's last pass beside the text in its region (`tips`).
+pub fn report_tips(surface: &str) -> Option<String> {
+    LAST.with(|l| l.borrow().get(surface).map(|g| g.tips.clone()))
 }

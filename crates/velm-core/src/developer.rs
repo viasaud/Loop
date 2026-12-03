@@ -62,14 +62,22 @@ impl DeveloperSampler {
             return self.refresh_usage(processes, now);
         }
         self.refreshed = now;
-        let mut snapshot = DeveloperSnapshot::default();
         let mine: Vec<&ProcessSample> =
             processes.processes.iter().filter(|p| p.uid == self.my_uid && !p.is_restricted).collect();
         let by_pid: HashMap<Pid, &ProcessSample> = processes.processes.iter().map(|p| (p.pid, p)).collect();
+        let mut snapshot = DeveloperSnapshot { ports: self.ports(&mine, &by_pid), agents: self.agents(&processes.processes, &mine, &by_pid) };
+        self.mark_activity(&mut snapshot.agents, now);
 
-        // Ports
+        self.argument_cache.retain(|k, _| by_pid.contains_key(k));
+        self.cached = snapshot.clone();
+        snapshot
+    }
+
+    /// The ports the person's own processes listen on, by number: each once, however many
+    /// addresses it is bound to.
+    fn ports(&self, mine: &[&ProcessSample], by_pid: &HashMap<Pid, &ProcessSample>) -> Vec<ListeningPort> {
         let mut ports = Vec::new();
-        for process in &mine {
+        for process in mine {
             let mut sockets = proc_kit::listening_sockets(process.pid);
             if sockets.is_empty() {
                 continue;
@@ -84,21 +92,16 @@ impl DeveloperSampler {
                 if !seen.insert(socket.port) {
                     continue;
                 }
-                let reachable = sockets.iter().any(|s| s.port == socket.port && !s.local_only);
+                let bindings = || sockets.iter().filter(|s| s.port == socket.port);
                 // The widest of its bindings is the one that says who can reach it.
-                let address = sockets
-                    .iter()
-                    .filter(|s| s.port == socket.port)
-                    .find(|s| s.address == "*")
-                    .or_else(|| sockets.iter().find(|s| s.port == socket.port && !s.local_only))
-                    .map_or(socket.address.clone(), |s| s.address.clone());
+                let widest = bindings().find(|s| s.address == "*").or_else(|| bindings().find(|s| !s.local_only)).unwrap_or(socket);
                 ports.push(ListeningPort {
                     port: socket.port,
                     pid: process.pid,
                     process_name: process.name.clone(),
-                    is_local_only: !reachable,
+                    is_local_only: widest.local_only,
                     is_ipv6: socket.ipv6,
-                    address,
+                    address: widest.address.clone(),
                     is_system: process.is_system,
                     project: project.clone(),
                     cwd: cwd.clone(),
@@ -107,47 +110,48 @@ impl DeveloperSampler {
             }
         }
         ports.sort_by_key(|p| (p.port, p.pid));
-        snapshot.ports = ports;
+        ports
+    }
 
-        // Agents
+    /// The coding-agent sessions among the person's processes, oldest first, each with what its
+    /// helpers use added in. Remembers each session's helpers for `refresh_usage`.
+    fn agents(&mut self, all: &[ProcessSample], mine: &[&ProcessSample], by_pid: &HashMap<Pid, &ProcessSample>) -> Vec<AgentSession> {
         let mut children: HashMap<Pid, Vec<Pid>> = HashMap::new();
-        for p in &processes.processes {
+        for p in all {
             children.entry(p.ppid).or_default().push(p.pid);
         }
         let mut agent_pids: HashMap<Pid, String> = HashMap::new();
-        for process in &mine {
+        for process in mine {
             if let Some(agent) = self.agent_name(process) {
                 agent_pids.insert(process.pid, agent.to_string());
             }
         }
+        let mut sessions = Vec::new();
+        self.agent_trees.clear();
         for (&pid, agent) in &agent_pids {
             let Some(process) = by_pid.get(&pid) else { continue };
             // A session's own helper copies are part of it, not separate sessions.
-            if has_ancestor(pid, &agent_pids, &by_pid) {
+            if has_ancestor(pid, &agent_pids, by_pid) {
                 continue;
             }
             let cwd = proc_kit::working_directory(pid).unwrap_or_default();
             let tree = descendants(pid, &children);
-            snapshot.agents.push(AgentSession {
+            let (cpu, memory) = tree_usage(process, &tree, by_pid);
+            sessions.push(AgentSession {
                 pid,
                 agent: agent.clone(),
                 project: self.project_name(&cwd).unwrap_or_else(|| "—".into()),
                 cwd,
                 start_time: process.start_time,
-                cpu: process.cpu + tree.iter().map(|p| by_pid.get(p).map_or(0.0, |x| x.cpu)).sum::<f64>(),
-                memory: process.memory + tree.iter().map(|p| by_pid.get(p).map_or(0, |x| x.memory)).sum::<u64>(),
+                cpu,
+                memory,
                 child_count: tree.len(),
                 is_working: false,
             });
+            self.agent_trees.insert(pid, tree);
         }
-        snapshot.agents.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
-        self.mark_activity(&mut snapshot.agents, now);
-        self.agent_trees = snapshot.agents.iter().map(|a| (a.pid, descendants(a.pid, &children))).collect();
-
-        let alive: HashSet<Pid> = processes.processes.iter().map(|p| p.pid).collect();
-        self.argument_cache.retain(|k, _| alive.contains(k));
-        self.cached = snapshot.clone();
-        snapshot
+        sessions.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
+        sessions
     }
 
     /// A session is working while it uses the processor, and for fifteen seconds after.
@@ -171,8 +175,7 @@ impl DeveloperSampler {
         updated.agents.retain_mut(|session| {
             let Some(process) = by_pid.get(&session.pid) else { return false };
             let tree = self.agent_trees.get(&session.pid).map(Vec::as_slice).unwrap_or_default();
-            session.cpu = process.cpu + tree.iter().map(|p| by_pid.get(p).map_or(0.0, |x| x.cpu)).sum::<f64>();
-            session.memory = process.memory + tree.iter().map(|p| by_pid.get(p).map_or(0, |x| x.memory)).sum::<u64>();
+            (session.cpu, session.memory) = tree_usage(process, tree, &by_pid);
             true
         });
         self.mark_activity(&mut updated.agents, now);
@@ -222,6 +225,12 @@ impl DeveloperSampler {
         }
         Some(proc_kit::last_component(cwd).to_string())
     }
+}
+
+/// The processor and memory a process and its helpers (`tree`) use together.
+fn tree_usage(process: &ProcessSample, tree: &[Pid], by_pid: &HashMap<Pid, &ProcessSample>) -> (f64, u64) {
+    let helpers = || tree.iter().filter_map(|p| by_pid.get(p));
+    (process.cpu + helpers().map(|x| x.cpu).sum::<f64>(), process.memory + helpers().map(|x| x.memory).sum::<u64>())
 }
 
 fn has_ancestor(pid: Pid, set: &HashMap<Pid, String>, by_pid: &HashMap<Pid, &ProcessSample>) -> bool {

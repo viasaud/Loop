@@ -1,7 +1,8 @@
 //! The SSD's own health log (NVMe SMART / Health Information, log page 2): how worn it is,
 //! how much has been written to it over its life, how long it has been on. macOS hands it to
 //! any user through the NVMeSMARTLib plug-in the drive's IOKit entry names, the way
-//! `smartctl` reads it; no root is needed. Read once each time the Specs page opens.
+//! `smartctl` reads it; no root is needed. Read once each time the Specs page opens, and every
+//! half a minute while the Disk page is open.
 
 use crate::cf::{CFTypeRef, Value};
 use crate::sys::ioreg;
@@ -23,16 +24,27 @@ pub struct DriveHealth {
     pub power_cycles: u128,
     pub unsafe_shutdowns: u128,
     pub media_errors: u128,
+    /// The drive's composite temperature, °C; None when it reports none.
+    pub temperature: Option<f64>,
+    /// Minutes spent at or above its warning, and its critical, temperature.
+    pub warning_minutes: u32,
+    pub critical_minutes: u32,
 }
 
 impl DriveHealth {
-    /// Parses the 512-byte log page. Data units are thousands of 512-byte blocks.
+    /// Parses the 512-byte log page. Data units are thousands of 512-byte blocks; the
+    /// temperature is in kelvins, 0 when the drive reports none.
     pub fn parse(log: &[u8]) -> Option<DriveHealth> {
-        if log.len() < 176 {
+        if log.len() < 200 {
             return None;
         }
-        let wide = |at: usize| u128::from_le_bytes(log[at..at + 16].try_into().unwrap_or([0; 16]));
+        let wide = |at: usize| u128::from_le_bytes(crate::sys::rd(log, at));
+        let word = |at: usize| u32::from_le_bytes(crate::sys::rd(log, at));
+        let kelvin = |at: usize| Some(u16::from_le_bytes(crate::sys::rd(log, at))).filter(|k| *k > 0).map(|k| k as f64 - 273.15);
         Some(DriveHealth {
+            temperature: kelvin(1),
+            warning_minutes: word(192),
+            critical_minutes: word(196),
             critical_warning: log[0],
             available_spare: log[3],
             spare_threshold: log[4],
@@ -48,7 +60,7 @@ impl DriveHealth {
 
     /// What is wrong, in words, from the critical warning bits; empty when nothing is.
     pub fn warnings(&self) -> Vec<&'static str> {
-        [(0, "spare space low"), (1, "too hot"), (2, "reliability degraded"), (3, "read-only"), (4, "backup failed")]
+        [(0, "running out of spare space"), (1, "too hot"), (2, "reliability degraded"), (3, "read-only"), (4, "cache backup failed")]
             .into_iter()
             .filter(|(bit, _)| self.critical_warning & (1 << bit) != 0)
             .map(|(_, w)| w)
@@ -85,6 +97,7 @@ struct SmartInterface {
 unsafe extern "C" {
     fn IOCreatePlugInInterfaceForService(service: u32, plugin_type: CFTypeRef, interface_type: CFTypeRef, out: *mut *mut *mut PlugIn, score: *mut i32) -> i32;
     fn IODestroyPlugInInterface(interface: *mut *mut PlugIn) -> i32;
+    fn IORegistryEntryIDMatching(entry_id: u64) -> *mut c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -115,6 +128,15 @@ pub fn read_health() -> Option<DriveHealth> {
         found = unsafe { read_log(entry) }.and_then(|log| DriveHealth::parse(&log));
     });
     found
+}
+
+/// The health log of one drive, by its device's registry entry ID; None when it keeps none.
+pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
+    let entry = ioreg::first_match(unsafe { IORegistryEntryIDMatching(registry_id) })?;
+    let capable = matches!(ioreg::property(entry, "NVMe SMART Capable"), Some(Value::Bool(true)));
+    let health = if capable { unsafe { read_log(entry) }.and_then(|log| DriveHealth::parse(&log)) } else { None };
+    ioreg::release(entry);
+    health
 }
 
 unsafe fn read_log(service: u32) -> Option<Vec<u8>> {

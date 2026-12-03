@@ -6,14 +6,14 @@
 mod dry_runs;
 
 use dry_runs::DryRuns;
-use super::common::{flip, table_head, table_row, Cell, Lead, Row, HEAD_ROW};
-use super::text::plural;
+use super::common::{flip, reveal_entry, table_head, table_row, Cell, Lead, Row, HEAD_ROW};
+use super::text::{self, plural};
 use crate::app::App;
 use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, metrics, role, size, Typo};
+use crate::ui::theme::{ds, metrics, role, size, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{
     chevron, detail_line, dotted_line, dotted_line_in, icon_button, icon_slot, icon_slots_width, link_at, page_header, button, button_width, quiet_line, quiet_row, rule,
@@ -42,11 +42,11 @@ impl Work {
     /// Why an administrator password is wanted, said in the password dialog.
     fn why_admin(&self) -> &'static str {
         match self {
-            Work::Update => "Mole is installed in a folder that belongs to the system, so updating it needs an administrator.",
-            Work::Install => "Mole's installer puts it in a folder that belongs to the system.",
+            Work::Update => "Mole is installed in a system folder, so updating it needs an administrator password.",
+            Work::Install => "Mole's installer puts it in a system folder, so it needs an administrator password.",
             Work::Task(Task::Optimize) => "Some of Mole's optimizations change system settings.",
-            Work::Uninstall(_) => "Some of this app's files belong to the system.",
-            Work::Task(_) => "Mole needs an administrator for part of this job.",
+            Work::Uninstall(_) => "Some of this app's files are owned by the system.",
+            Work::Task(_) => "Part of this job needs an administrator password.",
         }
     }
 }
@@ -119,14 +119,18 @@ fn result_of(work: &Work, outcome: &Outcome) -> Result {
     Result { ok: outcome.ok(), text, tip }
 }
 
-/// What looking for Mole found: where it is (None when it isn't installed), the newer release
-/// its own check found, and its log of past runs.
+/// What looking for Mole found: where it is (None when it isn't installed) and the newer release
+/// its own check found. Its log of past runs is read apart (`MoleModel::history`): `mole history`
+/// re-reads Mole's whole operations log, seconds of processor time, and the page waits for none of it.
 #[derive(Default)]
 pub struct Probe {
     pub install: Option<Install>,
     pub update: Option<String>,
-    pub history: Vec<Session>,
 }
+
+/// How long Mole's log of past runs stands before the page reads it again. A job run here reads it
+/// at once; this only catches runs made outside Velm.
+const HISTORY_FRESH: f64 = 600.0;
 
 /// Something running with Mole now: what it is, the line Mole is on, and how to stop it.
 pub struct Run {
@@ -139,6 +143,8 @@ pub struct Run {
 pub struct MoleModel {
     /// None until Velm has looked for Mole once.
     pub probe: Fetch<Probe>,
+    /// Mole's log of past runs, newest first.
+    pub history: Fetch<Vec<Session>>,
     /// What each job's dry run found, and where asking them stands.
     pub dry_runs: DryRuns,
     /// Jobs opened to show what was found.
@@ -160,8 +166,9 @@ impl MoleModel {
     pub fn install(&self) -> Option<&Install> {
         self.probe.get().and_then(|p| p.install.as_ref())
     }
-    fn history(&self) -> &[Session] {
-        self.probe.get().map_or(&[], |p| p.history.as_slice())
+    /// None until the log has been read once.
+    fn history(&self) -> Option<&[Session]> {
+        self.history.get().map(Vec::as_slice)
     }
     pub fn running(&self) -> Option<&Work> {
         self.run.as_ref().map(|r| &r.work)
@@ -183,18 +190,39 @@ fn path(app: &App) -> Option<String> {
 }
 
 pub fn refresh(app: &mut App) {
+    refresh_then(app, false);
+}
+
+/// Looks for Mole again, then reads what depends on it: the apps, the dry runs when due, and the
+/// log of past runs when it is due or `ran` says a job just finished.
+fn refresh_then(app: &mut App, ran: bool) {
     let Some(ticket) = app.store.mole.probe.begin() else { return };
     let work = || {
         let install = mole::detect();
         let update = install.as_ref().and_then(mole::update_available);
-        let history = install.as_ref().and_then(|i| mole::history(&i.path, 50)).unwrap_or_default();
-        Probe { install, update, history }
+        Probe { install, update }
     };
     crate::app::job_then(work, move |app, probe| {
         app.store.mole.probe.finish(ticket, probe);
+        load_history(app, ran);
         load_apps(app);
         check(app, false);
     });
+}
+
+fn load_history(app: &mut App, force: bool) {
+    let Some(p) = path(app) else { return };
+    let h = &mut app.store.mole.history;
+    let Some(ticket) = h.begin_forced_or_due(force, HISTORY_FRESH) else { return };
+    crate::app::job_then(
+        move || mole::history(&p, 50),
+        move |app, sessions| match sessions {
+            Some(s) => {
+                app.store.mole.history.finish(ticket, s);
+            }
+            None => app.store.mole.history.fail(ticket),
+        },
+    );
 }
 
 /// Asks each job's dry run what it would do, one after the other, unless the answers are
@@ -325,7 +353,7 @@ fn finished(app: &mut App, work: Work, outcome: Outcome) {
     }
     // What changed shows: Mole's version and log, and fresh dry runs.
     m.dry_runs.outdate();
-    refresh(app);
+    refresh_then(app, true);
     app.refresh();
 }
 
@@ -341,28 +369,28 @@ fn run_job(app: &mut App, t: Task) {
     let size = report.map(|r| r.bytes).filter(|b| *b > 0).map(fmt::storage);
     let (title, message, button) = match t {
         Task::Clean => (
-            size.as_ref().map_or_else(|| "Clean your Mac?".into(), |s| format!("Clean {s}?")),
-            "Mole removes caches, logs and other files apps make again as they need them, and empties the Trash. System caches, which need an administrator, are left alone.".to_string(),
+            size.as_ref().map_or_else(|| "Clean your Mac?".into(), |s| format!("Clean up {s}?")),
+            "Mole removes caches, logs and other files that apps recreate when they need them, and empties the Trash. System caches, which need an administrator password, are left alone.".to_string(),
             "Clean",
         ),
         Task::Optimize => (
             "Optimize your Mac?".into(),
-            "Mole rebuilds caches, repairs preferences and refreshes DNS and databases. macOS asks for your password for the parts that change system settings.".into(),
+            "Mole rebuilds caches, repairs preferences and refreshes DNS and databases. You'll need to enter your password for the parts that change system settings.".into(),
             "Optimize",
         ),
         Task::Purge => (
             size.as_ref().map_or_else(|| "Remove project artifacts?".into(), |s| format!("Remove {s} of project artifacts?")),
-            "Mole removes old node_modules, build folders and other output your projects can build again.".into(),
+            "Mole removes old node_modules, build folders and other output your projects can rebuild.".into(),
             "Remove",
         ),
         Task::Installer => (
             format!("Delete {}?", plural(found, "installer")),
-            format!("Mole deletes the disk images and installers it found{}. They don't go to the Trash.", size.as_ref().map(|s| format!(", {s}")).unwrap_or_default()),
+            format!("Mole deletes the disk images and installers it found{}. They're deleted immediately, not moved to the Trash.", size.as_ref().map(|s| format!(" ({s})")).unwrap_or_default()),
             "Delete",
         ),
         Task::Slim => (
             format!("Slim {}?", plural(found, "app")),
-            "Mole removes the Intel code from these apps. Each slimmed copy is checked before it replaces the original, which goes to the Trash. App updates bring the Intel code back.".into(),
+            "Mole removes the Intel code from these apps. Each slimmed copy is checked before it replaces the original, which goes to the Trash. Updating an app brings its Intel code back.".into(),
             "Slim",
         ),
     };
@@ -430,25 +458,33 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let (headline, dot) = if total > 0 {
         // While some dry runs are still out, what is known so far is only the least of it.
         let lead = if checking { "At least " } else { "" };
-        (format!("{lead}{} to free", fmt::storage(total)), role::INFO)
+        (format!("{lead}{} can be freed", fmt::storage(total)), role::INFO)
     } else if checking {
         ("Checking what Mole can free".to_string(), role::QUIET)
     } else {
         ("Nothing to clean".to_string(), role::HEALTHY)
     };
-    let freed: Vec<&Session> = m.history().iter().filter(|s| s.bytes() > 0).collect();
     let mut bits = Vec::new();
     if checking && total > 0 {
         bits.push("Still checking".to_string());
     }
-    if freed.is_empty() {
-        bits.push("Nothing cleaned with Mole yet".into());
-    } else {
-        let sum: u64 = freed.iter().map(|s| s.bytes()).sum();
-        bits.push(format!("{} freed over {}", fmt::storage(sum), plural(freed.len(), "run")));
-    }
-    if let Some(d) = m.history().first().and_then(Session::date) {
-        bits.push(format!("last run {}", fmt::when_minute(d, app.store.snapshot.date)));
+    // Until the log is read, nothing is said about past runs rather than "none yet".
+    if let Some(history) = m.history() {
+        let freed: Vec<&Session> = history.iter().filter(|s| s.bytes() > 0).collect();
+        if freed.is_empty() {
+            bits.push("Mole hasn't freed any space yet".into());
+        } else {
+            let sum: u64 = freed.iter().map(|s| s.bytes()).sum();
+            bits.push(format!("{} freed in {}", fmt::storage(sum), plural(freed.len(), "run")));
+        }
+        if let Some(d) = history.first().and_then(Session::date) {
+            // "at 14:02" today, "on 2026-12-01 at 20:52" before.
+            let when = fmt::when_minute(d, app.store.snapshot.date);
+            bits.push(match when.split_once(' ') {
+                Some((day, time)) => format!("last run on {day} at {time}"),
+                None => format!("last run at {when}"),
+            });
+        }
     }
     verdict(ui, &headline, &bits.join(" · "), dot, ds::GRAY_900, None, x, y, w)
 }
@@ -467,6 +503,44 @@ const TRAILING: f64 = icon_slots_width(1) + 22.0;
 /// The space between two rows, as every table leaves it: rows run on the list's pitch.
 const ROW_GAP: f64 = metrics::LIST_PITCH - LIST_ROW;
 
+/// How far a row's notes and opened details sit in from its edge, under its name.
+const INDENT: f64 = 30.0;
+
+/// Rows of different heights (each may open), `ROW_GAP` apart; `row` draws one at its y and
+/// gives its height. Returns their height. (`common::rows` is for rows of one height.)
+fn stacked<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: impl FnMut(&mut Ui, T, f64) -> f64) -> f64 {
+    let mut cy = y;
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            cy += ROW_GAP;
+        }
+        cy += row(ui, item, cy);
+    }
+    cy - y
+}
+
+/// A row that may open, with a chevron at the end of its figure column when `open` says so.
+/// Returns the x and width of the box under its name that its notes and details fill.
+fn opening_row(ui: &mut Ui, row: Row, open: Option<bool>, x: f64, y: f64, w: f64) -> (f64, f64) {
+    let figure_x = table_row(ui, Row { trailing: TRAILING, ..row }, x, y, w);
+    if let Some(open) = open {
+        chevron(ui, open, figure_x + FIGURE_W + 11.0, y + LIST_ROW / 2.0, ds::GRAY_900);
+    }
+    (x + INDENT, figure_x + FIGURE_W - x - INDENT)
+}
+
+/// Under a row: what a run is saying while it works, or how it went. `key` names the result's
+/// tooltip. Returns the height.
+fn progress_or_result(ui: &mut Ui, m: &MoleModel, work: &Work, key: &str, x: f64, y: f64, w: f64) -> f64 {
+    if m.is_running(work) {
+        quiet_line(ui, m.progress(), x, y, w) + 6.0
+    } else if let Some(r) = m.results.get(work) {
+        result_note(ui, key, r, x, y, w)
+    } else {
+        0.0
+    }
+}
+
 fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let mut cy = y;
@@ -474,15 +548,10 @@ fn jobs(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if !m.dry_runs.asking() && !m.busy() {
         let label = "Check again";
         let lw = ui.p.text_width(label, Typo::LABEL_13);
-        link_at(ui, "mole.check", label, Typo::LABEL_13, Rect::new(x + w - lw, cy, lw, HEAD_ROW), Some("Run Mole's dry runs again. Nothing is changed."), Some(action(|app: &mut App| check(app, true))));
+        link_at(ui, "mole.check", label, Typo::LABEL_13, Rect::new(x + w - lw, cy, lw, HEAD_ROW), Some("Ask Mole again what each job would do, without changing anything"), Some(action(|app: &mut App| check(app, true))));
     }
     cy += head;
-    for (i, t) in Task::ALL.into_iter().enumerate() {
-        if i > 0 {
-            cy += ROW_GAP;
-        }
-        cy += job_row(m, ui, t, x, cy, w);
-    }
+    cy += stacked(ui, Task::ALL, cy, |ui, t, cy| job_row(m, ui, t, x, cy, w));
     cy - y
 }
 
@@ -492,61 +561,71 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     let work = Work::Task(t);
     let report = m.dry_runs.report(t);
     let running = m.is_running(&work);
-    let busy = m.busy();
     let opens = report.is_some_and(|r| !r.findings.is_empty());
     let open = opens && m.open.contains(&t);
-    let click = opens.then(|| {
-        action(move |app: &mut App| flip(&mut app.store.mole.open, t))
-    });
-    let tip = report.map_or_else(|| t.detail().to_string(), |r| format!("{}\nMole's dry run: {}", t.detail(), r.summary));
-    let (figure, ink) = if running {
-        ("Running".to_string(), ds::GRAY_900)
-    } else if m.dry_runs.is_asking(t) {
-        ("Checking".to_string(), ds::GRAY_900)
-    } else if let Some(r) = report {
-        if r.bytes > 0 {
-            (fmt::storage(r.bytes), ds::GRAY_1000)
-        } else if r.changes > 0 {
-            (format!("{} to apply", r.changes), ds::GRAY_1000)
-        } else if !r.findings.is_empty() {
-            (plural(r.findings.len(), "item"), ds::GRAY_1000)
-        } else {
-            ("Nothing".to_string(), ds::GRAY_700)
-        }
-    } else {
-        (String::new(), ds::GRAY_700)
-    };
+    let click = opens.then(|| action(move |app: &mut App| flip(&mut app.store.mole.open, t)));
+    let (figure, ink) = job_figure(m, t, running);
+    let tip = job_tip(report, &figure);
     let cells = vec![Cell::Text(figure, ink, FIGURE_W)];
-    let row = Row { key: format!("mole.job.{}", t.raw()), lead: Lead::Symbol(t.symbol()), name: t.title(), aside: t.detail().into(), cells, trailing: TRAILING, tip: Some(tip), click, ..Default::default() };
-    let figure_x = table_row(ui, row, x, y, w);
-    if opens {
-        chevron(ui, open, figure_x + FIGURE_W + 11.0, mid, ds::GRAY_900);
+    let row = Row { key: format!("mole.job.{}", t.raw()), lead: Lead::Symbol(t.symbol()), name: t.title(), aside: t.detail().into(), cells, tip, click, ..Default::default() };
+    let (ix, iw) = opening_row(ui, row, opens.then_some(open), x, y, w);
+    job_button(m, ui, t, running, opens, icon_slot(x, w, mid, 0));
+    let mut h = LIST_ROW;
+    h += progress_or_result(ui, m, &work, t.raw(), ix, y + h, iw);
+    if open && let Some(r) = report {
+        h += findings(ui, r, ix, y + h, iw);
     }
-    // A picker job with nothing found has nothing to run.
-    let runnable = !matches!(t, Task::Installer | Task::Slim) || opens;
-    let slot = icon_slot(x, w, mid, 0);
+    h
+}
+
+/// A job's figure and its ink: what it is doing, or what its dry run found.
+fn job_figure(m: &MoleModel, t: Task, running: bool) -> (String, Color) {
+    if running {
+        return ("Running".to_string(), ds::GRAY_900);
+    }
+    if m.dry_runs.is_asking(t) {
+        return ("Checking".to_string(), ds::GRAY_900);
+    }
+    let Some(r) = m.dry_runs.report(t) else { return (String::new(), ds::GRAY_700) };
+    if r.bytes > 0 {
+        (fmt::storage(r.bytes), ds::GRAY_1000)
+    } else if r.changes > 0 {
+        (plural(r.changes, "change"), ds::GRAY_1000)
+    } else if !r.findings.is_empty() {
+        (plural(r.findings.len(), "item"), ds::GRAY_1000)
+    } else {
+        ("Nothing found".to_string(), ds::GRAY_700)
+    }
+}
+
+/// Mole's own summary, in Velm's sizes, only when it says more than the figure: with nothing
+/// found, "Nothing to clean" would only repeat the row.
+fn job_tip(report: Option<&Report>, figure: &str) -> Option<String> {
+    report.filter(|r| r.bytes > 0 || r.changes > 0 || !r.findings.is_empty()).map(|r| sizes(&r.summary)).filter(|s| **s != *figure).map(|s| {
+        // Mole writes its summary as a sentence; after the colon it reads on in lower case.
+        let s = if s.chars().nth(1).is_some_and(char::is_lowercase) { text::decapitalized(&s) } else { s };
+        format!("Mole's preview: {s}")
+    })
+}
+
+/// A job's button at its row's end: stop while it runs, otherwise run it.
+fn job_button(m: &MoleModel, ui: &mut Ui, t: Task, running: bool, opens: bool, slot: Rect) {
     if running {
         icon_button(ui, &format!("mole.stop.{}", t.raw()), slot, "stop.circle", "Stop", Some(action(|app: &mut App| {
             if let Some(r) = &app.store.mole.run {
                 r.stop.stop();
             }
         })));
-    } else {
-        let can = !busy && runnable && !m.dry_runs.is_asking(t);
-        icon_button(ui, &format!("mole.run.{}", t.raw()), slot, "play.fill", &format!("Run {}", t.title()), can.then(|| action(move |app: &mut App| run_job(app, t))));
+        return;
     }
-
-    let (ix, iw) = (x + 30.0, figure_x + FIGURE_W - x - 30.0);
-    let mut h = LIST_ROW;
-    if running {
-        h += quiet_line(ui, m.progress(), ix, y + h, iw) + 6.0;
-    } else if let Some(r) = m.results.get(&work) {
-        h += result_note(ui, t.raw(), r, ix, y + h, iw);
-    }
-    if open && let Some(r) = report {
-        h += findings(ui, r, ix, y + h, iw);
-    }
-    h
+    // A picker job with nothing found has nothing to run.
+    let runnable = !matches!(t, Task::Installer | Task::Slim) || opens;
+    let can = !m.busy() && runnable && !m.dry_runs.is_asking(t);
+    icon_button(ui, &format!("mole.run.{}", t.raw()), slot, "play.fill", match t {
+        Task::Purge => "Remove project artifacts",
+        Task::Installer => "Remove installer files",
+        _ => t.title(),
+    }, can.then(|| action(move |app: &mut App| run_job(app, t))));
 }
 
 /// What a dry run found, under its job: grouped as Mole groups it, a size where it gives one.
@@ -596,7 +675,7 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
     let list = m.apps.get().map_or(&[][..], Vec::as_slice);
     let title = match m.apps.get() {
-        Some(a) if !a.is_empty() => format!("Uninstall apps · {} · {}", a.len(), fmt::storage(a.iter().map(velm_core::mole::App::bytes).sum())),
+        Some(a) if !a.is_empty() => format!("Uninstall apps · {}, {}", plural(a.len(), "app"), fmt::storage(a.iter().map(velm_core::mole::App::bytes).sum())),
         _ => "Uninstall apps".to_string(),
     };
     let head = table_head(ui, &title, None, x, cy, w);
@@ -607,27 +686,22 @@ fn apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     cy += head;
     if let Some((_, r)) = &m.removed {
-        cy += result_note(ui, "removed", r, x + 30.0, cy, w - 30.0);
+        cy += result_note(ui, "removed", r, x + INDENT, cy, w - INDENT);
     }
     let Some(apps) = m.apps.get() else {
-        return cy - y + quiet_row(ui, if m.apps.is_reading() { "Asking Mole for your apps" } else { "Mole didn't list your apps" }, x, cy, w);
+        return cy - y + quiet_row(ui, if m.apps.is_reading() { "Listing your apps" } else { "Mole couldn't list your apps" }, x, cy, w);
     };
     let f = m.filter.to_lowercase();
     let mut shown: Vec<&mole::App> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.bundle_id.as_deref().unwrap_or("").to_lowercase().contains(&f)).collect();
     if shown.is_empty() {
-        return cy - y + quiet_row(ui, if f.is_empty() { "No apps Mole can remove" } else { "No app matches" }, x, cy, w);
+        return cy - y + quiet_row(ui, if f.is_empty() { "No apps Mole can remove" } else { "No matching apps" }, x, cy, w);
     }
     shown.sort_by_key(|a| std::cmp::Reverse(a.bytes()));
     let hidden = if f.is_empty() && !m.show_all { shown.len().saturating_sub(FIRST_APPS) } else { 0 };
-    for (i, a) in shown.iter().take(shown.len() - hidden).enumerate() {
-        if i > 0 {
-            cy += ROW_GAP;
-        }
-        cy += app_row(app, ui, a, x, cy, w);
-    }
+    cy += stacked(ui, shown.iter().take(shown.len() - hidden), cy, |ui, a, cy| app_row(app, ui, a, x, cy, w));
     if hidden > 0 || (m.show_all && f.is_empty() && shown.len() > FIRST_APPS) {
         cy += ROW_GAP;
-        show_more_in(ui, "mole.all", shown.len(), hidden == 0, Rect::new(x + 30.0, cy, w - 30.0, LIST_ROW), action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all));
+        show_more_in(ui, "mole.all", shown.len(), hidden == 0, Rect::new(x + INDENT, cy, w - INDENT, LIST_ROW), action(|app: &mut App| app.store.mole.show_all = !app.store.mole.show_all));
         cy += LIST_ROW;
     }
     cy - y
@@ -639,7 +713,6 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     let work = Work::Uninstall(a.path.clone());
     let open = m.chosen_app.as_deref() == Some(a.path.as_str());
     let busy = m.is_running(&work);
-    let mid = y + LIST_ROW / 2.0;
     let ac = a.clone();
     let size = if busy {
         "Uninstalling".to_string()
@@ -650,17 +723,10 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     };
     let cells = vec![Cell::Text(size, if busy { ds::GRAY_700 } else { ds::GRAY_900 }, FIGURE_W)];
     let click = Some(action(move |app: &mut App| choose(app, &ac)));
-    let row = Row { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, trailing: TRAILING, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
-    let size_x = table_row(ui, row, x, y, w);
-    chevron(ui, open, size_x + FIGURE_W + 11.0, mid, ds::GRAY_900);
-
-    let (ix, iw) = (x + 30.0, size_x + FIGURE_W - x - 30.0);
+    let row = Row { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
+    let (ix, iw) = opening_row(ui, row, Some(open), x, y, w);
     let mut cy = y + LIST_ROW;
-    if busy {
-        cy += quiet_line(ui, m.progress(), ix, cy, iw) + 6.0;
-    } else if let Some(r) = m.results.get(&work) {
-        cy += result_note(ui, &a.path, r, ix, cy, iw);
-    }
+    cy += progress_or_result(ui, m, &work, &a.path, ix, cy, iw);
     if open && !busy {
         cy += plan(app, ui, a, ix, cy, iw);
     }
@@ -681,12 +747,9 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     }
     for item in plan.files.iter().chain(&plan.personal_data) {
         ui.hit(id(&format!("mole.item.{}", item.path)), Rect::new(x, cy, w, LINE), None);
-        ui.tip(&if item.selected { item.path.clone() } else { format!("{}\nKept: Mole leaves personal data like this in place", item.path) });
+        ui.tip(&if item.selected { item.path.clone() } else { format!("{}\nMole keeps personal data like this", item.path) });
         let ip = item.path.clone();
-        ui.menu(action(move |_| {
-            let ip = ip.clone();
-            crate::app::popup_menu(vec![("Show in Finder".into(), Some(action(move |_| crate::app::reveal_in_finder(&ip))))]);
-        }));
+        ui.menu(action(move |_| crate::app::popup_menu(vec![reveal_entry("Show in Finder", &ip)])));
         let ink = if item.selected { ds::GRAY_1000 } else { ds::GRAY_700 };
         let name = if item.selected { fmt::abbreviate_home(&item.path) } else { format!("{} (kept)", fmt::abbreviate_home(&item.path)) };
         cy += detail_line(ui, &name, ink, item.size.as_deref().unwrap_or(""), Truncate::Middle, x, cy, w);
@@ -697,11 +760,11 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     let items = plural(count, "item");
     let bw = button_width(ui, "Uninstall");
     let sh = size::TINY;
-    ui.p.text_in(&format!("{items}, {}, go to the Trash", fmt::storage(bytes)), Typo::LABEL_13, ds::GRAY_900, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
+    ui.p.text_in(&format!("{items} ({}) will be moved to the Trash", fmt::storage(bytes)), Typo::LABEL_13, ds::GRAY_900, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
     let (ac, p) = (a.clone(), path(app).unwrap_or_default());
     button(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, sh), "Uninstall", !m.busy(), Some(action(move |_| {
         let (ac, p) = (ac.clone(), p.clone());
-        let message = format!("Mole moves {} and {items}, {}, to the Trash. If the app is open, it is quit first.", ac.name, fmt::storage(bytes));
+        let message = format!("Mole moves {} and {items} ({}) to the Trash. If the app is open, Mole quits it first.", ac.name, fmt::storage(bytes));
         crate::app::confirm_then(&format!("Uninstall {}?", ac.name), &message, "Move to Trash", move |app| {
             app.store.mole.removed = None;
             start(app, Work::Uninstall(ac.path.clone()), Job::uninstall(std::slice::from_ref(&ac), &p));
@@ -727,7 +790,7 @@ fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
         }
     }));
     button(ui, "mole.update", r, &label, click.is_some(), click);
-    ui.tip(&format!("Mole {version} is out. Velm updates it here."));
+    ui.tip(&format!("Mole {version} is available. Velm can install it for you."));
     // Beside it: what Mole is doing, or why the last try failed.
     let (aside, ink) = if updating {
         (bare(m.progress()), ds::GRAY_900)
@@ -758,10 +821,10 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let installing = m.is_running(&Work::Install);
     let mut cy = y;
-    cy += verdict(ui, "Mole isn't installed", "Velm cleans with Mole, the free, open-source cleaner by tw93", role::QUIET, ds::GRAY_900, None, x, cy, w);
+    cy += verdict(ui, "Mole isn't installed", "Velm uses Mole, a free, open-source cleaner by tw93, to clean your Mac", role::QUIET, ds::GRAY_900, None, x, cy, w);
     cy += metrics::SECTION_GAP;
     let ix = x + 22.0;
-    let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's own installer, from GitHub" };
+    let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's installer from GitHub" };
     let label = if installing { "Installing" } else { "Install Mole" };
     let w1 = button_width(ui, label);
     button(ui, "mole.install", Rect::new(ix, cy, w1, size::SMALL), label, !m.busy(), Some(action(|app: &mut App| start(app, Work::Install, Job::install()))));
@@ -770,11 +833,7 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     lx += link_at(ui, "mole.check.install", "Check again", Typo::LABEL_14, Rect::new(lx, cy, 0.0, size::SMALL), None, Some(action(refresh))) + 16.0;
     link_at(ui, "mole.about", "About Mole", Typo::LABEL_14, Rect::new(lx, cy, 0.0, size::SMALL), Some(mole::HOMEPAGE), Some(action(|_| crate::app::open_url(mole::HOMEPAGE))));
     cy += size::SMALL + 10.0;
-    if installing {
-        cy += quiet_line(ui, m.progress(), ix, cy, w - 22.0) + 6.0;
-    } else if let Some(r) = m.results.get(&Work::Install) {
-        cy += result_note(ui, "install", r, ix, cy, w - 22.0);
-    }
+    cy += progress_or_result(ui, m, &Work::Install, "install", ix, cy, w - 22.0);
     cy - y
 }
 

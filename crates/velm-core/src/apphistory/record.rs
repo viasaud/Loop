@@ -23,13 +23,13 @@ pub struct Values {
 }
 
 fn f32_at(b: &[u8], at: usize) -> f32 {
-    f32::from_bits(u32::from_le_bytes(b[at..at + 4].try_into().unwrap()))
+    f32::from_bits(u32::from_le_bytes(crate::sys::rd(b, at)))
 }
 fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    u32::from_le_bytes(crate::sys::rd(b, at))
 }
 pub(super) fn ts_at(b: &[u8], at: usize) -> f64 {
-    f64::from_bits(u64::from_le_bytes(b[at..at + 8].try_into().unwrap()))
+    f64::from_bits(u64::from_le_bytes(crate::sys::rd(b, at)))
 }
 
 /// Each filled slot of the record that starts at `start`, read in place.

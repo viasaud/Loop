@@ -179,17 +179,7 @@ impl Value {
                     Value::Int(v)
                 }
             } else if t == CFDictionaryGetTypeID() {
-                let n = CFDictionaryGetCount(cf).max(0) as usize;
-                let mut keys = vec![std::ptr::null(); n];
-                let mut values = vec![std::ptr::null(); n];
-                CFDictionaryGetKeysAndValues(cf, keys.as_mut_ptr(), values.as_mut_ptr());
-                let mut dict = Dict::with_capacity(n);
-                for i in 0..n {
-                    if CFGetTypeID(keys[i]) == CFStringGetTypeID() {
-                        dict.insert(read_string(keys[i]), Value::from_cf(values[i]));
-                    }
-                }
-                Value::Dict(dict)
+                Value::Dict(dict_pairs(cf).into_iter().filter_map(|(k, v)| if let Value::Str(k) = k { Some((k, v)) } else { None }).collect())
             } else if t == CFArrayGetTypeID() {
                 let n = CFArrayGetCount(cf).max(0);
                 Value::Array((0..n).map(|i| Value::from_cf(CFArrayGetValueAtIndex(cf, i))).collect())

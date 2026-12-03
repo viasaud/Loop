@@ -3,8 +3,7 @@
 //! and a run that asks something unexpected stopped before it changes anything.
 
 use super::{environment, homebrew, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
-use crate::sys;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -156,10 +155,10 @@ impl Outcome {
                 let l = self.last_lines(3);
                 if l.is_empty() { "Mole stopped with an error".into() } else { l }
             }
-            Ended::Cancelled => "Cancelled: no password was given".into(),
+            Ended::Cancelled => "Cancelled because no password was entered".into(),
             Ended::Stopped => "Stopped".into(),
             Ended::Refused(why) => why.clone(),
-            Ended::Stuck => "Mole waited for an answer Velm doesn't know, so it was stopped".into(),
+            Ended::Stuck => "Mole asked a question Velm can't answer, so Velm stopped it".into(),
             Ended::TimedOut => "Mole took too long and was stopped".into(),
             Ended::NotStarted => "Mole couldn't be started".into(),
         }
@@ -208,51 +207,91 @@ fn next_prompt<'a>(fresh: &str, step: Option<&'a Rule>, always: &'a [Rule]) -> O
     best
 }
 
-/// Runs a job on a pseudo-terminal (through `script`), so Mole behaves as it does for a person,
-/// and answers its prompts as the job says: keys, a checked Enter, or a password asked for in
-/// Velm's window. `progress` hears the line Mole is on; `password` gets whether the last one was
-/// wrong, and returns None to cancel.
+type Captured = Arc<Mutex<Vec<u8>>>;
+
+/// Starts the job under `script` with its input piped, and everything it prints (both streams)
+/// gathered into one buffer by reader threads. None when it can't be started.
 // Its own child process: Mole is driven on a pseudo-terminal, answered as it asks, for as long
 // as the person's job takes, which `sys::run_tool`'s timeout would cut short.
 #[allow(clippy::disallowed_methods)]
-pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), password: &mut dyn FnMut(bool) -> Option<String>) -> Outcome {
+fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::ChildStdin, Captured)> {
     let mut command = Command::new("/usr/bin/script");
     command.args(["-q", "/dev/null", &job.program]).args(&job.args);
     environment(&mut command, "xterm-256color");
     // sudo's prompt in English, whatever the Mac's language, so Velm can recognise it.
     command.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let Ok(mut child) = command.spawn() else { return Outcome { ended: Ended::NotStarted, text: String::new() } };
-    let (Some(mut input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+    let mut child = command.spawn().ok()?;
+    let (Some(input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
-        return Outcome { ended: Ended::NotStarted, text: String::new() };
+        return None;
     };
-    let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
-    for mut stream in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
-        let b = buffer.clone();
-        sys::spawn("velm.mole.output", move || {
-            let mut chunk = [0u8; 4096];
-            while let Ok(n) = stream.read(&mut chunk) {
-                if n == 0 {
-                    break;
-                }
-                b.lock().unwrap().extend_from_slice(&chunk[..n]);
-            }
-        });
-    }
-    // Escape codes removed, carriage returns kept as line breaks.
-    let text = || -> String {
-        let raw = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
-        strip_escapes(&raw).replace('\r', "\n")
-    };
-    let running = |c: &mut std::process::Child| matches!(c.try_wait(), Ok(None));
-    // Mole clears typed-ahead keys just before it reads, so each key waits for it to.
-    let press = |input: &mut std::process::ChildStdin, key: &str| {
-        std::thread::sleep(Duration::from_millis(400));
-        let _ = input.write_all(key.as_bytes());
-        let _ = input.flush();
-    };
+    let buffer = Captured::default();
+    super::collect("velm.mole.output", out, buffer.clone());
+    super::collect("velm.mole.output", err, buffer.clone());
+    Some((child, input, buffer))
+}
 
+/// Mole's output so far: escape codes removed, carriage returns kept as line breaks.
+fn captured_text(buffer: &Captured) -> String {
+    let raw = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
+    strip_escapes(&raw).replace('\r', "\n")
+}
+
+fn running(child: &mut std::process::Child) -> bool {
+    matches!(child.try_wait(), Ok(None))
+}
+
+/// Mole clears typed-ahead keys just before it reads, so each key waits for it to.
+fn press(input: &mut std::process::ChildStdin, key: &str) {
+    std::thread::sleep(Duration::from_millis(400));
+    let _ = input.write_all(key.as_bytes());
+    let _ = input.flush();
+}
+
+/// Answers one prompt; `before` is the output ahead of it. Err is how the job ends instead.
+fn answer(input: &mut std::process::ChildStdin, reply: &Reply, before: &str, password: &mut dyn FnMut(bool) -> Option<String>) -> Result<(), Ended> {
+    match reply {
+        Reply::Keys(keys) => {
+            for k in keys {
+                press(input, k);
+            }
+        }
+        Reply::ConfirmIf(expected) => {
+            if !prompt_line(before).contains(expected.as_str()) {
+                return Err(Ended::Refused("Mole's plan didn't match what you approved, so nothing was changed".into()));
+            }
+            press(input, ENTER);
+        }
+        Reply::Password => {
+            let p = password(before.contains("Sorry, try again")).ok_or(Ended::Cancelled)?;
+            let _ = input.write_all(format!("{p}\n").as_bytes());
+            let _ = input.flush();
+        }
+    }
+    Ok(())
+}
+
+/// Asks a job still running to stop: Escape, then a hang-up (Mole cancels cleanly on either),
+/// then SIGTERM if it is still there. Returns its exit code, or -1.
+fn stop_child(child: &mut std::process::Child, input: &mut std::process::ChildStdin) -> i32 {
+    if running(child) {
+        let _ = input.write_all(ESCAPE.as_bytes());
+        let _ = input.write_all(&[0x03]);
+        std::thread::sleep(Duration::from_millis(400));
+        if running(child) {
+            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+        }
+    }
+    child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)
+}
+
+/// Runs a job on a pseudo-terminal (through `script`), so Mole behaves as it does for a person,
+/// and answers its prompts as the job says: keys, a checked Enter, or a password asked for in
+/// Velm's window. `progress` hears the line Mole is on; `password` gets whether the last one was
+/// wrong, and returns None to cancel.
+pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), password: &mut dyn FnMut(bool) -> Option<String>) -> Outcome {
+    let Some((mut child, mut input, buffer)) = spawn_captured(job) else { return Outcome { ended: Ended::NotStarted, text: String::new() } };
     let started = Instant::now();
     let mut scanned = 0usize;
     let mut step = 0usize;
@@ -262,7 +301,7 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
     let mut said = String::new();
     while running(&mut child) {
         std::thread::sleep(Duration::from_millis(150));
-        let t = text();
+        let t = captured_text(&buffer);
         if t.len() != last_len {
             last_len = t.len();
             last_change = Instant::now();
@@ -285,29 +324,9 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
         }
         let fresh = &t[scanned..];
         if let Some((at, rule, is_step)) = next_prompt(fresh, job.steps.get(step), &job.always) {
-            match &rule.reply {
-                Reply::Keys(keys) => {
-                    for k in keys {
-                        press(&mut input, k);
-                    }
-                }
-                Reply::ConfirmIf(expected) => {
-                    if !prompt_line(&fresh[..at]).contains(expected.as_str()) {
-                        ended = Some(Ended::Refused("Mole's plan didn't match what was approved, so nothing was changed".into()));
-                        break;
-                    }
-                    press(&mut input, ENTER);
-                }
-                Reply::Password => {
-                    let wrong = fresh[..at].contains("Sorry, try again");
-                    if let Some(p) = password(wrong) {
-                        let _ = input.write_all(format!("{p}\n").as_bytes());
-                        let _ = input.flush();
-                    } else {
-                        ended = Some(Ended::Cancelled);
-                        break;
-                    }
-                }
+            if let Err(why) = answer(&mut input, &rule.reply, &fresh[..at], password) {
+                ended = Some(why);
+                break;
             }
             if is_step {
                 step += 1;
@@ -321,16 +340,7 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
             break;
         }
     }
-    if running(&mut child) {
-        // Escape, then a hang-up: Mole cancels cleanly on either.
-        let _ = input.write_all(ESCAPE.as_bytes());
-        let _ = input.write_all(&[0x03]);
-        std::thread::sleep(Duration::from_millis(400));
-        if running(&mut child) {
-            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-        }
-    }
-    let status = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    let status = stop_child(&mut child, &mut input);
     std::thread::sleep(Duration::from_millis(50));
-    Outcome { ended: ended.unwrap_or(Ended::Finished(status)), text: plain(&text()) }
+    Outcome { ended: ended.unwrap_or(Ended::Finished(status)), text: plain(&captured_text(&buffer)) }
 }

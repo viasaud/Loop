@@ -50,8 +50,8 @@ impl ItemState {
     pub fn label(self) -> &'static str {
         match self {
             ItemState::On => "On",
-            ItemState::OffInSettings => "Off in System Settings",
-            ItemState::NotInUse => "Not in use",
+            ItemState::OffInSettings => "Turned off in System Settings",
+            ItemState::NotInUse => "Not set to run",
             ItemState::Disabled => "Turned off",
         }
     }

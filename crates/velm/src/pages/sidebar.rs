@@ -6,8 +6,8 @@ use crate::store::page_symbol;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, material, role, severity_color, size, Typo};
-use crate::ui::widgets::{dot, icon_only_button, nav_head, nav_row, rule, NAV_ICON_MID, NAV_PAD, NAV_ROW, NAV_TEXT_X};
+use crate::ui::theme::{ds, icon, severity_color, size, Typo};
+use crate::ui::widgets::{icon_only_button, state_mark, nav_head, nav_row, rule, NAV_ICON_MID, NAV_PAD, NAV_ROW, NAV_TEXT_X};
 use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
@@ -68,13 +68,13 @@ const ROW_X: f64 = 8.0;
 
 pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
-        // Geist's secondary background beside the page's own, a divider between them.
+        // Geist's secondary background, which runs on around the page's panel as the window's
+        // frame (`app::PAGE_INSET`): the panel's own border divides them.
         ui.p.fill_rect(bounds, ds::BACKGROUND_200);
-        ui.p.vline(bounds.max_x() - 1.0, bounds.y, bounds.h, material::DIVIDER);
     }
     let store = &app.store;
     let x = ROW_X;
-    let w = bounds.w - ROW_X * 2.0 - 1.0;
+    let w = bounds.w - ROW_X * 2.0;
     let current = store.page;
     let page_row = |ui: &mut Ui, y: f64, page: Page, value: &str, symbol: Option<&str>| {
         let r = Rect::new(x, y, w, NAV_ROW);
@@ -97,7 +97,7 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     let fy = bounds.max_y() - 44.0;
     let sy = (fy - 8.0 - NAV_ROW).max(y + 8.0);
     if !ui.dry() {
-        ui.p.fill_rect(Rect::new(0.0, sy - 8.0, bounds.w - 1.0, bounds.max_y() - sy + 8.0), ds::BACKGROUND_200);
+        ui.p.fill_rect(Rect::new(0.0, sy - 8.0, bounds.w, bounds.max_y() - sy + 8.0), ds::BACKGROUND_200);
     }
     page_row(ui, sy, Page::Settings, "", None);
     footer(app, ui, bounds, fy);
@@ -109,11 +109,18 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
 fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
     let store = &app.store;
     let paused = store.paused;
-    rule(ui, 0.0, fy, bounds.w - 1.0);
-    // On the rows' grid: the dot centred under their icons, the words on their names' edge, the
-    // button ending where their figures end.
-    let (icon_mid, name_x, right) = (ROW_X + NAV_ICON_MID, ROW_X + NAV_TEXT_X, bounds.w - 1.0 - ROW_X - NAV_PAD);
-    dot(ui, Point::new(icon_mid, fy + 22.0), if paused { None } else { Some(role::state(severity_color(store.health.severity))) });
+    rule(ui, 0.0, fy, bounds.w);
+    // On the rows' grid: the state's icon centred under their icons, the words on their names'
+    // edge, the button ending where their figures end. The icon says the state in its colour and
+    // its shape: a check while all is well, a warning sign while an alert is open, a stop while
+    // readings are paused.
+    let (icon_mid, name_x, right) = (ROW_X + NAV_ICON_MID, ROW_X + NAV_TEXT_X, bounds.w - ROW_X - NAV_PAD);
+    let at = Point::new(icon_mid, fy + 22.0);
+    if paused {
+        ui.p.symbol("stop.circle", icon::SIZE, ds::GRAY_700, at);
+    } else {
+        state_mark(ui, at, severity_color(store.health.severity), icon::SIZE);
+    }
     let br = Rect::new(right - size::TINY, fy + 22.0 - size::TINY / 2.0, size::TINY, size::TINY);
     let hr = Rect::new(name_x, fy + 8.0, br.x - 8.0 - name_x, 28.0);
     let worst = store.insights.iter().filter(|i| i.severity >= Severity::Warning).max_by_key(|i| i.severity).map(|i| (i.id.clone(), i.app_id.clone()));
@@ -128,7 +135,7 @@ fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
     let headline = if paused { "Readings paused" } else { store.health.headline.as_str() };
     ui.p.text_in(headline, Typo::LABEL_14.strong(), ds::GRAY_1000, hr, Align::Left, Truncate::Tail);
     icon_only_button(ui, "sidebar.pause", br, if paused { "play.fill" } else { "pause.fill" }, Some(action(|app: &mut App| app.toggle_pause())));
-    ui.tip(if paused { "Resume readings" } else { "Pause readings" });
+    ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }
 
 /// Up and down walk the pages from the keyboard, instantly.

@@ -5,15 +5,19 @@
 //!   Home, End, Return or Space, Escape), and closes when an item is chosen, on Escape, or on a
 //!   click anywhere else, which a catcher view under it swallows.
 //! - A tooltip opens 150 ms after the pointer comes to rest on a region that has one, above it
-//!   (below when there is no room), and closes as soon as the pointer leaves the region or
-//!   clicks. It never takes the pointer.
+//!   (below when there is no room), centred on it, or on the pointer's place along a region
+//!   wider than the tooltip, and closes as soon as the pointer leaves the region or clicks. It
+//!   never takes the pointer.
 //!
 //! Its canvas is only as big as the menu or tooltip and its shadow, and is let go when closed.
+//! A menu or tooltip fades in, moving a few points from the side it opens from, and fades out
+//! (`ui::motion`); one tooltip passing to the next moves at once.
 
 use super::{dispatch_after, post, with, App};
 use crate::ui::canvas::{CanvasView, CatcherView, Surface};
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
+use crate::ui::motion;
 use crate::ui::paint::{line_height, Align, Path, Truncate};
 use crate::ui::theme::{ds, icon, material, Typo};
 use crate::ui::widgets::{material_border, popover_surface};
@@ -164,20 +168,29 @@ impl App {
         if let Overlay::Tip { region: r, .. } = &self.overlay && *r == region {
             return;
         }
-        let Some(anchor) = self.to_window(surface, rect) else { return };
         let showing = matches!(self.overlay, Overlay::Tip { .. });
         let show = move |app: &mut App| {
-            let still = app.surfaces.get(&surface).is_some_and(|s| s.top == Some(region));
-            if still && !matches!(app.overlay, Overlay::Menu { .. }) {
-                app.overlay = Overlay::Tip { text: tip.clone(), anchor, region };
-                app.place_overlay();
+            let Some(state) = app.surfaces.get(&surface).filter(|s| s.top == Some(region)) else { return };
+            let mouse = state.mouse;
+            if matches!(app.overlay, Overlay::Menu { .. }) {
+                return;
             }
+            let Some(anchor) = app.tip_anchor(surface, rect, mouse, &tip) else { return };
+            app.overlay = Overlay::Tip { text: tip.clone(), anchor, region };
+            app.place_overlay();
         };
         if showing {
             show(self);
         } else {
             dispatch_after(TIP_DELAY, move || post(move |app| show(app)));
         }
+    }
+
+    /// What a tooltip points at, in the window's flipped space: its region when the tooltip is
+    /// as wide as it or wider, so it centres on it as Geist's does; in a wider region (a row
+    /// across the page) the pointer's place along it, where the eye is, not the row's middle.
+    fn tip_anchor(&self, surface: Surface, rect: Rect, mouse: Option<Point>, tip: &str) -> Option<Rect> {
+        self.to_window(surface, narrow_to_pointer(rect, mouse, tip_size(tip).0))
     }
 
     /// The pointer left any region with a tooltip, or clicked.
@@ -190,16 +203,21 @@ impl App {
     /// Puts the overlay's canvas where what floats is, the right size, or takes it away.
     pub(super) fn place_overlay(&mut self) {
         let Some(h) = self.content_height() else { return };
+        // Where it is, whether it is a tooltip, and where it comes in from: a menu from the
+        // pointer's side, a tooltip from its region's.
         let frame = match &self.overlay {
             Overlay::Closed => None,
             Overlay::Menu { entries, at, .. } => {
                 let (w, mh) = menu_size(&|t| text_width(t, Typo::LABEL_14), entries);
-                Some((Rect::new(at.x, at.y, w, mh).inset(-MENU_MARGIN, -MENU_MARGIN), false))
+                let pointer_y = self.window.as_ref().map_or(at.y, |w| h - w.window.mouseLocationOutsideOfEventStream().y);
+                let from_y = if at.y + 1.0 < pointer_y { motion::MENU_TRAVEL } else { -motion::MENU_TRAVEL };
+                Some((Rect::new(at.x, at.y, w, mh).inset(-MENU_MARGIN, -MENU_MARGIN), false, from_y))
             }
             Overlay::Tip { text, anchor, .. } => {
                 let (tw, th) = tip_size(text);
-                let (r, _) = tip_panel(*anchor, tw, th, self.window_width());
-                Some((Rect::new(r.x, r.y - STEM_H, r.w, r.h + STEM_H * 2.0).inset(-TIP_MARGIN, -TIP_MARGIN), true))
+                let (r, above) = tip_panel(*anchor, tw, th, self.window_width());
+                let from_y = if above { motion::TIP_TRAVEL } else { -motion::TIP_TRAVEL };
+                Some((Rect::new(r.x, r.y - STEM_H, r.w, r.h + STEM_H * 2.0).inset(-TIP_MARGIN, -TIP_MARGIN), true, from_y))
             }
         };
         let Some(w) = self.window.as_mut() else { return };
@@ -207,7 +225,12 @@ impl App {
         match frame {
             None => {
                 if let Some(v) = w.overlay.take() {
-                    v.removeFromSuperview();
+                    v.vanish();
+                    let gone = Retained::as_ptr(&v) as usize;
+                    if let Some(older) = w.leaving.replace(v) {
+                        older.removeFromSuperview();
+                    }
+                    dispatch_after(motion::VANISH, move || post(move |app| app.drop_leaving(gone)));
                 }
                 if let Some(c) = w.catcher.take() {
                     c.removeFromSuperview();
@@ -218,9 +241,13 @@ impl App {
                 // The keyboard goes back to the page.
                 w.window.makeFirstResponder(Some(&*w.page));
             }
-            Some((r, is_tip)) => {
+            Some((r, is_tip, from_y)) => {
                 let mtm = w.window.mtm();
-                let view = w.overlay.get_or_insert_with(|| CanvasView::new(mtm, Surface::Overlay)).clone();
+                let view = w.overlay.get_or_insert_with(|| {
+                    let view = CanvasView::new(mtm, Surface::Overlay);
+                    view.appear_from(from_y);
+                    view
+                }).clone();
                 if unsafe { view.superview() }.is_none() {
                     content.addSubview(&view);
                 }
@@ -241,6 +268,15 @@ impl App {
                 }
                 view.setNeedsDisplay(true);
             }
+        }
+    }
+
+    /// Takes away the menu or tooltip that has faded out, `gone`, unless a later one closing
+    /// already took its place.
+    fn drop_leaving(&mut self, gone: usize) {
+        let Some(w) = self.window.as_mut() else { return };
+        if w.leaving.as_ref().is_some_and(|v| Retained::as_ptr(v) as usize == gone) && let Some(v) = w.leaving.take() {
+            v.removeFromSuperview();
         }
     }
 
@@ -280,6 +316,15 @@ impl App {
             }
         }
         true
+    }
+}
+
+/// A region a tooltip `tip_w` wide points at: the whole of it, or in a wider one only the
+/// pointer's place along it (see `App::tip_anchor`).
+fn narrow_to_pointer(rect: Rect, mouse: Option<Point>, tip_w: f64) -> Rect {
+    match mouse {
+        Some(m) if rect.w > tip_w => Rect::new(m.x.clamp(rect.x, rect.max_x()), rect.y, 0.0, rect.h),
+        _ => rect,
     }
 }
 
@@ -394,3 +439,22 @@ pub fn dismiss_overlay() {
 /// The overlay canvas, handed back to whoever owns the window when it is let go.
 pub type OverlayView = Retained<CanvasView>;
 pub type Catcher = Retained<CatcherView>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tip_centres_on_a_narrow_region_and_follows_the_pointer_along_a_wide_one() {
+        let button = Rect::new(100.0, 50.0, 60.0, 28.0);
+        let tip = narrow_to_pointer(button, Some(Point::new(110.0, 60.0)), 120.0);
+        assert_eq!(tip, button);
+        let row = Rect::new(0.0, 200.0, 800.0, 40.0);
+        let tip = narrow_to_pointer(row, Some(Point::new(90.0, 210.0)), 120.0);
+        assert_eq!((tip.mid_x(), tip.y, tip.h), (90.0, 200.0, 40.0));
+        let (panel, above) = tip_panel(tip, 120.0, 30.0, 900.0);
+        assert!(above);
+        assert_eq!(panel.mid_x(), 90.0);
+        assert_eq!(panel.max_y(), 200.0 - TIP_GAP - STEM_H);
+    }
+}
