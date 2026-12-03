@@ -40,30 +40,6 @@
               0
             ]
           }
-        },
-        {
-          "glass" : true,
-          "image-name" : "lines.svg",
-          "name" : "lines",
-          "position" : {
-            "scale" : 1.1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
-        },
-        {
-          "glass" : true,
-          "image-name" : "border.svg",
-          "name" : "border",
-          "position" : {
-            "scale" : 1.1,
-            "translation-in-points" : [
-              0,
-              0
-            ]
-          }
         }
       ],
       "lighting" : "individual",
