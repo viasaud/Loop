@@ -442,6 +442,18 @@ impl App {
         self.refresh();
     }
 
+    /// ⌘Q: looks like quitting (the window, the Dock icon and the menus go, and the app before
+    /// takes over) while Velm keeps running in the menu bar. Opening the window brings the Dock
+    /// icon back.
+    pub fn close_window(&mut self) {
+        if let Some(w) = self.window.as_ref().filter(|w| w.window.isVisible()) {
+            w.window.performClose(None);
+        }
+        let ns_app = NSApplication::sharedApplication(self.mtm);
+        ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        ns_app.deactivate();
+    }
+
     /// Moves the keyboard from the Apps search into its list, opening the first row if none is.
     pub fn focus_apps_list(&mut self) {
         if self.store.page != Page::Apps {

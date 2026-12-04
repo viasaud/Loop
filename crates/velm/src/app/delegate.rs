@@ -155,6 +155,11 @@ define_class!(
             post(App::show_window);
         }
 
+        #[unsafe(method(closeMainWindow:))]
+        fn close_main_window(&self, _sender: Option<&AnyObject>) {
+            post(App::close_window);
+        }
+
         #[unsafe(method(statusClicked:))]
         fn status_clicked(&self, _sender: Option<&AnyObject>) {
             with(App::status_clicked);

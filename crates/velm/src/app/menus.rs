@@ -147,7 +147,10 @@ impl App {
         add(&app_menu, "Hide Others", Some(sel!(hideOtherApplications:)), "h").setKeyEquivalentModifierMask(command_option);
         add(&app_menu, "Show All", Some(sel!(unhideAllApplications:)), "");
         separator(&app_menu);
-        add(&app_menu, "Quit Velm", Some(sel!(terminate:)), "q");
+        // ⌘Q closes the window and takes Velm out of the Dock, leaving the menu bar item running,
+        // as the item is what Velm is; quitting for good takes ⌥⌘Q or the item's menu.
+        targeted(&app_menu, "Close Velm", sel!(closeMainWindow:), "q");
+        add(&app_menu, "Quit Velm", Some(sel!(terminate:)), "q").setKeyEquivalentModifierMask(command_option);
 
         add(&sub("File"), "Close Window", Some(sel!(performClose:)), "w");
 

@@ -13,6 +13,7 @@ can be revisited; change this page with the code when one is.
 | P4 | Apple silicon and macOS 26 or later only. | The sensors, power accounting and GPU time Velm reads are Apple silicon's; one platform is one set of code paths to get right. |
 | P5 | Apps, not processes: helpers fold into the app responsible for them. | What a person can act on is the app. |
 | P6 | Out of the box: slower readings on battery, the window opens on the last page, temperatures in the Mac's own unit (Language & Region, else its region), and notifications off. | A monitor should cost least when power is scarce; people come back to the page they were watching; a second unit setting nobody asked for is friction. Notifications stay off because turning them on asks macOS for permission, and that prompt should follow a click, not a first launch. |
+| P7 | ⌘Q closes the window and takes Velm out of the Dock ("Close Velm"), leaving the menu bar item running; quitting for good is ⌥⌘Q, the item's menu, or the Dock's Quit. Opening the window brings the Dock icon back. | Velm is the menu bar item; the window is one view of it, and a reflexive ⌘Q shouldn't stop the monitoring. The real quit stays one shortcut away, and logging out still quits since `terminate:` is untouched. |
 
 ## Reading the Mac
 
