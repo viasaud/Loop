@@ -9,6 +9,7 @@ use super::choices::shows_app_traffic;
 use super::Store;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use velm_core::appenergy::AppEnergyStore;
 use velm_core::apphistory::AppHistoryStore;
 use velm_core::history::HistoryStore;
 use velm_core::insights::{InsightEngine, InsightThresholds};
@@ -88,7 +89,7 @@ impl Shared {
 }
 
 /// Takes readings until told to stop, saving each to the history and handing it to the store.
-pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<HistoryStore>, app_history: Arc<AppHistoryStore>) {
+pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<HistoryStore>, app_history: Arc<AppHistoryStore>, app_energy: Arc<AppEnergyStore>) {
     sys::spawn("velm.sampler", move || {
         let mut engine = InsightEngine::new();
         // Prime the delta-based readings so the first visible sample already has rates.
@@ -103,6 +104,8 @@ pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<Hist
             let (health, insights) = engine.evaluate(&snapshot);
             let finished = history.add(snapshot.date, &snapshot.metric_values());
             app_history.add(snapshot.date, &snapshot.processes.apps);
+            // A snapshot carried between readings has its reading's time, so it is added once.
+            app_energy.add(snapshot.processes.read_at, snapshot.processes.interval, &snapshot.processes.apps);
             crate::app::post_send(move |app| app.ingest(snapshot, health, insights, finished.is_some()));
         }
     });

@@ -514,7 +514,7 @@ impl FileLock {
     /// None when another process holds it, or the lock file can't be made.
     pub fn take(path: &std::path::Path) -> Option<FileLock> {
         let name = cf::cstr(&format!("{}.lock", path.display()));
-        let fd = unsafe { libc::open(name.as_ptr(), libc::O_CREAT | libc::O_RDWR, 0o644) };
+        let fd = unsafe { libc::open(name.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644) };
         if fd < 0 {
             return None;
         }

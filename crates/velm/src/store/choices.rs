@@ -16,6 +16,7 @@ fn page_info(p: Page) -> (&'static str, &'static str) {
         Page::Disk => ("Disk", "internaldrive"),
         Page::Network => ("Network", "arrow.up.arrow.down"),
         Page::Battery => ("Battery", "battery.100percent"),
+        Page::Energy => ("Energy", "bolt"),
         Page::Sensors => ("Sensors", "thermometer.medium"),
         Page::Specs => ("Specs", "display"),
         Page::Developer => ("Developer", "terminal"),

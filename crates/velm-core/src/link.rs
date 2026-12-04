@@ -11,6 +11,7 @@ pub enum PageId {
     Disk,
     Network,
     Battery,
+    Energy,
     Sensors,
     Specs,
     Developer,
@@ -21,7 +22,7 @@ pub enum PageId {
 
 impl PageId {
     /// Every page with the name it goes by in settings and links.
-    const NAMES: [(PageId, &'static str); 14] = [
+    const NAMES: [(PageId, &'static str); 15] = [
         (PageId::Overview, "overview"),
         (PageId::Apps, "apps"),
         (PageId::Cpu, "cpu"),
@@ -30,6 +31,7 @@ impl PageId {
         (PageId::Disk, "disk"),
         (PageId::Network, "network"),
         (PageId::Battery, "battery"),
+        (PageId::Energy, "energy"),
         (PageId::Sensors, "sensors"),
         (PageId::Specs, "specs"),
         (PageId::Developer, "developer"),
@@ -39,8 +41,8 @@ impl PageId {
     ];
 
     /// Every page, in the sidebar's order.
-    pub const ALL: [PageId; 14] = {
-        let mut all = [PageId::Overview; 14];
+    pub const ALL: [PageId; 15] = {
+        let mut all = [PageId::Overview; 15];
         let mut i = 0;
         while i < all.len() {
             all[i] = Self::NAMES[i].0;

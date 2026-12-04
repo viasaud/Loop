@@ -1,5 +1,10 @@
 //! Low-level process queries shared by the sampler and the developer tools,
 //! and the sampler that turns them into per-process and per-app figures.
+//!
+//! Each reading also carries the kernel's billed energy as whole nanojoules since the reading
+//! before (`ProcessSample::energy_nj`), which `appenergy` adds up. A process that started since
+//! the last reading is measured from zero counters; one that exits between two readings loses
+//! its last partial stretch, which no counter can be asked for afterwards.
 
 use crate::gputime;
 use crate::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Uid};
@@ -445,9 +450,17 @@ impl Counters {
         s.disk_read_rate = counter_rate(self.disk_read, prev.disk_read, interval);
         s.disk_write_rate = counter_rate(self.disk_written, prev.disk_written, interval);
         if self.energy >= prev.energy {
-            s.power = (self.energy - prev.energy) as f64 / 1e9 / interval;
+            s.energy_nj = self.energy - prev.energy;
+            s.power = s.energy_nj as f64 / 1e9 / interval;
         }
     }
+}
+
+/// Counters of a process born during the stretch since the list was last read, all zero when it
+/// started. Its first reading is then a whole stretch's work, not an unknown: None when it
+/// started before that read (or there was no stretch), so it has no known past.
+fn born_in_interval(start: Date, last_read: Date, interval: f64) -> Option<Counters> {
+    (interval > 0.0 && start >= last_read).then_some(Counters { cpu_time: 0.0, disk_read: 0, disk_written: 0, energy: 0 })
 }
 
 #[derive(Clone, Copy)]
@@ -517,8 +530,11 @@ impl ProcessSampler {
                 let current = Counters::of(&u, tb);
                 s.memory = u.phys_footprint;
                 // A number handed to a new process keeps nothing of the old one's counts.
-                if !fresh && interval > 0.0 && let Some(prev) = self.counters.get(&pid) {
-                    current.rates_since(prev, interval, &mut s);
+                // One started since the last read had nothing at that read, so its first stretch
+                // is measured from zero; any other new one has no known past.
+                let before = if fresh { born_in_interval(info.start, now - interval, interval) } else { self.counters.get(&pid).copied() };
+                if interval > 0.0 && let Some(prev) = before {
+                    current.rates_since(&prev, interval, &mut s);
                 }
                 next_counters.insert(pid, current);
             } else {
@@ -550,7 +566,7 @@ impl ProcessSampler {
             self.statics.retain(|k, _| seen.contains(k));
         }
         let apps = group(&samples);
-        Some(ProcessSnapshot { processes: samples, apps, gpu_busy })
+        Some(ProcessSnapshot { processes: samples, apps, gpu_busy, read_at: now, interval })
     }
 
     /// The kernel only shares detailed accounting for our own processes. `ps` is setuid root, so
@@ -640,6 +656,7 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
                     cpu: 0.0,
                     memory: 0,
                     power: 0.0,
+                    energy_nj: 0,
                     disk_rate: 0.0,
                     net_in_rate: 0.0,
                     net_out_rate: 0.0,
@@ -662,6 +679,7 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
         }
         if !process.is_restricted {
             g.measured_count += 1;
+            g.energy_nj += process.energy_nj;
         }
         g.cpu += process.cpu;
         g.memory += process.memory;
@@ -675,4 +693,24 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
         }
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_process_born_since_the_last_read_is_measured_from_zero() {
+        let last = 1000.0;
+        assert!(born_in_interval(1000.0, last, 2.0).is_some());
+        assert!(born_in_interval(1001.5, last, 2.0).is_some());
+        // Started before the last reading, or no stretch to measure over: no known past.
+        assert!(born_in_interval(999.9, last, 2.0).is_none());
+        assert!(born_in_interval(1001.0, last, 0.0).is_none());
+        let now = Counters { cpu_time: 0.5, disk_read: 4096, disk_written: 0, energy: 3_000_000_000 };
+        let mut s = ProcessSample::blank(1, "a", "/a");
+        now.rates_since(&born_in_interval(1000.5, last, 2.0).unwrap(), 2.0, &mut s);
+        assert_eq!(s.energy_nj, 3_000_000_000);
+        assert!((s.power - 1.5).abs() < 1e-9 && (s.cpu - 25.0).abs() < 1e-9 && s.disk_read_rate == 2048.0);
+    }
 }

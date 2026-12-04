@@ -5,6 +5,7 @@ pub mod background;
 pub mod common;
 pub mod cpu;
 pub mod disk;
+pub mod energy;
 pub mod gallery;
 pub mod gpu;
 pub mod hardware;
@@ -71,6 +72,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         Page::Disk => disk::render(app, ui, x, y, w),
         Page::Network => network::render(app, ui, x, y, w),
         Page::Battery => power::render(app, ui, x, y, w),
+        Page::Energy => energy::render(app, ui, x, y, w),
         Page::Sensors => sensors::sensors(app, ui, x, y, w),
         Page::Specs => specs::render(app, ui, x, y, w),
         Page::Developer => tools::developer(app, ui, x, y, w),

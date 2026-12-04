@@ -132,6 +132,15 @@ pub fn lead_over(
     }
 
     let (value, color, caption) = read(reading.as_ref().map(|(date, values)| (*date, values.as_slice())));
+    headline(ui, head_y, &value, color, &caption, stats, x, w);
+    (cy - y, reading.map(|r| r.0))
+}
+
+/// The headline over a hardware page's line: the big figure in its reading's colour, the caption
+/// under it, and the supporting figures at the far right, their figures on the caption's
+/// baseline. `head_y` is its top; its height is `line_height(FIGURE) + line_height(CAPTION)`.
+pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &str, stats: &[Stat], x: f64, w: f64) {
+    let dh = line_height(FIGURE);
     // The figure is drawn in its reading's colour, the line's, so it reads as the line's key: its
     // subject's hue, amber or red past a threshold. Idle, the quiet gray would be too faint for
     // a figure, so it takes secondary text's.
@@ -139,9 +148,9 @@ pub fn lead_over(
     let mid = ((head_y + baseline(FIGURE) - cap_height(FIGURE) / 2.0) * 2.0).round() / 2.0;
     // Its ink starts where the caption's does: at 48 points the first digit's side bearing
     // would otherwise set the figure two and a half points in from the line under it.
-    let caption_ink = x + crate::ui::paint::ink_inset(&caption, CAPTION);
-    ui.p.text_in_inked(&value, FIGURE, ink, Rect::new(x, mid - dh / 2.0, w, dh), caption_ink, Truncate::Tail);
-    ui.p.text(&caption, CAPTION, ds::GRAY_900, x, head_y + dh);
+    let caption_ink = x + crate::ui::paint::ink_inset(caption, CAPTION);
+    ui.p.text_in_inked(value, FIGURE, ink, Rect::new(x, mid - dh / 2.0, w, dh), caption_ink, Truncate::Tail);
+    ui.p.text(caption, CAPTION, ds::GRAY_900, x, head_y + dh);
 
     // The supporting figures, on the right, their figures on the caption's baseline; the last
     // listed at the far right.
@@ -150,7 +159,11 @@ pub fn lead_over(
     for s in stats.iter().rev() {
         sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, caption_baseline) + size::GAP_DOUBLE;
     }
-    (cy - y, reading.map(|r| r.0))
+}
+
+/// The height of `headline`.
+pub fn headline_height() -> f64 {
+    line_height(FIGURE) + line_height(CAPTION)
 }
 
 /// A hardware page's headline figure (`heading-48`) and the line under it

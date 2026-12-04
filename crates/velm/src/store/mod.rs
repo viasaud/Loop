@@ -28,6 +28,7 @@ use series::HistoryCache;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use velm_core::appenergy::{AppEnergyStore, WeekEnergy};
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage};
 use velm_core::background::{self, BackgroundItem};
 use velm_core::discharge::DischargeSession;
@@ -79,6 +80,8 @@ pub struct Store {
     shared: Arc<Shared>,
     history: Arc<HistoryStore>,
     app_history: Arc<AppHistoryStore>,
+    /// The week's energy for each app, summed from the kernel's own counters.
+    app_energy: Arc<AppEnergyStore>,
     live: HashMap<MetricKey, RingBuffer<TimedValue>>,
     notified: HashMap<String, Date>,
     events_dirty: bool,
@@ -120,6 +123,7 @@ impl Store {
             settings.history_days,
             !bundled() || !history.is_writable,
         ));
+        let app_energy = Arc::new(AppEnergyStore::new(apphistory::default_directory(), !bundled() || !history.is_writable));
         let shared = Arc::new(Shared::new(settings.thresholds(), settings.update_interval.max(1.0)));
         let live = MetricKey::ALL.iter().map(|k| (*k, RingBuffer::new(3700))).collect();
         let mut store = Store {
@@ -150,6 +154,7 @@ impl Store {
             shared,
             history,
             app_history,
+            app_energy,
             live,
             notified: HashMap::new(),
             events_dirty: false,
@@ -173,7 +178,7 @@ impl Store {
         store.load_events();
         store.load_discharge();
         store.update_options();
-        sampling::spawn(Sampler::new(), store.shared.clone(), store.history.clone(), store.app_history.clone());
+        sampling::spawn(Sampler::new(), store.shared.clone(), store.history.clone(), store.app_history.clone(), store.app_energy.clone());
         store
     }
 
@@ -184,6 +189,7 @@ impl Store {
         self.stop_sampler();
         self.history.flush();
         self.app_history.flush();
+        self.app_energy.flush();
     }
 
     /// The power log's events, or none before it has been read.
@@ -266,6 +272,7 @@ impl Store {
     pub fn clear_history(&mut self) {
         self.history.clear();
         self.app_history.clear();
+        self.app_energy.clear();
         self.forget_saved_sums();
         self.events.clear();
         self.save_events();
@@ -430,6 +437,11 @@ impl Store {
             });
         }
         fetch.get().map(|c| c.1.clone())
+    }
+
+    /// Each app's energy over the last seven days, from the kernel's own counters.
+    pub fn energy_week(&self) -> WeekEnergy {
+        self.app_energy.week(self.snapshot.date)
     }
 
     pub fn apps_at(&self, date: Date) -> Vec<AppMinute> {

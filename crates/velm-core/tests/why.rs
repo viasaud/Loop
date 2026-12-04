@@ -25,6 +25,7 @@ fn app(id: &str, cpu: f64, memory: u64, power: f64, restricted: bool) -> AppGrou
         cpu,
         memory,
         power,
+        energy_nj: 0,
         disk_rate: 0.0,
         net_in_rate: 0.0,
         net_out_rate: 0.0,

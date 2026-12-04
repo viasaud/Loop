@@ -39,6 +39,7 @@ fn items(app: &App) -> Vec<Item> {
     let mut items = vec![
         headed("Monitor", Page::Overview, alerts),
         item(Page::Apps, String::new()),
+        item(Page::Energy, String::new()),
         headed("Hardware", Page::Cpu, fmt::percent(s.cpu.total())),
         item(Page::Memory, fmt::percent(s.memory.used_fraction())),
     ];

@@ -902,6 +902,9 @@ pub struct ProcessSample {
     pub disk_write_rate: f64,
     /// Watts attributed to this process by the kernel's energy accounting.
     pub power: f64,
+    /// Nanojoules the kernel billed this process since the list was last read: 0 when it can't
+    /// be measured, for a first reading, or when its counter went back.
+    pub energy_nj: u64,
     pub net_in_rate: f64,
     pub net_out_rate: f64,
     pub is_suspended: bool,
@@ -929,6 +932,7 @@ impl ProcessSample {
             disk_read_rate: 0.0,
             disk_write_rate: 0.0,
             power: 0.0,
+            energy_nj: 0,
             net_in_rate: 0.0,
             net_out_rate: 0.0,
             is_suspended: false,
@@ -949,6 +953,8 @@ pub struct AppGroup {
     pub cpu: f64,
     pub memory: u64,
     pub power: f64,
+    /// Nanojoules its measured processes were billed since the list was last read.
+    pub energy_nj: u64,
     pub disk_rate: f64,
     pub net_in_rate: f64,
     pub net_out_rate: f64,
@@ -981,6 +987,11 @@ pub struct ProcessSnapshot {
     /// Share of the GPU's time (0 to 1) every process together kept it busy since the list was
     /// last read; None for the first reading.
     pub gpu_busy: Option<f64>,
+    /// When the list was read; 0 for the default. A snapshot carried between reads keeps its
+    /// time, so a consumer that sums per-read figures can tell a copy from a new reading.
+    pub read_at: Date,
+    /// Seconds since the list before it was read; 0 for a first reading.
+    pub interval: f64,
 }
 
 impl ProcessSnapshot {

@@ -185,6 +185,12 @@ words: try it on a second kind of network before trusting it.
 
 ## Memory and threads
 
+**Every child process held Velm's file locks.** `FileLock` opened its lock file without
+`O_CLOEXEC`, so each `ps` run (and any Mole job) inherited the descriptor and with it the
+`flock`: a store dropped while a child ran stayed locked, and lock tests failed one run in four
+beside a test that sampled processes. A Mole job outliving Velm would have made the next launch
+read-only. Open every descriptor Velm keeps with `O_CLOEXEC`.
+
 **The whole history was copied every minute.** The store kept its own `Arc` of the saved minutes,
 so the sampling thread's `Arc::make_mut` append always found it shared and cloned all of it (38 MB
 a minute at a year of history). Don't hold a long-lived clone of an `Arc` another thread appends

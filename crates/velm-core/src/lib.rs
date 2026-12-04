@@ -3,6 +3,7 @@
 /// Velm's version, from the workspace's Cargo.toml.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod appenergy;
 pub mod apphistory;
 pub mod battery;
 pub mod cf;

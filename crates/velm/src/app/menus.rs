@@ -168,7 +168,7 @@ impl App {
         let view = sub("View");
         // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘3 for the tools.
         let monitors = [Page::Overview, Page::Apps, Page::Cpu, Page::Memory, Page::Gpu, Page::Disk, Page::Network, Page::Battery, Page::Sensors];
-        let tools = [Page::Developer, Page::Background, Page::Mole];
+        let tools = [Page::Developer, Page::Background, Page::Mole, Page::Energy];
         for (pages, option) in [(&monitors[..], false), (&tools[..], true)] {
             if option {
                 separator(&view);

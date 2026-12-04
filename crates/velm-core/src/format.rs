@@ -283,6 +283,20 @@ pub fn energy(joules: f64) -> String {
     if (wh * 100.0).round() / 100.0 < 10.0 { format!("{:.2} Wh", wh) } else { format!("{:.1} Wh", wh) }
 }
 
+/// Energy in watt-hours from whole nanojoules, to the precision a week of one app's use has:
+/// three decimals below 1 Wh, two below 100, one above, and "<1 mWh" for less than that.
+pub fn energy_nj(nanojoules: u64) -> String {
+    const NJ_PER_WH: f64 = 3.6e12;
+    let wh = nanojoules as f64 / NJ_PER_WH;
+    match wh {
+        _ if nanojoules == 0 => "0 Wh".into(),
+        _ if (wh * 1000.0).round() < 1.0 => "<1 mWh".into(),
+        _ if wh < 1.0 => format!("{wh:.3} Wh"),
+        _ if wh < 100.0 => format!("{wh:.2} Wh"),
+        _ => format!("{wh:.1} Wh"),
+    }
+}
+
 /// A whole number of revolutions per minute, or of anything else that arrives as a float.
 pub fn whole(value: f64) -> i64 {
     if value.is_finite() { value.clamp(-1e15, 1e15).round() as i64 } else { 0 }

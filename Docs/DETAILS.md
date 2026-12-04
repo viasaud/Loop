@@ -44,6 +44,9 @@ opens into a full window.
   `caffeinate`); then the last day of sleeps and wakes, from macOS's own power log, each wake
   sorted by its logged cause (lid open, HID activity, `wifibt`, the process and task behind a
   scheduled wake such as `dasd: com.apple.Backup.Hourly`).
+- **Energy.** Its own page: the energy each app used over the last seven days in watt-hours,
+  summed exactly from the kernel's own per-process counters, with each app's share and the
+  average draw; only the apps you run, as macOS keeps other users' processes' energy to itself.
 - **Since you unplugged.** On the Battery page: how much charge has gone since the adapter came
   off, and where it went: each app's share in percent of the battery, the display, chip and
   system, and sleep. Once plugged in again, the same for the last time on battery. If Velm
@@ -61,7 +64,7 @@ opens into a full window.
   pressure, fast memory growth, heat and low storage. Notifications are optional.
 - **Menu bar.** Choose the readings to show; click for a menu that opens Velm, cleans or optimizes the Mac with Mole, and pauses readings.
 - **URL scheme.** `velm://open` shows the window. Add `?tab=cpu` to open a page (`overview`,
-  `apps`, `cpu`, `memory`, `gpu`, `disk`, `network`, `battery`, `sensors`, `specs`, `developer`,
+  `apps`, `energy`, `cpu`, `memory`, `gpu`, `disk`, `network`, `battery`, `sensors`, `specs`, `developer`,
   `background`, `mole`, `settings`), `&filter=chrome` to filter Apps, or `&select=top` to select
   the busiest app.
 
@@ -195,6 +198,11 @@ can still read an older file. Beside it, `apps.velm` keeps the busiest few apps 
 the same way (a header, then fixed-size records found by binary search, read through a memory
 map), with their names in `apps-names.txt`, for as long as the readings are kept. Settings are in
 the `app.velm.monitor` defaults domain.
+
+`apps-energy.txt` beside them is the week's energy for each app, as whole nanojoules: every
+reading of the process list adds the change in the kernel's billed-energy counters to the app's
+ten-minute chunk, a line each, and the Energy page adds the chunks up: the week's total and a
+row for each app that used a milliwatt-hour or more. Chunks older than a week and a day are dropped; apps run by other users aren't counted.
 
 None of this needs a permission prompt or administrator rights: power assertions come from IOKit,
 sleeps and wakes straight from macOS's power log store in `/var/log/powermanagement` (each
