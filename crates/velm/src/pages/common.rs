@@ -8,7 +8,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{self, line_height, Align, Truncate};
 use crate::ui::chart::load_color;
 use crate::ui::theme::{ds, icon, metrics, size, subject, Color, Hue, Typo};
-use crate::ui::widgets::{self, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, Block};
+use crate::ui::widgets::{self, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, sort_head_right, Block};
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -43,36 +43,40 @@ pub fn is_idle(share: f64) -> bool {
 }
 
 /// What a full meter of an app's figure stands for.
-/// For a rate, that is the busiest app's: only some of the traffic can be put down to an app,
-/// so the meters compare the apps with one another.
-pub fn full(column: AppMetric, s: &Snapshot) -> f64 {
-    let busiest = || s.processes.apps.iter().map(|a| column.value(a)).fold(0.0, f64::max);
-    match column {
-        AppMetric::Cpu => cpu_capacity(s),
-        AppMetric::Gpu => 100.0,
-        AppMetric::Disk => busiest().max(64.0 * 1024.0),
-        AppMetric::Network => busiest().max(16.0 * 1024.0),
-        AppMetric::Power => busiest().max(0.5),
-        _ => s.memory.total.max(1) as f64,
+#[derive(Clone, Copy)]
+enum Scale {
+    /// A share of something the Mac has (its cores, its memory), shown as a load: amber, then
+    /// red, past the load thresholds.
+    Share(fn(&Snapshot) -> f64),
+    /// A rate against the busiest app's, and at least this much: only some of the traffic can be
+    /// put down to an app, so the meters compare the apps with one another, in their hue.
+    Busiest(f64),
+}
+
+/// Everything a list needs to know of a figure, one arm a figure, with no catch-all: a new one
+/// says here what its meter measures against and what hue it takes, and borrows no other's.
+fn spec(metric: AppMetric) -> (Hue, Scale) {
+    match metric {
+        AppMetric::Cpu => (subject::CPU, Scale::Share(cpu_capacity)),
+        AppMetric::Gpu => (subject::GPU, Scale::Share(|_| 100.0)),
+        AppMetric::Memory => (subject::MEMORY, Scale::Share(|s| s.memory.total.max(1) as f64)),
+        AppMetric::Power => (subject::POWER, Scale::Busiest(0.5)),
+        AppMetric::Disk => (subject::DISK, Scale::Busiest(64.0 * 1024.0)),
+        AppMetric::Network => (subject::NETWORK, Scale::Busiest(16.0 * 1024.0)),
     }
 }
 
-/// Whether a list shows this figure as a rate (its meter against the busiest app) rather than
-/// as a share of the Mac.
-fn is_rate(column: AppMetric) -> bool {
-    matches!(column, AppMetric::Disk | AppMetric::Network | AppMetric::Power)
+/// What a full meter of an app's figure stands for, in this snapshot.
+pub fn full(column: AppMetric, s: &Snapshot) -> f64 {
+    match spec(column).1 {
+        Scale::Share(whole) => whole(s),
+        Scale::Busiest(least) => s.processes.apps.iter().map(|a| column.value(a)).fold(0.0, f64::max).max(least),
+    }
 }
 
 /// The hue an app's figure is drawn in: its subject's.
 pub fn hue(metric: AppMetric) -> Hue {
-    match metric {
-        AppMetric::Cpu => subject::CPU,
-        AppMetric::Gpu => subject::GPU,
-        AppMetric::Memory => subject::MEMORY,
-        AppMetric::Power => subject::POWER,
-        AppMetric::Disk => subject::DISK,
-        AppMetric::Network => subject::NETWORK,
-    }
+    spec(metric).0
 }
 
 /// One of an app's figures as a list shows it.
@@ -102,7 +106,7 @@ impl Figure {
 pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> Figure {
     let fraction = (column.value(app) / full(column, s)).min(1.0);
     let share = fraction * 100.0;
-    if is_rate(column) {
+    if matches!(spec(column).1, Scale::Busiest(_)) {
         // One app doing all of the traffic is no cause for alarm: a rate's meter keeps its hue.
         let active = column.value(app) >= column.floor();
         return Figure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: hue(column).main };
@@ -162,12 +166,14 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
     ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, TRACK.alpha(alpha));
 }
 
-/// A figure's column: its tick meter, then its share. An idle figure is gray 700, Geist's step
-/// for what has nothing to show, over a dimmed meter.
+/// A figure's column: its share, then its tick meter. The share is right-aligned against the
+/// meter, so a short figure sits a fixed gap from its own meter and the room it doesn't use falls
+/// at the column's left, not between the two. An idle figure is gray 700, Geist's step for what
+/// has nothing to show, beside a dimmed meter.
 pub fn figure_cell(ui: &Ui, f: &Figure, x: f64, cy: f64, typo: Typo) {
-    tick_meter(ui, f.fraction, f.color, x, cy, if f.active { 1.0 } else { 0.35 });
     let h = line_height(typo);
-    ui.p.text_in(&f.text, typo, if f.active { ds::GRAY_1000 } else { ds::GRAY_700 }, Rect::new(x + METER_W + METER_GAP, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
+    ui.p.text_in(&f.text, typo, if f.active { ds::GRAY_1000 } else { ds::GRAY_700 }, Rect::new(x, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
+    tick_meter(ui, f.fraction, f.color, x + VALUE_W + METER_GAP, cy, if f.active { 1.0 } else { 0.35 });
 }
 
 /// Two trails added reading by reading, for a line of a total such as both directions of traffic.
@@ -516,7 +522,8 @@ pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Act
         }
     }
     for (i, c) in COLUMNS.iter().enumerate() {
-        sort_head(ui, &format!("{key}.{i}"), column_title(*c), sorted == Some(*c), false, cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), y, pick(*c));
+        // Ending where the column's meter ends, its one straight edge.
+        sort_head_right(ui, &format!("{key}.{i}"), column_title(*c), sorted == Some(*c), false, cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + COLUMN_W, y, pick(*c));
     }
     rule(ui, x, y + 20.0 + 6.0, w);
     TABLE_HEAD_H
@@ -614,8 +621,8 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
     let left_w = if right.is_some() { w - COLUMN_W - COLUMN_GAP } else { w };
     ui.p.text_in(left, typo, ds::GRAY_900, Rect::new(x, y, left_w.max(0.0), h), Align::Left, Truncate::Tail);
     if let Some(r) = right {
-        // Over the figure column's meter, where the Apps page puts it.
-        ui.p.text_in(r, typo, ds::GRAY_900, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Left, Truncate::Tail);
+        // Ending where the figure column's meter ends, as the Apps page's heads do.
+        ui.p.text_in(r, typo, ds::GRAY_900, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Right, Truncate::Tail);
     }
     rule(ui, x, y + h + 6.0, w);
     TABLE_HEAD_H

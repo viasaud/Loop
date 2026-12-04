@@ -718,3 +718,20 @@ pub fn key(app: &mut App, code: u16) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every figure column fits beside the apps' names at the narrowest window, with its widest
+    /// frame: about a dozen characters of a name (100 points) are left. A fourth column leaves
+    /// none, so a new figure goes in an opened app's rows or the sort menu, or takes a column's
+    /// place; never a second, narrow layout of the list.
+    #[test]
+    fn the_columns_fit_beside_names_at_the_narrowest_window() {
+        let frame = *crate::settings::FRAME_WIDTHS.iter().max().unwrap() as f64;
+        let w = crate::app::MIN_WINDOW_W - crate::app::SIDEBAR_WIDTH - frame - crate::ui::theme::metrics::PAGE_MARGIN * 2.0;
+        let names = figures_x(0.0, w, COLUMNS.len()) - COLUMN_GAP - NAME_COLUMN;
+        assert!(names >= 100.0, "{} columns leave {names:.0} points for names at the narrowest window", COLUMNS.len());
+    }
+}

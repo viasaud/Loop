@@ -57,7 +57,6 @@ ditto --norsrc --noextattr --noacl build/Velm.app /Applications/Velm.app
 
 <p align="center">
   <sub>
-    Designed with <a href="https://vercel.com/geist/introduction">Geist</a>&ensp;·&ensp;Icons by <a href="https://hugeicons.com">Hugeicons</a>&ensp;·&ensp;Cleaning by <a href="https://github.com/tw93/Mole">Mole</a>, when installed<br>
-    <a href="Docs/DETAILS.md">Velm in detail</a>&ensp;·&ensp;<a href="Docs/DECISIONS.md">Why it is built this way</a>
+    Designed with <a href="https://vercel.com/geist/introduction">Geist</a>&ensp;·&ensp;Icons by <a href="https://hugeicons.com">Hugeicons</a>&ensp;·&ensp;Cleaning by <a href="https://github.com/tw93/Mole">Mole</a>, when installed
   </sub>
 </p>

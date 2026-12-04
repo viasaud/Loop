@@ -75,7 +75,7 @@ fn column_names(ui: &Ui, week: &WeekEnergy, x: f64, y: f64, w: f64) {
     if x + taken + COLUMN_GAP > energy_x {
         return;
     }
-    ui.p.text_in("Energy", typo, ds::GRAY_900, Rect::new(energy_x, y, COLUMN_W, HEAD_ROW), Align::Left, Truncate::Tail);
+    ui.p.text_in("Energy", typo, ds::GRAY_900, Rect::new(energy_x, y, COLUMN_W, HEAD_ROW), Align::Right, Truncate::Tail);
     ui.p.text_in("Share", typo, ds::GRAY_900, Rect::new(share_x, y, SHARE_W, HEAD_ROW), Align::Right, Truncate::Tail);
 }
 

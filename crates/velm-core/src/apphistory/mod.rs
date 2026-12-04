@@ -680,7 +680,7 @@ impl AppHistoryStore {
         let target = date - 30.0;
         let index = inner.first_index(target);
         let count = inner.record_count();
-        let best = [index.wrapping_sub(1), index]
+        let best = [index.wrapping_sub(1), index] // wraps: index 0 has no record before it, and usize::MAX is out of range
             .into_iter()
             .filter(|&i| i < count)
             .min_by(|&a, &b| (inner.timestamp(a) - target).abs().total_cmp(&(inner.timestamp(b) - target).abs()));

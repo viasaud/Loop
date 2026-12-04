@@ -387,6 +387,7 @@ impl Drop for Fd {
 
 /// Starts a tool with its output on a pipe and nothing on its input or errors, sharing none of
 /// Velm's other descriptors. Returns its process and the pipe's reading end.
+#[allow(clippy::disallowed_methods)] // The pipe's ends stay out of other children: POSIX_SPAWN_CLOEXEC_DEFAULT below.
 fn spawn_piped(path: &str, args: &[&str]) -> Option<(libc::pid_t, Fd)> {
     unsafe extern "C" {
         fn _NSGetEnviron() -> *mut *const *mut c_char;
@@ -512,6 +513,7 @@ pub struct FileLock(c_int);
 
 impl FileLock {
     /// None when another process holds it, or the lock file can't be made.
+    #[allow(clippy::disallowed_methods)] // Opened with O_CLOEXEC.
     pub fn take(path: &std::path::Path) -> Option<FileLock> {
         let name = cf::cstr(&format!("{}.lock", path.display()));
         let fd = unsafe { libc::open(name.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644) };

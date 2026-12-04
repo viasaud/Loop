@@ -7,5 +7,6 @@ pub mod guides;
 pub mod icons;
 pub mod motion;
 pub mod paint;
+pub mod scroller;
 pub mod theme;
 pub mod widgets;

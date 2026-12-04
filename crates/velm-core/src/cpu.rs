@@ -195,7 +195,7 @@ pub fn tick_shares(previous: &[Ticks], current: &[Ticks]) -> Option<TickShares> 
         .iter()
         .zip(current)
         .map(|(before, after)| {
-            let d = |s: usize| after[s].wrapping_sub(before[s]) as f64;
+            let d = |s: usize| after[s].wrapping_sub(before[s]) as f64; // wraps: the kernel's 32-bit tick counts roll over
             let user = d(sys::CPU_STATE_USER) + d(sys::CPU_STATE_NICE);
             let system = d(sys::CPU_STATE_SYSTEM);
             let idle = d(sys::CPU_STATE_IDLE);

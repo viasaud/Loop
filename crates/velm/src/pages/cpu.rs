@@ -3,7 +3,7 @@
 //! How busy the Mac and each core is comes from the kernel's tick counts, which is what Activity
 //! Monitor shows and what the apps add up to, given to the precision the ticks have. While this
 //! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
-//! and whether an idle core was awake or asleep with its cluster (DECISIONS R12).
+//! and whether an idle core was awake or asleep with its cluster.
 
 use super::common::{figure_cell, table_head_with, Figure, COLUMN_GAP, COLUMN_W, HEAD_ROW};
 use super::hardware::nearest;
@@ -103,7 +103,7 @@ const CLUSTER_GAP: f64 = 22.0;
 ///
 /// How busy is the kernel's ticks, to the precision they have. A cluster's clock comes from the
 /// chip's own counts (`CoreResidency`), which lag behind a core that changes no state, so they
-/// are never used for how busy it was (DECISIONS R12).
+/// are never used for how busy it was.
 fn cores_tables(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[velm_core::models::ClusterClock], x: f64, y: f64, w: f64) -> f64 {
     use velm_core::format::clock as clock_text;
     let cols = (1..=3usize).rev().find(|n| *n as f64 * CORE_CELL_MIN + (*n - 1) as f64 * CORE_COL_GAP <= w).unwrap_or(1);

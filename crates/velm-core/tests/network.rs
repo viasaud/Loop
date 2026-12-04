@@ -368,7 +368,7 @@ fn every_links_counters_match_netstat() {
         return;
     }
     // Five rounds a fifth of a second apart: a reading the kernel hands back from a cache, as
-    // it does host_statistics64 for apps (PITFALLS), passes once and fails the next round.
+    // it does host_statistics64 for apps, passes once and fails the next round.
     for _ in 0..5 {
         links_against_netstat();
         std::thread::sleep(std::time::Duration::from_millis(200));

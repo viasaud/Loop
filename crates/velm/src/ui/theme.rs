@@ -110,7 +110,7 @@ pub fn with_appearance<R>(a: Appearance, f: impl FnOnce() -> R) -> R {
 
 /// Geist's colour scales, light and dark, in Display P3: the values vercel.com shows on a
 /// wide-colour display (its `@media (color-gamut: p3)` oklch tokens; the grays, which have none,
-/// from their `hsl` ones). Velm paints into Display P3 surfaces (DECISIONS D1).
+/// from their `hsl` ones). Velm paints into Display P3 surfaces.
 pub mod ds {
     // The whole of each scale is kept, used or not, so a step is chosen by its job rather than by
     // which steps already happen to be typed out.

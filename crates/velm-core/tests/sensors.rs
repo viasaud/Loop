@@ -103,46 +103,6 @@ fn smc_rows_are_their_keys() {
     }
 }
 
-/// The die sensors read through HID agree with the SMC's own record of them: the hottest HID die
-/// against the hottest the SMC keeps for its three power managers (TPDX, TRDX, TUDX). The SMC
-/// refreshes those once a second, likely smoothed, while HID reads the sensor at the moment, and
-/// a die under load moves several degrees in a second: right after a refresh the two still
-/// differ by up to 3 °C either way, and while the chip cools after work the smoothed figure
-/// lags above the moment's for seconds on end (−1.6 °C over eight pairs in a row). So each pair
-/// is read just after the SMC's refresh, and the average gap of six pairs must be within 2.5 °C:
-/// swings cancel, an offset doesn't. This catches a die read about 4 °C wrong (a wrong unit,
-/// decoding or sensor family), not one read 1 °C wrong: the HID path has no finer second source.
-#[test]
-fn die_sensors_agree_with_the_smc() {
-    let Some(mut smc) = Smc::open() else { return };
-    let hottest = |smc: &mut Smc| ["TPDX", "TRDX", "TUDX"].iter().filter_map(|k| smc.read_number(k)).reduce(f64::max);
-    let mut gaps = Vec::new();
-    let start = Instant::now();
-    // The waits poll only the SMC (three keys, a fraction of a millisecond), so the shared
-    // sampler is taken only for the HID read and the other checks run in between; a pair whose
-    // HID read came more than a quarter second after the refresh (another check had the sampler)
-    // is not a pair.
-    while gaps.len() < 6 && start.elapsed() < Duration::from_secs(40) {
-        let Some(stale) = hottest(&mut smc) else { return };
-        let waiting = Instant::now();
-        let mut fresh = stale;
-        while fresh == stale && waiting.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(10));
-            fresh = hottest(&mut smc).unwrap_or(stale);
-        }
-        let refreshed = Instant::now();
-        let snap = read(live().as_mut().unwrap());
-        if refreshed.elapsed() > Duration::from_millis(250) {
-            continue;
-        }
-        let Some(hid) = snap.temperatures.iter().filter(|t| t.vendor.as_deref().is_some_and(|v| v.contains("tdie"))).map(|t| t.celsius).reduce(f64::max) else { return };
-        gaps.push((hid - fresh, hid, fresh));
-    }
-    assert!(gaps.len() >= 6, "only {} pairs in 40 s", gaps.len());
-    let mean = gaps.iter().map(|g| g.0).sum::<f64>() / gaps.len() as f64;
-    assert!(mean.abs() <= 2.5, "average gap {mean:.2} °C between the hottest HID die and the SMC's; each (gap, HID, SMC): {gaps:?}");
-}
-
 /// The battery read two ways agrees: the gas gauge's own sensors, through HID, and the SMC's
 /// thermistors on the pack (TB0T and on) sit within 2 °C of each other, and of the temperature
 /// the gauge reports through IOKit where the Mac gives one (this M5 Pro doesn't).

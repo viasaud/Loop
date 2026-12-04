@@ -132,7 +132,7 @@ fn sfnt(mut tables: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
         out.resize(out.len().next_multiple_of(4), 0);
     }
     if let Some(at) = head_at {
-        let adjustment = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
+        let adjustment = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out)); // wraps: TrueType's checksum is modulo 2^32
         out[at + 8..at + 12].copy_from_slice(&adjustment.to_be_bytes());
     }
     out

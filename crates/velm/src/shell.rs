@@ -40,7 +40,7 @@ pub fn line(command: &[String]) -> String {
 /// A line of shell run as root, behind macOS's password prompt. Err(None) when the person
 /// pressed Cancel.
 pub fn as_root(shell: &str) -> Result<(), Option<String>> {
-    osascript(&format!("do shell script \"{}\" with administrator privileges", applescript_text(shell))).map(|_| ())
+    osascript(&format!("do shell script \"{}\" with administrator privileges", applescript_text(shell))).map(|_| ()) // admin: only behind a control labelled as asking for the password
 }
 
 /// Says that something didn't work, once the app is free to show it.

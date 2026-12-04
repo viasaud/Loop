@@ -6,7 +6,13 @@
 #   - Velm never opens Terminal;
 #   - Velm makes no network connections: a line that could is allowed only with a
 #     `// network: <why>` note on it (Mole's own installer, run when asked, is the one today);
-#   - the version in Cargo.toml is the one Cargo.lock was built with;
+#   - no administrator prompt, sfltool, or Terminal outside a line that says why;
+#   - UI text never ends in an ellipsis; colours come from ui::theme;
+#   - every repository path named in a comment, script or the README exists;
+#   - known traps in macOS's APIs (each with what to use instead) stay out of the code;
+#   - a counter is never subtracted with wrapping_sub unless the line says why it wraps;
+#   - the version is 1.x, bumped whenever the code differs from the last commit, and is the one
+#     Cargo.lock was built with;
 #   - no source file grows past 1,500 lines (past 800 is pointed out).
 #
 # A check that can't run is a failure, never a pass: a missing tool stops the script.
@@ -44,6 +50,34 @@ step "no network connections"
 hits="$(sources --exclude-dir=tests -E 'TcpStream|UdpSocket|TcpListener|NSURLSession|URLSession|NSURLConnection|CFSocket|curl |wget ' | grep -v '// network:')"
 [ -z "$hits" ] || { echo "$hits"; fail "a line that could reach the network, without a // network: note"; }
 
+step "no administrator prompt unasked"
+hits="$(sources --exclude-dir=tests -E 'administrator privileges|AuthorizationExecuteWithPrivileges|"sudo"|Command::new\("sudo' | grep -v '// admin:')"
+[ -z "$hits" ] || { echo "$hits"; fail "a password prompt is allowed only behind a control labelled as needing one: say so in a // admin: note"; }
+hits="$(sources --exclude-dir=tests -E '"sfltool|sfltool"' )"
+[ -z "$hits" ] || { echo "$hits"; fail "background items come from the background-task store (Full Disk Access), never sfltool, which asks for a password"; }
+
+step "UI text"
+hits="$(grep -rn --include='*.rs' -E '(…|\.\.\.)(\\n)?"' crates/velm/src | grep -vE '^[^:]+:[0-9]+:\s*//|assert|trim_end_matches|// ellipsis:')"
+[ -z "$hits" ] || { echo "$hits"; fail "UI text never ends in an ellipsis (buttons, menus, tooltips, loading text)"; }
+hits="$(grep -rn --include='*.rs' -E 'Color::rgba?\(|Color \{ *r:' crates/velm/src | grep -v '^crates/velm/src/ui/')"
+[ -z "$hits" ] || { echo "$hits"; fail "colours come from ui::theme (role, subject, kind), never a literal in a page"; }
+
+step "known API traps"
+trap_check() { # pattern, what to use instead
+  local hits; hits="$(sources --exclude-dir=tests -E "$1" | grep -vE '^[^:]+:[0-9]+:\s*(//|\*)|^\S+:\s*///|//! ')"
+  [ -z "$hits" ] || { echo "$hits"; fail "$2"; }
+}
+trap_check 'NET_RT_IFLIST2' "NET_RT_IFLIST2 gives an app only the low 32 bits of each byte counter: read net.link.generic.ifdata.<index>.general"
+trap_check 'kCFURLVolumeIsReadOnlyKey' "CoreFoundation calls the sealed system volume writable: read f_flags & MNT_RDONLY from the mount entry"
+trap_check '"Device Utilization %"' "the driver's Device Utilization is a whole percent caught at an instant, not a rate: use per-process GPU time"
+hits="$(sources -E 'wrapping_sub' | grep -v '// wraps:')"
+[ -z "$hits" ] || { echo "$hits"; fail "a counter that went back belongs to someone else (processes::counter_rate); wrapping_sub only with a // wraps: note"; }
+
+step "every path a comment or the README names exists"
+while IFS=: read -r file line path; do
+  [ -e "$path" ] || fail "$file:$line names $path, which doesn't exist"
+done < <(grep -rnoE --include='*.rs' --include='*.sh' --include='*.md' --include='*.toml' '(Docs|Scripts|crates|Resources)/[A-Za-z0-9_./-]+\.(md|sh|rs|toml|txt)' crates Scripts README.md AGENTS.md 2>/dev/null | sort -u)
+
 step "one version"
 toml="$(awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { print $2; exit }' Cargo.toml)"
 lock="$(awk -F'"' '/^name = "velm"$/ { getline; print $2; exit }' Cargo.lock)"
@@ -51,8 +85,14 @@ if [ -z "$toml" ] || [ -z "$lock" ]; then
   fail "could not read the version from Cargo.toml or Cargo.lock"
 elif [ "$toml" != "$lock" ]; then
   fail "Cargo.toml says $toml, Cargo.lock $lock: build once to update the lock"
+elif [ "${toml%%.*}" != 1 ]; then
+  fail "the version is 1.<big>.<small>; never 2.x unless the owner says so"
 else
   echo "$toml"
+fi
+if git rev-parse -q --verify HEAD >/dev/null && ! git diff --quiet HEAD -- crates Resources; then
+  last="$(git show HEAD:Cargo.toml | awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { print $2; exit }')"
+  [ "$toml" != "$last" ] || fail "the code differs from the last commit but the version is still $last: a feature or page bumps the middle number, anything else the last"
 fi
 
 step "file sizes"

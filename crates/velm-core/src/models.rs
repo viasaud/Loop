@@ -334,7 +334,7 @@ pub struct GpuSnapshot {
     /// Share of the GPU's time (0 to 1) the processes kept it busy: the driver's count of each
     /// one's GPU time, in nanoseconds, summed over the time since the processes were last read.
     /// Not the driver's "Device Utilization %", a whole percent caught at one instant that reads
-    /// 0 most of the second while the GPU works in bursts (see PITFALLS).
+    /// 0 most of the second while the GPU works in bursts.
     pub utilization: f64,
     pub memory_in_use: u64,
     pub memory_allocated: u64,

@@ -593,6 +593,21 @@ pub fn sort_head(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: b
     tw
 }
 
+/// `sort_head` for a column whose figures are right-aligned: the name ends at `right`, and the
+/// arrow goes before it, so the name stays put whichever way the table is sorted.
+pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, right: f64, y: f64, click: Action) {
+    let typo = Typo::LABEL_13;
+    let tw = ui.p.text_width(title, typo);
+    let x = right - tw;
+    let (hover, _) = ui.hit(id(key), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
+    let lit = ui.lit(id(key), hover);
+    let ink = if sorted { ds::GRAY_1000 } else { ds::GRAY_900.mix(ds::GRAY_1000, lit) };
+    ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
+    if sorted {
+        ui.p.symbol(if ascending { "chevron.up" } else { "chevron.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+    }
+}
+
 /// A heading that opens and closes what is under it: `label-14` Strong, a count after it in
 /// secondary text, and a chevron that lights under the pointer. Without `click` it only names what
 /// is under it. Centred in a row `h` tall. Returns its width.

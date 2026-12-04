@@ -1,7 +1,6 @@
 //! Quitting, force quitting, suspending and resuming what Apps lists: a whole app (every process
 //! it is made of) or one process. Each action says in full what it will do before it is taken.
-//! What isn't the person's goes behind macOS's own administrator prompt, never one of Velm's
-//! (P2 in `Docs/DECISIONS.md`).
+//! What isn't the person's goes behind macOS's own administrator prompt, never one of Velm's.
 
 use crate::app::{ask, App, Pending};
 use crate::pages::text::and_list;

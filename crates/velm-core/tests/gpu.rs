@@ -87,7 +87,7 @@ fn the_accelerator_describes_its_memory() {
 
 /// The GPU's states keep time with the clock: each sample's ticks cover the time between its
 /// two reads to the millisecond. A channel brought up to date only when the GPU changes state
-/// (as the CPU cores' are, PITFALLS) would cover a stretch that ends early or late.
+/// (as the CPU cores' are) would cover a stretch that ends early or late.
 #[test]
 fn the_gpu_s_counts_keep_time_with_the_clock() {
     let mut chip = ChipSampler::new();

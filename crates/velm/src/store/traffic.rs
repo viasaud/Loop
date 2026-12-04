@@ -1,6 +1,6 @@
 //! Per-app traffic: when it is measured, and when what it measured means something.
 //!
-//! It comes from one-shot `nettop` runs (R5 in `Docs/DECISIONS.md`), so it is measured only while
+//! It comes from one-shot `nettop` runs, so it is measured only while
 //! a page that shows it is open, and for `LINGER` seconds after one is left, so stepping to
 //! another page and back doesn't start it over.
 //!

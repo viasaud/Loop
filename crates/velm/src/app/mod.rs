@@ -28,6 +28,7 @@ use crate::store::Store;
 use crate::ui::canvas::{CanvasView, MouseKind, Surface};
 use crate::ui::ctx::{Action, Hit, Ui, ViewState};
 use crate::ui::geom::{Point, Rect};
+use crate::ui::scroller::ScrollKnob;
 use crate::ui::theme::{self, ds, material, Appearance};
 use delegate::{with_delegate, with_delegate_class};
 use objc2::rc::Retained;
@@ -36,7 +37,7 @@ use objc2::{sel, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization,
     NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSScrollView, NSScrollerStyle, NSSearchField, NSStatusBar, NSStatusItem,
+    NSEventModifierFlags, NSEventType, NSScrollView, NSSearchField, NSStatusBar, NSStatusItem,
     NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{ns_string, MainThreadMarker, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
@@ -47,6 +48,11 @@ use velm_core::models::Snapshot;
 use velm_core::query::ProcessQuery;
 
 pub const SIDEBAR_WIDTH: f64 = 208.0;
+/// The narrowest the window goes; every page is laid out to fit it.
+pub const MIN_WINDOW_W: f64 = 920.0;
+/// The shortest the window goes: tall enough for the sidebar's every page, its Settings row and
+/// its footer, so none of them overlap (`pages::sidebar`).
+pub const MIN_WINDOW_H: f64 = 680.0;
 
 /// What the pointer is doing over one surface, and where its hit regions are.
 #[derive(Default)]
@@ -78,6 +84,7 @@ pub struct MainWindow {
     sidebar: Retained<CanvasView>,
     page: Retained<CanvasView>,
     scroll: Retained<NSScrollView>,
+    knob: Retained<ScrollKnob>,
     /// The sidebar's gray under the whole window, and the ring around the page's panel: drawn
     /// views, not the window's background and a layer's border, so a snapshot shows them too.
     backdrop: Retained<NSBox>,
@@ -128,6 +135,7 @@ impl MainWindow {
             NSSize::new(panel.size.width + 2.0, panel.size.height + 2.0),
         );
         self.scroll.setFrame(panel);
+        self.knob.place(panel);
         self.edge.setFrame(ring);
     }
 }
@@ -178,7 +186,7 @@ impl App {
         if self.store.window_visible {
             if self.last_page != Some(self.store.page) {
                 self.last_page = Some(self.store.page);
-                // A page change shows at once, however it came (DECISIONS D4).
+                // A page change shows at once, however it came.
                 self.views.tweens.forget();
                 pages::page_changed(self);
                 if let Some(w) = &self.window {
@@ -498,10 +506,17 @@ impl App {
         window.setTitlebarAppearsTransparent(true);
         window.setMovableByWindowBackground(false);
         window.setExcludedFromWindowsMenu(true);
-        window.setMinSize(NSSize::new(920.0, 600.0));
+        window.setMinSize(NSSize::new(MIN_WINDOW_W, MIN_WINDOW_H));
         window.setTabbingMode(NSWindowTabbingMode::Disallowed);
         window.center();
         window.setFrameAutosaveName(ns_string!("VelmMainWindow"));
+        // A frame remembered from before the minimum rose is grown to it, keeping its top edge.
+        let mut f = window.frame();
+        if f.size.height < MIN_WINDOW_H {
+            f.origin.y -= MIN_WINDOW_H - f.size.height;
+            f.size.height = MIN_WINDOW_H;
+            window.setFrame_display(f, false);
+        }
         with_delegate_class(|d| window.setDelegate(Some(ProtocolObject::from_ref(d))));
 
         let content = window.contentView().unwrap();
@@ -518,9 +533,6 @@ impl App {
         content.addSubview(&edge);
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), bounds);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        scroll.setHasVerticalScroller(true);
-        scroll.setAutohidesScrollers(true);
-        scroll.setScrollerStyle(NSScrollerStyle::Overlay);
         scroll.setDrawsBackground(true);
         scroll.setAutomaticallyAdjustsContentInsets(false);
         // The page is clipped to the panel's rounded corners.
@@ -533,6 +545,7 @@ impl App {
         page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
         scroll.setDocumentView(Some(&page));
         content.addSubview(&scroll);
+        let knob = ScrollKnob::attach(mtm, &scroll, &content);
         // What the pointer rests on is looked at again as the page scrolls under it.
         let clip = scroll.contentView();
         clip.setPostsBoundsChangedNotifications(true);
@@ -545,7 +558,7 @@ impl App {
             );
         });
 
-        let w = MainWindow { window, sidebar, page, scroll, backdrop, edge, overlay: None, catcher: None, leaving: None };
+        let w = MainWindow { window, sidebar, page, scroll, knob, backdrop, edge, overlay: None, catcher: None, leaving: None };
         w.paint_frame();
         w.place_panel(self.store.settings.window_frame as f64);
         w
@@ -725,7 +738,7 @@ pub fn key(surface: Surface, event: &NSEvent) -> bool {
         return with(|app| app.overlay_key(code)).unwrap_or(false);
     }
     with(|app| {
-        // What a key changes shows at once (DECISIONS D4).
+        // What a key changes shows at once.
         app.views.tweens.hold_still();
         pages::key(app, surface, code)
     })

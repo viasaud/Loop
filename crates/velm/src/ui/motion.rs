@@ -10,8 +10,8 @@
 //! - A menu or tooltip, a canvas of its own, fades in, moving a few points from the side it opens
 //!   from, and fades out: Core Animation moves the whole canvas, so nothing is drawn again.
 //!
-//! Nothing moves for a live reading, a page change or anything done from the keyboard
-//! (DECISIONS D4): what is first drawn, or changed while `Tweens::still_until` holds, is simply
+//! Nothing moves for a live reading, a page change or anything done from the keyboard:
+//! what is first drawn, or changed while `Tweens::still_until` holds, is simply
 //! where it belongs. A press shows at once. Under Reduce Motion nothing travels or grows; colours
 //! still fade. A debug build plays every animation `VELM_SLOW_MOTION` times slower.
 

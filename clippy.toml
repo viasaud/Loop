@@ -3,6 +3,10 @@
 
 disallowed-methods = [
   { path = "std::process::Command::new", reason = "run programs through velm_core::sys::run_tool (a deadline, stdin and stderr shut off); a program that must be driven or waited on by a person gets an #[allow] saying why" },
+  { path = "libc::open", reason = "every descriptor Velm keeps is opened with O_CLOEXEC, or each child process (ps, Mole) inherits it and any flock on it; #[allow] once the flags carry O_CLOEXEC" },
+  { path = "libc::openat", reason = "every descriptor Velm keeps is opened with O_CLOEXEC; #[allow] once the flags carry it" },
+  { path = "libc::pipe", reason = "a pipe's ends are inherited by every child unless spawned with POSIX_SPAWN_CLOEXEC_DEFAULT or marked FD_CLOEXEC; #[allow] saying which" },
+  { path = "libc::socket", reason = "Velm makes no network connections; a local socket needs #[allow] with its reason and SOCK_CLOEXEC-equivalent handling" },
   { path = "std::thread::spawn", reason = "name the thread with velm_core::sys::spawn (or app::job), so it shows by name in sample, Instruments and crash reports" },
 ]
 

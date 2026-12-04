@@ -139,7 +139,27 @@ pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
     health
 }
 
+/// The drive's SMART client lets one caller in at a time and refuses the rest: four threads
+/// reading at once got nothing back for 105 of 160 reads, one thread for none of 40. Velm's own
+/// reads (the Disk page's sampler, Specs) take turns, and a read refused by another process (an
+/// installed Velm, a disk tool) is asked twice more. Only drives that say they keep the log are
+/// asked, so a refusal means busy, not "no log".
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 unsafe fn read_log(service: u32) -> Option<Vec<u8>> {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Some(log) = unsafe { read_log_once(service) } {
+            return Some(log);
+        }
+    }
+    None
+}
+
+unsafe fn read_log_once(service: u32) -> Option<Vec<u8>> {
     unsafe {
         let mut plugin: *mut *mut PlugIn = std::ptr::null_mut();
         let mut score = 0i32;
