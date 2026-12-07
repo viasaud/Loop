@@ -15,7 +15,7 @@
 
 use super::common::{cpu_capacity, empty_text, figure, percent_text, pick_top, range_tabs};
 use super::form::{CARD_ROW, GUTTER, MAX_W};
-use super::kit::{aside, buckets, card, even_columns, foot_ends, note, row_columns, sheet, split_unit, tick_chart, tick_count, Card, Cell, Column, Mark, Row};
+use super::kit::{aside, buckets, card, even_columns, foot_ends, note, row_columns, sheet, split_unit, tick_chart, tick_count, Card, Cell, TickColumn, Mark, Row};
 use super::lead::{share_text, Stat};
 use super::past;
 use crate::app::App;
@@ -97,7 +97,7 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
         let system = buckets(&st.series_steps(MetricKey::CpuSystem, range, n * 4), start, end, n);
         let totals: Vec<Option<f64>> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| u + s)).collect();
         let top = chart_top(totals.iter().flatten().copied().fold(0.0, f64::max));
-        let columns: Vec<Column> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| vec![(u / top, USER), (s / top, SYSTEM)])).collect();
+        let columns: Vec<TickColumn> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| vec![(u / top, USER), (s / top, SYSTEM)])).collect();
 
         // The figures' height is the same at any moment, so the chart under them is drawn first
         // and they can show the moment it is pointed at.

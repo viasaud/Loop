@@ -126,15 +126,17 @@ pub fn chevron(ui: &Ui, open: bool, x: f64, cy: f64, ink: Color) {
 /// the accent. The colour is the meaning; a badge carries no icon to repeat it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    Gray,
     Warning,
 }
 
 impl Tone {
+    /// The colour of the badge's words, for saying them without the badge.
+    pub fn ink(self) -> Color {
+        self.colors().1
+    }
     /// (background, text): Geist's subtle badge (`theme::badge`).
     fn colors(self) -> (Color, Color) {
         match self {
-            Tone::Gray => (badge::GRAY_FILL, palette::GRAY_10),
             Tone::Warning => (badge::WARNING_FILL, role::WARNING),
         }
     }
@@ -158,23 +160,6 @@ pub fn badge(ui: &Ui, text: &str, tone: Tone, x: f64, y: f64) -> f64 {
 /// The width a `badge` takes.
 pub fn badge_width(ui: &Ui, text: &str) -> f64 {
     BADGE_PAD * 2.0 + ui.p.text_width(text, BADGE_TYPO)
-}
-
-/// A figure on a gray badge with an icon before it (`size-3.5`, `gap-1.25`), saying what it is
-/// on hover; the icon is in `hue` when the figure is a reading of one. Returns its
-/// width.
-pub fn tag(ui: &mut Ui, key: &str, symbol: &str, hue: Option<Color>, value: &str, tip: &str, x: f64, y: f64) -> f64 {
-    let h = size::TINY;
-    let vw = ui.p.text_width(value, BADGE_TYPO);
-    let w = BADGE_PAD - 4.0 + 14.0 + 5.0 + vw + BADGE_PAD;
-    let r = Rect::new(x, y, w, h);
-    let (bg, ink) = Tone::Gray.colors();
-    ui.p.fill_round(r, h / 2.0, bg);
-    ui.p.symbol(symbol, icon::SMALL, hue.unwrap_or(palette::GRAY_9), Point::new(x + BADGE_PAD - 4.0 + 7.0, y + h / 2.0));
-    ui.p.text_in(value, BADGE_TYPO, ink, Rect::new(x + BADGE_PAD - 4.0 + 19.0, y, vw + 2.0, h), Align::Left, Truncate::Tail);
-    ui.hit(id(key), r, None);
-    ui.tip(tip);
-    w
 }
 
 // MARK: Buttons
@@ -758,24 +743,6 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
     ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
     ui.p.fill_round(r, radius, palette::GRAY_3);
     material_border(ui, r, radius);
-}
-
-/// Geist's empty state, in place of a list that came out empty: what happened (`heading-16`),
-/// what to do about it (`copy-14`, secondary), and at most one button that does it, all centred.
-/// Returns the height.
-pub fn empty_state(ui: &mut Ui, key: &str, title: &str, detail: &str, action: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    // Two lines stacked on their baselines, then the button.
-    let mut cy = y;
-    ui.p.text_at_baseline(title, Typo::HEADING_16, palette::GRAY_10, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::HEADING_16), Align::Center, Truncate::Middle);
-    cy += line_height(Typo::HEADING_16) + size::UNIT * 2.0;
-    ui.p.text_at_baseline(detail, Typo::COPY_14, palette::GRAY_9, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::COPY_14), Align::Center, Truncate::Tail);
-    cy += line_height(Typo::COPY_14) + size::GAP;
-    if let Some((label, click)) = action {
-        let bw = button_width(ui, label);
-        button(ui, key, Rect::new(x + (w - bw) / 2.0, cy, bw, size::SMALL), label, true, Some(click));
-        cy += size::SMALL;
-    }
-    cy - y
 }
 
 // MARK: Forms
