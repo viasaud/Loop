@@ -178,7 +178,7 @@ extern "C" fn end_running() {
 }
 
 /// Starts a Mole process in a process group of its own and registers it with [`RUNNING`];
-/// [`forget`] takes it off once it has been waited for.
+/// [`end`] ends the group and takes it off.
 fn spawn(command: &mut Command) -> Option<std::process::Child> {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| unsafe {
@@ -190,8 +190,10 @@ fn spawn(command: &mut Command) -> Option<std::process::Child> {
     Some(child)
 }
 
-fn forget(child: &std::process::Child) {
+/// Ends a Mole run's process group (whatever it left running too) and takes it off [`RUNNING`].
+fn end(child: &std::process::Child) {
     let group = child.id().cast_signed();
+    unsafe { libc::killpg(group, libc::SIGTERM) };
     RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|g| *g != group);
 }
 
@@ -225,30 +227,36 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     let mut command = Command::new(path);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     environment(&mut command, "dumb");
+    // A preview isn't a cleanup: Mole logs none, or its history fills with Velm's checks until
+    // `mo history` takes minutes to read it.
+    if args.contains(&"--dry-run") {
+        command.env("MO_NO_OPLOG", "1");
+    }
     let mut child = spawn(&mut command)?;
-    let stdout = child.stdout.take()?;
-    let stderr = child.stderr.take()?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        end(&child);
+        return None;
+    };
     let collected = Arc::new(Mutex::new(Vec::new()));
     let t1 = collect("velm.mole.stdout", stdout, collected.clone());
     let t2 = collect("velm.mole.stderr", stderr, collected.clone());
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(s)) => break s,
+            Ok(Some(s)) => break Some(s),
             Ok(None) if Instant::now() >= deadline => {
-                unsafe { libc::killpg(child.id().cast_signed(), libc::SIGTERM) };
-                break child.wait().ok()?;
+                end(&child);
+                break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => {
-                forget(&child);
-                return None;
-            }
+            Err(_) => break None,
         }
     };
-    forget(&child);
+    // What Mole left running ends with it, or it would hold the output pipes open.
+    end(&child);
     t1.join().ok();
     t2.join().ok();
+    let status = status?;
     let data = collected.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     Some((status.code().unwrap_or(-1), plain(&String::from_utf8_lossy(&data))))
 }

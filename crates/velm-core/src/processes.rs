@@ -561,15 +561,19 @@ pub fn parse_cpu_time(text: &str) -> Option<f64> {
 pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
     let by_pid: FastMap<Pid, &ProcessSample> = processes.iter().map(|p| (p.pid, p)).collect();
     let mut slot_by_key: FastMap<String, usize> = fasthash::map_with_capacity(processes.len() / 2);
+    // Each leader's slot, so its bundle and key are worked out once, not once per helper.
+    let mut slot_by_leader: FastMap<Pid, usize> = fasthash::map_with_capacity(processes.len() / 2);
     let mut groups: Vec<AppGroup> = Vec::new();
     for process in processes {
         let leader = by_pid.get(&process.responsible_pid).copied().unwrap_or(process);
-        let bundle = bundle_path(&leader.path);
-        let key = bundle.clone().unwrap_or_else(|| if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() });
-        let slot = *slot_by_key.entry(key.clone()).or_insert_with(|| {
-            let name = bundle.as_deref().map_or_else(|| leader.name.clone(), |b| deleting_extension(last_component(b)).to_string());
-            groups.push(AppGroup { id: key, name, bundle_path: bundle, leader_pid: leader.pid, is_system: leader.is_system, start_time: leader.start_time, ..Default::default() });
-            groups.len() - 1
+        let slot = *slot_by_leader.entry(leader.pid).or_insert_with(|| {
+            let bundle = bundle_path(&leader.path);
+            let key = bundle.clone().unwrap_or_else(|| if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() });
+            *slot_by_key.entry(key.clone()).or_insert_with(|| {
+                let name = bundle.as_deref().map_or_else(|| leader.name.clone(), |b| deleting_extension(last_component(b)).to_string());
+                groups.push(AppGroup { id: key, name, bundle_path: bundle, leader_pid: leader.pid, is_system: leader.is_system, start_time: leader.start_time, ..Default::default() });
+                groups.len() - 1
+            })
         });
         let Some(g) = groups.get_mut(slot) else { continue };
         g.pids.push(process.pid);

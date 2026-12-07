@@ -2,7 +2,7 @@
 //! as Velm's page and dialogs decided beforehand (`Job`), its progress handed back line by line,
 //! and a run that asks something unexpected stopped before it changes anything.
 
-use super::{environment, forget, homebrew, spawn, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
+use super::{end, environment, homebrew, spawn, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -224,7 +224,7 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
     let mut child = spawn(&mut command)?;
     let (Some(input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         child.kill().ok();
-        forget(&child);
+        end(&child);
         return None;
     };
     let buffer = Captured::default();
@@ -285,7 +285,7 @@ fn stop_child(child: &mut std::process::Child, input: &mut std::process::ChildSt
         }
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-    forget(child);
+    end(child);
     code
 }
 
