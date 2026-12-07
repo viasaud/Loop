@@ -206,31 +206,23 @@ impl Value {
 
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&Value> {
-        match self {
-            Value::Dict(d) => d.get(key),
-            _ => None,
-        }
+        self.as_dict()?.get(key)
     }
     #[must_use]
     pub fn as_dict(&self) -> Option<&Dict> {
-        match self {
-            Value::Dict(d) => Some(d),
-            _ => None,
-        }
+        if let Value::Dict(d) = self { Some(d) } else { None }
+    }
+    #[must_use]
+    pub fn into_dict(self) -> Option<Dict> {
+        if let Value::Dict(d) = self { Some(d) } else { None }
     }
     #[must_use]
     pub fn as_array(&self) -> Option<&[Value]> {
-        match self {
-            Value::Array(a) => Some(a),
-            _ => None,
-        }
+        if let Value::Array(a) = self { Some(a) } else { None }
     }
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
+        if let Value::Str(s) = self { Some(s) } else { None }
     }
     #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
@@ -263,18 +255,16 @@ impl Value {
     pub fn as_bool(&self) -> Option<bool> {
         match *self {
             Value::Bool(b) => Some(b),
-            Value::Int(i) if i == 0 || i == 1 => Some(i == 1),
+            Value::Int(i @ (0 | 1)) => Some(i == 1),
             _ => None,
         }
     }
     /// A device-tree string, which is stored as NUL-terminated data.
+    #[must_use]
     pub fn data_string(&self) -> Option<String> {
         match self {
             Value::Str(s) => Some(s.clone()),
-            Value::Data(d) => {
-                let end = d.iter().position(|&b| b == 0).unwrap_or(d.len());
-                std::str::from_utf8(&d[..end]).ok().map(str::to_owned)
-            }
+            Value::Data(d) => std::str::from_utf8(d.split(|&b| b == 0).next()?).ok().map(str::to_owned),
             _ => None,
         }
     }
@@ -375,8 +365,5 @@ pub fn plist_from_bytes(bytes: &[u8]) -> Option<Value> {
 /// A property list file, read as a dictionary (what `NSDictionary(contentsOfFile:)` reads).
 #[must_use]
 pub fn read_plist_dict(path: &str) -> Option<Dict> {
-    match plist_from_bytes(&std::fs::read(path).ok()?)? {
-        Value::Dict(d) => Some(d),
-        _ => None,
-    }
+    plist_from_bytes(&std::fs::read(path).ok()?)?.into_dict()
 }

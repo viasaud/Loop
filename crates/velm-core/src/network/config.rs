@@ -33,10 +33,7 @@ impl Store {
 
     fn dict(&self, key: &str) -> Option<Dict> {
         let k = cf::string(key);
-        match unsafe { cf::Owned::new(SCDynamicStoreCopyValue(self.0 .0, k.0)) }?.value() {
-            Value::Dict(d) => Some(d),
-            _ => None,
-        }
+        unsafe { cf::Owned::new(SCDynamicStoreCopyValue(self.0 .0, k.0)) }?.value().into_dict()
     }
 
     /// Every key matching a regular expression, with its value.
@@ -74,10 +71,7 @@ impl Info {
         // Each interface's dictionary under `State:/Network/Interface/<name>/<suffix>`.
         let per_interface = |suffix: &str| -> Vec<(String, Dict)> {
             let found = store.matching(&format!("State:/Network/Interface/[^/]+/{suffix}"));
-            let named = found.into_iter().filter_map(|(key, value)| match value {
-                Value::Dict(d) => Some((key.trim_start_matches("State:/Network/Interface/").trim_end_matches(&format!("/{suffix}")).to_string(), d)),
-                _ => None,
-            });
+            let named = found.into_iter().filter_map(|(key, value)| Some((key.trim_start_matches("State:/Network/Interface/").trim_end_matches(&format!("/{suffix}")).to_string(), value.into_dict()?)));
             named.collect()
         };
         for (name, d) in per_interface("Link") {

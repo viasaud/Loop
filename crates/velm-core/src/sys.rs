@@ -155,10 +155,7 @@ pub mod ioreg {
             if IORegistryEntryCreateCFProperties(entry, &raw mut props, cf::kCFAllocatorDefault, 0) != KERN_SUCCESS {
                 return Dict::new();
             }
-            match cf::Owned::new(props.cast_const()).map(|o| o.value()) {
-                Some(Value::Dict(d)) => d,
-                _ => Dict::new(),
-            }
+            cf::Owned::new(props.cast_const()).and_then(|o| o.value().into_dict()).unwrap_or_default()
         }
     }
 
