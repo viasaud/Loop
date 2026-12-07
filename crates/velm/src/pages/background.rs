@@ -3,8 +3,7 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{cpu_capacity, percent_text, reveal_entry, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_MEMORY_W, USAGE_W};
-use super::text::{and_list, plural};
+use crate::kit::{cpu_capacity, percent_text, reveal_entry, table, table_row, usage_cells, Column, Lead, TableRow as Line, USAGE_MEMORY_W, USAGE_W, and_list, plural, page_title, verdict};
 use crate::app::{ask, App, Pending};
 use crate::shell;
 use crate::store::ChartRange;
@@ -13,7 +12,7 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{palette, metrics, role, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
+use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, toggle_at_right, TOGGLE_W};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use velm_core::apphistory::AppUsage;
@@ -374,7 +373,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        vec![Cell::Text(state.into(), palette::GRAY_9, USAGE_W)]
+        vec![Column::Text(state.into(), palette::GRAY_9, USAGE_W)]
     };
     let remove = icon_slot(x, w, mid, 0);
     let switch_right = switch_right(x, w);

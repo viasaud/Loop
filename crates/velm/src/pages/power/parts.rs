@@ -2,8 +2,7 @@
 //! and the USB-C ports. The card, its rows, the ladder and the figures it shares with other pages
 //! are in `pages::kit`.
 
-use crate::pages::form::{CARD_ROW, GUTTER};
-use crate::pages::kit::{card, draw_figure, fitted, rich, stack, Card, Figure};
+use crate::kit::{CARD_ROW, GUTTER, card, draw_figure, fitted, rich, stack, Card, Figure};
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::Align;
@@ -22,7 +21,7 @@ pub fn day_ticks(ui: &Ui, x: f64, y: f64, w: f64, asleep: &[bool]) -> (f64, f64)
     let lit = |i: usize| !asleep.is_empty() && asleep[((i as f64 + 0.5) / n as f64 * asleep.len() as f64) as usize];
     let tick = |i: usize| Rect::new(left + i as f64 * 4.0, y, 2.0, DAY_TICK_H);
     ui.p.fill_rounds((0..n).filter(|&i| lit(i)).map(tick), 1.0, palette::MINT);
-    ui.p.fill_rounds((0..n).filter(|&i| !lit(i)).map(tick), 1.0, crate::pages::common::TRACK);
+    ui.p.fill_rounds((0..n).filter(|&i| !lit(i)).map(tick), 1.0, crate::kit::TRACK);
     (left, span)
 }
 pub const DAY_TICK_H: f64 = 24.0;

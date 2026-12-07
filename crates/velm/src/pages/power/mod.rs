@@ -18,11 +18,7 @@ mod cards;
 mod energy;
 mod parts;
 
-use super::common::Fact;
-use super::form::{header, GUTTER, MAX_W};
-use super::lead::Stat;
-use super::past;
-use super::text::{capitalized, plural};
+use crate::kit::{self, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::chart::{time_label, time_weighted, Scale, Series, TimeChart};
@@ -31,8 +27,7 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
-use crate::ui::widgets::write;
-use crate::pages::kit::{self, pair, split_unit, Figure, Half};
+use crate::ui::widgets::{write};
 use parts::{Port, Readout};
 use std::cell::RefCell;
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
@@ -178,12 +173,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let has_battery = b.present;
 
     // The header: the name, and under it a condition macOS isn't happy with.
-    let mut cy = y + header(ui, "Power", "", x, y, w, 0.0) - crate::pages::form::SUMMARY_H;
+    let mut cy = y + header(ui, "Power", "", x, y, w, 0.0) - crate::kit::SUMMARY_H;
     if let Some(c) = b.condition.as_ref().filter(|_| has_battery && !condition_is_good(&b)) {
         let l = c.to_lowercase();
         let color = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
         write(ui, text::META.ink(color), &capitalized(&l), Rect::new(x, cy, w, 16.0), Align::Left);
-        cy += crate::pages::form::SUMMARY_H;
+        cy += crate::kit::SUMMARY_H;
     }
     cy += GUTTER + 4.0;
 
@@ -269,7 +264,7 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
     }
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
-        super::common::range_tabs(ui, Page::Battery, ranges, right, mid - 16.0, range);
+        crate::kit::range_tabs(ui, Page::Battery, ranges, right, mid - 16.0, range);
     };
     // The moments in view the Mac was unplugged, and plugged in again.
     let start = end - window;

@@ -1,8 +1,7 @@
 //! The Developer page: what you have running. One sentence on it, then the coding agents and
 //! the servers you started, a row each; macOS's own listeners get one quiet line at the end.
 
-use super::common::{cpu_capacity, table, table_row, usage_cells, Cell, Lead, Row};
-use super::text::{and_list, capitalized, plural};
+use crate::kit::{cpu_capacity, table, table_row, usage_cells, Column, Lead, TableRow, and_list, capitalized, plural, dotted_line, page_title, Bit};
 use super::apps::control::ask_to_end;
 use crate::app::App;
 use crate::ui::ctx::{action, Ui};
@@ -10,7 +9,7 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{palette, metrics, role, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{self, dotted_line, icon_button, icon_slot, icon_slots_width, page_title, Bit};
+use crate::ui::widgets::{icon_button, icon_slot, icon_slots_width};
 use velm_core::format as fmt;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
 
@@ -26,7 +25,7 @@ pub fn developer(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // Read only while this page or Apps is open: until the first reading, say so rather than
     // claim nothing is running.
     let Some(d) = app.store.snapshot.developer.clone() else {
-        cy += widgets::verdict(ui, "Looking for agents and servers", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
+        cy += crate::kit::verdict(ui, "Looking for agents and servers", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
         return cy - y;
     };
     let now = app.store.snapshot.date;
@@ -98,7 +97,7 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
         (capitalized(&bits.join(", and ")), role::HEALTHY)
     };
     let ink = if exposed.is_empty() { palette::GRAY_9 } else { role::WARNING };
-    widgets::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
+    crate::kit::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
 }
 
 /// A coding agent: whether it is working, where, for how long, what it costs, and a way to its
@@ -120,7 +119,7 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
     // The session and its subprocesses.
     let (lead, aside) = (Lead::Bare, format!("{place} · {}", fmt::duration(now - s.start_time)));
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
-    let row = Row { key: format!("agent.{pid}"), lead, name: &s.agent, aside, cells: usage_cells(s.cpu / cap, s.memory, ink), gap: 0.0, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
+    let row = TableRow { key: format!("agent.{pid}"), lead, name: &s.agent, aside, cells: usage_cells(s.cpu / cap, s.memory, ink), gap: 0.0, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     table_row(ui, row, x, y, w);
 
     let cwd = s.cwd.clone();
@@ -164,9 +163,9 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     let tip = format!("PID {pid}, listening on {proto}\n{cwd}{reach}");
     // The folder it runs from says which project it is; failing that, the app it belongs to.
     let aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name)).unwrap_or_default();
-    let (lead, cells) = (Lead::Bare, vec![Cell::Text(String::new(), palette::GRAY_10, ADDRESS_W)]);
+    let (lead, cells) = (Lead::Bare, vec![Column::Text(String::new(), palette::GRAY_10, ADDRESS_W)]);
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
-    let row = Row { key: format!("port.{}", p.id()), lead, name: &p.process_name, aside, cells, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
+    let row = TableRow { key: format!("port.{}", p.id()), lead, name: &p.process_name, aside, cells, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     let addr_x = table_row(ui, row, x, y, w);
     // The address in the row's cell: the port bright (yellow, like the dot, when other devices
     // can reach it), the host quiet before it.

@@ -2,12 +2,12 @@
 //! fabric and the GPU's cores, each sized from what the Mac reports. Laid out on a 640 by 372
 //! sheet and scaled to the card.
 
-use crate::pages::kit::fitted;
+use crate::kit::{fitted};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, text, Color};
-use crate::ui::widgets::write;
+use crate::ui::widgets::{write};
 
 /// The sheet the drawing is laid out on.
 const W: f64 = 640.0;

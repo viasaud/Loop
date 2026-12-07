@@ -5,14 +5,13 @@
 mod chip;
 pub mod fake;
 
-use super::form::{CARD_PAD, GUTTER, MAX_W};
-use super::kit::{aside, card, pair, sheet, split_unit, Card, Cell, Figure, Half};
+use crate::kit::{CARD_PAD, GUTTER, MAX_W, aside, card, pair, sheet, split_unit, Card, SheetCell, Figure, Half, page_title};
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::text;
-use crate::ui::widgets::{page_title, write, write_width};
+use crate::ui::widgets::{write, write_width};
 use velm_core::format as fmt;
 use velm_core::models::{DiskSnapshot, MemorySnapshot};
 use velm_core::specs::MacSpecs;
@@ -59,7 +58,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // The storage and the screens, two to a row; an odd one out takes the whole row.
     let storage = storage_cells(disk);
     let model = drive_model(disk);
-    let screen_cells: Vec<Vec<Cell>> = screens.iter().map(|sc| sc.facts.iter().map(|(l, f)| Cell::new(*l, f.clone())).collect()).collect();
+    let screen_cells: Vec<Vec<SheetCell>> = screens.iter().map(|sc| sc.facts.iter().map(|(l, f)| SheetCell::new(*l, f.clone())).collect()).collect();
     let mut halves: Vec<Half> = Vec::new();
     if !storage.is_empty() {
         halves.push(Box::new(|ui, x, y, w, h| readings_card(ui, "Storage", &model, &storage, x, y, w, h)));
@@ -82,7 +81,7 @@ fn row_sizes(n: usize) -> Vec<usize> {
 
 /// A card of readings under a head of `name` and `tag`: in a half, two across; alone, as many
 /// across as there are (up to four).
-fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[Cell], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
+fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[SheetCell], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
     let cols = if w > MAX_W * 0.75 { 4 } else { 2 };
     let right = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, tag, right, mid);
     // The name gives way to the tag, with at least 12 points between them.
@@ -121,16 +120,16 @@ fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64)
     let (name, line) = mac_title(s);
     let mut cells = Vec::new();
     if let Some(v) = &s.os_version {
-        cells.push(Cell::new("macOS", vec![(v.clone(), s.os_build.clone().unwrap_or_default())]));
+        cells.push(SheetCell::new("macOS", vec![(v.clone(), s.os_build.clone().unwrap_or_default())]));
     }
     if let Some(id) = &s.identifier {
-        cells.push(Cell::new("Model", count_figure(id)));
+        cells.push(SheetCell::new("Model", count_figure(id)));
     }
     if let Some(c) = storage_cell(d) {
         cells.push(c);
     }
     if let Some(b) = &s.battery {
-        cells.push(Cell::new("Battery", vec![(fmt::count(b.design_mah), "mAh".into())]));
+        cells.push(SheetCell::new("Battery", vec![(fmt::count(b.design_mah), "mAh".into())]));
     }
     let mut big_name = text::FIGURE;
     big_name.typo.size = 32.0;
@@ -142,15 +141,15 @@ fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64)
         if cells.is_empty() {
             return head_h - 16.0;
         }
-        crate::pages::form::hairline(ui, x, y + head_h, w);
+        crate::kit::hairline(ui, x, y + head_h, w);
         head_h + sheet(ui, &cells, cells.len(), x, y + head_h, w)
     })
 }
 
 /// The startup drive's size, as its maker states it.
-fn storage_cell(d: &DiskSnapshot) -> Option<Cell> {
+fn storage_cell(d: &DiskSnapshot) -> Option<SheetCell> {
     let size = d.drive.as_ref().map_or(0, |dr| dr.size).max(d.boot().map_or(0, |b| b.total));
-    (size > 0).then(|| Cell::new("Storage", vec![split_unit(&fmt::storage(size))]))
+    (size > 0).then(|| SheetCell::new("Storage", vec![split_unit(&fmt::storage(size))]))
 }
 
 // MARK: Chip
@@ -244,15 +243,15 @@ fn chip_facts(s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<f64>) -> chi
 
 /// The startup drive's facts: what is usable of it, how it is formatted, how it connects and
 /// whether it trims. Its size is in the Mac card and its health on the Disk page.
-fn storage_cells(d: &DiskSnapshot) -> Vec<Cell> {
+fn storage_cells(d: &DiskSnapshot) -> Vec<SheetCell> {
     let mut cells = Vec::new();
     let boot = d.boot();
     if let Some(b) = boot.filter(|b| b.total > 0) {
-        cells.push(Cell::new("Usable", vec![split_unit(&fmt::storage(b.total))]));
+        cells.push(SheetCell::new("Usable", vec![split_unit(&fmt::storage(b.total))]));
     }
     if let Some(b) = boot.filter(|b| !b.file_system.is_empty()) {
         let encrypted = d.startup.as_ref().is_some_and(|l| l.encrypted) && !b.file_system.contains("Encrypted");
-        cells.push(Cell::new("Format", vec![(b.file_system.clone(), if encrypted { "encrypted".into() } else { String::new() })]));
+        cells.push(SheetCell::new("Format", vec![(b.file_system.clone(), if encrypted { "encrypted".into() } else { String::new() })]));
     }
     if let Some(drive) = &d.drive {
         // An internal drive's bus ("Apple Fabric") means nothing to a person; an external one's
@@ -263,9 +262,9 @@ fn storage_cells(d: &DiskSnapshot) -> Vec<Cell> {
         } else {
             (drive.interconnect.clone(), "external".to_string())
         };
-        cells.push(Cell::new("Connection", vec![figure]));
+        cells.push(SheetCell::new("Connection", vec![figure]));
         if let Some(trim) = drive.trim {
-            cells.push(Cell::new("TRIM", count_figure(if trim { "On" } else { "Off" })));
+            cells.push(SheetCell::new("TRIM", count_figure(if trim { "On" } else { "Off" })));
         }
     }
     cells

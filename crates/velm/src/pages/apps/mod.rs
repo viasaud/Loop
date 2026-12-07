@@ -5,17 +5,14 @@
 pub(super) mod control;
 pub mod fake;
 
-use super::common::{figure, flip, hue, is_idle, percent_text, Cell, Lead, COLUMNS, COLUMN_GAP, COLUMN_W, column_title};
-use super::form::{hairline, CARD_PAD, CARD_ROW, GUTTER};
-use super::kit::{self, card, Card};
-use super::text::plural;
+use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, COLUMN_W, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::{AppMetric, AppSection, Selection};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{metrics, palette, role, size, text, Typo};
-use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, page_header, show_more, write, Tone};
+use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, show_more, write, Tone};
 use control::Target;
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
@@ -181,11 +178,11 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
     // Each row's keys worked out once, not in every comparison: a name lowercased, and the
     // column's full scale (for some columns, the busiest app of all), found again per
     // comparison, made sorting most of the cost of laying out the page.
-    let scale = super::common::full(m, s);
+    let scale = crate::kit::full(m, s);
     let mut keyed: Vec<(f64, f64, String, &AppGroup)> = filtered
         .into_iter()
         .map(|a| {
-            let (rank, cpu) = if by_name { (0.0, 0.0) } else { (super::common::rank(a, m, scale), (a.cpu * 10.0).round()) };
+            let (rank, cpu) = if by_name { (0.0, 0.0) } else { (crate::kit::rank(a, m, scale), (a.cpu * 10.0).round()) };
             (rank, cpu, a.name.to_lowercase(), a)
         })
         .collect();
@@ -412,7 +409,7 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, r
     l.menu = Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &menu_app), true)));
     l.badge = a.is_suspended.then_some(("Suspended", Tone::Warning));
     l.note = matches_note(&matches.iter().map(|m| (short_name(&m.name, &a.name), m.pid)).collect::<Vec<_>>());
-    l.cells = cols.iter().map(|c| Cell::Figure(figure(a, *c, &app.store.snapshot))).collect();
+    l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, &app.store.snapshot))).collect();
     l.chosen = is_open;
     l.rule = rule;
     l
@@ -455,14 +452,14 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
 }
 
 /// An app's power, disk and network figures, and how long it has run.
-fn facts(a: &AppGroup, now: f64) -> Vec<kit::Fact> {
+fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::StripFact> {
     let unread = "Not shown for processes Velm isn't allowed to read.";
     let guarded = |v: String| if a.is_restricted() { "—".to_string() } else { v };
     vec![
-        kit::Fact { label: "Power".into(), value: guarded(fmt::power(a.power)), tip: Some(format!("As macOS measures it. {unread}")) },
-        kit::Fact { label: "Disk".into(), value: guarded(fmt::rate(a.disk_rate)), tip: Some(format!("Read from and written to disk per second. {unread}")) },
-        kit::Fact { label: "Network".into(), value: fmt::net_rate(a.net_rate()), tip: Some("Received and sent over the network per second".into()) },
-        kit::Fact { label: "Running".into(), value: fmt::duration(now - a.start_time), tip: Some(format!("Started at {}", fmt::when(a.start_time, now))) },
+        crate::kit::StripFact { label: "Power".into(), value: guarded(fmt::power(a.power)), tip: Some(format!("As macOS measures it. {unread}")) },
+        crate::kit::StripFact { label: "Disk".into(), value: guarded(fmt::rate(a.disk_rate)), tip: Some(format!("Read from and written to disk per second. {unread}")) },
+        crate::kit::StripFact { label: "Network".into(), value: fmt::net_rate(a.net_rate()), tip: Some("Received and sent over the network per second".into()) },
+        crate::kit::StripFact { label: "Running".into(), value: fmt::duration(now - a.start_time), tip: Some(format!("Started at {}", fmt::when(a.start_time, now))) },
     ]
 }
 
@@ -702,7 +699,7 @@ mod tests {
     #[test]
     fn words_under_figures_line_up_with_the_figures_columns() {
         let cells = kit::under_figures(vec![("1%".into(), palette::GRAY_10), ("2%".into(), palette::GRAY_10)]);
-        let figures = vec![Cell::Text(String::new(), palette::GRAY_10, COLUMN_W); 2];
-        assert!((super::super::common::cells_width(&cells, COLUMN_GAP) - super::super::common::cells_width(&figures, COLUMN_GAP)).abs() < 0.01);
+        let figures = vec![Column::Text(String::new(), palette::GRAY_10, COLUMN_W); 2];
+        assert!((crate::kit::cells_width(&cells, COLUMN_GAP) - crate::kit::cells_width(&figures, COLUMN_GAP)).abs() < 0.01);
     }
 }

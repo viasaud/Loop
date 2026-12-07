@@ -1,7 +1,7 @@
 //! The menu bar item, drawn as an image: three letters and a gauge per reading, or the app's
 //! mark.
 
-use crate::pages::text::capitalized;
+use crate::kit::{capitalized};
 use crate::settings::MenuBarReading;
 use crate::store::Store;
 use crate::ui::font::font;

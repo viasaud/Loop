@@ -1,0 +1,534 @@
+//! Rows: a card row with a mark, a name and its value, lines with columns under sortable heads,
+//! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
+//! of.
+
+use super::*;
+use crate::ui::widgets::*;
+use crate::ui::motion;
+use crate::ui::ctx::{Ui, id, Action};
+use crate::ui::geom::{Rect, Point};
+use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
+use crate::ui::theme::{palette, icon, material, metrics, size, text, Color, Typo};
+
+/// What leads a row.
+pub enum Mark<'a> {
+    None,
+    /// An app's icon, from its bundle.
+    App(Option<&'a str>),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+}
+
+impl Mark<'_> {
+    /// How far in from the row's edge its name starts.
+    fn inset(&self) -> f64 {
+        match self {
+            Mark::None => 0.0,
+            Mark::App(_) => Lead::BOX + 10.0,
+            Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
+        }
+    }
+}
+
+/// A row of a card: a name, perhaps something quieter after it, and a value at the right.
+pub struct Row<'a> {
+    pub key: String,
+    pub mark: Mark<'a>,
+    pub name: &'a str,
+    /// Quiet words after the name; left out, with the row's `cut_tip` saying them, if they don't fit.
+    pub aside: Option<String>,
+    pub value: String,
+    /// A shorter value for when `value` can't fit even in the narrowest width.
+    pub fallback: Option<String>,
+    pub value_style: text::Style,
+    /// What the row says on hover when all of it is drawn, and when something was left out.
+    pub tip: Option<String>,
+    pub cut_tip: Option<String>,
+    pub click: Option<Action>,
+    /// Whether the row draws the hairline over it.
+    pub rule: bool,
+}
+
+impl<'a> Row<'a> {
+    pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
+        Row { key: key.into(), mark: Mark::None, name, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
+    }
+    pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
+        self.tip = Some(tip.into());
+        self
+    }
+}
+
+/// Draws `r` in a row `CARD_ROW` tall at x, y across w. Returns its height.
+pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
+    if r.rule {
+        hairline(ui, x, y, w);
+    }
+    let area = tint_rect(x, y, w);
+    if !ui.visible(area) {
+        return CARD_ROW;
+    }
+    // The hover tint first, so the row's own content is drawn over it.
+    if r.click.is_some() {
+        row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
+    } else {
+        ui.hit(id(&r.key), area, None);
+    }
+    // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
+    let name_w = write_width(ui, text::BODY, r.name);
+    let lead = r.mark.inset();
+    let room = w - lead - name_w - 16.0;
+    let mut forms = vec![r.value.clone()];
+    forms.extend(r.fallback.clone());
+    let pick = forms.iter().position(|f| fits(ui, r.value_style, f, room)).unwrap_or(forms.len() - 1);
+    let value = &forms[pick];
+    let vstyle = fitted(ui, r.value_style, value, room.max(0.0));
+    let vw = write_width(ui, vstyle, value);
+    let mut cut = pick > 0;
+
+    let mid = y + CARD_ROW / 2.0;
+    match r.mark {
+        Mark::None => {}
+        Mark::App(bundle) => app_icon(ui, bundle, x, mid, Lead::BOX),
+        Mark::Share(bundle, color) => {
+            ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+            app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
+        }
+    }
+    let nx = x + lead;
+    let name_room = (w - lead - vw - 12.0).max(0.0);
+    let nstyle = fitted(ui, text::BODY, r.name, name_room);
+    let nw = ui.p.text_in(r.name, nstyle.typo, nstyle.ink, Rect::new(nx, y, name_room, CARD_ROW), Align::Left, Truncate::Tail);
+    if let Some(aside) = &r.aside {
+        let ax = nx + nw + 10.0;
+        let aroom = x + w - vw - 12.0 - ax;
+        if fits(ui, text::MUTED, aside, aroom) {
+            let astyle = fitted(ui, text::MUTED, aside, aroom);
+            write(ui, astyle, aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
+        } else {
+            cut = true;
+        }
+    }
+    write(ui, vstyle, value, Rect::new(nx, y, x + w - nx, CARD_ROW), Align::Right);
+
+    if let Some(tip) = if cut { r.cut_tip.or(r.tip) } else { r.tip } {
+        ui.tip(&tip);
+    }
+    CARD_ROW
+}
+
+/// A row with only quiet words in it, under a hairline.
+pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    write(ui, text::MUTED, words, Rect::new(x, y, w, CARD_ROW), Align::Left);
+    CARD_ROW
+}
+
+/// `rows` in two columns of `CARD_ROW` rows, down the left column and then the right, with
+/// hairlines between the rows and a line between the columns, at x, y across w. Returns the height.
+pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
+    let per_column = rows.len().div_ceil(2);
+    let cw = w / 2.0 - 14.0;
+    for r in 1..per_column {
+        hairline(ui, x, y + r as f64 * CARD_ROW, w);
+    }
+    for (i, mut line) in rows.into_iter().enumerate() {
+        let (col, r) = (i / per_column, i % per_column);
+        line.rule = false;
+        row(ui, line, x + col as f64 * (w / 2.0 + 14.0), y + r as f64 * CARD_ROW, cw);
+    }
+    if per_column > 0 {
+        ui.p.vline(x + w / 2.0, y, per_column as f64 * CARD_ROW, palette::GRAY_4);
+    }
+    per_column as f64 * CARD_ROW
+}
+
+/// A column's name at a card head's right, ending where its column ends; with `click`, it sorts
+/// the list by that column, `sorted` when it does now.
+pub struct Head<'a> {
+    pub name: &'a str,
+    pub right: f64,
+    pub sorted: bool,
+    pub click: Action,
+    pub tip: Option<String>,
+}
+
+/// Column names in a card's head, centred on the head's middle `mid`.
+pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
+    for (i, h) in heads.into_iter().enumerate() {
+        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, false, h.right, mid - 10.0, h.click);
+        if let Some(t) = &h.tip {
+            ui.tip(t);
+        }
+    }
+}
+
+/// One row of a list in a card: what leads it, its name and quieter words after it, a badge, a
+/// second line under the name, and columns at its right edge.
+pub struct Line<'a> {
+    pub key: String,
+    pub lead: Lead<'a>,
+    pub name: &'a str,
+    pub name_style: text::Style,
+    /// Quiet words on the name's line, after it: a number, a kind.
+    pub aside: Option<String>,
+    pub badge: Option<(&'a str, Tone)>,
+    /// A line under the name.
+    pub note: Option<String>,
+    pub cells: Vec<Column>,
+    pub cell_typo: Typo,
+    pub h: f64,
+    /// Whether the row draws the hairline over it.
+    pub rule: bool,
+    /// Keeps its tint: the row chosen.
+    pub chosen: bool,
+    pub click: Option<Action>,
+    pub menu: Option<Action>,
+    /// What the row says on hover, after its name when that is cut short.
+    pub tip: Option<String>,
+}
+
+impl<'a> Line<'a> {
+    pub fn new(key: impl Into<String>, lead: Lead<'a>, name: &'a str) -> Line<'a> {
+        Line {
+            key: key.into(),
+            lead,
+            name,
+            name_style: text::BODY,
+            aside: None,
+            badge: None,
+            note: None,
+            cells: Vec::new(),
+            cell_typo: Typo::LABEL_14,
+            h: CARD_ROW,
+            rule: true,
+            chosen: false,
+            click: None,
+            menu: None,
+            tip: None,
+        }
+    }
+}
+
+/// Where a line's columns begin: `n` figure columns ending at the line's right edge.
+pub fn columns_x(x: f64, w: f64, n: usize) -> f64 {
+    figures_x(x, w, n)
+}
+
+/// Words set where figure columns set their figures, one column each: under a list's figures, in
+/// a row that has no meters (a member of a row above, say).
+pub fn under_figures(words: Vec<(String, Color)>) -> Vec<Column> {
+    use {METER_GAP, METER_W, VALUE_W};
+    let mut cells = Vec::new();
+    for (i, (w, ink)) in words.into_iter().enumerate() {
+        if i > 0 {
+            // The rest of the column before: its meter, less the gap cells already keep.
+            cells.push(Column::Text(String::new(), ink, METER_GAP + METER_W - COLUMN_GAP));
+        }
+        cells.push(Column::Text(w, ink, VALUE_W));
+    }
+    if !cells.is_empty() {
+        cells.push(Column::Text(String::new(), palette::GRAY_8, METER_GAP + METER_W - COLUMN_GAP));
+    }
+    cells
+}
+
+/// Draws `l` at x, y across w (the card's inner edge and width). Returns its height.
+pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
+    if l.rule {
+        hairline(ui, x, y, w);
+    }
+    let area = Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, l.h - TINT_INSET * 2.0);
+    if !ui.visible(area) {
+        return l.h;
+    }
+    if l.click.is_some() {
+        row_button(ui, &l.key, area, TINT_RADIUS, l.click.clone());
+    } else {
+        ui.hit(id(&l.key), area, None);
+    }
+    if l.chosen && !ui.dry() {
+        ui.p.fill_round(area, TINT_RADIUS, palette::GRAY_3);
+    }
+    let mid = y + l.h / 2.0;
+    l.lead.draw(ui, x, mid);
+    let name_x = x + l.lead.name_inset();
+    let cells_x = x + w - cells_width(&l.cells, COLUMN_GAP);
+    let room = if l.cells.is_empty() { x + w - name_x } else { cells_x - COLUMN_GAP - name_x };
+    let aside_w = l.aside.as_ref().map_or(0.0, |a| 8.0 + write_width(ui, text::META, a));
+    let badge_w = l.badge.map_or(0.0, |(b, _)| 8.0 + badge_width(ui, b));
+    // A name that would be cut beside its badge keeps the room, and the badge's words take the
+    // line under it instead.
+    let whole = |r: f64| fits(ui, l.name_style, l.name, r);
+    let badge_below = l.badge.is_some() && l.note.is_none() && !whole(room - aside_w - badge_w) ;
+    let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
+    let note = match (badge_below, l.badge) {
+        (true, Some((b, tone))) => Some((b.to_string(), tone.ink())),
+        _ => l.note.clone().map(|n| (n, palette::GRAY_9)),
+    };
+    let style = fitted(ui, l.name_style, l.name, name_room);
+    if let Some(m) = l.menu {
+        ui.menu(m);
+    }
+    let lh = style.typo.line;
+    let note_h = text::META.typo.line;
+    let top = if note.is_some() { mid - (lh + note_h) / 2.0 } else { mid - lh / 2.0 };
+    let line_r = Rect::new(name_x, top, name_room, lh);
+    let nw = ui.p.text_in(l.name, style.typo, style.ink, line_r, Align::Left, Truncate::Middle);
+    // What was cut short where it is drawn is said in full on hover, then the row's own tip.
+    let cut = ui.p.text_width(l.name, style.typo) > name_room + 1.0;
+    let note_cut = note.as_ref().is_some_and(|(n, _)| !fits(ui, text::META, n, room));
+    let mut tip: Vec<&str> = Vec::new();
+    if cut {
+        tip.push(l.name);
+    }
+    if note_cut && !badge_below {
+        tip.push(l.note.as_deref().unwrap_or_default());
+    }
+    if let Some(t) = l.tip.as_deref().filter(|t| !t.is_empty()) {
+        tip.push(t);
+    }
+    if !tip.is_empty() {
+        ui.tip(&tip.join("\n"));
+    }
+    let mut ax = name_x + nw + 8.0;
+    if let Some(a) = &l.aside {
+        let aw = write_width(ui, text::META, a);
+        ui.p.text_at_baseline(a, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
+        ax += aw + 8.0;
+    }
+    if let Some((b, tone)) = l.badge.filter(|_| !badge_below) {
+        badge(ui, b, tone, ax, top + (lh - size::TINY) / 2.0);
+    }
+    if let Some((n, ink)) = &note {
+        write(ui, fitted(ui, text::META.ink(*ink), n, room), n, Rect::new(name_x, top + lh, room, note_h), Align::Left);
+    }
+    draw_cells(ui, &l.cells, cells_x, y, l.h, COLUMN_GAP, l.cell_typo);
+    l.h
+}
+
+/// Something that opens in place: `draw` draws it shut (given false) or open (given true) and
+/// returns its height. As it opens or closes it grows from the one height to the other, showing
+/// only as much as it has grown, within `x` and `w` from `y`. Returns the height now, and how
+/// far open it is (0 to 1).
+pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: impl Fn(&mut Ui, bool) -> f64) -> (f64, f64) {
+    let opened = ui.glide(motion::key(id(key), "open"), if open { 1.0 } else { 0.0 }, motion::OPEN);
+    if opened == 0.0 {
+        return (draw(ui, false), 0.0);
+    }
+    let closed = ui.measure(|ui| draw(ui, false));
+    let full = ui.measure(|ui| draw(ui, true));
+    let h = closed + (full - closed) * opened;
+    if !ui.dry() {
+        let part = opened < 1.0;
+        if part {
+            ui.p.save();
+            ui.p.clip(Rect::new(x, y, w, h));
+        }
+        draw(ui, true);
+        if part {
+            ui.p.restore();
+        }
+    }
+    (h, opened)
+}
+
+/// One fact of a strip: what it is, its value, and what it means on hover.
+pub struct StripFact {
+    pub label: String,
+    pub value: String,
+    pub tip: Option<String>,
+}
+
+/// Facts side by side in one row `CARD_ROW` tall, edge to edge across a card, each its name and
+/// its value after it, a hairline over the row. Returns the height.
+pub fn facts(ui: &mut Ui, key: &str, items: &[StripFact], x: f64, y: f64, w: f64) -> f64 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    hairline(ui, x, y, w);
+    let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
+    let cw = full / items.len() as f64;
+    for (i, f) in items.iter().enumerate() {
+        let cx = left + i as f64 * cw;
+        if i > 0 {
+            ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
+        }
+        let room = cw - CARD_PAD * 2.0;
+        let pieces = [(format!("{} ", f.label), false), (f.value.clone(), true)];
+        rich(ui, &pieces, cx + CARD_PAD, y, CARD_ROW, room, false);
+        if let Some(t) = &f.tip {
+            ui.hit(id(&format!("{key}.{}", f.label)), Rect::new(cx, y, cw, CARD_ROW), None);
+            ui.tip(t);
+        }
+    }
+    CARD_ROW
+}
+
+/// A popover of examples that can be clicked, each row's examples then what they do, and a line
+/// under them. A click outside it calls `close`. At x, y, `w` wide; `page` is the page's x and
+/// width, which the outside spans.
+pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
+    let row_h = size::SMALL;
+    let pad = CARD_PAD;
+    let h = pad + rows.len() as f64 * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
+    ui.hit(id(&format!("{key}.outside")), Rect::new(page.0 - 30.0, -10000.0, page.1 + 60.0, 30000.0), Some(close));
+    let r = Rect::new(x, y, w, h);
+    popover_surface(ui, r);
+    ui.hit(id(&format!("{key}.card")), r, Some(crate::ui::ctx::action(|_| {})));
+    let mut cy = y + pad;
+    for (terms, words) in rows {
+        let mut bx = x + pad;
+        for t in *terms {
+            let bw = button_width(ui, t);
+            button(ui, &format!("{key}.{t}"), Rect::new(bx, cy, bw, row_h), t, true, Some(pick(t)));
+            bx += bw + 6.0;
+        }
+        let room = x + w - pad - bx - 8.0;
+        write(ui, fitted(ui, text::META.ink(palette::GRAY_9), words, room), words, Rect::new(bx + 8.0, cy, room, row_h), Align::Right);
+        cy += row_h + 6.0;
+    }
+    cy += pad - 6.0;
+    ui.p.hline(x, cy, w, palette::GRAY_4);
+    write(ui, fitted(ui, text::META, foot, w - pad * 2.0), foot, Rect::new(x + pad, cy, w - pad * 2.0, CARD_ROW - 8.0), Align::Left);
+}
+
+/// A divider.
+pub fn rule(ui: &Ui, x: f64, y: f64, w: f64) {
+    ui.p.hline(x, y, w, material::DIVIDER);
+}
+
+/// A row of a page's table: tints under the pointer, a little wider than the text it holds.
+/// Returns whether it is hovered.
+pub fn list_row(ui: &mut Ui, key: &str, x: f64, y: f64, w: f64, click: Option<Action>) -> bool {
+    row_button(ui, key, Rect::new(x - 8.0, y, w + 16.0, metrics::LIST_ROW), material::BASE_RADIUS, click)
+}
+
+/// A line in place of a table's rows, in secondary text: what is being measured, or that there
+/// is nothing.
+pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
+    ui.p.text_in(text, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
+    metrics::LIST_ROW
+}
+
+/// A line of an opened row in secondary text: what is going on, or that there is nothing.
+/// Returns `DETAIL_LINE`.
+pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
+    detail_line(ui, text, palette::GRAY_9, "", Truncate::Tail, x, y, w)
+}
+
+/// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
+pub const DETAIL_LINE: f64 = size::TINY;
+
+/// A small line of an opened row (`label-13`): a name on the left in `ink`, its figure on the
+/// right in secondary text. Returns `DETAIL_LINE`.
+pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
+    let typo = Typo::LABEL_13;
+    let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) };
+    ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
+    if fw > 0.0 {
+        ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
+    }
+    DETAIL_LINE
+}
+
+/// A part of a `dotted_line`.
+pub enum Bit<'a> {
+    Text(&'a str),
+    /// Words that say more on hover: (key, text, tip).
+    Tip(&'a str, &'a str, &'a str),
+    /// (key, label, tip, action).
+    Link(&'a str, &'a str, Option<&'a str>, Action),
+}
+
+/// One line of bits in secondary text, a dot between each, after an optional lead in, on a line
+/// of its own at (x, y). Bits that would run past the width are left off. Returns its height.
+pub fn dotted_line(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, x: f64, y: f64, w: f64) -> f64 {
+    let h = line_height(typo);
+    dotted_line_in(ui, typo, lead, bits, Rect::new(x, y, w, h));
+    h
+}
+
+/// `dotted_line` across a row `r`, every piece centred on its middle as the row's other pieces
+/// centre.
+pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, r: Rect) {
+    let ink = palette::GRAY_9;
+    let piece = |ui: &Ui, text: &str, x: f64| ui.p.text_in(text, typo, ink, Rect::new(x, r.y, ui.p.text_width(text, typo), r.h), Align::Left, Truncate::Tail);
+    let mut cx = r.x;
+    if let Some(l) = lead {
+        cx += piece(ui, l, cx) + 8.0;
+    }
+    let dot_w = ui.p.text_width("·", typo) + 16.0;
+    for (i, bit) in bits.into_iter().enumerate() {
+        let label = match &bit {
+            Bit::Text(t) | Bit::Tip(_, t, _) | Bit::Link(_, t, _, _) => *t,
+        };
+        let sep = if i > 0 { dot_w } else { 0.0 };
+        if cx + sep + ui.p.text_width(label, typo) > r.max_x() {
+            break;
+        }
+        if i > 0 {
+            piece(ui, "·", cx + 8.0);
+            cx += sep;
+        }
+        cx += match bit {
+            Bit::Text(t) => piece(ui, t, cx),
+            Bit::Tip(key, t, tip) => {
+                let tw = piece(ui, t, cx);
+                ui.hit(id(key), Rect::new(cx, r.y, tw, r.h), None);
+                ui.tip(tip);
+                tw
+            }
+            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, Some(click)),
+        };
+    }
+}
+
+/// How something went, on a line under its row: its state's icon and a few words, with more on
+/// hover when `tip` says more. Returns `DETAIL_LINE`.
+pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
+    state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
+    let tx = icon::SMALL + 6.0;
+    let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
+    if !tip.is_empty() && tip != text {
+        ui.hit(id(key), Rect::new(x, y, tx + tw, DETAIL_LINE), None);
+        ui.tip(tip);
+    }
+    DETAIL_LINE
+}
+
+/// A row's name, then something quieter after it, both `label-14`: the aside is set apart by its
+/// gray, as Geist sets secondary text apart, not by shrinking it. In a row `LIST_ROW` tall, the
+/// name keeps most of the room; the rest goes to the aside, cut in its middle.
+pub fn name_and_aside(ui: &Ui, name: &str, name_ink: Color, aside: &str, aside_ink: Color, x: f64, y: f64, w: f64) {
+    let rh = metrics::LIST_ROW;
+    if aside.is_empty() {
+        ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, w.max(0.0), rh), Align::Left, Truncate::Middle);
+        return;
+    }
+    let nw = ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, name_room(w), rh), Align::Left, Truncate::Tail);
+    let ax = x + nw + 10.0;
+    if x + w - ax > 30.0 {
+        ui.p.text_in(aside, Typo::LABEL_14, aside_ink, Rect::new(ax, y, x + w - ax, rh), Align::Left, Truncate::Middle);
+    }
+}
+
+/// The room a name beside an aside gets in `w`.
+fn name_room(w: f64) -> f64 {
+    (w * 0.6).max(w - 140.0).min(w).max(0.0)
+}
+
+/// What `name_and_aside` cuts short in `w`, in full, a line each: what a row's tooltip says
+/// before anything else, since the rest of a tip never repeats the row.
+pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> {
+    let width = |t: &str| ui.p.text_width(t, Typo::LABEL_14);
+    let name_w = if aside.is_empty() { w.max(0.0) } else { name_room(w) };
+    let mut cut = Vec::new();
+    if width(name) > name_w {
+        cut.push(name);
+    }
+    if !aside.is_empty() && width(aside) > w - width(name).min(name_w) - 10.0 {
+        cut.push(aside);
+    }
+    (!cut.is_empty()).then(|| cut.join("\n"))
+}

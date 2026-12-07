@@ -4,7 +4,7 @@
 //! on show, and glides to a page clicked, stretching on its way: its leading edge leaves first and
 //! the trailing edge follows.
 
-use super::text::flow_network;
+use crate::kit::{flow_network};
 use crate::app::App;
 use crate::store::{page_symbol, page_title};
 use crate::ui::ctx::{action, id, Ui};

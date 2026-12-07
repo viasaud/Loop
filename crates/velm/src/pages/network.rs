@@ -7,10 +7,7 @@
 //! its exact count. The details under the line are read only while this page is on
 //! show (`SamplerOptions::network_detail`).
 
-use super::common::{fact_table, kind_table, tables_below, Fact, Figure, Kind};
-use super::hardware::{flow_at, flow_chart, flow_color, held_peak, shown_steps};
-use super::lead::{top_apps_under, lead, Stat};
-use super::text::{self, count, exact_bytes, per_second};
+use crate::kit::{fact_table, kind_table, tables_below, Fact, MeterFigure, Kind, flow_at, flow_chart, flow_color, held_peak, shown_steps, top_apps_under, lead, Stat, words, count, exact_bytes, per_second};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::Ui;
@@ -42,17 +39,17 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let t = &n.totals;
     let stats = [
         Stat::new("Peak", peak.map_or("—".into(), |p| fmt::net_rate(p.value)), peak.map_or(format!("Highest combined download and upload rate {span}"), |p| format!("Highest combined download and upload rate {span}: {} at {}", exact_rate(p.value), fmt::when(p.date, now)))),
-        Stat::new("Average", average.map_or("—".into(), fmt::net_rate), format!("Download and upload combined {}, weighted by time", super::lead::span(st, range, "over"))),
+        Stat::new("Average", average.map_or("—".into(), fmt::net_rate), format!("Download and upload combined {}, weighted by time", crate::kit::span(st, range, "over"))),
         total_stat(n, &since, "Received", t.bytes_in, n.session_in, |c| c.bytes_in),
         total_stat(n, &since, "Sent", t.bytes_out, n.session_out, |c| c.bytes_out),
     ];
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => flow_at(HEALTHY_HUE, ("down", "up"), text::net_flow_total, fmt::net_rate, range, date, v),
+        Some((date, v)) => flow_at(HEALTHY_HUE, ("down", "up"), words::net_flow_total, fmt::net_rate, range, date, v),
         None if offline => ("Offline".into(), role::WARNING, "This Mac isn't connected to a network".into()),
         None => {
-            let (d, u) = text::net_flow_parts(n.down_rate, n.up_rate);
+            let (d, u) = words::net_flow_parts(n.down_rate, n.up_rate);
             let via = n.primary_kind.as_deref().map(|k| format!(" · {k}")).unwrap_or_default();
-            (text::net_flow_total(n.down_rate, n.up_rate), flow_color(HEALTHY_HUE, n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
+            (words::net_flow_total(n.down_rate, n.up_rate), flow_color(HEALTHY_HUE, n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
         }
     };
     let (lead_h, moment) = lead(ui, st, Page::Network, chart, &stats, read, x, y, w);
@@ -96,7 +93,7 @@ fn total_stat(n: &NetworkSnapshot, since: &str, label: &'static str, total: u64,
 
 /// Errors or drops since the hardware links' counts began, as the tips of the trouble rows end.
 fn since_attached(inbound: u64, outbound: u64) -> String {
-    format!("{}: {} in, {} out", text::capitalized(SINCE_ATTACHED), count(inbound), count(outbound))
+    format!("{}: {} in, {} out", words::capitalized(SINCE_ATTACHED), count(inbound), count(outbound))
 }
 
 /// When the hardware links' counts begin, as the totals' and the errors' tips say it.
@@ -153,7 +150,7 @@ fn connection(n: &NetworkSnapshot) -> Vec<Fact> {
         (Some(v), _) => f.push(Fact::new("VPN", format!("On, through {v}"), "Internet traffic goes through a tunnel, or macOS has made a tunnel the primary interface")),
         (None, false) if detail.is_some() => f.push(Fact::new(
             "VPN",
-            format!("Off · {} up with no routes", text::and_list(&idle_tunnels.iter().map(|s| s.to_string()).collect::<Vec<_>>())),
+            format!("Off · {} up with no routes", words::and_list(&idle_tunnels.iter().map(|s| s.to_string()).collect::<Vec<_>>())),
             "A tunnel with an IPv4 address but no routes carries no traffic. A disconnected VPN app often leaves one behind",
         )),
         _ => {}
@@ -209,7 +206,7 @@ fn interface_rows(n: &NetworkSnapshot) -> Vec<Kind> {
     n.interfaces
         .iter()
         .filter(|i| {
-            let moving = !text::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
+            let moving = !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
             // AirDrop's and Continuity's links are up whenever Wi-Fi is, and idle nearly always:
             // a row only while they carry something. A wired link up without an address is a
             // fault worth seeing, so it keeps its row.
@@ -221,8 +218,8 @@ fn interface_rows(n: &NetworkSnapshot) -> Vec<Kind> {
         .map(|i| {
             let r = rate(i);
             let read = i.counters.is_some();
-            let moving = !text::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
-            let figure = Figure::steady(if read { fmt::net_rate(r) } else { "—".into() }, r / busiest, moving, HEALTHY_HUE.main);
+            let moving = !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
+            let figure = MeterFigure::steady(if read { fmt::net_rate(r) } else { "—".into() }, r / busiest, moving, HEALTHY_HUE.main);
             // Everything it has moved since it attached; its addresses are in the tip.
             let amount = i.counters.map_or_else(|| "—".to_string(), |c| fmt::bytes(c.bytes_in.saturating_add(c.bytes_out)));
             Kind::new(named(i), amount, interface_tip(i), figure)

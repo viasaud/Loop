@@ -8,6 +8,7 @@ mod app;
 mod app_icon;
 mod fetch;
 mod hotkey;
+mod kit;
 mod mark;
 mod notify;
 mod pages;

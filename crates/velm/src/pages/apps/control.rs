@@ -3,8 +3,8 @@
 //! and wait for a yes. A quit that hasn't worked after a few seconds offers Force Quit instead.
 //! What isn't the person's goes behind macOS's own administrator prompt, never one of Velm's.
 
+use crate::kit::{and_list};
 use crate::app::{act as act_now, ask, dispatch_after, post, App, Pending};
-use crate::pages::text::and_list;
 use crate::store::Store;
 use crate::ui::ctx::{action, Action};
 use std::rc::Rc;
@@ -183,7 +183,7 @@ pub fn menu(target: Target, with_quit: bool) {
         Target::Process(p) => (Some(p.path.clone()), "Copy PID", p.pid.to_string()),
     };
     if let Some(path) = path {
-        entries.push(super::super::common::reveal_entry("Show in Finder", &path));
+        entries.push(crate::kit::reveal_entry("Show in Finder", &path));
     }
     entries.push((copy.into(), Some(action(move |_: &mut App| crate::app::copy_to_clipboard(&value)))));
     crate::app::popup_menu(entries);

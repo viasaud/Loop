@@ -5,9 +5,8 @@
 
 mod dry_runs;
 
+use crate::kit::{flip, reveal_entry, table_head, table_row, Column, Lead, TableRow, HEAD_ROW, words, plural, detail_line, dotted_line, dotted_line_in, page_header, quiet_line, quiet_row, rule, status_note, verdict, Bit, DETAIL_LINE};
 use dry_runs::DryRuns;
-use super::common::{flip, reveal_entry, table_head, table_row, Cell, Lead, Row, HEAD_ROW};
-use super::text::{self, plural};
 use crate::app::App;
 use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
@@ -15,10 +14,7 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{palette, metrics, role, size, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{
-    chevron, detail_line, dotted_line, dotted_line_in, icon_button, icon_slot, icon_slots_width, link_at, page_header, button, button_width, quiet_line, quiet_row, rule,
-    show_more_in, status_note, verdict, Bit, DETAIL_LINE,
-};
+use crate::ui::widgets::{chevron, icon_button, icon_slot, icon_slots_width, link_at, button, button_width, show_more_in};
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
 use velm_core::mole::{self, Install, Job, Outcome, Plan, Report, Session, StopFlag, Task};
@@ -528,8 +524,8 @@ fn stacked<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: 
 
 /// A row that may open, with a chevron at the end of its figure column when `open` says so.
 /// Returns the x and width of the box under its name that its notes and details fill.
-fn opening_row(ui: &mut Ui, row: Row, open: Option<bool>, x: f64, y: f64, w: f64) -> (f64, f64) {
-    let figure_x = table_row(ui, Row { trailing: TRAILING, ..row }, x, y, w);
+fn opening_row(ui: &mut Ui, row: TableRow, open: Option<bool>, x: f64, y: f64, w: f64) -> (f64, f64) {
+    let figure_x = table_row(ui, TableRow { trailing: TRAILING, ..row }, x, y, w);
     if let Some(open) = open {
         chevron(ui, open, figure_x + FIGURE_W + 11.0, y + LIST_ROW / 2.0, palette::GRAY_9);
     }
@@ -573,8 +569,8 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
     let click = opens.then(|| action(move |app: &mut App| flip(&mut app.store.mole.open, t)));
     let (figure, ink) = job_figure(m, t, running);
     let tip = job_tip(report, &figure);
-    let cells = vec![Cell::Text(figure, ink, FIGURE_W)];
-    let row = Row { key: format!("mole.job.{}", t.raw()), lead: Lead::Symbol(t.symbol()), name: t.title(), aside: t.detail().into(), cells, tip, click, ..Default::default() };
+    let cells = vec![Column::Text(figure, ink, FIGURE_W)];
+    let row = TableRow { key: format!("mole.job.{}", t.raw()), lead: Lead::Symbol(t.symbol()), name: t.title(), aside: t.detail().into(), cells, tip, click, ..Default::default() };
     let (ix, iw) = opening_row(ui, row, opens.then_some(open), x, y, w);
     job_button(m, ui, t, running, opens, icon_slot(x, w, mid, 0));
     let mut h = LIST_ROW;
@@ -610,7 +606,7 @@ fn job_figure(m: &MoleModel, t: Task, running: bool) -> (String, Color) {
 fn job_tip(report: Option<&Report>, figure: &str) -> Option<String> {
     report.filter(|r| r.bytes > 0 || r.changes > 0 || !r.findings.is_empty()).map(|r| sizes(&r.summary)).filter(|s| **s != *figure).map(|s| {
         // Mole writes its summary as a sentence; after the colon it reads on in lower case.
-        let s = if s.chars().nth(1).is_some_and(char::is_lowercase) { text::decapitalized(&s) } else { s };
+        let s = if s.chars().nth(1).is_some_and(char::is_lowercase) { words::decapitalized(&s) } else { s };
         format!("Mole's preview: {s}")
     })
 }
@@ -728,9 +724,9 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     } else {
         a.size.clone().unwrap_or_default()
     };
-    let cells = vec![Cell::Text(size, if busy { palette::GRAY_8 } else { palette::GRAY_9 }, FIGURE_W)];
+    let cells = vec![Column::Text(size, if busy { palette::GRAY_8 } else { palette::GRAY_9 }, FIGURE_W)];
     let click = Some(action(move |app: &mut App| choose(app, &ac)));
-    let row = Row { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
+    let row = TableRow { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
     let (ix, iw) = opening_row(ui, row, Some(open), x, y, w);
     let mut cy = y + LIST_ROW;
     cy += progress_or_result(ui, m, &work, &a.path, ix, cy, iw);

@@ -65,7 +65,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         crate::ui::guides::enable();
     }
     if args.iter().any(|a| a == "--gallery") {
-        crate::pages::gallery::enable();
+        crate::kit::gallery::enable();
     }
     if let Some(case) = arg(args, "--apps-case") {
         crate::pages::apps::fake::enable(case);

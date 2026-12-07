@@ -2,8 +2,7 @@
 //! hottest reading, then the fans. Every sensor is read on its own; the
 //! page shows what a person can act on: how hot each part runs, and how hard the fans work.
 
-use super::common::{fact_table, kind_table, table_stack, Fact, Figure, Kind};
-use super::lead::{list_under, lead, Stat};
+use crate::kit::{fact_table, kind_table, table_stack, Fact, MeterFigure, Kind, list_under, lead, Stat};
 use crate::app::App;
 use crate::ui::chart::{heat_color, heat_zones, load_color, sensors_dot, temperature_bounds, time_label, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
@@ -19,8 +18,8 @@ fn heat_fraction(celsius: f64) -> f64 {
 }
 
 /// A temperature's figure: to a tenth, its meter and ink by its heat.
-fn heat_figure(celsius: f64, f: bool) -> Figure {
-    Figure { text: fmt::temperature_tenths(celsius, f), fraction: heat_fraction(celsius), active: true, color: heat_color(celsius) }
+fn heat_figure(celsius: f64, f: bool) -> MeterFigure {
+    MeterFigure { text: fmt::temperature_tenths(celsius, f), fraction: heat_fraction(celsius), active: true, color: heat_color(celsius) }
 }
 
 /// The sensors, gathered into what a person would recognise, each group's readings in order.
@@ -63,7 +62,7 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let stats = [
         Stat::peak(st, MetricKey::Temperature, range, tenths),
-        Stat { tip: Some(format!("The hottest sensor {}, weighted by time", super::lead::span(st, range, "over"))), ..Stat::average(st, MetricKey::Temperature, range, tenths) },
+        Stat { tip: Some(format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"))), ..Stat::average(st, MetricKey::Temperature, range, tenths) },
     ];
     let dot = sensors_dot(now, thermal);
     // Where the heat is, by the part a person knows ("on the GPU"), not by a sensor's key.
@@ -173,7 +172,7 @@ impl Spread {
 /// its meter lit
 /// that far while it turns and healthy mint until it nears the top; a stopped fan is 0%, and a
 /// fan whose top speed is unknown shows a dash.
-fn fan_figure(fan: &FanReading) -> Figure {
+fn fan_figure(fan: &FanReading) -> MeterFigure {
     let on = fan.rpm >= 1.0;
     let share = if fan.max_rpm > 0.0 { (fan.rpm / fan.max_rpm).clamp(0.0, 1.0) } else { 0.0 };
     let text = match (fan.max_rpm > 0.0, on) {
@@ -181,8 +180,8 @@ fn fan_figure(fan: &FanReading) -> Figure {
         (true, false) => "0%".into(),
         (true, true) => format!("{}%", (share * 100.0).round() as i64),
     };
-    let figure = Figure::steady(text, share, on, role::HEALTHY);
-    Figure { color: load_color(role::HEALTHY, figure.fraction), ..figure }
+    let figure = MeterFigure::steady(text, share, on, role::HEALTHY);
+    MeterFigure { color: load_color(role::HEALTHY, figure.fraction), ..figure }
 }
 
 /// The fans, each at its speed and what share of its top speed that is.

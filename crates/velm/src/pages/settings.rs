@@ -2,15 +2,14 @@
 //! (`pages::form`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Velm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use super::form::{change, field, hairline, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H};
+use crate::kit::{change, field, hairline, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, flow_network, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
-use super::text::flow_network;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{baseline, centred_baseline, Align};
 use crate::ui::theme::{icon, palette, role, size, text, Typo};
-use crate::ui::widgets::{allow_link, button, button_width, raised, select_at_right, status_note, sunken, toggle_at_right, write};
+use crate::ui::widgets::{allow_link, button, button_width, raised, select_at_right, sunken, toggle_at_right, write};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 

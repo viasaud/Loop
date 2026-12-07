@@ -3,12 +3,9 @@
 //! battery is shown, over that stretch. The ten that used the most are listed, and the rest are one
 //! row that opens the whole list. Read only while the page is drawn.
 
-use crate::pages::kit::{card, row_columns, stack, Card, Mark, Row};
+use crate::kit::{card, row_columns, stack, Card, Mark, Row, flip, CARD_ROW, plural};
 use super::ChargeApp;
 use crate::app::App;
-use crate::pages::common::flip;
-use crate::pages::form::CARD_ROW;
-use crate::pages::text::plural;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -95,8 +92,8 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         let Some((left, tip)) = &footer else { return };
-        let area = crate::pages::form::tint_rect(x, y, w);
-        row_button(ui, "energy.more", area, crate::pages::form::TINT_RADIUS, Some(toggle()));
+        let area = crate::kit::tint_rect(x, y, w);
+        row_button(ui, "energy.more", area, crate::kit::TINT_RADIUS, Some(toggle()));
         if !tip.is_empty() {
             ui.tip(tip);
         }
@@ -108,7 +105,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     }
     let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if measuring {
-            return crate::pages::kit::note(ui, "Measuring. Each app's energy appears here after the first readings", x, y, w);
+            return crate::kit::note(ui, "Measuring. Each app's energy appears here after the first readings", x, y, w);
         }
         share_bar(ui, &lines, x, y + 16.0, w);
         let rows_y = y + BAR_ROOM + 6.0;
@@ -126,7 +123,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     });
     // What the week covers, on hover over the card's name.
     if let Some(tip) = tip {
-        let nx = x + crate::pages::form::CARD_PAD + crate::ui::theme::icon::SIZE + crate::ui::theme::size::GAP_HALF - 2.0;
+        let nx = x + crate::kit::CARD_PAD + crate::ui::theme::icon::SIZE + crate::ui::theme::size::GAP_HALF - 2.0;
         ui.hit(id("energy.head"), Rect::new(nx, y, write_width(ui, text::TITLE, "Apps"), CARD_ROW), None);
         ui.tip(&tip);
     }

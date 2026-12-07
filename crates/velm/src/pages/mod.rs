@@ -2,17 +2,10 @@
 
 pub mod apps;
 pub mod background;
-pub mod common;
 pub mod cpu;
 pub mod disk;
-pub mod form;
-pub mod kit;
-pub mod gallery;
 pub mod gpu;
-pub mod hardware;
-pub mod lead;
 pub mod memory;
-pub mod past;
 pub mod mole;
 pub mod network;
 pub mod overview;
@@ -21,7 +14,6 @@ pub mod sensors;
 pub mod settings;
 pub mod sidebar;
 pub mod specs;
-pub mod text;
 pub mod tools;
 pub mod tweaks;
 
@@ -54,15 +46,15 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         ui.p.fill_rect(bounds, palette::GRAY_1);
     }
     if !app.store.has_data {
-        crate::ui::widgets::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
+        crate::kit::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
         return bounds.h;
     }
     let m = metrics::PAGE_MARGIN;
     let w = bounds.w - m * 2.0;
     let x = m;
     let y = 26.0;
-    if gallery::is_on() {
-        return y + gallery::render(app, ui, x, y, w) + m;
+    if crate::kit::gallery::is_on() {
+        return y + crate::kit::gallery::render(app, ui, x, y, w) + m;
     }
     let h = match app.store.page {
         Page::Overview => overview::render(app, ui, x, y, w),

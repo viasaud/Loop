@@ -1,40 +1,24 @@
-//! The cards the settings pages (Settings and Tweaks) are built of: a card for each group, its
-//! icon and name at the top, then one setting a row, a name on the left and its control on the
-//! right, each row under a hairline. What a row does is said on hover, not under it. A row that is
-//! on or off switches with a click anywhere on it. Settings that only matter while another is on
-//! sit indented under it, in muted text. Switches can also stand in two columns, each an icon,
-//! mint while on, a name and its switch.
+//! The cards the settings pages (Settings and Tweaks) are built of: a card for each group, its icon
+//! and name at the top, then one setting a row, a name on the left and its control on the right,
+//! each row under a hairline. What a row does is said on hover, not under it. A row that is on or
+//! off switches with a click anywhere on it. Settings that only matter while another is on sit
+//! indented under it, in muted text. Switches can also stand in two columns, each an icon, mint
+//! while on, a name and its switch.
 
+use super::*;
+use crate::ui::widgets::*;
 use crate::app::App;
 use crate::settings::Settings;
-use crate::ui::ctx::{action, id, Action, Ui};
-use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{Align, Path};
-use crate::ui::theme::{depth, icon, palette, role, size, text};
-use crate::ui::widgets::{card_shadow, row_button, segments_at_right, select_at_right, toggle_at_right, write, write_width, TOGGLE_W};
+use crate::ui::ctx::{Ui, action, id, Action};
+use crate::ui::geom::{Rect, Point};
+use crate::ui::paint::Align;
+use crate::ui::theme::{palette, icon, role, size, text};
 
-/// The widest a settings page runs: past this a name and its control drift apart.
-pub const MAX_W: f64 = 640.0;
-/// Between one card and the next.
-pub const GUTTER: f64 = 8.0;
-/// A card's corners.
-pub const RADIUS: f64 = 14.0;
-/// A settings row, and a card's header, inside a card.
-pub const CARD_ROW: f64 = 40.0;
-/// A card's padding left and right of its rows.
-pub const CARD_PAD: f64 = 14.0;
-/// A row's hover tint sits this far in from the card on every side, its corners following the
-/// card's; it reaches past the row's text by what is left of the card's padding.
-pub const TINT_INSET: f64 = 4.0;
-pub const TINT_RADIUS: f64 = RADIUS - TINT_INSET;
-pub const CARD_TINT_OUT: f64 = CARD_PAD - TINT_INSET;
 /// How far a row that depends on the one above sits in.
 const INDENT: f64 = size::UNIT * 4.0;
+
 /// The room a row's name leaves for its control.
 pub const CONTROL_ROOM: f64 = TOGGLE_W + size::GAP_HALF;
-/// The page's header: its name, and under it a line of summary.
-pub const TITLE_H: f64 = 34.0;
-pub const SUMMARY_H: f64 = 16.0;
 
 pub fn strings(labels: &[&str]) -> Vec<String> {
     labels.iter().map(|s| s.to_string()).collect()
@@ -46,67 +30,12 @@ macro_rules! field {
         ($s.$($f).+, |s: &mut Settings, v| s.$($f).+ = v)
     };
 }
-pub(super) use field;
 
 pub fn change(f: impl Fn(&mut Settings) + 'static) -> Action {
     action(move |app: &mut App| {
         f(&mut app.store.settings);
         app.settings_changed();
     })
-}
-
-/// A page's header: its name, and a line of summary under it, the room for a key at the right
-/// left free when `key_room` is. Returns the height.
-pub fn header(ui: &Ui, name: &str, summary: &str, x: f64, y: f64, w: f64, key_room: f64) -> f64 {
-    write(ui, text::DISPLAY, name, Rect::new(x, y, w - key_room, TITLE_H), Align::Left);
-    write(ui, text::META, summary, Rect::new(x, y + TITLE_H, w, SUMMARY_H), Align::Left);
-    TITLE_H + SUMMARY_H
-}
-
-/// A card's surface: gray 2 in a one-point ring of gray 4, its head row (when `headed`) in gray 3,
-/// drawn before what is in it.
-pub fn card_frame(ui: &Ui, r: Rect, headed: bool) {
-    if ui.dry() {
-        return;
-    }
-    card_shadow(ui, r, RADIUS);
-    ui.p.fill_round(r, RADIUS, palette::GRAY_2);
-    if headed {
-        // The head row is its own band, a step lighter, under the card's rounded top.
-        ui.p.save();
-        ui.p.clip_path(&Path::round(r, RADIUS));
-        // It stands off the card: its shadow falls on the card below it.
-        // It ends where `hairline` draws, on a whole point, so no sliver shows between them.
-        let head = Rect::new(r.x, r.y, r.w, (r.y + CARD_ROW).round() - r.y);
-        ui.p.shadow_round(head, 0.0, &depth::HEAD_SHADOW);
-        ui.p.fill_rect(head, palette::GRAY_3);
-        ui.p.restore();
-    }
-    ui.p.stroke_round(r.inset(-0.5, -0.5), RADIUS + 0.5, palette::GRAY_4, 1.0);
-}
-
-/// A card's header row from the card's x and y: its icon and its name, and a line of meta text at
-/// its right when there is one.
-pub fn card_head(ui: &Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64, y: f64, w: f64) {
-    let mid = y + CARD_ROW / 2.0;
-    ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9, Point::new(x + CARD_PAD + icon::SIZE / 2.0, mid));
-    let nx = x + CARD_PAD + icon::SIZE + size::GAP_HALF - 2.0;
-    let nw = write(ui, text::TITLE, name, Rect::new(nx, y, x + w - CARD_PAD - nx, CARD_ROW), Align::Left);
-    if let Some(m) = meta {
-        let left = nx + nw + size::GAP_HALF;
-        let mw = write_width(ui, text::META, m).min(x + w - CARD_PAD - left);
-        write(ui, text::META, m, Rect::new(x + w - CARD_PAD - mw, y, mw, CARD_ROW), Align::Right);
-    }
-}
-
-/// A hairline across a card at y, from the card's inner edge x and width.
-pub fn hairline(ui: &Ui, x: f64, y: f64, w: f64) {
-    ui.p.hline(x - CARD_PAD, y, w + CARD_PAD * 2.0, palette::GRAY_4);
-}
-
-/// A row's hover tint inside a card, for a row of the given inner x, y and width.
-pub fn tint_rect(x: f64, y: f64, w: f64) -> Rect {
-    Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, CARD_ROW - TINT_INSET * 2.0)
 }
 
 /// A settings card: its icon and name (and meta text at the right), then the rows `rows` adds
@@ -127,7 +56,7 @@ pub fn section(ui: &mut Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64
 
 /// A switch that stands in a column: its icon, its name, whether it is on, whether it can be
 /// changed now, and what a click does.
-pub struct Cell<'a> {
+pub struct SwitchCell<'a> {
     pub key: String,
     pub symbol: &'a str,
     pub name: &'a str,
@@ -139,7 +68,7 @@ pub struct Cell<'a> {
 
 /// A switch as a row in its column: its icon, mint while it is on, its name, and its switch. A
 /// click anywhere on it flips it. One that can't be changed now is drawn in gray 8.
-pub fn cell(ui: &mut Ui, c: &Cell, x: f64, y: f64, w: f64) {
+pub fn cell(ui: &mut Ui, c: &SwitchCell, x: f64, y: f64, w: f64) {
     let click = c.enabled.then(|| c.click.clone());
     row_button(ui, &format!("{}.row", c.key), tint_rect(x, y, w), TINT_RADIUS, click);
     if let Some(t) = c.tip {
@@ -156,7 +85,7 @@ pub fn cell(ui: &mut Ui, c: &Cell, x: f64, y: f64, w: f64) {
 
 /// Switches in two columns, a hairline over each line and one down between the columns, from the
 /// inner x, y and width of a card. Returns the height.
-pub fn cells(ui: &mut Ui, items: &[Cell], x: f64, y: f64, w: f64) -> f64 {
+pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
     let lines = items.len().div_ceil(2);
     let col_w = (w - CARD_PAD * 2.0) / 2.0;
     for (i, c) in items.iter().enumerate() {
@@ -248,3 +177,5 @@ impl Rows<'_, '_> {
         });
     }
 }
+pub(crate) use field;
+

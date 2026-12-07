@@ -6,8 +6,7 @@
 //! until its second sample the clock and power show a dash, never a gap. A limit or a restart
 //! is listed only while there is one to tell of.
 
-use super::common::{fact_rows, kind_table, percent_text, table_stack, Kind};
-use super::lead::{top_apps_under, lead, share_read, share_text, Stat};
+use crate::kit::{fact_rows, kind_table, percent_text, table_stack, Kind, top_apps_under, lead, share_read, share_text, Stat};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{load_color, load_zones, time_label, Series, TimeChart};

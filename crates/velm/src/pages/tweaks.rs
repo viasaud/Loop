@@ -9,7 +9,7 @@
 //!
 //! The ones that watch input need the Accessibility permission, which a line at the top asks for
 //! while one is on and it is missing.
-use super::form::{card_frame, card_head, cells, change, field, hairline, header as page_header, section, strings, tint_rect, Cell as Switch, Rows, CARD_PAD, CARD_ROW, CARD_TINT_OUT, GUTTER, MAX_W, SUMMARY_H, TINT_RADIUS, TITLE_H};
+use crate::kit::{card_frame, card_head, cells, change, field, hairline, header as page_header, section, strings, tint_rect, SwitchCell as Switch, Rows, CARD_PAD, CARD_ROW, CARD_TINT_OUT, GUTTER, MAX_W, SUMMARY_H, TINT_RADIUS, TITLE_H, status_note, DETAIL_LINE};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -20,7 +20,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Path};
 use crate::ui::motion;
 use crate::ui::theme::{icon, palette, role, size, text, Color, Typo, Width};
-use crate::ui::widgets::{allow_link, checkbox, raised, segments_at_right, status_note, sunken, write, write_width, DETAIL_LINE};
+use crate::ui::widgets::{allow_link, checkbox, raised, segments_at_right, sunken, write, write_width};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
