@@ -381,6 +381,19 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
     (h, opened)
 }
 
+/// A row of a list in a card, as `line` makes it, opening in place to what `detail` draws under
+/// it. Returns its height.
+pub fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, make: impl Fn() -> Line<'a>, detail: impl Fn(&mut Ui, f64, f64, f64) -> f64, x: f64, y: f64, w: f64) -> f64 {
+    let (h, _) = unfold(ui, key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
+        let mut hy = y + line(ui, make(), x, y, w);
+        if full {
+            hy += detail(ui, x, hy, w);
+        }
+        hy - y
+    });
+    h
+}
+
 /// A fact's row in `fact_grid`.
 const FACT_ROW: f64 = 20.0;
 /// The least width of a column of facts.
@@ -455,10 +468,10 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
 /// A popover of examples that can be clicked, each row's examples then what they do, and a line
 /// under them. A click outside it calls `close`. At x, y, `w` wide; `page` is the page's x and
 /// width, which the outside spans.
-pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
+pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
     let row_h = size::SMALL;
     let pad = CARD_PAD;
-    let height = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
+    let height = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad;
     ui.hit(id(&format!("{key}.outside")), Rect::new(page.0 - 30.0, -10000.0, page.1 + 60.0, 30000.0), Some(close));
     let card = Rect::new(x, y, w, height);
     popover_surface(ui, card);
@@ -475,9 +488,7 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x:
         write(ui, fitted(ui, text::META.ink(palette::GRAY_9), words, room), words, Rect::new(bx + 8.0, cy, room, row_h), Align::Right);
         cy += row_h + 6.0;
     }
-    cy += pad - 6.0;
-    ui.p.hline(x, cy, w, palette::GRAY_4);
-    write(ui, fitted(ui, text::META, foot, w - pad * 2.0), foot, Rect::new(x + pad, cy, w - pad * 2.0, CARD_ROW - 8.0), Align::Left);
+    let _ = cy;
 }
 
 /// One line of a list inside an opened row: a name, its figure at the right, quieter when `dim`,

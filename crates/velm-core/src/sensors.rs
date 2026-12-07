@@ -174,7 +174,8 @@ impl Drop for SensorSampler {
     }
 }
 
-// The HID client and SMC connection are only ever used from the thread that owns the sampler.
+// The sampler's HID client and SMC connection are used by one thread at a time, whichever owns the
+// sampler. The thread that walks the SMC's keys opens a connection of its own and shares nothing.
 unsafe impl Send for SensorSampler {}
 
 impl Default for SensorSampler {

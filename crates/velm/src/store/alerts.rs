@@ -234,8 +234,12 @@ impl Store {
             self.notified = map.into_iter().filter(|(_, v)| now - v < 86400.0).collect();
         }
         let Some(path) = Self::events_path() else { return };
-        let Ok(data) = std::fs::read(&path) else { return };
-        let Ok(mut loaded) = serde_json::from_slice::<Vec<InsightEvent>>(&data) else { return };
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => return Self::set_aside(&path),
+        };
+        let Ok(mut loaded) = serde_json::from_slice::<Vec<InsightEvent>>(&data) else { return Self::set_aside(&path) };
         let cutoff = sys::now() - self.settings.history_seconds();
         loaded.retain(|e| e.date >= cutoff && e.insight.severity >= Severity::Warning);
         // An entry left open by a crash ended, as far as anyone can know, when the log was last written.
@@ -255,6 +259,11 @@ impl Store {
             }
         }
         self.events = loaded;
+    }
+
+    /// Moves a log that can't be read out of the way, so the next save does not overwrite it.
+    fn set_aside(path: &std::path::Path) {
+        std::fs::rename(path, path.with_extension("json.corrupt")).ok();
     }
 
     pub(super) fn save_events(&mut self) {

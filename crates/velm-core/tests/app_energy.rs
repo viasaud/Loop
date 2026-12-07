@@ -213,3 +213,25 @@ fn energy_is_written_in_watt_hours_to_the_precision_its_size_has() {
         assert_eq!(velm_core::format::energy_nj(nj), want);
     }
 }
+
+#[test]
+fn a_file_that_cannot_be_read_is_never_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("unreadable");
+    let s = store(&dir, T0);
+    feed(&s, T0 + 1.0, &[("A", "A", 1_000)]);
+    feed(&s, T0 + CHUNK + 1.0, &[("A", "A", 2_000)]);
+    s.flush();
+    drop(s);
+    let before = std::fs::read(file(&dir)).unwrap();
+    std::fs::set_permissions(file(&dir), std::fs::Permissions::from_mode(0o000)).unwrap();
+    let s = store(&dir, T0 + 2.0 * CHUNK);
+    feed(&s, T0 + 2.0 * CHUNK + 1.0, &[("A", "A", 5)]);
+    feed(&s, T0 + 3.0 * CHUNK + 1.0, &[("A", "A", 6)]);
+    s.flush();
+    drop(s);
+    std::fs::set_permissions(file(&dir), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read(file(&dir)).unwrap(), before);
+    assert_eq!(energy_of(&store(&dir, T0 + 4.0 * CHUNK), T0 + 4.0 * CHUNK, "A"), 3_000);
+    let _ = std::fs::remove_dir_all(dir);
+}

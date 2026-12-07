@@ -8,6 +8,7 @@ use super::settings::Tweaks;
 use super::tap::{bit, wants, LEFT_MOUSE_DOWN, LEFT_MOUSE_UP};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
 
 pub const MASK: u64 = bit(LEFT_MOUSE_DOWN) | bit(LEFT_MOUSE_UP);
 
@@ -29,9 +30,11 @@ static DOWN_Y: AtomicU64 = AtomicU64::new(0);
 static DOWN_AT: AtomicU64 = AtomicU64::new(0);
 /// The app in front when the button went down: the Dock changes it by the time it comes up.
 static DOWN_FRONT: AtomicI32 = AtomicI32::new(0);
-/// The Dock's list of icons on screen: four numbers and when they were read (zero for never).
-static RECT: [AtomicU64; 4] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
-static RECT_AT: AtomicU64 = AtomicU64::new(0);
+/// The Dock's list of icons on screen and when it was read; none for never.
+static RECT: Mutex<Option<(Rect, u64)>> = Mutex::new(None);
+/// The latest click waiting for the Accessibility queue: x, y, the app in front, whether the Dock's
+/// rectangle is to be read again. A burst of clicks queues one block, which takes the last.
+static CLICK: Mutex<Option<(f64, f64, i32, bool)>> = Mutex::new(None);
 
 /// Main thread only.
 pub fn set(t: &Tweaks, trusted: bool) {
@@ -41,7 +44,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
     ax::track_front(WATCHER, on);
 }
 
-/// Called on the tap's thread for every event: reads and writes atomics, then returns.
+/// Called on the tap's thread for every event: reads and writes atomics and takes two locks held for a moment, then returns.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if !wants(MASK, kind) || !ON.load(Relaxed) {
         return true;
@@ -65,10 +68,19 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if front <= 0 || !is_click(dx, dy, now.saturating_sub(DOWN_AT.load(Relaxed))) {
         return true;
     }
-    let test = dock_test(x, y, cached_rect(), now.saturating_sub(RECT_AT.load(Relaxed)));
+    let cached = *crate::sys::locked(&RECT);
+    let test = dock_test(x, y, cached.map(|c| c.0), cached.map_or(0, |c| now.saturating_sub(c.1)));
     if test != Test::Outside {
-        // One small block per click that landed on the Dock (or whose Dock position is unknown).
-        ax::queue().exec_async(move || work(x, y, front, test == Test::Refresh));
+        // One small block for the clicks that landed on the Dock (or whose Dock position is unknown).
+        let queued = crate::sys::locked(&CLICK).replace((x, y, front, test == Test::Refresh)).is_some();
+        if !queued {
+            ax::queue().exec_async(|| {
+                let click = crate::sys::locked(&CLICK).take();
+                if let Some((x, y, front, refresh)) = click {
+                    work(x, y, front, refresh);
+                }
+            });
+        }
     }
     true
 }
@@ -97,22 +109,12 @@ fn dock_test(x: f64, y: f64, rect: Option<Rect>, age_ns: u64) -> Test {
     }
 }
 
-fn cached_rect() -> Option<Rect> {
-    (RECT_AT.load(Relaxed) != 0).then(|| {
-        let [x, y, w, h] = [0, 1, 2, 3].map(|i| f64::from_bits(RECT[i].load(Relaxed)));
-        Rect { x, y, w, h }
-    })
-}
-
 /// Reads the Dock's list of icons again: its first child that is an `AXList`.
 fn refresh_rect() -> Option<Rect> {
     let pid = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&objc2_foundation::NSString::from_str("com.apple.dock")).iter().next()?.processIdentifier();
     let list = Element::application(pid)?.elements("AXChildren").into_iter().find(|c| c.string("AXRole").as_deref() == Some("AXList"))?;
     let rect = list.frame()?;
-    for (slot, value) in RECT.iter().zip([rect.x, rect.y, rect.w, rect.h]) {
-        slot.store(value.to_bits(), Relaxed);
-    }
-    RECT_AT.store(ax::now_ns(), Relaxed);
+    *crate::sys::locked(&RECT) = Some((rect, ax::now_ns()));
     Some(rect)
 }
 

@@ -93,7 +93,7 @@ fn a_healthy_drive_shows_its_health_and_lifetime_counts() {
     let f: Vec<Fact> = g.iter().map(|g| Fact::new(&g.fact.name, &g.fact.value, &g.fact.tip)).collect();
     assert_eq!(names(&f), ["Temperature", "Wear", "Spare", "Unsafe shutdowns", "Written", "Read", "Powered on", "Power cycles"]);
     assert_eq!(gauge(&g, "Temperature").fact.value, "36°C");
-    assert!(gauge(&g, "Temperature").fact.tip.contains("309 K"));
+    assert!(gauge(&g, "Temperature").fact.tip.contains("36°C"));
     assert_eq!(gauge(&g, "Wear").fact.value, "0%");
     assert_eq!(gauge(&g, "Wear").ladder, Some((0, load_color(role::HEALTHY, 0.0))));
     assert_eq!(gauge(&g, "Spare").ladder, Some((10, role::HEALTHY)));

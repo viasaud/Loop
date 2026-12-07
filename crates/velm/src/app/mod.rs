@@ -210,8 +210,8 @@ pub struct App {
 
 impl App {
     /// Called when a reading comes in.
-    pub fn ingest(&mut self, snapshot: Snapshot, health: Health, insights: Vec<Insight>, minute_finished: bool) {
-        self.store.ingest(snapshot, health, insights, minute_finished);
+    pub fn ingest(&mut self, snapshot: Snapshot, values: HashMap<velm_core::history::MetricKey, f64>, health: Health, insights: Vec<Insight>, minute_finished: bool) {
+        self.store.ingest(snapshot, values, health, insights, minute_finished);
         self.refresh();
         crate::perf::mark("first reading on show");
     }

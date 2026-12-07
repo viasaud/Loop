@@ -230,17 +230,17 @@ pub fn read() -> Vec<BackgroundItem> {
     // part of the fingerprint, so a job switched off anywhere shows at once.
     let overrides = read_overrides(me);
     let print = format!("{}|{}", fingerprint(&watched()), overrides.digest());
-    if let Some((p, items)) = LAST.lock().unwrap().as_ref() && *p == print {
+    if let Some((p, items)) = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() && *p == print {
         return items.clone();
     }
     let items = read_uncached(&print, me, &overrides);
-    *LAST.lock().unwrap() = Some((print, items.clone()));
+    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((print, items.clone()));
     items
 }
 
 /// Forgets the last answer, so the next `read` looks again: for after a change Velm made itself.
 pub fn invalidate() {
-    *LAST.lock().unwrap() = None;
+    *LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 fn read_uncached(print: &str, me: u32, overrides: &Overrides) -> Vec<BackgroundItem> {

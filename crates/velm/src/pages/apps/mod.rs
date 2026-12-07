@@ -242,7 +242,7 @@ fn settle_requests(app: &mut App, ui: &Ui) {
         app.store.apps.requests.scroll = true;
     }
     // An app that is down to one process has no list of them left to show.
-    let single: Vec<String> = app.store.snapshot.processes.apps.iter().filter(|a| a.process_count() <= 1).map(|a| a.id.clone()).collect();
+    let single: Vec<String> = app.store.apps.expanded.iter().filter(|id| app.store.app(id).is_some_and(|a| a.process_count() <= 1)).cloned().collect();
     for s in single {
         app.store.apps.expanded.remove(&s);
     }
@@ -299,8 +299,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             kit::nothing(ui, "apps.wait", "Measuring", None, x, cy, w)
         } + GUTTER;
     }
+    let by_pid: HashMap<Pid, &ProcessSample> = st.snapshot.processes.processes.iter().map(|p| (p.pid, p)).collect();
     for (kind, apps, open) in &l.sections {
-        cy += section_card(app, ui, &l, *kind, apps, *open, &open_y, x, cy, w) + GUTTER;
+        cy += section_card(app, ui, &l, &by_pid, *kind, apps, *open, &open_y, x, cy, w) + GUTTER;
     }
     if st.apps.show_filter_help {
         filter_help(ui, x + w - 440.0, y + 40.0, x, w);
@@ -339,7 +340,7 @@ fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static
 
 /// A section of the list in its card: its name and count over its column names, and its rows,
 /// the open one opened in place. Folds while the search is empty.
-fn section_card(app: &App, ui: &mut Ui, l: &Listing, kind: AppSection, apps: &[&AppGroup], open: bool, open_y: &std::cell::Cell<Option<(f64, f64)>>, x: f64, y: f64, w: f64) -> f64 {
+fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &ProcessSample>, kind: AppSection, apps: &[&AppGroup], open: bool, open_y: &std::cell::Cell<Option<(f64, f64)>>, x: f64, y: f64, w: f64) -> f64 {
     let count = apps.len().to_string();
     let fold = (!l.filtering).then(|| action(move |app: &mut App| flip(&mut app.store.apps.collapsed, kind)));
     let title = section_title(kind);
@@ -354,7 +355,6 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, kind: AppSection, apps: &[&
     };
     let head = Card::plain(title).count(&count).fold(&key, open, fold).control(&control);
     let open_id = open_app(app);
-    let by_pid: HashMap<Pid, &ProcessSample> = app.store.snapshot.processes.processes.iter().map(|p| (p.pid, p)).collect();
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let mut cy = y;
         for (i, a) in apps.iter().enumerate() {
@@ -366,13 +366,7 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, kind: AppSection, apps: &[&
             }
             let matches: Vec<&ProcessSample> = l.partial.get(&a.id).map(|p| p.iter().filter_map(|x| by_pid.get(x).copied()).collect()).unwrap_or_default();
             let top = cy;
-            let (h, _) = kit::unfold(ui, &format!("apps.row.{}", a.id), is_open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
-                let mut hy = top + kit::line(ui, app_line(app, a, cols, is_open, i > 0, &matches), x, top, w);
-                if full {
-                    hy += detail(app, ui, a, cols, &by_pid, x, hy, w);
-                }
-                hy - top
-            });
+            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || app_line(app, a, cols, is_open, i > 0, &matches), |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
             if is_open {
                 open_y.set(Some((top, h)));
             }
@@ -389,8 +383,12 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, r
     l.click = Some(action(move |app: &mut App| {
         app.store.apps.selection = if open_app(app).as_deref() == Some(aid.as_str()) { None } else { Some(Selection::App(aid.clone())) };
     }));
-    let menu_app = a.clone();
-    l.menu = Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &menu_app), true)));
+    let menu_id = a.id.clone();
+    l.menu = Some(action(move |app: &mut App| {
+        if let Some(a) = app.store.app(&menu_id) {
+            control::menu(Target::app(&app.store, a), true);
+        }
+    }));
     l.badge = a.is_suspended.then_some(("Suspended", Tone::Warning));
     l.note = matches_note(&matches.iter().map(|m| (short_name(&m.name, &a.name), m.pid)).collect::<Vec<_>>());
     l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, &app.store.snapshot))).collect();
@@ -595,7 +593,7 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
         let term = t.to_string();
         action(move |app: &mut App| add_term(app, &term))
     };
-    kit::examples(ui, "apps.help", &rows, "Combine terms: chrome mem>1GB. >= and <= work too.", x, y, 440.0, (page_x, page_w), pick, action(|app: &mut App| app.store.apps.show_filter_help = false));
+    kit::examples(ui, "apps.help", &rows, x, y, 440.0, (page_x, page_w), pick, action(|app: &mut App| app.store.apps.show_filter_help = false));
 }
 
 /// Puts `text` in the search, and in its field.

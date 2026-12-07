@@ -29,7 +29,7 @@ use crate::sys::{self, Date, DISTANT_PAST};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Seconds in one chunk.
 pub const CHUNK: f64 = 600.0;
@@ -129,13 +129,26 @@ struct Inner {
     /// The file must be written whole before anything is appended: it is new, has another
     /// header, ended in half a line, or an append failed.
     needs_rewrite: bool,
+    /// The file exists but could not be read. Nothing is written over it until a read succeeds.
+    read_failed: bool,
     file_size: i64,
     last_checked: Date,
     cache: Option<Cache>,
 }
 
+/// What one write puts in the file.
+enum Job {
+    /// The file whole.
+    Whole(String),
+    /// Lines added at its end.
+    Append(String),
+}
+
 pub struct AppEnergyStore {
     inner: Mutex<Inner>,
+    /// Held while the file is written, so two writes never interleave. Taken before `inner` is
+    /// let go, so the file is not touched while `inner` is held and a reader never waits on it.
+    io: Mutex<()>,
     path: Option<PathBuf>,
     pub is_writable: bool,
     _lock: Option<sys::FileLock>,
@@ -186,7 +199,14 @@ impl Inner {
     fn load(&mut self, path: &Path) -> bool {
         self.closed.clear();
         self.cache = None;
-        let Ok(bytes) = std::fs::read(path) else { return false };
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.read_failed = e.kind() != std::io::ErrorKind::NotFound;
+                return false;
+            }
+        };
+        self.read_failed = false;
         self.file_size = bytes.len() as i64;
         let text = String::from_utf8_lossy(&bytes);
         let complete = text.ends_with('\n');
@@ -348,10 +368,12 @@ impl AppEnergyStore {
                 open: None,
                 last_read: DISTANT_PAST,
                 needs_rewrite: false,
+                read_failed: false,
                 file_size: -1,
                 last_checked: DISTANT_PAST,
                 cache: None,
             }),
+            io: Mutex::new(()),
             path,
             is_writable: lock.is_some(),
             _lock: lock,
@@ -363,6 +385,7 @@ impl AppEnergyStore {
                 inner.needs_rewrite = !complete || inner.file_size <= 0;
             }
             store.prune_if_old(&mut inner, now);
+            store.write(inner, None);
         }
         store
     }
@@ -375,44 +398,63 @@ impl AppEnergyStore {
                 inner.needs_rewrite = true;
             }
         }
-        self.write(inner);
     }
 
-    /// Writes what the file lacks. Nothing for a copy that doesn't write.
-    fn write(&self, inner: &mut Inner) {
-        let (true, Some(path)) = (self.is_writable, &self.path) else { return };
-        if inner.needs_rewrite {
-            let text = inner.whole_text();
-            if sys::write_atomic(path, text.as_bytes()) {
-                inner.needs_rewrite = false;
-                inner.file_size = text.len() as i64;
-            }
-            return;
+    /// What the file lacks: all of it when it must be written whole, else the open chunk's new
+    /// lines. Nothing for a copy that doesn't write, or while the file can't be read.
+    fn prepare(&self, inner: &mut Inner) -> Option<Job> {
+        if !self.is_writable || self.path.is_none() || inner.read_failed {
+            return None;
         }
-        let Some(open) = inner.open.as_mut() else { return };
+        if inner.needs_rewrite {
+            return Some(Job::Whole(inner.whole_text()));
+        }
+        let open = inner.open.as_mut()?;
         if open.pending.is_empty() && open.pending_covered == 0.0 {
-            return;
+            return None;
         }
         let (start, covered) = (open.start, open.pending_covered);
         let energy = sorted(std::mem::take(&mut open.pending));
         open.pending_covered = 0.0;
-        let text = inner.chunk_text(start, covered, &energy);
-        let ok = std::fs::OpenOptions::new().append(true).open(path).and_then(|mut f| f.write_all(text.as_bytes())).is_ok();
-        if ok {
-            inner.file_size += text.len() as i64;
-        } else {
-            // The whole file is written next time, with what was lost to this append in it.
-            inner.needs_rewrite = true;
-            if let Some(o) = inner.open.as_mut() {
-                o.pending.clear();
+        Some(Job::Append(inner.chunk_text(start, covered, &energy)))
+    }
+
+    /// Writes what the file lacks, without holding `inner` while the disk works. `early` is a job
+    /// made before the chunk it covers was closed; a file that has since come to need writing
+    /// whole is written whole instead.
+    fn write(&self, mut inner: MutexGuard<'_, Inner>, early: Option<Job>) {
+        let job = if early.is_none() || inner.needs_rewrite { self.prepare(&mut inner) } else { early };
+        let (Some(job), Some(path)) = (job, &self.path) else { return };
+        let turn = self.io.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(inner);
+        let ok = match &job {
+            Job::Whole(text) => sys::write_atomic(path, text.as_bytes()),
+            Job::Append(text) => std::fs::OpenOptions::new().append(true).open(path).and_then(|mut f| f.write_all(text.as_bytes())).is_ok(),
+        };
+        drop(turn);
+        let mut inner = self.inner.lock().unwrap();
+        match (job, ok) {
+            (Job::Whole(text), true) => {
+                inner.needs_rewrite = false;
+                inner.file_size = text.len() as i64;
+            }
+            (Job::Append(text), true) => inner.file_size += text.len() as i64,
+            // The whole file is written next time, with what was lost to this write in it.
+            (Job::Whole(_), false) => inner.needs_rewrite = true,
+            (Job::Append(_), false) => {
+                inner.needs_rewrite = true;
+                if let Some(o) = inner.open.as_mut() {
+                    o.pending.clear();
+                }
             }
         }
     }
 
-    /// Closes the open chunk: it joins the closed ones and what is not yet in the file is written.
-    fn close_open(&self, inner: &mut Inner, now: Date) {
-        self.write(inner);
-        let Some(open) = inner.open.take() else { return };
+    /// Closes the open chunk: it joins the closed ones. What it had not yet put in the file is
+    /// returned for `write`.
+    fn close_open(&self, inner: &mut Inner, now: Date) -> Option<Job> {
+        let job = self.prepare(inner);
+        let open = inner.open.take()?;
         if !open.is_empty() {
             let chunk = Chunk { start: open.start, covered: open.covered, energy: sorted(open.energy) };
             let list = if self.is_writable { &mut inner.closed } else { &mut inner.local };
@@ -420,6 +462,7 @@ impl AppEnergyStore {
         }
         inner.invalidate();
         self.prune_if_old(inner, now);
+        job
     }
 
     /// Feeds one reading of the process list: `interval` seconds since the one before it, taken
@@ -441,9 +484,8 @@ impl AppEnergyStore {
             return;
         }
         inner.last_read = read_at;
-        if inner.open.as_ref().is_some_and(|o| o.start != start) {
-            self.close_open(&mut inner, read_at);
-        }
+        let closed = inner.open.as_ref().is_some_and(|o| o.start != start);
+        let early = if closed { self.close_open(&mut inner, read_at) } else { None };
         let mut amounts: Vec<(u32, u64)> = Vec::new();
         for (id, name, nj) in apps {
             if nj == 0 {
@@ -462,6 +504,9 @@ impl AppEnergyStore {
             *e = e.saturating_add(nj);
             let p = open.pending.entry(i).or_insert(0);
             *p = p.saturating_add(nj);
+        }
+        if closed {
+            self.write(inner, early);
         }
     }
 
@@ -537,8 +582,7 @@ impl AppEnergyStore {
 
     /// Writes what the file lacks (the open chunk so far), keeping the chunk open.
     pub fn flush(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        self.write(&mut inner);
+        self.write(self.inner.lock().unwrap(), None);
     }
 
     /// Forgets everything, here and in the file.
@@ -551,9 +595,11 @@ impl AppEnergyStore {
         inner.names_written.clear();
         inner.index_by_id.clear();
         inner.invalidate();
+        // Clearing is asked for: a file that couldn't be read is replaced too.
+        inner.read_failed = false;
         if self.is_writable {
             inner.needs_rewrite = true;
-            self.write(&mut inner);
+            self.write(inner, None);
         }
     }
 }

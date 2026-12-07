@@ -90,7 +90,7 @@ impl Tweaks {
     pub fn load() -> Tweaks {
         let d = Tweaks::OFF;
         Tweaks {
-            // Stored as the choice it once was among several; only "minimize" is kept.
+            // Stored as a string; only "minimize" turns it on.
             dock_minimize: get_string("tweakDockClick").as_deref() == Some("minimize"),
             focus_follows_mouse: get_bool("tweakFocusFollowsMouse", d.focus_follows_mouse),
             focus_delay_ms: Some(get_i64("tweakFocusDelay", d.focus_delay_ms)).filter(|ms| FOCUS_DELAYS.contains(ms)).unwrap_or(d.focus_delay_ms),

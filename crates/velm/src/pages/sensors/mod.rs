@@ -48,7 +48,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if !around.is_empty() {
         let one_column = !s.fans.is_empty();
         halves.push(Box::new(move |ui: &mut Ui, x, y, w, h| {
-            let cols = if one_column { 1 } else { even_columns(around.len(), w - CARD_PAD * 2.0, 128.0) };
+            let cols = if one_column { 1 } else { even_columns(around.len(), w - CARD_PAD * 2.0, CELL_MIN) };
             card(ui, &Card::plain("Lid and light"), x, y, w, h, |ui, x, y, w| sheet(ui, &around, cols, x, y, w))
         }));
     }
@@ -80,11 +80,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
     let range = st.chart_range(PageId::Sensors);
     let ranges = st.page_ranges(PageId::Sensors);
     let (window, end) = (range.seconds(), st.snapshot.date);
-    let [peak, average] = Stat::peak_average(st, MetricKey::Temperature, range, tenths);
-    let (peak, average) = match fake::no_history() {
-        true => (Stat::new("—".into(), ""), Stat::new("—".into(), "")),
-        false => (peak, average),
-    };
+    let [peak, average] = if fake::no_history() { [Stat::new("—".into(), ""), Stat::new("—".into(), "")] } else { Stat::peak_average(st, MetricKey::Temperature, range, tenths) };
     let average_tip = format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"));
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         range_tabs(ui, PageId::Sensors, &ranges, right, mid - 16.0, range);
@@ -298,8 +294,8 @@ fn tick_tip(readings: &[&TemperatureReading], from: f64, to: f64, f: bool) -> St
     }
 }
 
-/// An opened group's lines: each sensor and its temperature, hottest first, the part's own
-/// reading in its heat's colour.
+/// An opened group's lines: each sensor and its temperature, hottest first, each name and
+/// reading in plain gray.
 fn sensor_lines(readings: &[&TemperatureReading], f: bool) -> Vec<(String, Color, String)> {
     let mut sorted = readings.to_vec();
     sorted.sort_by(|a, b| b.celsius.total_cmp(&a.celsius));

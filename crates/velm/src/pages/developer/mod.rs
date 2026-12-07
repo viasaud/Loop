@@ -15,7 +15,7 @@
 
 pub mod fake;
 
-use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, CARD_PAD, GUTTER, MAX_W};
+use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, GUTTER, MAX_W};
 use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
@@ -39,7 +39,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = &app.store.snapshot;
     let w = w.min(MAX_W);
     let mut cy = y + kit::page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    let Some(d) = fake::developer(s.date).unwrap_or_else(|| s.developer.clone()) else {
+    let faked = fake::developer(s.date);
+    let Some(d) = faked.as_ref().unwrap_or(&s.developer).as_ref() else {
         return cy + kit::nothing(ui, "developer.wait", "Looking for agents and servers", None, x, cy, w) - y;
     };
     let (mine, system) = (servers(&d.ports, false), servers(&d.ports, true));
@@ -47,7 +48,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         cy += kit::nothing(ui, "developer.none", "No coding agents or servers are running", None, x, cy, w) + GUTTER;
     }
     if !d.agents.is_empty() {
-        cy += agents_card(app, ui, &d, x, cy, w) + GUTTER;
+        cy += agents_card(app, ui, d, x, cy, w) + GUTTER;
     }
     if !mine.is_empty() {
         cy += servers_card(app, ui, &mine, x, cy, w) + GUTTER;
@@ -86,19 +87,6 @@ fn show_folder(key: String, folder: &str) -> RowAction<'static> {
     RowAction { key, symbol: Some("folder"), label: None, tip: Some("Show in Finder".into()), click: Some(action(move |_| crate::app::reveal_in_finder(&folder))) }
 }
 
-/// A row of a list in a card, as `line` makes it, opening in place to what `detail` draws under
-/// it. Returns its height.
-fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, line: impl Fn() -> Line<'a>, detail: impl Fn(&mut Ui, f64, f64, f64) -> f64, x: f64, y: f64, w: f64) -> f64 {
-    let (h, _) = kit::unfold(ui, key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
-        let mut hy = y + kit::line(ui, line(), x, y, w);
-        if full {
-            hy += detail(ui, x, hy, w);
-        }
-        hy - y
-    });
-    h
-}
-
 /// The least room the figure columns leave a row's name and what follows it.
 const NAME_ROOM: f64 = 170.0;
 
@@ -129,7 +117,7 @@ fn agents_card(app: &App, ui: &mut Ui, d: &DeveloperSnapshot, x: f64, y: f64, w:
                 l.rule = i > 0 || summary.is_some();
                 l
             };
-            cy += opening_row(ui, &key, open, line, |ui, x, y, w| agent_detail(s, ui, a, place, x, y, w), x, cy, w);
+            cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| agent_detail(s, ui, a, place, x, y, w), x, cy, w);
         }
         cy - y
     })
@@ -283,7 +271,7 @@ pub fn servers(ports: &[ListeningPort], system: bool) -> Vec<Server<'_>> {
 /// Whether the port is likely to answer a browser.
 fn looks_like_web(p: &ListeningPort) -> bool {
     let name = p.process_name.to_lowercase();
-    if ["node", "bun", "deno", "python", "python3", "ruby", "vite", "php", "caddy", "nginx"].iter().any(|n| name.contains(n)) {
+    if ["node", "bun", "deno", "python", "ruby", "vite", "php", "caddy", "nginx"].iter().any(|n| name.contains(n)) {
         return true;
     }
     if [3306, 3307, 3389, 8086, 8125].contains(&p.port) {
@@ -311,7 +299,7 @@ fn servers_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64)
                 l.rule = i > 0;
                 l
             };
-            cy += opening_row(ui, &key, open, line, |ui, x, y, w| server_detail(s, ui, v, x, y, w), x, cy, w);
+            cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| server_detail(s, ui, v, x, y, w), x, cy, w);
         }
         cy - y
     })

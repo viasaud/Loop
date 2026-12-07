@@ -195,12 +195,16 @@ fn spawn(command: &mut Command) -> Option<std::process::Child> {
 /// TERM can't hang the wait.
 fn end(child: &mut std::process::Child) {
     let group = child.id().cast_signed();
-    unsafe { libc::killpg(group, libc::SIGTERM) };
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
-        std::thread::sleep(Duration::from_millis(20));
+    // A group with nobody left in it is not signalled: its leader may have been reaped already,
+    // and the number could by now belong to another process.
+    if unsafe { libc::killpg(group, 0) } == 0 {
+        unsafe { libc::killpg(group, libc::SIGTERM) };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        unsafe { libc::killpg(group, libc::SIGKILL) };
     }
-    unsafe { libc::killpg(group, libc::SIGKILL) };
     child.wait().ok();
     RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|g| *g != group);
 }

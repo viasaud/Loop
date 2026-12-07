@@ -199,7 +199,7 @@ fn reads_the_cleanup_log() {
     let json = include_str!("fixtures/mole_history.json");
     let sessions = mole::parse_history(json).unwrap();
     assert_eq!((sessions.len(), sessions[0].bytes()), (2, 16_770_000_000));
-    assert!(sessions[0].date().is_some());
+    assert_eq!(sessions[0].date(), Some(velm_core::time::make(2026, 11, 29, 23, 50, 6)));
     assert_eq!(sessions[1].failed_tasks, None);
 }
 

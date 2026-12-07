@@ -122,3 +122,23 @@ fn series_thin_without_losing_the_peak_and_a_window_is_found_by_index() {
     assert_eq!((history::first_index(&[], 5.0), MinuteRecord::new(60.0, &[f32::NAN, 1.0])), (0, MinuteRecord::new(60.0, &[f32::NAN, 1.0])));
     assert_ne!(MinuteRecord::new(60.0, &[0.0, 1.0]), MinuteRecord::new(60.0, &[f32::NAN, 1.0]));
 }
+
+#[test]
+fn a_history_file_that_is_not_ours_is_kept_aside_and_a_fresh_one_started() {
+    let path = temp("junk.velm");
+    let junk = b"not a history file at all, but long enough to hold a header and then some".to_vec();
+    std::fs::write(&path, &junk).unwrap();
+    let store = HistoryStore::new(Some(path.clone()), 30, false);
+    assert!(store.snapshot().is_empty());
+    let start = minute_ago(5.0);
+    store.add(start + 1.0, &cpu(0.5));
+    store.add(start + 61.0, &cpu(0.5));
+    store.flush();
+    drop(store);
+    let aside = PathBuf::from(format!("{}.corrupt", path.display()));
+    assert_eq!(std::fs::read(&aside).unwrap(), junk);
+    assert_eq!(HistoryStore::new(Some(path.clone()), 30, false).snapshot().len(), 2);
+    assert!(std::fs::read(&path).unwrap().starts_with(history::MAGIC));
+    remove(&path);
+    let _ = std::fs::remove_file(aside);
+}

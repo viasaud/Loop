@@ -152,7 +152,7 @@ fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, 
 /// The apps by what the saved minutes add up over the range: CPU time, or memory on average.
 fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (value, text): (fn(&AppUsage) -> f64, fn(&AppUsage) -> String)) -> (Vec<Listed>, String, String) {
     let all = app.store.app_usage(range);
-    let mut ranked: Vec<&AppUsage> = all.iter().flatten().filter(|a| value(a) > 0.0).collect();
+    let mut ranked: Vec<&AppUsage> = all.iter().flat_map(|u| u.iter()).filter(|a| value(a) > 0.0).collect();
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
     let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: is_bundle(&a.id).then(|| a.id.clone()), name: a.name.clone(), value: text(a) }).collect();
     let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };

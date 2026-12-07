@@ -540,7 +540,17 @@ pub fn trim_heap() {
 /// Writes a file whole, through a temporary file beside it, so a reader never sees half of it.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
     let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
-    std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, path).is_ok()
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, data)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    };
+    let ok = write().is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    ok
 }
 
 /// A random (version 4) UUID, in capitals as Foundation writes it.

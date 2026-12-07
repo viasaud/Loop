@@ -124,7 +124,9 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
     used.meter = Some(vec![(r.used.unwrap_or(0.0) * 100.0, ink)]);
     used.tip = r.used.map(|u| if live { format!("{} of {}: app memory, wired and compressed. {}", share_text(u), fmt::capacity(m.total), exact_bytes(m.used())) } else { format!("{} of RAM", share_text(u)) });
     let mut available = SheetCell::new("Available", vec![fmt::or_dash(r.available.map(|a| fmt::percent_reading(a * 100.0, 0)))]);
-    available.ink = if live { ink } else { available.ink };
+    if live {
+        available.ink = ink;
+    }
     available.meter = Some(vec![(r.available.unwrap_or(0.0) * 100.0, crate::ui::theme::palette::GRAY_8)]);
     available.tip = (live && r.available.is_some()).then(|| format!("How much memory macOS says it can hand out without slowing down. Memory pressure is {}", m.pressure.label().to_lowercase()));
     let mut swap = SheetCell::new("Swap", vec![fmt::or_dash(r.swap.map(|s| fmt::bytes_reading(s as u64)))]);
@@ -241,7 +243,7 @@ fn compressor(m: &MemorySnapshot) -> Vec<Fact> {
     }
     f.push(Fact::new("RAM used", fmt::bytes(m.compressed), format!("Space the compressed memory takes up: {}", pages(m, p.compressor))));
     if p.revision >= 1 && p.compressor > 0 {
-        f.push(Fact::new("Compression ratio", format!("{:.2}×", p.in_compressor as f64 / p.compressor as f64), format!("{} compressed into {}", words::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
+        f.push(Fact::new("Compression ratio", format!("{:.2}×", p.in_compressor as f64 / p.compressor as f64), format!("{} compressed into {}", words::counted(p.in_compressor, "page"), words::counted(p.compressor, "page"))));
         f.push(Fact::new("RAM saved", fmt::bytes(m.bytes(p.in_compressor.saturating_sub(p.compressor))), "How much RAM compression frees up"));
     }
     f.push(page_rate(m, "Compressing", |e| e.compressions, |e| e.compressions, "compressed"));

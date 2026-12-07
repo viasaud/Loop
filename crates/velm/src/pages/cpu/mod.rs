@@ -142,13 +142,16 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CORE_CELL_MIN), x, y, w))
 }
 
+/// A core under this share reads as nothing.
+const IDLE_SHARE: f64 = 0.005;
+
 /// A core's cell: its share, in its load's colour and quiet when it reads as nothing, a ladder
 /// of it, and its split and clock on hover.
 fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
     let share = core.total().clamp(0.0, 1.0);
-    let ink = if share < 0.005 { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
+    let ink = if share < IDLE_SHARE { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
     let mut c = SheetCell::new(format!("CPU {cpu}"), vec![fmt::percent_reading(share * 100.0, 0)]);
-    c.ink = if share < 0.005 { palette::GRAY_9 } else { palette::GRAY_10 };
+    c.ink = if share < IDLE_SHARE { palette::GRAY_9 } else { palette::GRAY_10 };
     c.ladder = Some(((share * 10.0).round() as usize, ink));
     c.tip = core_tip(core);
     c
@@ -158,7 +161,7 @@ fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
 /// two zeros under the cell's own 0%, and a sleeping one's is said in its cluster's head.
 fn core_tip(core: &CoreLoad) -> Option<String> {
     let clock = core.residency.as_ref().filter(|r| r.active > 0.0).and_then(|r| r.mhz).map(fmt::clock);
-    let split = (core.total() >= 0.005).then(|| format!("{:.0}% user, {:.0}% system", core.user * 100.0, core.system * 100.0));
+    let split = (core.total() >= IDLE_SHARE).then(|| format!("{:.0}% user, {:.0}% system", core.user * 100.0, core.system * 100.0));
     match (split, clock) {
         (Some(s), Some(c)) => Some(format!("{s}, running at {c}")),
         (Some(s), None) => Some(s),

@@ -120,7 +120,7 @@ pub(super) fn life(h: &DriveHealth, fahrenheit: bool) -> Vec<Gauge> {
     let plain = |fact| Gauge { fact, ladder: None };
     let mut g = Vec::new();
     if let Some(t) = h.temperature {
-        g.push(plain(Fact::new("Temperature", fmt::temperature(t, fahrenheit), format!("Reported by the SSD as {:.0} K in its health log, updated every 30 seconds", t + 273.15))));
+        g.push(plain(Fact::new("Temperature", fmt::temperature(t, fahrenheit), format!("Reported by the SSD in its health log as {}", fmt::temperature(t, fahrenheit)))));
     }
     let worn = (h.percent_used as f64 / 100.0).min(1.0);
     g.push(Gauge {

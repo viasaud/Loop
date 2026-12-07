@@ -544,7 +544,7 @@ fn run_ps() -> Vec<(Pid, f64, u64)> {
 pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
     let mut f = line.split_whitespace();
     let (pid, time, rss) = (f.next()?, f.next()?, f.next()?);
-    Some((pid.parse().ok()?, parse_cpu_time(time)?, rss.parse::<u64>().ok()? * 1024))
+    Some((pid.parse().ok()?, parse_cpu_time(time)?, rss.parse::<u64>().ok()?.saturating_mul(1024)))
 }
 
 /// Parses `ps` cumulative CPU time: `MM:SS.ss`, `HH:MM:SS.ss` or `D-HH:MM:SS.ss`.

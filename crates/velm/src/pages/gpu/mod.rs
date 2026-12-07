@@ -96,7 +96,7 @@ struct Moment {
 
 /// The load's figures: how busy the GPU is (at a moment pointed at, its label saying when), its
 /// power and its hottest sensor, and the driver's restarts once there has been one. The history
-/// keeps only how busy it was, so at a moment the rest are dashes, and tips speak for now only.
+/// keeps only how busy it was, so at a moment the rest are dashes, and tips speak for now only (but for how idle it was).
 fn load_cells(r: &Reading, fahrenheit: bool, at: Option<&Moment>) -> Vec<SheetCell> {
     let g = &r.gpu;
     let live = at.is_none();
@@ -204,7 +204,7 @@ fn limit(states: Option<&GpuStates>, cause: &str, share: fn(&GpuStates) -> Optio
 
 /// A sample's length, to the hundredth of a second, as a tooltip's sentence says it.
 fn seconds(s: f64) -> String {
-    format!("{s:.2} seconds")
+    format!("{s:.2} s")
 }
 
 // MARK: Memory
@@ -265,7 +265,7 @@ mod tests {
         let s = GpuStates { speeds: vec![(338.0, 0.12), (1620.0, 0.08)], ..states() };
         let (on, tip) = clock_words(Some(&s));
         assert_eq!(on, "851 MHz");
-        assert!(tip.unwrap().contains("20.00% of the last 1.25 seconds. Its top speed is 1.62 GHz"));
+        assert!(tip.unwrap().contains("20.00% of the last 1.25 s. Its top speed is 1.62 GHz"));
         let off = GpuStates { on: 0.0, speeds: Vec::new(), ..s };
         assert_eq!(clock_words(Some(&off)).0, "Off");
         assert_eq!(clock_words(None), (String::new(), None));
@@ -302,7 +302,7 @@ mod tests {
         let s = states();
         let (heat, power) = (limit(Some(&s), "heat", |s| s.thermal_limit), limit(Some(&s), "a power limit", |s| s.power_limit));
         assert_eq!(heat.0, "0.00%");
-        assert_eq!(power, ("1.25%".into(), Some("How long a power limit held the GPU's clock down over the last 1.25 seconds".into())));
+        assert_eq!(power, ("1.25%".into(), Some("How long a power limit held the GPU's clock down over the last 1.25 s".into())));
         assert_eq!(limit(None, "heat", |s| s.thermal_limit), ("—".into(), None));
         let unknown = GpuStates { thermal_limit: None, ..s };
         assert_eq!(limit(Some(&unknown), "heat", |s| s.thermal_limit).0, "—");
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(labels(&cells), ["Busy", "Power", "Temperature"]);
         assert_eq!(figures(&cells), ["25.00%", "0.12W", "49°C"]);
         assert_eq!(cells[0].tip.as_deref(), Some("75.00% idle"));
-        assert!(cells[1].tip.as_deref().unwrap().ends_with("over the last 1.25 seconds"));
+        assert!(cells[1].tip.as_deref().unwrap().ends_with("over the last 1.25 s"));
         assert_eq!(figures(&load_cells(&reading(), true, None))[2], "121°F");
     }
 

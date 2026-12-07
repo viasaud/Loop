@@ -5,7 +5,6 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, reason = "views take where and what they draw, and keep closures in their state")]
 
 mod app;
-mod app_icon;
 mod audio;
 mod control;
 mod fetch;

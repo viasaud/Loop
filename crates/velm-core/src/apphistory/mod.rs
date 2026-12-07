@@ -164,6 +164,20 @@ fn is_active(app: &AppGroup) -> bool {
     app.cpu >= 0.1 || (!app.is_restricted() && (app.power >= 0.01 || app.disk_rate >= 4096.0))
 }
 
+/// Whether `path` holds one of our files that can't be read at the moment (permissions, a
+/// failing disk). A missing, cut-short or foreign file is not: those are replaced.
+fn is_unreadable(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if meta.len() < HEADER_SIZE as u64 {
+        return false;
+    }
+    let mut head = vec![0u8; HEADER_SIZE];
+    match std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)) {
+        Ok(()) => is_ours(&head),
+        Err(_) => true,
+    }
+}
+
 /// The apps worth keeping from one minute: the busiest few by processor, then by memory,
 /// power and disk, up to `SLOTS`, busiest first.
 pub fn select(minutes: &[AppMinute]) -> Vec<AppMinute> {
@@ -267,6 +281,34 @@ impl Inner {
             })
             .collect();
         (entries, change)
+    }
+
+    /// A copy of just the minutes from `from` up to `to`, to be read after the lock is let go.
+    fn view(&self, from: f64, to: f64) -> Inner {
+        let saved = self.saved_count();
+        let (first, last) = (self.first_index(from).min(saved), self.first_index(to).min(saved));
+        let mapped = if first < last {
+            let mut bytes = header();
+            bytes.extend_from_slice(&self.mapped.bytes()[offset(first)..offset(last)]);
+            Mapped::Bytes(bytes)
+        } else {
+            Mapped::None
+        };
+        Inner {
+            names: self.names.clone(),
+            index_by_id: HashMap::new(),
+            mapped,
+            mapped_size: -1,
+            pending: self.pending.clone(),
+            retention: self.retention,
+            bucket_start: 0.0,
+            samples: 0,
+            running: HashMap::new(),
+            last_minute: 0.0,
+            last_checked: DISTANT_PAST,
+            hours: HashMap::new(),
+            scratch: Vec::new(),
+        }
     }
 
     fn saved_count(&self) -> usize {
@@ -533,21 +575,33 @@ impl AppHistoryStore {
             }
         }
         let rewritten: Vec<Vec<u8>> = kept.iter().map(|r| renumbered(r, &renumber)).collect();
-        inner.hours.clear();
-        inner.index_by_id = new_names.iter().enumerate().map(|(i, (id, _))| (id.clone(), i as u32)).collect();
-        inner.names = new_names;
         if let (true, Some(rp), Some(np)) = (self.is_writable, &self.records_path, &self.names_path) {
             let mut data = header();
             for r in &rewritten {
                 data.extend_from_slice(r);
             }
+            // Nothing in memory changes until both files are down: a failed write leaves the old
+            // minutes and names as they were. The names go first, and a records failure puts the
+            // old names back, so the two files never disagree for longer than the second write.
+            let old_names = names_text(&inner.names);
+            if !sys::write_atomic(np, names_text(&new_names).as_bytes()) {
+                return;
+            }
+            if !sys::write_atomic(rp, &data) {
+                sys::write_atomic(np, old_names.as_bytes());
+                return;
+            }
             inner.mapped = Mapped::None;
-            sys::write_atomic(rp, &data);
-            sys::write_atomic(np, names_text(&inner.names).as_bytes());
             inner.pending.clear();
             inner.mapped_size = -1;
+            inner.hours.clear();
+            inner.index_by_id = new_names.iter().enumerate().map(|(i, (id, _))| (id.clone(), i as u32)).collect();
+            inner.names = new_names;
             self.remap(inner);
         } else {
+            inner.hours.clear();
+            inner.index_by_id = new_names.iter().enumerate().map(|(i, (id, _))| (id.clone(), i as u32)).collect();
+            inner.names = new_names;
             inner.mapped = Mapped::None;
             inner.mapped_size = -1;
             inner.pending = rewritten;
@@ -651,6 +705,13 @@ impl AppHistoryStore {
             f.write_all(&record).ok()
         };
         let appended = inner.pending.is_empty() && mapped_len > 0 && append().is_some();
+        if !appended && mapped_len == 0 && is_unreadable(path) {
+            // A history that can't be read right now is not ours to replace: the minute waits.
+            inner.pending.push(record);
+            inner.mapped_size = -1;
+            self.remap(inner);
+            return;
+        }
         if !appended {
             let mut data = header();
             for i in 0..inner.record_count() {
@@ -743,8 +804,12 @@ impl AppHistoryStore {
     /// (NaN when not known). What the saved apps leave of it is added up as one more entry,
     /// [`OTHER_APPS`]: the apps outside each minute's few saved.
     pub fn usage_awake(&self, start: Date, end: Date, asleep: &[(Date, Date)], all_apps: &dyn Fn(Date) -> f64) -> Vec<AppUsage> {
-        let mut inner = self.inner.lock().unwrap();
-        self.refresh(&mut inner);
+        // Only the range asked for is copied under the lock; adding it up can take a while.
+        let inner = {
+            let mut inner = self.inner.lock().unwrap();
+            self.refresh(&mut inner);
+            inner.view(start, end)
+        };
         let names = inner.names.clone();
         let mut totals: Vec<Option<AppUsage>> = vec![None; names.len()];
         let mut other = AppUsage::new(OTHER_APPS, "Other apps");

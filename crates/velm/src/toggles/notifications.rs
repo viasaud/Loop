@@ -5,7 +5,7 @@
 use crate::tweaks::ax::Element;
 use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::NSString;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 
 const CENTER: &str = "com.apple.notificationcenterui";
@@ -17,27 +17,40 @@ const MOST_PRESSES: usize = 50;
 const MAX_DEPTH: usize = 12;
 /// How long Notification Center is given to redraw after a press.
 const SETTLE: Duration = Duration::from_millis(250);
+/// Whether a sweep is going, so a press while it runs does nothing.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
-/// Clears the notifications, on a thread of its own; with none showing, it quietly does
+/// Clears the notifications, on the Accessibility queue; with none showing, it quietly does
 /// nothing. Main thread.
 pub fn clear() {
     if !crate::tweaks::trusted() {
         crate::tweaks::request_trust();
         return;
     }
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    super::job_once(&BUSY, sweep, |_, _| {});
+    if BUSY.swap(true, SeqCst) {
+        return;
+    }
+    crate::tweaks::ax::queue().exec_async(|| sweep(0));
 }
 
-/// Presses the buttons one at a time, since each press redraws the list.
-fn sweep() {
-    let Some(pid) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(CENTER)).firstObject().map(|a| a.processIdentifier()) else { return };
-    let Some(center) = Element::application(pid) else { return };
-    let mut pressed = 0;
-    while pressed < MOST_PRESSES && center.elements("AXWindows").iter().any(|w| press_first(w, 0)) {
-        pressed += 1;
-        std::thread::sleep(SETTLE);
+/// Presses one button, since each press redraws the list, then comes back after it has settled.
+/// `pressed` is how many it has pressed so far. On the Accessibility queue.
+fn sweep(pressed: usize) {
+    if pressed < MOST_PRESSES
+        && press_one()
+        && let Ok(when) = dispatch2::DispatchTime::try_from(SETTLE)
+        && crate::tweaks::ax::queue().after(when, move || sweep(pressed + 1)).is_ok()
+    {
+        return;
     }
+    BUSY.store(false, SeqCst);
+}
+
+/// Presses the button of the first notification showing; false if there is none.
+fn press_one() -> bool {
+    let Some(pid) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(CENTER)).firstObject().map(|a| a.processIdentifier()) else { return false };
+    let Some(center) = Element::application(pid) else { return false };
+    center.elements("AXWindows").iter().any(|w| press_first(w, 0))
 }
 
 /// Presses the button of the first notification or stack under `node`; false if there is none.

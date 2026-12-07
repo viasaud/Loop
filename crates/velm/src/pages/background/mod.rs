@@ -71,7 +71,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         app.store.background.refresh(false);
     }
     let v = view(app);
-    let usage: HashMap<String, AppUsage> = app.store.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
+    let usage: HashMap<String, AppUsage> = app.store.app_usage(ChartRange::Week).iter().flat_map(|u| u.iter()).map(|u| (u.id.clone(), u.clone())).collect();
     let mut entries: Vec<Entry> = v.items.iter().flatten().map(|i| Entry::new(i.clone(), &v.running, &usage, &v.busy)).collect();
     item::sort(&mut entries);
     let shown = |e: &&Entry| !app.store.background.collapsed.contains(&e.section());

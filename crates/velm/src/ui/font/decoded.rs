@@ -31,8 +31,8 @@ unsafe extern "C" {
 pub fn truetype(name: &str, woff2: &Path) -> Option<PathBuf> {
     let len = std::fs::metadata(woff2).ok()?.len();
     let dir = PathBuf::from(velm_core::sys::home_dir()).join("Library/Caches/Velm/Fonts");
-    // `m` marks a copy with its `meta` table, so one made before it had one is not used.
-    let path = dir.join(format!("{name}-{len}m.ttf"));
+    let file_name = format!("{name}-{len}m.ttf");
+    let path = dir.join(&file_name);
     if path.exists() {
         return Some(path);
     }
@@ -46,7 +46,25 @@ pub fn truetype(name: &str, woff2: &Path) -> Option<PathBuf> {
     let part = path.with_extension("part");
     std::fs::write(&part, file).ok()?;
     std::fs::rename(&part, &path).ok()?;
+    remove_other_copies(&dir, name, &file_name);
     Some(path)
+}
+
+/// Deletes the copies of the face `name` that are not `keep`: ones made for an older release of
+/// the font, or before copies had a `meta` table.
+fn remove_other_copies(dir: &Path, name: &str, keep: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let file = entry.file_name();
+        let Some(file) = file.to_str().filter(|f| *f != keep) else { continue };
+        let is_copy = file.strip_prefix(name).and_then(|r| r.strip_prefix('-')).and_then(|r| r.strip_suffix(".ttf")).is_some_and(|r| {
+            let digits = r.strip_suffix('m').unwrap_or(r);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        });
+        if is_copy {
+            std::fs::remove_file(entry.path()).ok();
+        }
+    }
 }
 
 const META: u32 = u32::from_be_bytes(*b"meta");

@@ -84,7 +84,7 @@ fn wired(now: Date) -> NetworkSnapshot {
     let en0 = NetworkInterface { ipv4: Some("192.168.4.21".into()), ipv4_prefix: Some(24), rates: LinkRates { bytes_in: 1_200.0, bytes_out: 400.0, ..Default::default() }, ..link("en0", "Wi-Fi") };
     let awdl = NetworkInterface { rates: LinkRates { bytes_in: 5_600_000.0, bytes_out: 90_000.0, ..Default::default() }, ..link("awdl0", "AirDrop link") };
     let utun = NetworkInterface { ipv4: Some("100.88.12.7".into()), ipv4_prefix: Some(32), routes: 3, rates: LinkRates { bytes_in: 2_400_000.0, bytes_out: 300_000.0, ..Default::default() }, ..link("utun4", "Tunnel") };
-    let mut n = NetworkSnapshot {
+    NetworkSnapshot {
         down_rate: 45_201_200.0,
         up_rate: 2_190_400.0,
         rates: LinkRates { bytes_in: 45_201_200.0, bytes_out: 2_190_400.0, packets_in: 30_000.0, packets_out: 11_000.0, errors: 4.0, drops: 0.6 },
@@ -103,9 +103,7 @@ fn wired(now: Date) -> NetworkSnapshot {
             proxies: vec!["HTTP proxy.corp.example.com:8080".into(), "HTTPS proxy.corp.example.com:8443".into()],
             route: Some(Route { interface: "utun4".into(), gateway: None, prefix: 1 }),
         }),
-    };
-    n.interfaces[0].routes = 12;
-    n
+    }
 }
 
 fn radio() -> NetworkSnapshot {

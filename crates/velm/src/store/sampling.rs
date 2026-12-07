@@ -100,11 +100,12 @@ pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<Hist
             let snapshot = sampler.sample(&options);
             engine.thresholds = thresholds;
             let (health, insights) = engine.evaluate(&snapshot);
-            let finished = history.add(snapshot.date, &snapshot.metric_values());
+            let values = snapshot.metric_values();
+            let finished = history.add(snapshot.date, &values);
             app_history.add(snapshot.date, &snapshot.processes.apps);
             // A snapshot carried between readings has its reading's time, so it is added once.
             app_energy.add(snapshot.processes.read_at, snapshot.processes.interval, &snapshot.processes.apps);
-            crate::app::post_send(move |app| app.ingest(snapshot, health, insights, finished.is_some()));
+            crate::app::post_send(move |app| app.ingest(snapshot, values, health, insights, finished.is_some()));
         }
     });
 }

@@ -369,7 +369,6 @@ fn launched() {
         if arg(&args, "--snapshot").is_none() {
             crate::tweaks::apply(&app.store.settings.tweaks);
         }
-        crate::app_icon::clear_custom();
         if let Some(p) = arg(&args, "--tab").and_then(Page::parse) {
             app.store.go(p);
         }

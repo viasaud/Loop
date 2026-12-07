@@ -1,5 +1,5 @@
 //! Settings: Velm's own settings, a card for each group, built as the Tweaks page is
-//! (`pages::form`). General settings first; then the menu bar item, shown as it looks now on a strip
+//! (`kit::forms`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Velm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
 use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, header, section, strings, CARD_ROW, GUTTER, MAX_W, flow_network, status_note};
@@ -147,9 +147,9 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             let (name, key) = ("Update less often on battery", "set.battery");
             // Readings are already that far apart: the switch would change nothing.
             if s.update_interval >= BATTERY_INTERVAL {
-                r.idle_switch(name, "Velm already updates every 5 seconds or less often", key, s.slow_on_battery);
+                r.idle_switch(name, &format!("Velm already updates every {BATTERY_INTERVAL} seconds or less often"), key, s.slow_on_battery);
             } else {
-                r.switch(name, Some("On battery, readings slow to one every 5 seconds"), key, field!(s, slow_on_battery), false);
+                r.switch(name, Some(&format!("On battery, readings slow to one every {BATTERY_INTERVAL} seconds")), key, field!(s, slow_on_battery), false);
             }
         }
         r.choice("Temperature", None, "set.unit", &["°C", "°F"], &[false, true], field!(s, fahrenheit), 0, false);

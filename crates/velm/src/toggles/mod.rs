@@ -197,10 +197,23 @@ fn job_once<T: Send + 'static>(
     if busy.swap(true, SeqCst) {
         return;
     }
-    crate::app::job_then(work, move |app, value| {
-        busy.store(false, SeqCst);
-        then(app, value);
-    });
+    /// Clears `busy` when dropped, so a `work` that panics does not leave the feature disabled.
+    struct Release(&'static std::sync::atomic::AtomicBool);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.store(false, SeqCst);
+        }
+    }
+    crate::app::job_then(
+        move || {
+            let release = Release(busy);
+            (work(), release)
+        },
+        move |app, (value, release)| {
+            drop(release);
+            then(app, value);
+        },
+    );
 }
 
 #[cfg(test)]

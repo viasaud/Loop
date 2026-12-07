@@ -88,7 +88,7 @@ pub struct Store {
     history_cache: RefCell<HistoryCache>,
 
     /// Each range's app totals, and the minute they were summed in.
-    app_usage: RefCell<HashMap<ChartRange, Fetch<(f64, Vec<AppUsage>)>>>,
+    app_usage: RefCell<HashMap<ChartRange, Fetch<(f64, Arc<Vec<AppUsage>>)>>>,
 
     pub discharge: Option<DischargeSession>,
     last_on_ac: Option<bool>,
@@ -197,7 +197,7 @@ impl Store {
     }
 
     /// Takes in one reading.
-    pub fn ingest(&mut self, snapshot: Snapshot, health: Health, insights: Vec<Insight>, minute_finished: bool) {
+    pub fn ingest(&mut self, snapshot: Snapshot, values: HashMap<MetricKey, f64>, health: Health, insights: Vec<Insight>, minute_finished: bool) {
         let was_on_battery = self.on_battery();
         self.snapshot = snapshot;
         // Plugged in or unplugged: the pace may follow.
@@ -206,7 +206,7 @@ impl Store {
         }
         self.health = health;
         let date = self.snapshot.date;
-        for (key, value) in self.snapshot.metric_values() {
+        for (key, value) in values {
             if let Some(b) = self.live.get_mut(&key) {
                 b.push(TimedValue { date, value });
             }
@@ -373,7 +373,7 @@ impl Store {
 
     /// What each app added up to over a range of the saved history. None until worked out the
     /// first time; after that, the last answer while a fresher one is found.
-    pub fn app_usage(&self, range: ChartRange) -> Option<Vec<AppUsage>> {
+    pub fn app_usage(&self, range: ChartRange) -> Option<Arc<Vec<AppUsage>>> {
         let stamp = (self.snapshot.date / 60.0).floor();
         let mut all = self.app_usage.borrow_mut();
         let fetch = all.entry(range).or_default();
@@ -382,11 +382,11 @@ impl Store {
             let since = self.snapshot.date - range.seconds();
             crate::app::job_then(move || store.usage(since, f64::INFINITY), move |app, usage| {
                 if let Some(f) = app.store.app_usage.get_mut().get_mut(&range) {
-                    f.finish(ticket, (stamp, usage));
+                    f.finish(ticket, (stamp, Arc::new(usage)));
                 }
             });
         }
-        fetch.get().map(|c| c.1.clone())
+        fetch.get().map(|c| Arc::clone(&c.1))
     }
 
     /// Each app's energy over the last seven days, from the kernel's own counters.

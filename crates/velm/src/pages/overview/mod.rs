@@ -40,7 +40,6 @@ pub const PAGE: Page = Page {
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     app.store.mac_title.get_or_insert_with(velm_core::specs::mac_title);
     let seen = Seen::new(app);
-    // As wide as the Apps page, so the apps keep all three figures.
     let mut cy = y + title(&seen, ui, x, y, w) + GUTTER;
     let active = active_alerts(&seen.insights);
     if !active.is_empty() {
@@ -336,7 +335,7 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let area = Rect::new(x, y, w, APP_ROWS as f64 * CARD_ROW);
         let apps = if seen.bare { Vec::new() } else { pick_top(app, ui, "overview.apps", metric, APP_ROWS, area, true) };
         if apps.is_empty() {
-            let words = if seen.bare { "Waiting for the first reading".to_string() } else { empty_text(app, metric) };
+            let words = if seen.bare { "Measuring".to_string() } else { empty_text(app, metric) };
             return note(ui, &words, x, y, w);
         }
         let mut cy = y;

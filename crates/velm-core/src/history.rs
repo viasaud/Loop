@@ -265,7 +265,18 @@ impl HistoryStore {
     }
 
     fn load(&self) {
-        let Some((parsed, current)) = self.file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|d| parse(&d)) else { return };
+        let Some(file) = &self.file else { return };
+        let Ok(data) = std::fs::read(file) else { return };
+        let Some((parsed, current)) = parse(&data) else {
+            // Not a history of ours: kept aside, so the next minute starts a file that can be
+            // read instead of being appended to one that can't.
+            if self.lock.is_some() && !data.is_empty() {
+                let mut aside = file.as_os_str().to_owned();
+                aside.push(".corrupt");
+                let _ = std::fs::rename(file, aside);
+            }
+            return;
+        };
         let mut inner = Inner::lock(&self.inner);
         let cutoff = sys::now() - inner.retention;
         let mut records: Vec<MinuteRecord> = parsed.iter().filter(|r| r.timestamp >= cutoff).copied().collect();

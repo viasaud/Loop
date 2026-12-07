@@ -143,6 +143,8 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if marked {
         return true;
     }
+    // Asked before the lock is taken: AppKit is not to be waited on while `set` could be waiting here.
+    let planned = (kind != KEY_UP && !repeat).then(|| plan(modes, keycode, flags)).flatten().filter(|_| front_is_finder());
     let mut pending = pending();
     let ours = pending.phase != Phase::Idle && pending.keycode == keycode;
     if kind == KEY_UP {
@@ -163,7 +165,7 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
         // A held key repeats only if it was passed on to be typed.
         return repeat && pending.phase == Phase::Passed;
     }
-    let Some(act) = plan(modes, keycode, flags).filter(|_| !repeat && pending.phase == Phase::Idle && front_is_finder()) else { return true };
+    let Some(act) = planned.filter(|_| pending.phase == Phase::Idle) else { return true };
     *pending = Pending { phase: Phase::Deciding, keycode, flags, act, released: false };
     drop(pending);
     ax::queue().exec_async(move || answer(keycode));

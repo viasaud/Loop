@@ -86,7 +86,10 @@ impl Owned {
 
 impl Drop for Owned {
     fn drop(&mut self) {
-        unsafe { CFRelease(self.0) }
+        // `string` and `number` wrap a Create call's result as it comes, NULL when it fails.
+        if !self.0.is_null() {
+            unsafe { CFRelease(self.0) }
+        }
     }
 }
 

@@ -380,3 +380,53 @@ fn awake_usage_weighs_dark_wakes_and_adds_the_unsaved_apps() {
     assert!((other.energy - (3.0 * 60.0 + 3.0 * 6.0)).abs() < 1e-6);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn an_app_history_that_cannot_be_read_is_never_replaced() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("unreadable-apps");
+    let records = dir.join("apps.velm");
+    let start = (sys::now() / 60.0).floor() * 60.0 - 3600.0;
+    {
+        let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+        for minute in 0..4 {
+            store.add(start + f64::from(minute * 60), &[simple("kept", 50.0)]);
+        }
+        store.flush();
+    }
+    let before = std::fs::read(&records).unwrap();
+    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o000)).unwrap();
+    {
+        let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+        for minute in 10..13 {
+            store.add(start + f64::from(minute * 60), &[simple("new", 50.0)]);
+        }
+        store.flush();
+    }
+    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read(&records).unwrap(), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pruning_keeps_the_names_and_records_in_step_when_a_write_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("prune-fails");
+    let now = (sys::now() / 60.0).floor() * 60.0;
+    let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    store.add(now - 10.0 * 86400.0, &[simple("old", 10.0)]);
+    store.add(now - 600.0, &[simple("new", 10.0)]);
+    store.add(now - 540.0, &[]);
+    store.flush();
+    // A directory that takes no new files: the temporary files can't be made.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    store.set_retention(7);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ids: Vec<String> = store.usage(DISTANT_PAST, f64::INFINITY).iter().map(|u| u.id.clone()).collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    drop(store);
+    let again = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let ids: Vec<String> = again.usage(DISTANT_PAST, f64::INFINITY).iter().map(|u| u.id.clone()).collect();
+    assert!(ids.contains(&"old".to_string()) || ids == vec!["new"], "{ids:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -42,7 +42,7 @@ fn set_turned_off(list: &[TurnedOff]) {
 /// turned off under that name, `None` forgets it.
 fn note_off(path: &str, off_as: Option<&str>) {
     let mut list = turned_off();
-    list.retain(|t| t.path != path);
+    list.retain(|t| t.path != path && std::path::Path::new(&t.path).exists());
     list.extend(off_as.map(|name| TurnedOff { name: name.into(), path: path.into() }));
     set_turned_off(&list);
 }
@@ -160,10 +160,7 @@ pub fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
             match bg::switch_commands(&item, on, uid) {
                 Some(cmds) if bg::needs_admin(&item, false) => as_admin(&cmds).err().flatten(),
                 Some(cmds) => {
-                    let ok = shell::run(&cmds[0]);
-                    for c in &cmds[1..] {
-                        shell::run(c);
-                    }
+                    let ok = cmds.iter().all(|c| shell::run(c));
                     (!ok).then(|| format!("Couldn't turn {title} {}.", if on { "on" } else { "off" }))
                 }
                 None => Some(format!("{title} can only be changed in System Settings.")),
