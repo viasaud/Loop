@@ -85,6 +85,8 @@ pub fn apply(t: &Tweaks) {
 /// Ends every tweak, as Velm quits.
 pub fn shutdown() {
     sync(&Tweaks::OFF, false);
+    // A remap that couldn't be removed must still stop acting on keys.
+    super_key::deactivate();
 }
 
 /// A tweak that watches input through the shared tap.
@@ -102,7 +104,7 @@ struct Watcher {
 
 /// In the order the tap offers each event.
 const WATCHERS: [Watcher; 5] = [
-    Watcher { enabled: |t| t.super_key, mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: super_key::set },
+    Watcher { enabled: |t| t.super_key, mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
     Watcher { enabled: |t| t.middle_click, mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
     Watcher { enabled: |t| t.dock_minimize, mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
     Watcher { enabled: |t| t.focus_follows_mouse, mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
@@ -110,19 +112,20 @@ const WATCHERS: [Watcher; 5] = [
 ];
 
 fn sync(t: &Tweaks, trusted: bool) {
-    let mut mask = 0;
-    if trusted {
-        let always = [(crate::toggles::cleaning::is_on(), crate::toggles::cleaning::MASK), (crate::toggles::cat::is_on(), crate::toggles::cat::MASK)];
-        mask = always.into_iter().chain(WATCHERS.iter().map(|w| ((w.enabled)(t), w.mask))).filter(|(on, _)| *on).fold(0, |all, (_, bit)| all | bit);
-    }
-    // What watches input goes in only once the tap that delivers it is running, so a failed tap
-    // never leaves the super key typing F18 into apps.
-    let live = tap::configure(mask) && trusted;
     for w in &WATCHERS {
-        (w.set)(t, live);
+        (w.set)(t, trusted);
     }
     paste_plain::set(t, trusted);
     url_cleaner::set(t);
     disk_image::set(t);
     volume::set(t);
+    let mut mask = 0;
+    if trusted {
+        let always = [(crate::toggles::cleaning::is_on(), crate::toggles::cleaning::MASK), (crate::toggles::cat::is_on(), crate::toggles::cat::MASK)];
+        mask = always.into_iter().chain(WATCHERS.iter().map(|w| ((w.enabled)(t), w.mask))).filter(|(on, _)| *on).fold(0, |all, (_, bit)| all | bit);
+    }
+    // The super key's remap goes in only once the tap that watches it is running, so a failed
+    // tap never leaves the key typing F18 into apps. (Its `set` is not in the table for this.)
+    let tapped = tap::configure(mask);
+    super_key::set(t, trusted && tapped);
 }

@@ -410,6 +410,12 @@ pub fn set(t: &Tweaks, trusted: bool) {
     }
 }
 
+/// Stops acting on keys whether or not the remap could be removed, as Velm quits.
+pub fn deactivate() {
+    ACTIVE.store(false, Ordering::Relaxed);
+    MACHINE.reset();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
