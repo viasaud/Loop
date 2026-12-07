@@ -470,13 +470,8 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     hover
 }
 
-/// A quiet link: secondary text, primary under the pointer, gray 8 when it does nothing.
+/// A quiet link resting in `ink`: primary under the pointer, gray 8 when it does nothing.
 /// Returns its width.
-pub fn link(ui: &mut Ui, key: &str, label: &str, typo: Typo, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
-    link_in(ui, key, label, typo, palette::GRAY_9, x, y, tip, click)
-}
-
-/// `link` resting in `ink` rather than the secondary gray.
 pub fn link_in(ui: &mut Ui, key: &str, label: &str, typo: Typo, ink: Color, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
     let lw = ui.p.text_width(label, typo);
     let ink = link_ink(ui, key, Rect::new(x, y, lw, line_height(typo)), ink, tip, click);

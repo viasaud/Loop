@@ -144,9 +144,11 @@ pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f6
     } else {
         Some(Width::Condensed)
     };
-    let mut cx = if right { x - total(narrow) } else { x };
+    let start = if right { x - total(narrow) } else { x };
+    let mut cx = start;
     for (p, b) in pieces {
-        cx += write(ui, piece_style(*b, narrow), p, Rect::new(cx, y, room, h), Align::Left);
+        // Never past the room: what still doesn't fit at the narrowest width is cut.
+        cx += write(ui, piece_style(*b, narrow), p, Rect::new(cx, y, (start + room - cx).max(0.0), h), Align::Left);
     }
     total(narrow)
 }
@@ -164,6 +166,16 @@ fn piece_style(bold_piece: bool, width: Option<Width>) -> text::Style {
         s.typo.width = w;
     }
     s
+}
+
+/// A file's path that fits `room` in `style`: whole when it fits, else its leading folders
+/// given up for "…/" one by one, so the end of it (the file's own name) always shows.
+pub fn fitted_path(ui: &Ui, style: text::Style, path: &str, room: f64) -> String {
+    if fits(ui, style, path, room) {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).map(|i| format!("…/{}", parts[i..].join("/"))).find(|p| fits(ui, style, p, room)).unwrap_or_else(|| parts.last().copied().unwrap_or(path).to_string())
 }
 
 /// `style` stepped down OpenMono's widths until `words` fit `room`, so a long text is never cut.

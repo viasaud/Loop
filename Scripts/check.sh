@@ -113,8 +113,7 @@ hits="$(grep -rn 'crate::pages' "$app/kit" | grep -vE '^[^:]+:[0-9]+:\s*//')"
 [ -z "$hits" ] || { echo "$hits"; fail "the kit never uses a page: a component holds nothing of one page"; }
 # Painting (ui.p) is the kit's job. These pages still paint a little of their own; each may only
 # paint less, and a page not listed paints nothing. Lower a number as its page sheds painting.
-allowance="background 2
-developer 2
+allowance="developer 2
 mole 4
 power 17
 settings 4

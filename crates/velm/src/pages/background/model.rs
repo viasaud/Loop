@@ -1,10 +1,26 @@
 //! What opens at login or runs in the background, as last read, kept by the store so the
-//! sidebar can count it.
+//! sidebar can count it, and how the page shows it: which row is open and which cards are folded.
 
 use super::Change;
 use crate::fetch::Fetch;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use velm_core::background::{self as bg, BackgroundItem};
+
+/// A card of the page: the apps that open at login, or what runs in the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Login,
+    Background,
+}
+
+impl Section {
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Login => "Login items",
+            Section::Background => "Background items",
+        }
+    }
+}
 
 pub struct BackgroundModel {
     pub items: Fetch<Vec<BackgroundItem>>,
@@ -14,11 +30,17 @@ pub struct BackgroundModel {
     /// Whether macOS let Velm read its own list (it takes Full Disk Access): when not, the list
     /// is what was last read in full, plus the LaunchAgents and LaunchDaemons folders.
     pub complete: bool,
+    /// The item whose row is open.
+    pub open: Option<String>,
+    /// The cards folded to their heads.
+    pub collapsed: HashSet<Section>,
+    /// The rows on show, top to bottom: what the arrow keys walk.
+    pub order: Vec<String>,
 }
 
 impl Default for BackgroundModel {
     fn default() -> BackgroundModel {
-        BackgroundModel { items: Fetch::default(), busy: HashMap::new(), complete: true }
+        BackgroundModel { items: Fetch::default(), busy: HashMap::new(), complete: true, open: None, collapsed: HashSet::new(), order: Vec::new() }
     }
 }
 
