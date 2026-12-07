@@ -39,6 +39,7 @@ use velm_core::mole::{self, Install, Job, Plan, Session, StopFlag, Task};
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     opened: refresh,
     figure: |st| freeable_text(&st.mole),
     fields: &[("mole.filter", "Filter apps", crate::app::SearchField::MoleFilter)],

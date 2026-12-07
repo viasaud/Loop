@@ -30,6 +30,7 @@ pub mod fake;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     figure: |st| st.snapshot.sensors.hottest().map(|h| velm_core::format::temperature(h.celsius, st.settings.fahrenheit)).unwrap_or_default(),
     // The SSD's and the battery pack's temperatures are shown here too.
     reads: Reads { temperatures: true, all_sensors: true, drive_health: true, battery_detail: true, ..Reads::NONE },

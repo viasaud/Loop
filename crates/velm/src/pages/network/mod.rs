@@ -43,6 +43,7 @@ use velm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     figure: |st| crate::kit::flow_network(&st.snapshot.network).0,
     reads: Reads { app_traffic: true, network_detail: true, ..Reads::NONE },
     ..Page::new(PageId::Network, "Network", "arrow.up.arrow.down", Group::Hardware, render)

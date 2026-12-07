@@ -32,6 +32,7 @@ pub mod fake;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     available: |st| st.snapshot.gpu.available,
     figure: |st| velm_core::format::percent(st.snapshot.gpu.utilization),
     reads: Reads { chip: Some(velm_core::ioreport::ChipPart::Gpu), ..Reads::NONE },

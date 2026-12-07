@@ -1,10 +1,6 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 920x780]
 //! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300]
-//! [--gallery] [--specs-case m1|max|ultra|bare] [--overview-case alerts|long|bare]
-//! [--network-case wired|radio|offline|loading]
-//! [--sensors-case hot|fanless|bare|long|open] [--developer-case many|open|long|one|empty|loading]
-//! [--background-case many|open|open-agent|locked|empty|bare|loading]
-//! [--mole-case results|running|missing|...] [--guides]`
+//! [--gallery] [--<page>-case <name>, one of the made-up states that page offers] [--guides]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
 //! for that many seconds; with the pages' charts over that range, and the pointer resting at that point of the page. The menu bar item and the whole
 //! window (also under a sample menu and tooltip) are saved too, then Velm quits. With `--guides`,
@@ -71,38 +67,11 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     if args.iter().any(|a| a == "--gallery") {
         crate::kit::gallery::enable();
     }
-    if let Some(case) = arg(args, "--apps-case") {
-        crate::pages::apps::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--memory-case") {
-        crate::pages::memory::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--disk-case") {
-        crate::pages::disk::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--sensors-case") {
-        crate::pages::sensors::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--overview-case") {
-        crate::pages::overview::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--network-case") {
-        crate::pages::network::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--gpu-case") {
-        crate::pages::gpu::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--developer-case") {
-        crate::pages::developer::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--background-case") {
-        crate::pages::background::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--mole-case") {
-        crate::pages::mole::fake::enable(case);
-    }
-    if let Some(case) = arg(args, "--specs-case") {
-        crate::pages::specs::fake::enable(case);
+    // A page's made-up states, for what a Mac doesn't show on demand.
+    for page in crate::pages::ALL {
+        if let Some(case) = arg(args, &format!("--{}-case", page.id.raw())) {
+            (page.fake)(case);
+        }
     }
     // The window opened, and each page drawn, now and again shortly before saving, so what its
     // pages read in the background (the Battery page's apps and sleep blockers) is in by the

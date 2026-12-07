@@ -19,7 +19,7 @@ use crate::pages::page::{Group, Page};
 use velm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
-pub const PAGE: Page = Page { opened: refresh, in_menu: false, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
+pub const PAGE: Page = Page { opened: refresh, in_menu: false, fake: fake::enable, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
 
 /// One screen: macOS's name for it, its colour, and the facts known of it.
 /// What the page reads as it opens, kept while Velm runs.

@@ -98,6 +98,8 @@ pub struct Page {
     pub live_ranges: fn(&Store) -> &'static [ChartRange],
     /// The native search fields it places.
     pub fields: &'static [Field],
+    /// Puts a made-up state on show for snapshots, by its name: `--<page>-case <name>`.
+    pub fake: fn(&str),
 }
 
 impl Page {
@@ -120,6 +122,7 @@ impl Page {
             first_range: ChartRange::Minute,
             live_ranges: |_| &ChartRange::LIVE,
             fields: &[],
+            fake: |_| {},
         }
     }
 }

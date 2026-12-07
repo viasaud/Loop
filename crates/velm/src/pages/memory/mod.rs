@@ -29,6 +29,7 @@ pub mod fake;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     figure: |st| velm_core::format::percent(st.snapshot.memory.used_fraction()),
     reads: Reads { memory_detail: true, ..Reads::NONE },
     explains: |alert| alert.starts_with("growth.") || alert.starts_with("memory"),

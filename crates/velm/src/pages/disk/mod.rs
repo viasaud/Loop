@@ -45,6 +45,7 @@ use velm_core::models::{DiskSnapshot, IoRates, StartupLayout, VolumeInfo};
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
+    fake: fake::enable,
     figure: |st| st.snapshot.disk.boot().map(|b| format!("{} free", velm_core::format::storage(b.available))).unwrap_or_default(),
     reads: Reads { drive_health: true, ..Reads::NONE },
     explains: |alert| alert == "disk.low",

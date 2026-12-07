@@ -8,7 +8,8 @@ into a window. `crates/velm-core` reads the Mac (no UI); `crates/velm` is the ap
   (`pages/page.rs`). A new page is its folder, a line in `pages::ALL` and its `PageId` in `crates/velm-core/src/link.rs`.
 
 - Done means `Scripts/check.sh` passes; its header lists what it enforces.
-- Look at a visible change: `Scripts/snapshot.sh <folder> --only <page>`.
+- Look at a visible change: `Scripts/snapshot.sh <folder> --only <page>`; states a Mac can't show on
+  demand come from the page's `fake.rs`, by `--<page>-case <name>`.
 - Never load the Mac to test (no CPU burners, no many copies); stop only processes you started, by PID.
 - Ask before replacing `/Applications/Velm.app` or pushing.
 - UI text: no taglines, helper text or secondary labels. If a screen needs one to make sense, fix the layout instead.
