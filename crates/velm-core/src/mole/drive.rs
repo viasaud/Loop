@@ -2,7 +2,7 @@
 //! as Velm's page and dialogs decided beforehand (`Job`), its progress handed back line by line,
 //! and a run that asks something unexpected stopped before it changes anything.
 
-use super::{end, environment, homebrew, spawn, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
+use super::{end, environment, homebrew, spawn, plain, strip_escapes, App, Task, INSTALL_SCRIPT, OUTPUT_CAP};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -223,8 +223,7 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawn(&mut command)?;
     let (Some(input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        child.kill().ok();
-        end(&child);
+        end(&mut child);
         return None;
     };
     let buffer = Captured::default();
@@ -233,10 +232,42 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
     Some((child, input, buffer))
 }
 
-/// Mole's output so far: escape codes removed, carriage returns kept as line breaks.
-fn captured_text(buffer: &Captured) -> String {
-    let raw = String::from_utf8_lossy(&buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_owned();
-    strip_escapes(&raw).replace('\r', "\n")
+/// Mole's output so far: escape codes removed, carriage returns kept as line breaks. Built
+/// from the new bytes only; an escape code or character cut off at the end of them waits in
+/// `carry` for the rest.
+#[derive(Default)]
+struct Transcript {
+    text: String,
+    carry: Vec<u8>,
+}
+
+impl Transcript {
+    /// Takes in `bytes`; returns how many bytes were dropped from the front of `text` to hold it
+    /// to [`OUTPUT_CAP`].
+    fn feed(&mut self, bytes: &[u8]) -> usize {
+        self.carry.extend_from_slice(bytes);
+        let mut end = match std::str::from_utf8(&self.carry) {
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            _ => self.carry.len(),
+        };
+        if let Some(esc) = self.carry[..end].iter().rposition(|b| *b == 0x1B)
+            && end - esc < 256
+            && strip_escapes(&String::from_utf8_lossy(&self.carry[esc..end])).starts_with('\u{1B}')
+        {
+            end = esc;
+        }
+        let done: Vec<u8> = self.carry.drain(..end).collect();
+        self.text.push_str(&strip_escapes(&String::from_utf8_lossy(&done)).replace('\r', "\n"));
+        if self.text.len() <= OUTPUT_CAP {
+            return 0;
+        }
+        let mut cut = self.text.len() - OUTPUT_CAP;
+        while !self.text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        self.text.drain(..cut);
+        cut
+    }
 }
 
 fn running(child: &mut std::process::Child) -> bool {
@@ -281,7 +312,7 @@ fn stop_child(child: &mut std::process::Child, input: &mut std::process::ChildSt
         input.write_all(&[0x03]).ok();
         std::thread::sleep(Duration::from_millis(400));
         if running(child) {
-            unsafe { libc::killpg(child.id().cast_signed(), libc::SIGTERM) };
+            end(child);
         }
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
@@ -299,16 +330,19 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
     let mut scanned = 0usize;
     let mut step = 0usize;
     let mut ended = None;
-    let mut last_len = 0usize;
+    let mut transcript = Transcript::default();
     let mut last_change = Instant::now();
     let mut said = String::new();
     while running(&mut child) {
         std::thread::sleep(Duration::from_millis(150));
-        let t = captured_text(&buffer);
-        if t.len() != last_len {
-            last_len = t.len();
+        let new = std::mem::take(&mut *buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let before = transcript.text.len();
+        let dropped = transcript.feed(&new);
+        scanned = scanned.saturating_sub(dropped);
+        let t = transcript.text.as_str();
+        if t.len() + dropped != before {
             last_change = Instant::now();
-            let line = last_lines(&plain(&t), 1);
+            let line = last_lines(&plain(t), 1);
             if line != said {
                 progress(&line);
                 said = line;
@@ -345,5 +379,22 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
     }
     let status = stop_child(&mut child, &mut input);
     std::thread::sleep(Duration::from_millis(50));
-    Outcome { ended: ended.unwrap_or(Ended::Finished(status)), text: plain(&captured_text(&buffer)) }
+    Outcome { ended: ended.unwrap_or(Ended::Finished(status)), text: plain(&transcript.text) }
+}
+
+#[cfg(test)]
+mod transcript_tests {
+    use super::*;
+
+    #[test]
+    fn transcript_waits_for_a_split_escape_and_caps() {
+        let mut t = Transcript::default();
+        t.feed(b"a\x1b[3");
+        assert_eq!(t.text, "a");
+        t.feed(b"1mb\r");
+        assert_eq!(t.text, "ab\n");
+        let big = vec![b'x'; OUTPUT_CAP];
+        assert_eq!(t.feed(&big), 3);
+        assert_eq!(t.text.len(), OUTPUT_CAP);
+    }
 }

@@ -331,6 +331,8 @@ pub struct NetworkSampler {
     /// read for: finding them asks the configuration daemon about every interface on the Mac.
     labels: (Vec<String>, HashMap<String, String>),
     wlan: Option<Wlan>,
+    /// One session with the configuration daemon, kept between refreshes.
+    store: Option<Store>,
     /// The Wi-Fi radio as last read, and when its slow-changing part and its signal were read.
     wifi: Option<WifiInfo>,
     wifi_read: (Date, Date),
@@ -480,8 +482,11 @@ impl NetworkSampler {
         let interfaces = interfaces();
         let addresses = addresses();
         let mut info = Info { addresses, ..Info::default() };
-        if let Some(store) = Store::new() {
-            info.read(&store, detail);
+        if self.store.is_none() {
+            self.store = Store::new();
+        }
+        if let Some(store) = &self.store {
+            info.read(store, detail);
         }
         if detail {
             info.routes = routes();

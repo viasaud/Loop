@@ -17,21 +17,29 @@ pub struct NetTopMonitor {
     /// a process's identical connections it is.
     flows: HashMap<(Pid, String, usize), (f64, f64)>,
     polled: Option<Date>,
+    /// When `nettop` was last run, whether or not it gave flows, so a failing run isn't repeated
+    /// every sample.
+    attempted: Option<Date>,
     rates: HashMap<Pid, (f64, f64)>,
 }
 
 impl NetTopMonitor {
     /// The latest per-process rates (down, up), refreshed at most every `minimum_interval`.
     pub fn poll(&mut self, now: Date, minimum_interval: f64) -> HashMap<Pid, (f64, f64)> {
-        if let Some(p) = self.polled && now - p < minimum_interval && p <= now {
+        if !self.due(now, minimum_interval) {
             return self.rates.clone();
         }
+        self.attempted = Some(now);
         let Some(text) = run_nettop() else {
             return self.rates.clone();
         };
         // Timed as `nettop` answers: its run takes a few milliseconds of its own.
         self.update(&parse_nettop(&text), sys::now());
         self.rates.clone()
+    }
+
+    fn due(&self, now: Date, minimum_interval: f64) -> bool {
+        !matches!(self.attempted, Some(p) if now - p < minimum_interval && p <= now)
     }
 
     /// Takes in one run's connections, read at `at`.
@@ -67,12 +75,14 @@ impl NetTopMonitor {
         }
         self.flows = next;
         self.polled = Some(at);
+        self.attempted = Some(at);
     }
 
     pub fn reset(&mut self) {
         self.flows.clear();
         self.rates.clear();
         self.polled = None;
+        self.attempted = None;
     }
 }
 
@@ -139,4 +149,18 @@ pub fn parse_nettop(text: &str) -> Vec<NettopFlow> {
     }
     close(current, &mut out);
     out
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    #[test]
+    fn an_attempt_without_flows_still_holds_off_the_next() {
+        let mut monitor = NetTopMonitor::default();
+        assert!(monitor.due(100.0, 5.0));
+        monitor.attempted = Some(100.0);
+        assert!(!monitor.due(102.0, 5.0));
+        assert!(monitor.due(105.0, 5.0));
+    }
 }

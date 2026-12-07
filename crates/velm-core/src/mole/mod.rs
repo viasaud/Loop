@@ -190,10 +190,18 @@ fn spawn(command: &mut Command) -> Option<std::process::Child> {
     Some(child)
 }
 
-/// Ends a Mole run's process group (whatever it left running too) and takes it off [`RUNNING`].
-fn end(child: &std::process::Child) {
+/// Ends a Mole run's process group (whatever it left running too), takes it off [`RUNNING`] and
+/// reaps the child: SIGTERM, up to two seconds of grace, then SIGKILL, so a Mole that ignores
+/// TERM can't hang the wait.
+fn end(child: &mut std::process::Child) {
     let group = child.id().cast_signed();
     unsafe { libc::killpg(group, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    unsafe { libc::killpg(group, libc::SIGKILL) };
+    child.wait().ok();
     RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|g| *g != group);
 }
 
@@ -206,6 +214,17 @@ fn environment(command: &mut Command, terminal: &str) {
         .current_dir(sys::home_dir());
 }
 
+/// The most output kept from a Mole run; older output is dropped.
+const OUTPUT_CAP: usize = 4 << 20;
+
+/// Appends `bytes` to `buf`, dropping the oldest bytes beyond `cap`.
+fn push_capped(buf: &mut Vec<u8>, bytes: &[u8], cap: usize) {
+    buf.extend_from_slice(bytes);
+    if buf.len() > cap {
+        buf.drain(..buf.len() - cap);
+    }
+}
+
 /// Copies a child's output stream into `into` on a thread of its own, until the stream ends.
 fn collect(name: &str, mut stream: impl Read + Send + 'static, into: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
     sys::spawn(name, move || {
@@ -214,7 +233,7 @@ fn collect(name: &str, mut stream: impl Read + Send + 'static, into: Arc<Mutex<V
             if n == 0 {
                 break;
             }
-            into.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(&buf[..n]);
+            push_capped(&mut into.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &buf[..n], OUTPUT_CAP);
         }
     })
 }
@@ -234,7 +253,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     }
     let mut child = spawn(&mut command)?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
-        end(&child);
+        end(&mut child);
         return None;
     };
     let collected = Arc::new(Mutex::new(Vec::new()));
@@ -245,7 +264,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if Instant::now() >= deadline => {
-                end(&child);
+                end(&mut child);
                 break child.wait().ok();
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
@@ -253,7 +272,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
         }
     };
     // What Mole left running ends with it, or it would hold the output pipes open.
-    end(&child);
+    end(&mut child);
     t1.join().ok();
     t2.join().ok();
     let status = status?;
@@ -511,4 +530,29 @@ pub fn bytes(text: &str) -> Option<u64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+
+    #[test]
+    fn output_keeps_the_newest_bytes() {
+        let mut buf = Vec::new();
+        push_capped(&mut buf, b"abcdef", 4);
+        push_capped(&mut buf, b"gh", 4);
+        assert_eq!(buf, b"efgh");
+    }
+
+    #[test]
+    fn end_kills_a_mole_that_ignores_term() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "trap '' TERM; while :; do sleep 1; done"]);
+        let mut child = spawn(&mut command).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        end(&mut child);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
 }
