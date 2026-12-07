@@ -1,20 +1,14 @@
 //! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
 //! of them.
 
-use crate::ui::num::{fl, to_px};
+use crate::ui::num::fl;
 use super::{MeterFigure, percent_text};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id};
 use crate::ui::icons;
-use crate::ui::geom::{Rect, Point};
-use crate::ui::theme::{palette, Hue, HEALTHY_HUE};
-use objc2::AnyThread;
-use objc2::rc::Retained;
-use objc2_app_kit::{NSImage, NSWorkspace};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::ui::geom::Rect;
+use crate::ui::theme::{Hue, HEALTHY_HUE};
 use velm_core::models::{AppGroup, Snapshot};
 
 pub fn cpu_capacity(s: &Snapshot) -> f64 {

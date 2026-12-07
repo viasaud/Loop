@@ -120,14 +120,14 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
     let ink = pressure_color(m.pressure);
     let total = m.total.max(1) as f64;
     let live = r.when.is_none();
-    let mut used = SheetCell::new(r.when.as_deref().unwrap_or("Used"), vec![split_reading(&r.used.map_or("—".into(), |u| fmt::bytes((u * total) as u64)))]);
+    let mut used = SheetCell::new(r.when.as_deref().unwrap_or("Used"), vec![fmt::or_dash(r.used.map(|u| fmt::bytes_reading((u * total) as u64)))]);
     used.meter = Some(vec![(r.used.unwrap_or(0.0) * 100.0, ink)]);
     used.tip = r.used.map(|u| if live { format!("{} of {}: app memory, wired and compressed. {}", share_text(u), fmt::capacity(m.total), exact_bytes(m.used())) } else { format!("{} of RAM", share_text(u)) });
-    let mut available = SheetCell::new("Available", vec![split_reading(&r.available.map_or("—".into(), |a| format!("{:.0}%", a * 100.0)))]);
+    let mut available = SheetCell::new("Available", vec![fmt::or_dash(r.available.map(|a| fmt::percent_reading(a * 100.0, 0)))]);
     available.ink = if live { ink } else { available.ink };
     available.meter = Some(vec![(r.available.unwrap_or(0.0) * 100.0, crate::ui::theme::palette::GRAY_8)]);
     available.tip = (live && r.available.is_some()).then(|| format!("How much memory macOS says it can hand out without slowing down. Memory pressure is {}", m.pressure.label().to_lowercase()));
-    let mut swap = SheetCell::new("Swap", vec![split_reading(&r.swap.map_or("—".into(), |s| fmt::bytes(s as u64)))]);
+    let mut swap = SheetCell::new("Swap", vec![fmt::or_dash(r.swap.map(|s| fmt::bytes_reading(s as u64)))]);
     swap.tip = (live && r.swap.is_some()).then(|| swap_use(m));
     vec![used, available, swap]
 }

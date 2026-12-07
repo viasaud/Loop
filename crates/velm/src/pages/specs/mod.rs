@@ -5,7 +5,7 @@
 mod chip;
 pub mod fake;
 
-use crate::kit::{CARD_PAD, GUTTER, MAX_W, aside, card, pair, sheet, split_unit, Card, SheetCell, Figure, Half, page_title};
+use crate::kit::{CARD_PAD, GUTTER, MAX_W, aside, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -163,7 +163,7 @@ fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64)
 /// The startup drive's size, as its maker states it.
 fn storage_cell(d: &DiskSnapshot) -> Option<SheetCell> {
     let size = d.drive.as_ref().map_or(0, |dr| dr.size).max(d.boot().map_or(0, |b| b.total));
-    (size > 0).then(|| SheetCell::new("Storage", vec![split_unit(&fmt::storage(size))]))
+    (size > 0).then(|| SheetCell::new("Storage", vec![fmt::storage_reading(size)]))
 }
 
 // MARK: Chip
@@ -261,7 +261,7 @@ fn storage_cells(d: &DiskSnapshot) -> Vec<SheetCell> {
     let mut cells = Vec::new();
     let boot = d.boot();
     if let Some(b) = boot.filter(|b| b.total > 0) {
-        cells.push(SheetCell::new("Usable", vec![split_unit(&fmt::storage(b.total))]));
+        cells.push(SheetCell::new("Usable", vec![fmt::storage_reading(b.total)]));
     }
     if let Some(b) = boot.filter(|b| !b.file_system.is_empty()) {
         let encrypted = d.startup.as_ref().is_some_and(|l| l.encrypted) && !b.file_system.contains("Encrypted");

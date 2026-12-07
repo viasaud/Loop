@@ -2,7 +2,7 @@
 //! own health log as a sheet of gauges, with any trouble it reports under it.
 
 use super::latency;
-use crate::kit::{card, count, count128, even_columns, flow_parts, flow_total, hairline, per_second, sheet, split_unit, status_note, words, Card, Fact, SheetCell};
+use crate::kit::{card, count, even_columns, flow_parts, flow_total, hairline, per_second, sheet, split_unit, status_note, words, Card, Fact, SheetCell};
 use crate::kit::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, Color};
@@ -136,11 +136,11 @@ pub(super) fn life(h: &DriveHealth, fahrenheit: bool) -> Vec<Gauge> {
         fact: Fact::new("Spare", format!("{}%", h.available_spare), format!("Blocks held in reserve to replace worn ones. The drive warns when fewer than {}% are left", h.spare_threshold)),
         ladder: Some(((h.available_spare.min(100) as f64 / 10.0).round() as usize, if low { role::ERROR } else { role::HEALTHY })),
     });
-    g.push(plain(Fact::new("Unsafe shutdowns", count128(h.unsafe_shutdowns), "Times the drive lost power without being told to shut down first")));
+    g.push(plain(Fact::new("Unsafe shutdowns", count(h.unsafe_shutdowns), "Times the drive lost power without being told to shut down first")));
     g.push(plain(Fact::new("Written", words::big(h.bytes_written), "Everything written to the drive over its life")));
     g.push(plain(Fact::new("Read", words::big(h.bytes_read), "Everything read from the drive over its life")));
-    g.push(plain(Fact::new("Powered on", format!("{} h", count128(h.power_on_hours)), "Hours the drive has been powered over its life")));
-    g.push(plain(Fact::new("Power cycles", count128(h.power_cycles), "How many times the drive has been powered on over its life")));
+    g.push(plain(Fact::new("Powered on", format!("{} h", count(h.power_on_hours)), "Hours the drive has been powered over its life")));
+    g.push(plain(Fact::new("Power cycles", count(h.power_cycles), "How many times the drive has been powered on over its life")));
     g
 }
 
@@ -160,7 +160,7 @@ pub(super) fn trouble(d: &DiskSnapshot, now: f64) -> Vec<(Fact, Color)> {
             ));
         }
         if h.media_errors > 0 {
-            f.push((Fact::new("Media errors", count128(h.media_errors), "How many times in its life the drive couldn't recover stored data"), role::ERROR));
+            f.push((Fact::new("Media errors", count(h.media_errors), "How many times in its life the drive couldn't recover stored data"), role::ERROR));
         }
     }
     if let Some(dev) = d.devices.iter().find(|dev| dev.startup) {

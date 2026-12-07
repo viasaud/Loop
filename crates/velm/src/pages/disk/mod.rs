@@ -172,7 +172,7 @@ struct Moment {
 /// requests took.
 fn activity_cells(m: &Moment, top: f64) -> Vec<SheetCell> {
     let rate = |label: &str, v: f64, ink: Color| {
-        let mut c = SheetCell::new(label, vec![split_unit(&fmt::rate(v))]);
+        let mut c = SheetCell::new(label, vec![fmt::rate_reading(v)]);
         c.meter = Some(vec![((v / top).min(1.0) * 100.0, ink)]);
         c
     };
@@ -318,7 +318,7 @@ fn volumes_card(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) ->
 /// that turns yellow, then red, as it fills (gray when it is read-only), with what it is and where it is mounted on hover.
 fn volume_cell(v: &VolumeInfo) -> SheetCell {
     let used = v.used_fraction();
-    let (n, unit) = split_unit(&fmt::storage(v.available));
+    let (n, unit) = fmt::storage_reading(v.available);
     let mut c = SheetCell::new(&v.name, vec![(n, format!("{unit} free"))]);
     // Nothing can be written to a read-only volume, so how full it is is no warning.
     let ink = if v.read_only { crate::ui::theme::palette::GRAY_8 } else { crate::kit::load_color(role::HEALTHY, used) };

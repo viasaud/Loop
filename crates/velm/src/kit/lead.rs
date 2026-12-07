@@ -1,7 +1,6 @@
 //! The figures a hardware card's foot carries: a reading's peak and average over the range, the
 //! words for the stretch they cover, and the range tabs.
 
-use super::percent_text;
 use crate::app::App;
 use crate::store::{ChartRange, Store};
 use crate::kit::time_weighted;
@@ -48,7 +47,12 @@ impl Stat {
 
 /// A share of the whole (0 to 1) as the pages write it.
 pub fn share_text(fraction: f64) -> String {
-    percent_text(fraction * 100.0)
+    fmt::joined(&share_reading(fraction))
+}
+
+/// The same, as a figure and its unit.
+pub fn share_reading(fraction: f64) -> fmt::Reading {
+    fmt::percent_reading(fraction * 100.0, 2)
 }
 
 /// The stretch a figure covers, in words: "since 07:46:31" while the range reaches back before

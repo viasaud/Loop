@@ -2,7 +2,7 @@
 //! tick bars meters are drawn with, and the series a flow chart (two directions, as disk and
 //! network) is drawn from.
 
-use super::{fitted, MeterFigure};
+use super::fitted;
 use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::guides::note_whole;

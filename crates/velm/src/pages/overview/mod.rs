@@ -10,7 +10,7 @@ pub mod fake;
 
 use crate::app::App;
 use crate::kit::{
-    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_text, split_unit,
+    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, split_unit,
     tick_chart, tick_count, buckets, capitalized, column_heads, flow_network, flow_total, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
     GUTTER, SUMMARY_H,
 };
@@ -160,12 +160,12 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
     let healthy = HEALTHY_HUE.main;
     let cpu = s.cpu.total().clamp(0.0, 1.0);
     let used = s.memory.used_fraction();
-    let mut memory = cell("Memory", PageId::Memory, vec![split_unit(&share_text(used))], Some((used, pressure_color(s.memory.pressure))), seen.alert_on(&["memory.pressure", "growth."]));
+    let mut memory = cell("Memory", PageId::Memory, vec![share_reading(used)], Some((used, pressure_color(s.memory.pressure))), seen.alert_on(&["memory.pressure", "growth."]));
     memory.tip = Some(format!("{} of {} used", fmt::bytes(s.memory.used()), fmt::bytes(s.memory.total)));
-    let mut cells = vec![cell("CPU", PageId::Cpu, vec![split_unit(&share_text(cpu))], Some((cpu, load_color(healthy, cpu))), seen.alert_on(&["cpu."])), memory];
+    let mut cells = vec![cell("CPU", PageId::Cpu, vec![share_reading(cpu)], Some((cpu, load_color(healthy, cpu))), seen.alert_on(&["cpu."])), memory];
     // Always in its place, so the sheet stays an even grid.
     let gpu = s.gpu.utilization.clamp(0.0, 1.0);
-    cells.push(if s.gpu.available { cell("GPU", PageId::Gpu, vec![split_unit(&share_text(gpu))], Some((gpu, load_color(healthy, gpu))), None) } else { cell("GPU", PageId::Gpu, none(), None, None) });
+    cells.push(if s.gpu.available { cell("GPU", PageId::Gpu, vec![share_reading(gpu)], Some((gpu, load_color(healthy, gpu))), None) } else { cell("GPU", PageId::Gpu, none(), None, None) });
     let net = &s.network;
     let network = cell("Network", PageId::Network, vec![split_unit(&flow_network(net).0)], Some((rate_share(net.down_rate + net.up_rate), healthy)), None);
     cells.push(network);
@@ -174,7 +174,7 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
     cells.push(activity);
     let storage = match disk.boot() {
         Some(b) => {
-            let (amount, unit) = split_unit(&fmt::storage(b.available));
+            let (amount, unit) = fmt::storage_reading(b.available);
             let full = if b.total > 0 { 1.0 - b.available as f64 / b.total as f64 } else { 0.0 };
             let mut c = cell("Storage", PageId::Disk, vec![(amount, format!("{unit} free"))], Some((full, healthy)), seen.alert_on(&["disk.low"]));
             c.tip = Some(format!("The startup disk holds {}", fmt::storage(b.total)));
@@ -186,7 +186,7 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
     cells.push(power_cell(seen, &cell));
     let hottest = s.sensors.hottest();
     let mut heat = match hottest {
-        Some(h) => cell("Temperature", PageId::Sensors, vec![split_unit(&fmt::temperature(h.celsius, st.settings.fahrenheit))], Some((h.celsius / 100.0, heat_color(h.celsius))), seen.alert_on(&["thermal"])),
+        Some(h) => cell("Temperature", PageId::Sensors, vec![fmt::temperature_reading(h.celsius, st.settings.fahrenheit)], Some((h.celsius / 100.0, heat_color(h.celsius))), seen.alert_on(&["thermal"])),
         None => cell("Temperature", PageId::Sensors, none(), None, seen.alert_on(&["thermal"])),
     };
     heat.tip = hottest.map(|h| format!("The hottest of the Mac's sensors: {}", h.name));
@@ -204,7 +204,7 @@ fn power_cell(seen: &Seen, cell: &dyn Fn(&str, PageId, Vec<(String, String)>, Op
         return c;
     }
     match b.system_power {
-        Some(w) => cell("Power", PageId::Battery, vec![split_unit(&fmt::power(w))], Some((w / POWER_FULL, HEALTHY_HUE.main)), None),
+        Some(w) => cell("Power", PageId::Battery, vec![fmt::power_reading(w)], Some((w / POWER_FULL, HEALTHY_HUE.main)), None),
         None => cell("Power", PageId::Battery, vec![("\u{2014}".into(), String::new())], None, None),
     }
 }

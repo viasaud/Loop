@@ -13,7 +13,7 @@
 //! person can act on: how hot each part runs, and how hard the fans work.
 
 use crate::app::App;
-use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
 use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
@@ -149,7 +149,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
 /// with its label saying when), macOS's thermal pressure, and the fastest fan.
 fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Option<String>) -> Vec<SheetCell> {
     let live = when.is_none();
-    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| split_unit(&fmt::temperature_tenths(c, f)))]);
+    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| fmt::temperature_tenths_reading(c, f))]);
     if let Some(c) = celsius {
         hot.ink = heat_color(c);
         hot.meter = Some(vec![(heat_fraction(c) * 100.0, heat_color(c))]);

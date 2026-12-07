@@ -165,7 +165,7 @@ struct Moment {
 fn traffic_cells(n: &NetworkSnapshot, m: &Moment, top: f64) -> Vec<SheetCell> {
     let rate = |label: &str, v: f64, ink: Color, tip: String| {
         let label = m.when.as_ref().map_or_else(|| label.to_string(), |w| format!("{label} at {w}"));
-        let mut c = SheetCell::new(label, vec![split_unit(&fmt::net_rate(v))]);
+        let mut c = SheetCell::new(label, vec![fmt::net_rate_reading(v)]);
         c.meter = Some(vec![((v / top).min(1.0) * 100.0, ink)]);
         c.tip = Some(tip);
         c
@@ -187,7 +187,7 @@ fn traffic_cells(n: &NetworkSnapshot, m: &Moment, top: f64) -> Vec<SheetCell> {
 /// A total's cell: its figure, and in the tip its exact count, each link's share and what moved
 /// since Velm opened.
 fn total_cell(n: &NetworkSnapshot, label: &str, total: u64, session: u64, link: fn(&LinkCounters) -> u64) -> SheetCell {
-    let mut c = SheetCell::new(label, vec![split_unit(&fmt::bytes(total))]);
+    let mut c = SheetCell::new(label, vec![fmt::bytes_reading(total)]);
     c.tip = Some(format!("{} {SINCE_ATTACHED}{}. Since Velm opened: {}", exact_bytes(total), by_link(n, link), exact_bytes(session)));
     c
 }
@@ -325,14 +325,14 @@ fn radio_cells(w: &WifiInfo) -> Vec<SheetCell> {
     let iface = &w.interface;
     let mut cells = Vec::new();
     if let Some(rssi) = w.rssi {
-        let mut c = SheetCell::new("Signal", vec![split_unit(&format!("{rssi} dBm"))]);
+        let mut c = SheetCell::new("Signal", vec![(rssi.to_string(), "dBm".into())]);
         c.ladder = Some((signal_steps(rssi), signal_ink(rssi)));
         c.tip = Some(format!("{} signal on {iface}. Excellent is −50 or higher, strong down to −60, good down to −70, weak down to −80, and anything lower poor", words::capitalized(signal_word(rssi))));
         cells.push(c);
     }
     if let (Some(rssi), Some(noise)) = (w.rssi, w.noise) {
         let snr = rssi - noise;
-        let mut c = SheetCell::new("Signal-to-noise", vec![split_unit(&format!("{snr} dB"))]);
+        let mut c = SheetCell::new("Signal-to-noise", vec![(snr.to_string(), "dB".into())]);
         c.ladder = Some((((snr as f64 / 4.0).round() as usize).min(10), snr_ink(snr)));
         c.tip = Some(format!("How far the signal rises above the channel's noise floor of {}. At 25 or more the fastest rates hold; under 15, little gets through", noise.to_string().replace('-', "−")));
         cells.push(c);
@@ -548,7 +548,7 @@ fn interface_cells(n: &NetworkSnapshot) -> Vec<SheetCell> {
         .map(|i| {
             let r = rate(i);
             let moving = !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
-            let figure = if i.counters.is_some() { split_unit(&fmt::net_rate(r)) } else { ("—".into(), String::new()) };
+            let figure = if i.counters.is_some() { fmt::net_rate_reading(r) } else { ("—".into(), String::new()) };
             let mut c = SheetCell::new(named(i), vec![figure]);
             c.ink = if moving { palette::GRAY_10 } else { palette::GRAY_9 };
             c.meter = Some(vec![(if moving { r / busiest * 100.0 } else { 0.0 }, HEALTHY_HUE.main)]);

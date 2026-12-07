@@ -13,7 +13,7 @@
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open:
 //! until its second sample they show a dash, never a gap.
 
-use crate::kit::{card, even_columns, load_card, page_title, past, share_text, share_top, sheet, split_reading, split_unit, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, MAX_W, RULER_ENDS, TICK_CHART_LABEL};
+use crate::kit::{card, even_columns, load_card, page_title, past, share_reading, share_text, share_top, sheet, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, MAX_W, RULER_ENDS, TICK_CHART_LABEL};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -107,7 +107,7 @@ fn load_cells(r: &Reading, fahrenheit: bool, at: Option<&Moment>) -> Vec<SheetCe
     let busy = at.map_or(Some(g.utilization), |m| m.busy);
     let share = busy.unwrap_or(0.0).clamp(0.0, 1.0);
     let ink = load_color(HEALTHY_HUE.main, share);
-    let mut busy_cell = SheetCell::new(at.map_or("Busy", |m| m.when.as_str()), vec![split_reading(&busy.map_or("—".into(), share_text))]);
+    let mut busy_cell = SheetCell::new(at.map_or("Busy", |m| m.when.as_str()), vec![fmt::or_dash(busy.map(share_reading))]);
     busy_cell.ink = ink;
     busy_cell.meter = Some(vec![(share * 100.0, ink)]);
     busy_cell.tip = (live || busy.is_some()).then(|| format!("{} idle", share_text(1.0 - share)));
@@ -233,7 +233,7 @@ fn memory_cells(g: &GpuSnapshot, mac_total: u64) -> Vec<SheetCell> {
         .into_iter()
         .map(|(name, bytes, color, what)| {
             let share = bytes as f64 / total;
-            let mut c = SheetCell::new(name, vec![split_unit(&fmt::bytes(bytes))]);
+            let mut c = SheetCell::new(name, vec![fmt::bytes_reading(bytes)]);
             c.meter = Some(vec![(share * 100.0, color)]);
             c.tip = (mac_total > 0).then(|| format!("{} of RAM. {what}", share_text(share)));
             c

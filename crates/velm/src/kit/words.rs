@@ -6,47 +6,7 @@ use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color, Typo, Width};
-use velm_core::format as fmt;
-use velm_core::models::NetworkSnapshot;
-
-/// Below this, a pair of rates is noise rather than activity.
-pub const IDLE_BELOW: f64 = 1024.0;
-
-pub fn flow_idle(a: f64, b: f64) -> bool {
-    a + b < IDLE_BELOW
-}
-
-type Rate = fn(f64) -> String;
-
-type Parts = fn(f64, f64) -> (String, String, String);
-
-/// The headline: the combined rate. Under a kilobyte a second it reads "<1 KB/s", never a word.
-pub fn flow_total(a: f64, b: f64) -> String {
-    total_in(a, b, fmt::rate, fmt::rate_parts)
-}
-
-/// Both directions, in the total's unit.
-pub fn flow_parts(a: f64, b: f64) -> (String, String) {
-    parts_in(a, b, fmt::rate, fmt::rate_parts)
-}
-
-fn total_in(a: f64, b: f64, rate: Rate, parts: Parts) -> String {
-    if flow_idle(a, b) { rate(a + b) } else { parts(a, b).0 }
-}
-
-fn parts_in(a: f64, b: f64, rate: Rate, parts: Parts) -> (String, String) {
-    if flow_idle(a, b) {
-        return (rate(a), rate(b));
-    }
-    let (_, x, y) = parts(a, b);
-    (x, y)
-}
-
-/// (total, note) for the network, in bytes or bits as chosen in Settings.
-pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
-    let (down, up) = parts_in(n.down_rate, n.up_rate, fmt::net_rate, fmt::net_rate_parts);
-    (total_in(n.down_rate, n.up_rate, fmt::net_rate, fmt::net_rate_parts), format!("↓ {down} · ↑ {up}"))
-}
+pub use velm_core::format::{big, count, exact_bytes, flow_idle, flow_network, flow_parts, flow_total, is_idle, per_second, percent_text};
 
 /// The text with its first letter a capital.
 pub fn capitalized(text: &str) -> String {
@@ -81,46 +41,6 @@ pub fn and_list(items: &[String]) -> String {
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
-}
-
-/// A count to the unit, its thousands separated.
-pub fn count(n: u64) -> String {
-    fmt::count(i64::try_from(n).unwrap_or(i64::MAX))
-}
-
-/// A count to the unit, as `count` writes it, of one the drive keeps in 128 bits.
-pub fn count128(n: u128) -> String {
-    fmt::count(i64::try_from(n).unwrap_or(i64::MAX))
-}
-
-/// A size the drive keeps in 128 bits, in the unit a person reads.
-pub fn big(b: u128) -> String {
-    fmt::storage(u64::try_from(b).unwrap_or(u64::MAX))
-}
-
-/// Bytes to the byte.
-pub fn exact_bytes(n: u64) -> String {
-    format!("{} bytes", count(n))
-}
-
-/// Events a second: a tenth under ten, whole numbers above. Judged after rounding, so 9.96 is
-/// "10", never "10.0".
-pub fn per_second(v: f64) -> String {
-    if !v.is_finite() || v <= 0.0 {
-        return "0".into();
-    }
-    let tenths = (v * 10.0).round() / 10.0;
-    if tenths < 10.0 { format!("{tenths:.1}") } else { fmt::count(fmt::whole(v)) }
-}
-
-/// A share of the Mac, always with two decimals.
-pub fn percent_text(share: f64) -> String {
-    format!("{:.2}%", if share.is_finite() { share.max(0.0) } else { 0.0 })
-}
-
-/// Too small to show, or not known.
-pub fn is_idle(share: f64) -> bool {
-    share.is_nan() || share < 0.005
 }
 
 /// A foot's words: each piece in META, the ones marked in white at weight 500. Stepped down the
@@ -198,7 +118,7 @@ mod tests {
     #[test]
     fn counts_are_written_out_in_full() {
         assert_eq!(exact_bytes(24 << 30), "25,769,803,776 bytes");
-        assert_eq!(count(u64::MAX), count(9_223_372_036_854_775_807), "too large to write is written as the most it can");
+        assert_eq!(count(u64::MAX), count(i64::MAX), "too large to write is written as the most it can");
     }
 
     #[test]

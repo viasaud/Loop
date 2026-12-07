@@ -1,14 +1,14 @@
 //! Meters: a row of ticks lit to a share, a strip of ticks split into parts, a stack of shares, a
 //! ladder, and a figure with its meter.
 
-use super::{draw_figure, figure_width, is_idle, Figure, Ticks};
+use super::{draw_figure, figure_width, is_idle, tick_meter, Figure, Ticks, METER_GAP, TRACK, VALUE_W};
 use crate::kit::load_color;
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::guides::{mute, note_whole};
 use crate::ui::num::{fl, index};
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{palette, size, text, Color, Typo};
+use crate::ui::theme::{palette, text, Color, Typo};
 use crate::ui::widgets::write;
 
 /// One of an app's figures as a list shows it.
