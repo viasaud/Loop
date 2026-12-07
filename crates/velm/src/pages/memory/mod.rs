@@ -12,14 +12,13 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, nearest, page_title, pair, past, range_tabs, row_columns, sheet, share_text, split_unit, stack, tick_chart, tick_count, words, Card, Fact, Half, Kind, Mark, Row, SheetCell, Space, Stat, GUTTER, MAX_W, TICK_H, TRACK};
+use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Mark, Pointed, Row, SheetCell, Space, GUTTER, MAX_W, TICK_H, TRACK};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::time_label;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{pressure_color, text, Color};
-use std::cell::Cell as Slot;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::models::{MemorySnapshot, VmEvents};
@@ -61,68 +60,37 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Usage
 
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 96.0;
 /// The narrowest a figure's cell gets before a sheet takes another row.
 const CELL_MIN: f64 = 128.0;
 
-/// The usage card: its figures, the chart and the foot. Returns its height and the moment pointed
-/// at on the chart.
+/// The usage card: its figures, a chart of the share used against the whole of memory, and the
+/// foot. Returns its height and the moment pointed at on the chart.
 fn use_card(app: &App, ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Memory);
-    let ranges = st.page_ranges(PageId::Memory);
-    let (window, end) = (range.seconds(), st.snapshot.date);
-    let [peak, average] = Stat::peak_average(st, MetricKey::Memory, range, share_text);
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, PageId::Memory, &ranges, right, mid - 16.0, range);
-    };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("memory.average", "Average", &average.value, average.tip.as_deref()), ("memory.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
-    };
-    let mut head = Card::new("memorychip", "Usage").badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
     let ink = pressure_color(m.pressure);
-    let moment = Slot::new(None);
-    let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let n = tick_count(w);
-        let start = end - window;
-        let points = st.series_steps(MetricKey::Memory, range, n * 4);
-        let used = buckets(&points, start, end, n);
+    let load = Load { key: "memory", symbol: "memorychip", name: "Usage", page: PageId::Memory, metric: MetricKey::Memory, cell_min: CELL_MIN };
+    let chart = |n: usize, start: f64, end: f64| {
+        let readings = st.series_steps(MetricKey::Memory, range, n * 4);
+        let used = buckets(&readings, start, end, n);
         // Against the whole of memory: use barely moves, and a scale fitted to it would make a
         // still line look like a wall.
-        let columns: Vec<_> = used.iter().map(|u| u.map(|u| vec![(u, ink)])).collect();
-
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let now = Reading::now(m);
-        let cols = even_columns(3, w, CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &use_cells(m, &now), cols, x, y, w)) + 16.0;
-        let pointed = tick_chart(ui, "memory.chart", &columns, "100%", x, chart_y, w, CHART_H);
-        // The moment a column stands for is its last reading, so the apps of that minute are found.
-        let at = pointed.and_then(|i| {
-            let column_end = start + (i + 1) as f64 * window / n as f64;
-            points.iter().rev().find(|p| p.date < column_end).map(|p| p.date)
-        });
-        if !ui.dry() {
-            moment.set(at);
-        }
-        past::axis(ui, window, end, x, chart_y + CHART_H, w);
-        let shown = match (pointed, at) {
-            (Some(i), Some(date)) => Reading {
-                when: Some(time_label(date, window)),
-                used: used[i],
+        let columns = used.iter().map(|u| u.map(|u| vec![(u, ink)])).collect();
+        LoadChart { columns, top: "100%".into(), readings, values: vec![used] }
+    };
+    let cells = |c: &LoadChart, at: Option<Pointed>| {
+        let shown = match at {
+            Some(Pointed { column, date: Some(date) }) => Reading {
+                when: Some(time_label(date, range.seconds())),
+                used: c.values[0][column],
                 available: nearest(&st.series(MetricKey::MemoryPressure, range, 360), date).map(|p| 1.0 - p),
                 swap: nearest(&st.series(MetricKey::Swap, range, 360), date),
             },
-            _ => now,
+            _ => Reading::now(m),
         };
-        sheet(ui, &use_cells(m, &shown), cols, x, y, w);
-        chart_y + CHART_H + 26.0 - y
-    });
-    (h, moment.get())
+        use_cells(m, &shown)
+    };
+    load_card(app, ui, &load, chart, cells, x, y, w)
 }
 
 /// What the use card's figures show: now, or a moment the history kept.
@@ -151,24 +119,16 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
     let ink = pressure_color(m.pressure);
     let total = m.total.max(1) as f64;
     let live = r.when.is_none();
-    let mut used = SheetCell::new(r.when.as_deref().unwrap_or("Used"), vec![reading(&r.used.map_or("—".into(), |u| fmt::bytes((u * total) as u64)))]);
+    let mut used = SheetCell::new(r.when.as_deref().unwrap_or("Used"), vec![split_reading(&r.used.map_or("—".into(), |u| fmt::bytes((u * total) as u64)))]);
     used.meter = Some(vec![(r.used.unwrap_or(0.0) * 100.0, ink)]);
     used.tip = r.used.map(|u| if live { format!("{} of {}: app memory, wired and compressed. {}", share_text(u), fmt::capacity(m.total), exact_bytes(m.used())) } else { format!("{} of RAM", share_text(u)) });
-    let mut available = SheetCell::new("Available", vec![reading(&r.available.map_or("—".into(), |a| format!("{:.0}%", a * 100.0)))]);
+    let mut available = SheetCell::new("Available", vec![split_reading(&r.available.map_or("—".into(), |a| format!("{:.0}%", a * 100.0)))]);
     available.ink = if live { ink } else { available.ink };
     available.meter = Some(vec![(r.available.unwrap_or(0.0) * 100.0, crate::ui::theme::palette::GRAY_8)]);
     available.tip = (live && r.available.is_some()).then(|| format!("How much memory macOS says it can hand out without slowing down. Memory pressure is {}", m.pressure.label().to_lowercase()));
-    let mut swap = SheetCell::new("Swap", vec![reading(&r.swap.map_or("—".into(), |s| fmt::bytes(s as u64)))]);
+    let mut swap = SheetCell::new("Swap", vec![split_reading(&r.swap.map_or("—".into(), |s| fmt::bytes(s as u64)))]);
     swap.tip = (live && r.swap.is_some()).then(|| swap_use(m));
     vec![used, available, swap]
-}
-
-/// A reading as a cell's figure: its number and its unit, or words alone, set as a number.
-fn reading(text: &str) -> (String, String) {
-    match split_unit(text) {
-        (n, _) if n.is_empty() => (text.to_string(), String::new()),
-        split => split,
-    }
 }
 
 // MARK: Where it has gone
@@ -240,7 +200,7 @@ fn facts_card(ui: &mut Ui, name: &str, facts: &[Fact], x: f64, y: f64, w: f64, m
     let cells: Vec<SheetCell> = facts
         .iter()
         .map(|f| {
-            let mut c = SheetCell::new(&f.name, vec![reading(&f.value)]);
+            let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
             c.tip = Some(f.tip.clone());
             c
         })
@@ -417,13 +377,6 @@ mod tests {
         // Half a page a second is said as what it is, not rounded to a page.
         m.rates = Some(VmEvents { pageins: 0.5, ..Default::default() });
         assert_eq!(page_rate(&m, "In", |r| r.pageins, |c| c.pageins, "read in").value, "8 KB/s");
-    }
-
-    #[test]
-    fn a_reading_with_no_number_is_set_whole() {
-        assert_eq!(reading("12.72 GB"), ("12.72".to_string(), "GB".to_string()));
-        assert_eq!(reading("2.52×"), ("2.52".to_string(), "×".to_string()));
-        assert_eq!(reading("—"), ("—".to_string(), String::new()));
     }
 
     fn figures(cells: &[SheetCell]) -> Vec<String> {

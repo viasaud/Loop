@@ -162,7 +162,8 @@ struct Listed {
 pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let (listed, aside_words, empty) = match (moment, usage_of(metric)) {
-        (Some(m), _) => card_minute_apps(app, metric, range, m),
+        // The saved minutes keep no app's graphics or traffic: those cards stay on the apps now.
+        (Some(m), _) if !matches!(metric, AppMetric::Gpu | AppMetric::Network) => card_minute_apps(app, metric, range, m),
         (None, Some(usage)) if !range.is_live() => card_range_apps(app, metric, range, usage),
         _ => card_live_apps(app, ui, key, metric, x, y, w),
     };

@@ -15,6 +15,15 @@ pub fn split_unit(reading: &str) -> (String, String) {
     (reading[..at].trim().to_string(), reading[at..].trim().to_string())
 }
 
+/// A reading as a figure's piece: its number and its unit, or words alone ("—", "Off") set as
+/// the number.
+pub fn split_reading(reading: &str) -> (String, String) {
+    match split_unit(reading) {
+        (n, _) if n.is_empty() => (reading.to_string(), String::new()),
+        split => split,
+    }
+}
+
 /// How wide `figure` draws.
 pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
     let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { 3.0 + write_width(ui, text::META, u) }).collect();
@@ -35,4 +44,17 @@ pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64) -> f64 
         }
     }
     cx - x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_with_no_number_is_set_whole() {
+        assert_eq!(split_reading("12.72 GB"), ("12.72".to_string(), "GB".to_string()));
+        assert_eq!(split_reading("2.52×"), ("2.52".to_string(), "×".to_string()));
+        assert_eq!(split_reading("—"), ("—".to_string(), String::new()));
+        assert_eq!(split_reading("Off"), ("Off".to_string(), String::new()));
+    }
 }
