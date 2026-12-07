@@ -68,11 +68,6 @@ pub fn set(t: &Tweaks) {
     }
 }
 
-pub fn shutdown() {
-    ACTIVE.store(false, Relaxed);
-    unobserve();
-}
-
 fn observe() {
     let block = RcBlock::new(|_: NonNull<NSNotification>| enforce());
     let name = NSString::from_str("com.apple.screenIsUnlocked");

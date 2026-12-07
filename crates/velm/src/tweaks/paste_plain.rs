@@ -63,12 +63,6 @@ pub fn pending() -> bool {
     SAVED.with(|s| s.borrow().is_some())
 }
 
-pub fn shutdown() {
-    if REGISTERED.with(|r| r.replace(false)) {
-        hotkey::unregister(HOTKEY_ID);
-    }
-}
-
 fn pressed() {
     // A paste still waiting for its restore keeps the first clipboard; ignore a second press.
     if pending() {

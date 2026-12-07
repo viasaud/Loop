@@ -11,7 +11,7 @@
 //! a Magic Trackpad connected later is picked up at the next wake (or by switching the tweak off
 //! and on), not the moment it connects.
 
-use crate::sys::{private_symbol, CFRelease};
+use crate::sys::{private_fn, CFRelease};
 use super::settings::Tweaks;
 use super::tap::{bit, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
 use block2::RcBlock;
@@ -165,17 +165,17 @@ impl Api {
 }
 
 fn load() -> Option<Api> {
-    // SAFETY: the path and names are NUL-terminated literals; each symbol is turned into the
-    // function type MultitouchSupport declares for it, and null (missing) is checked first.
+    const LIBRARY: &CStr = c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport";
+    // SAFETY: each symbol is given the function type MultitouchSupport declares for it, and a
+    // missing one gives None.
     unsafe {
-        let sym = |name: &CStr| private_symbol(c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", name).map(NonNull::as_ptr);
         Some(Api {
-            create_list: std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *const c_void>(sym(c"MTDeviceCreateList")?),
-            register: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, Contact)>(sym(c"MTRegisterContactFrameCallback")?),
-            unregister: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, Contact)>(sym(c"MTUnregisterContactFrameCallback")?),
-            start: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, i32)>(sym(c"MTDeviceStart")?),
-            stop: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void)>(sym(c"MTDeviceStop")?),
-            family: sym(c"MTDeviceGetFamilyID").map(|f| std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, *mut i32) -> i32>(f)),
+            create_list: private_fn::<unsafe extern "C" fn() -> *const c_void>(LIBRARY, c"MTDeviceCreateList")?,
+            register: private_fn::<unsafe extern "C" fn(*mut c_void, Contact)>(LIBRARY, c"MTRegisterContactFrameCallback")?,
+            unregister: private_fn::<unsafe extern "C" fn(*mut c_void, Contact)>(LIBRARY, c"MTUnregisterContactFrameCallback")?,
+            start: private_fn::<unsafe extern "C" fn(*mut c_void, i32)>(LIBRARY, c"MTDeviceStart")?,
+            stop: private_fn::<unsafe extern "C" fn(*mut c_void)>(LIBRARY, c"MTDeviceStop")?,
+            family: private_fn::<unsafe extern "C" fn(*mut c_void, *mut i32) -> i32>(LIBRARY, c"MTDeviceGetFamilyID"),
         })
     }
 }
@@ -350,11 +350,6 @@ fn stop() {
         stop_devices(api, devices);
     }
     CONVERTING.store(false, Ordering::Relaxed);
-}
-
-pub fn shutdown() {
-    ACTIVE.store(false, Ordering::Relaxed);
-    stop();
 }
 
 #[cfg(test)]

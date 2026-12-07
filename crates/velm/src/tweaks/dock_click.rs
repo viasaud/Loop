@@ -41,11 +41,6 @@ pub fn set(t: &Tweaks, trusted: bool) {
     ax::track_front(WATCHER, on);
 }
 
-pub fn shutdown() {
-    ON.store(false, Relaxed);
-    ax::track_front(WATCHER, false);
-}
-
 /// Called on the tap's thread for every event: reads and writes atomics, then returns.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if (kind != LEFT_MOUSE_DOWN && kind != LEFT_MOUSE_UP) || !ON.load(Relaxed) {

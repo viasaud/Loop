@@ -67,7 +67,7 @@ fn set_flag(client: &AnyObject, selector: Sel, on: bool) {
 }
 
 pub mod night_shift {
-    use super::*;
+    use super::{sel, set_flag, AnyObject, BlueLightStatus, GetStatus, Retained, NIGHT_SHIFT};
 
     fn client() -> Option<Retained<AnyObject>> {
         super::client(&NIGHT_SHIFT, c"CBBlueLightClient")
@@ -94,7 +94,7 @@ pub mod night_shift {
 }
 
 pub mod true_tone {
-    use super::*;
+    use super::{flag, set_flag, sel, AnyObject, Retained, TRUE_TONE};
 
     fn client() -> Option<Retained<AnyObject>> {
         super::client(&TRUE_TONE, c"CBTrueToneClient").filter(|c| flag(c, sel!(supported)))

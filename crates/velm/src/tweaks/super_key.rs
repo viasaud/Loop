@@ -16,7 +16,7 @@ use super::tap::{
 use crate::settings::{get_string, set_string};
 use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
 pub const MASK: u64 = bit(KEY_DOWN)
     | bit(KEY_UP)
@@ -386,13 +386,9 @@ fn next_input_source() {
     }
 }
 
-/// The key whose F18 mapping is installed, as far as this run knows; `None` before the first
-/// `set`, which reads it from the defaults.
-static APPLIED: Mutex<Option<Option<SuperSource>>> = Mutex::new(None);
-
-fn recorded() -> Option<SuperSource> {
-    get_string(APPLIED_KEY).and_then(|v| SuperSource::parse(&v))
-}
+/// The key whose F18 mapping is installed, as far as this run knows: what the defaults record
+/// until the first `set`.
+static APPLIED: LazyLock<Mutex<Option<SuperSource>>> = LazyLock::new(|| Mutex::new(get_string(APPLIED_KEY).and_then(|v| SuperSource::parse(&v))));
 
 fn record(source: Option<SuperSource>) {
     set_string(APPLIED_KEY, source.map_or("", SuperSource::raw));
@@ -402,52 +398,33 @@ fn record(source: Option<SuperSource>) {
 /// and a different key replaces the old one. The record is written before a mapping is made and
 /// cleared after one is removed, so a crash in between leaves a record the next launch acts on.
 pub fn set(t: &Tweaks, trusted: bool) {
-    let active = t.super_key && trusted;
     FLAGS.store(modifier_flags(t.super_modifiers), Ordering::Relaxed);
     TAP.store(tap_code(t.super_tap), Ordering::Relaxed);
-    let wanted = active.then_some(t.super_source);
+    let wanted = (t.super_key && trusted).then_some(t.super_source);
     let mut applied = crate::sys::locked(&APPLIED);
-    let current = *applied.get_or_insert_with(recorded);
-    if current != wanted {
-        let mut now = None;
-        let mut removed = true;
-        if let Some(old) = current {
-            removed = keymap::remove(usage(old));
-            if removed {
-                record(None);
-            } else {
-                // Still mapped: keep the record and the old key as what is applied.
-                now = Some(old);
-            }
+    if *applied != wanted {
+        // A mapping that can't be removed stays recorded and applied.
+        if let Some(old) = *applied
+            && keymap::remove(usage(old))
+        {
+            record(None);
+            *applied = None;
         }
-        if let Some(new) = wanted.filter(|_| removed) {
+        if applied.is_none()
+            && let Some(new) = wanted
+        {
             record(Some(new));
             if keymap::apply(usage(new)) {
-                now = Some(new);
+                *applied = Some(new);
             } else {
                 record(None);
             }
         }
-        *applied = Some(now);
     }
     // Events are acted on only while the remap is really in place.
-    let on = applied.flatten().is_some();
-    ACTIVE.store(on, Ordering::Relaxed);
-    if !on {
+    ACTIVE.store(applied.is_some(), Ordering::Relaxed);
+    if applied.is_none() {
         MACHINE.reset();
-    }
-}
-
-/// Takes the remap away, as Velm quits.
-pub fn shutdown() {
-    ACTIVE.store(false, Ordering::Relaxed);
-    MACHINE.reset();
-    let mut applied = crate::sys::locked(&APPLIED);
-    if let Some(old) = *applied.get_or_insert_with(recorded)
-        && keymap::remove(usage(old))
-    {
-        record(None);
-        *applied = Some(None);
     }
 }
 

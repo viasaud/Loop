@@ -43,11 +43,11 @@ pub fn set(t: &Tweaks, _trusted: bool) {
     if t.dmg_installer && !on {
         start();
     } else if !t.dmg_installer && on {
-        shutdown();
+        stop();
     }
 }
 
-pub fn shutdown() {
+fn stop() {
     if let Some(w) = WATCH.with(|w| w.borrow_mut().take()) {
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: the observers were added to this centre and are removed once, here.

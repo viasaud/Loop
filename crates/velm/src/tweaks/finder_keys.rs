@@ -132,12 +132,6 @@ pub fn set(t: &Tweaks, trusted: bool) {
     }
 }
 
-pub fn shutdown() {
-    MODES.store(0, Relaxed);
-    ax::track_front(WATCHER, false);
-    pending().phase = Phase::Idle;
-}
-
 fn front_is_finder() -> bool {
     let pid = ax::front_pid();
     if pid != SEEN_PID.load(Relaxed) {

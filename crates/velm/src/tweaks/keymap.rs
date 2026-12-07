@@ -5,9 +5,11 @@
 //! without them leaves the key alone. Only entries for our own key are ever added or removed:
 //! the rest of the user's mapping is read and written back as it was.
 
-use crate::sys::{private_symbol, CFRelease};
-use std::ffi::{c_char, c_void, CStr};
-use std::ptr::NonNull;
+use crate::sys::{private_fn, CFRelease};
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+use std::ffi::{c_void, CStr};
 
 /// The HID usage (page 7, keyboard) of F18, which the source key is turned into.
 pub const F18: u64 = 0x7_0000_006D;
@@ -37,110 +39,41 @@ pub fn remove(src: u64) -> bool {
     edit(|existing| unmerged(existing, src))
 }
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    static kCFAllocatorDefault: *const c_void;
-    static kCFTypeDictionaryKeyCallBacks: u8;
-    static kCFTypeDictionaryValueCallBacks: u8;
-    static kCFTypeArrayCallBacks: u8;
-    fn CFStringCreateWithCString(allocator: *const c_void, c_str: *const c_char, encoding: u32) -> *const c_void;
-    fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
-    fn CFNumberGetValue(number: *const c_void, kind: isize, value: *mut c_void) -> bool;
-    fn CFDictionaryCreate(allocator: *const c_void, keys: *const *const c_void, values: *const *const c_void, count: isize, key_callbacks: *const u8, value_callbacks: *const u8) -> *const c_void;
-    fn CFDictionaryGetValue(dict: *const c_void, key: *const c_void) -> *const c_void;
-    fn CFArrayCreate(allocator: *const c_void, values: *const *const c_void, count: isize, callbacks: *const u8) -> *const c_void;
-    fn CFArrayGetCount(array: *const c_void) -> isize;
-    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
-    fn CFGetTypeID(object: *const c_void) -> usize;
-    fn CFArrayGetTypeID() -> usize;
-}
+const IOKIT: &CStr = c"/System/Library/Frameworks/IOKit.framework/IOKit";
 
-const UTF8: u32 = 0x0800_0100;
-/// kCFNumberSInt64Type.
-const SINT64: isize = 4;
+type CreateClient = unsafe extern "C" fn(*const c_void) -> *const AnyObject;
+type CopyProperty = unsafe extern "C" fn(*const AnyObject, *const NSString) -> *mut AnyObject;
+type SetProperty = unsafe extern "C" fn(*const AnyObject, *const NSString, *const AnyObject) -> bool;
 
-type CreateClient = unsafe extern "C" fn(*const c_void) -> *const c_void;
-type CopyProperty = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
-type SetProperty = unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> bool;
-
-/// A CoreFoundation object released when it goes out of scope.
-struct Owned(*const c_void);
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: the object came from a Create or Copy call and is released once, here.
-            unsafe { CFRelease(self.0) };
-        }
-    }
-}
-
-fn string(s: &CStr) -> Owned {
-    // SAFETY: `s` is NUL-terminated and outlives the call, which copies it.
-    Owned(unsafe { CFStringCreateWithCString(kCFAllocatorDefault, s.as_ptr(), UTF8) })
-}
-
-fn number(n: u64) -> Owned {
-    let value = n as i64;
-    // SAFETY: the pointer is to a live i64, which CFNumberCreate copies.
-    Owned(unsafe { CFNumberCreate(kCFAllocatorDefault, SINT64, (&raw const value).cast()) })
-}
-
-/// Reads the number under `key` in `dict`, if there is one.
-fn number_at(dict: *const c_void, key: &Owned) -> Option<u64> {
-    let mut value = 0i64;
-    // SAFETY: `dict` is a live CFDictionary; the value, if any, is a CFNumber, read into a live i64.
-    unsafe {
-        let n = CFDictionaryGetValue(dict, key.0);
-        (!n.is_null() && CFNumberGetValue(n, SINT64, (&raw mut value).cast())).then_some(value as u64)
-    }
+/// The number under `key` in the mapping entry `dict`.
+fn number_at(dict: &NSDictionary, key: &NSString) -> Option<u64> {
+    Some(dict.objectForKey(key)?.downcast::<NSNumber>().ok()?.longLongValue().cast_unsigned())
 }
 
 /// Reads the current mapping, lets `change` rewrite it, and sets the result.
 fn edit(change: impl FnOnce(&[Pair]) -> Vec<Pair>) -> bool {
-    // SAFETY: the library path and symbol names are NUL-terminated literals; each symbol is
-    // given the type IOKit declares for it, after a null (missing) check. Every object made or
-    // copied below is owned by an `Owned` or released before returning.
+    // SAFETY: each symbol is given the type IOKit declares for it, after a missing check.
+    let found = unsafe { (private_fn::<CreateClient>(IOKIT, c"IOHIDEventSystemClientCreateSimpleClient"), private_fn::<CopyProperty>(IOKIT, c"IOHIDEventSystemClientCopyProperty"), private_fn::<SetProperty>(IOKIT, c"IOHIDEventSystemClientSetProperty")) };
+    let (Some(create), Some(copy), Some(set)) = found else { return false };
+    // SAFETY: Create returns an owned client, or null, released below; NSArray, NSDictionary and
+    // NSNumber are the CFArray, CFDictionary and CFNumber IOKit hands over and takes.
     unsafe {
-        let sym = |name: &CStr| private_symbol(c"/System/Library/Frameworks/IOKit.framework/IOKit", name).map(NonNull::as_ptr);
-        let (Some(create), Some(copy), Some(set)) = (sym(c"IOHIDEventSystemClientCreateSimpleClient"), sym(c"IOHIDEventSystemClientCopyProperty"), sym(c"IOHIDEventSystemClientSetProperty")) else {
-            return false;
-        };
-        let create = std::mem::transmute::<*mut c_void, CreateClient>(create);
-        let copy = std::mem::transmute::<*mut c_void, CopyProperty>(copy);
-        let set = std::mem::transmute::<*mut c_void, SetProperty>(set);
-
-        let client = Owned(create(kCFAllocatorDefault));
-        if client.0.is_null() {
+        let client = create(std::ptr::null());
+        if client.is_null() {
             return false;
         }
-        let property = string(c"UserKeyMapping");
-        let src_key = string(c"HIDKeyboardModifierMappingSrc");
-        let dst_key = string(c"HIDKeyboardModifierMappingDst");
-
-        let current = Owned(copy(client.0, property.0));
-        let mut existing = Vec::new();
-        if !current.0.is_null() && CFGetTypeID(current.0) == CFArrayGetTypeID() {
-            for i in 0..CFArrayGetCount(current.0) {
-                let entry = CFArrayGetValueAtIndex(current.0, i);
-                if let (Some(s), Some(d)) = (number_at(entry, &src_key), number_at(entry, &dst_key)) {
-                    existing.push((s, d));
-                }
-            }
-        }
-
-        let dicts: Vec<Owned> = change(&existing)
+        let (property, src, dst) = (NSString::from_str("UserKeyMapping"), NSString::from_str("HIDKeyboardModifierMappingSrc"), NSString::from_str("HIDKeyboardModifierMappingDst"));
+        let existing: Vec<Pair> = Retained::from_raw(copy(client, &*property))
+            .and_then(|current| current.downcast::<NSArray>().ok())
+            .map(|entries| entries.iter().filter_map(|e| { let e = e.downcast::<NSDictionary>().ok()?; Some((number_at(&e, &src)?, number_at(&e, &dst)?)) }).collect())
+            .unwrap_or_default();
+        let entries: Vec<Retained<NSDictionary<NSString, NSNumber>>> = change(&existing)
             .into_iter()
-            .map(|(s, d)| {
-                let (s, d) = (number(s), number(d));
-                let keys = [src_key.0, dst_key.0];
-                let values = [s.0, d.0];
-                Owned(CFDictionaryCreate(kCFAllocatorDefault, keys.as_ptr(), values.as_ptr(), 2, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks))
-            })
+            .map(|(s, d)| NSDictionary::from_retained_objects(&[&*src, &*dst], &[NSNumber::new_i64(s.cast_signed()), NSNumber::new_i64(d.cast_signed())]))
             .collect();
-        let items: Vec<*const c_void> = dicts.iter().map(|d| d.0).collect();
-        let array = Owned(CFArrayCreate(kCFAllocatorDefault, items.as_ptr(), items.len() as isize, &raw const kCFTypeArrayCallBacks));
-        set(client.0, property.0, array.0)
+        let done = set(client, &*property, Retained::as_ptr(&NSArray::from_retained_slice(&entries)).cast());
+        CFRelease(client.cast());
+        done
     }
 }
 

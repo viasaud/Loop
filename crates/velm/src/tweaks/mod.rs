@@ -77,6 +77,16 @@ pub fn apply(t: &Tweaks) {
     if NEEDED.with(|n| n.replace(Some(needed))) == Some(false) && needed && !trusted {
         request_trust();
     }
+    sync(t, trusted);
+    finder_columns::set(t);
+}
+
+/// Ends every tweak, as Velm quits.
+pub fn shutdown() {
+    sync(&Tweaks::OFF, false);
+}
+
+fn sync(t: &Tweaks, trusted: bool) {
     dock_click::set(t, trusted);
     focus::set(t, trusted);
     middle_click::set(t, trusted);
@@ -84,48 +94,19 @@ pub fn apply(t: &Tweaks) {
     url_cleaner::set(t, trusted);
     disk_image::set(t, trusted);
     volume::set(t);
-    finder_columns::set(t);
     finder_keys::set(t, trusted);
-    let mut mask = 0;
-    if trusted {
-        if crate::toggles::cleaning::is_on() {
-            mask |= crate::toggles::cleaning::MASK;
-        }
-        if crate::toggles::cat::is_on() {
-            mask |= crate::toggles::cat::MASK;
-        }
-        if t.dock_minimize {
-            mask |= dock_click::MASK;
-        }
-        if t.focus_follows_mouse {
-            mask |= focus::MASK;
-        }
-        if t.middle_click {
-            mask |= middle_click::MASK;
-        }
-        if t.super_key {
-            mask |= super_key::MASK;
-        }
-        if t.finder_delete_trashes || t.finder_return_opens {
-            mask |= finder_keys::MASK;
-        }
-    }
+    let wanted = [
+        (crate::toggles::cleaning::is_on(), crate::toggles::cleaning::MASK),
+        (crate::toggles::cat::is_on(), crate::toggles::cat::MASK),
+        (t.dock_minimize, dock_click::MASK),
+        (t.focus_follows_mouse, focus::MASK),
+        (t.middle_click, middle_click::MASK),
+        (t.super_key, super_key::MASK),
+        (t.finder_delete_trashes || t.finder_return_opens, finder_keys::MASK),
+    ];
+    let mask = if trusted { wanted.into_iter().filter(|(on, _)| *on).fold(0, |all, (_, bit)| all | bit) } else { 0 };
     // The super key's remap goes in only once the tap that watches it is running, so a failed
     // tap never leaves the key typing F18 into apps.
     let tapped = tap::configure(mask);
     super_key::set(t, trusted && tapped);
-}
-
-/// Ends every tweak, as Velm quits.
-pub fn shutdown() {
-    tap::configure(0);
-    dock_click::shutdown();
-    focus::shutdown();
-    middle_click::shutdown();
-    super_key::shutdown();
-    paste_plain::shutdown();
-    url_cleaner::shutdown();
-    disk_image::shutdown();
-    volume::shutdown();
-    finder_keys::shutdown();
 }
