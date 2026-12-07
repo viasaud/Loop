@@ -3,9 +3,9 @@
 //! the USB-C ports (sheets of cells), and what keeps the Mac awake (rows). Each draws at x, y
 //! across w and returns its height.
 
-use super::{ladder_steps, points_text, ChargePart, Holder, CELL_MIN};
+use super::{points_text, ChargePart, Holder, CELL_MIN};
 use crate::app::App;
-use crate::kit::{aside, card, even_columns, foot_ends, note, past, rich, row, sheet, split_reading, stack, tick_strip, Card, Fact, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK};
+use crate::kit::{aside, card, even_columns, foot_ends, note, past, rich, row, sheet, stack, tick_strip, Card, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::theme::{palette, text, Color};
 use velm_core::format as fmt;
@@ -42,19 +42,6 @@ pub fn since_unplugged(ui: &mut Ui, v: &Unplugged, x: f64, y: f64, w: f64) -> f6
         }
         cy - y
     })
-}
-
-/// The power flowing now on the adapter, a cell for each fact.
-pub fn power_now(ui: &mut Ui, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
-    let cells: Vec<SheetCell> = facts
-        .iter()
-        .map(|f| {
-            let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
-            c.tip = Some(f.tip.clone());
-            c
-        })
-        .collect();
-    card(ui, &Card::plain("Power now"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w))
 }
 
 // MARK: Sleep
@@ -95,36 +82,6 @@ pub fn sleep(ui: &mut Ui, v: &Sleep, x: f64, y: f64, w: f64) -> f64 {
 /// A day strip's tick height.
 const DAY_TICK_H: f64 = 24.0;
 
-// MARK: Battery
-
-/// One of the battery's readings: what it is, what it says, and how far up the ladder it stands.
-pub struct Reading {
-    pub name: &'static str,
-    pub figure: Figure,
-    pub steps: usize,
-    pub tip: String,
-}
-
-/// The battery's own figures: its health, and the readings each with a ladder.
-pub struct Battery {
-    pub health: Option<i64>,
-    pub readings: Vec<Reading>,
-}
-
-/// The battery's figures as a sheet, each with its ladder.
-pub fn battery(ui: &mut Ui, v: &Battery, x: f64, y: f64, w: f64) -> f64 {
-    let mut health = SheetCell::new("Health", vec![(v.health.map_or("\u{2014}".to_string(), |h| h.to_string()), "%".to_string())]);
-    health.ladder = v.health.map(|h| (ladder_steps(h as f64 / 100.0), palette::MINT));
-    let mut cells = vec![health];
-    cells.extend(v.readings.iter().map(|r| {
-        let mut c = SheetCell::new(r.name, r.figure.clone());
-        c.ladder = Some((r.steps, palette::MINT));
-        c.tip = Some(r.tip.clone());
-        c
-    }));
-    card(ui, &Card::plain("Battery"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w))
-}
-
 // MARK: Keeping the Mac awake
 
 /// What holds off sleep: a row for each app with its icon, its name, the plainest reason after
@@ -158,16 +115,17 @@ pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64)
     })
 }
 
-// MARK: USB-C
+// MARK: Cells
 
-/// The USB-C ports as a sheet, a cell for each; under it the live port and what it is plugged into.
-pub fn ports(ui: &mut Ui, cells: &[SheetCell], foot: Option<&(String, String)>, x: f64, y: f64, w: f64) -> f64 {
+/// A titled card of cells in even columns: the power flowing now, the battery's figures, the USB-C
+/// ports (with the live port and what it is plugged into in the foot).
+pub fn cells_card(ui: &mut Ui, title: &str, cells: &[SheetCell], foot: Option<&(String, String)>, x: f64, y: f64, w: f64) -> f64 {
     let line = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         if let Some((name, partner)) = foot {
             rich(ui, &[(format!("{name} "), false), (partner.clone(), true)], x, y, CARD_ROW, w, false);
         }
     };
-    let mut head = Card::plain("USB-C");
+    let mut head = Card::plain(title);
     if foot.is_some() {
         head = head.foot(&line);
     }

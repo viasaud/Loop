@@ -1,15 +1,9 @@
-//! Tweaks: a page that feels like a panel of hardware. A header with a live summary and a key that
-//! edits Velm's menu; a card of quick actions, the actions as keys that sink when pressed and the
-//! switches as rows in two columns, a name and its switch; then small changes to how the Mac behaves, one setting a row in a card,
-//! a card for each group. Every row is a name on the left and its control on the right; what a row
-//! does is said on hover, not under it. A row that is on or off switches with a click anywhere on
-//! it. Settings that only matter while another is on sit indented under it, in muted text. The
-//! key in the header turns the quick actions into one list where the person picks what Velm's menu shows
-//! and in what order.
-//!
-//! The ones that watch input need the Accessibility permission, which a line at the top asks for
-//! while one is on and it is missing.
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, header as page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, Rows, CARD_PAD, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, TITLE_H, status_note, DETAIL_LINE};
+//! Tweaks: a header with a live summary and a key that edits Velm's menu, a card of quick actions
+//! (keys for actions, two columns of switch rows), then one card per group of small settings, each
+//! a name on the left and its control on the right. The key turns the quick actions into the list
+//! that sets what Velm's menu shows and in what order. A line at the top asks for the Accessibility
+//! permission while a tweak that needs it is on and it is missing.
+use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, header as page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, TITLE_H, status_note, DETAIL_LINE};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -97,17 +91,6 @@ fn header(ui: &mut Ui, app: &App, order: &[Toggle], x: f64, y: f64, w: f64) -> f
     TITLE_H + SUMMARY_H
 }
 
-// MARK: Rows
-
-/// How long the pointer rests before focus follows it.
-fn delay(r: &mut Rows, current: i64) {
-    let labels = strings(&["None", "0.1 s", "0.25 s", "0.5 s", "1 s"]);
-    let at = FOCUS_DELAYS.iter().position(|d| *d == current).unwrap_or(2);
-    r.row("tweaks.delay", "Delay", Some("How long the pointer rests on a window before it comes forward"), true, None, |ui, right, mid| {
-        segments_at_right(ui, "tweaks.delay", right, mid, &labels, at, |i| change(move |s: &mut Settings| s.tweaks.focus_delay_ms = FOCUS_DELAYS[i]));
-    });
-}
-
 // MARK: Quick actions
 
 fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
@@ -119,7 +102,11 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     let (ix, iw) = (x + CARD_PAD, w - CARD_PAD * 2.0);
     // The actions as keys in even columns; the switches as rows in two columns, each a name and
     // its switch, as the settings below are.
-    let keys: Vec<ActionKey> = actions.iter().map(|t| action_key(app, *t)).collect();
+    let ran = |t: Toggle| app.page_state.tweaks.ran.get(&t).is_some_and(|at| at.elapsed() < DONE_FOR);
+    let keys: Vec<ActionKey> = actions
+        .iter()
+        .map(|&t| ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), done: ran(t), name: t.title(), tip: t.description(), click: run_action(t) })
+        .collect();
     let keys_h = action_keys_height(keys.len());
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
@@ -127,14 +114,12 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     card_head(ui, "bolt", "Quick actions", None, x, y, w);
     hairline(ui, ix, y + CARD_ROW, iw);
     action_keys(ui, &keys, ix, y + CARD_ROW, iw);
-    let items: Vec<Switch> = switches.iter().map(|t| switch_cell(app, *t)).collect();
+    let items: Vec<Switch> = switches
+        .iter()
+        .map(|&t| Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), enabled: true, click: run_action(t) })
+        .collect();
     cells(ui, &items, ix, y + CARD_ROW + keys_h, iw);
     h
-}
-
-/// Whether the action ran in the last moment.
-fn just_ran(app: &App, t: Toggle) -> bool {
-    app.page_state.tweaks.ran.get(&t).is_some_and(|at| at.elapsed() < DONE_FOR)
 }
 
 /// What a quick action does on a click: a switch flips; an action runs, and its key shows a check
@@ -149,16 +134,6 @@ fn run_action(t: Toggle) -> Action {
         }
         app.refresh();
     })
-}
-
-/// An action as a key: its icon, and a check in its place once it has run.
-fn action_key(app: &App, t: Toggle) -> ActionKey<'static> {
-    ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), done: just_ran(app, t), name: t.title(), tip: t.description(), click: run_action(t) }
-}
-
-/// A quick switch as a cell of its card's two columns; a click anywhere on it flips it.
-fn switch_cell(app: &App, t: Toggle) -> Switch<'static> {
-    Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), enabled: true, click: run_action(t) }
 }
 
 /// The quick actions as Velm's menu, in a card: a tick for each the menu shows, in the menu's
@@ -194,7 +169,11 @@ fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let tip = Some("Windows come to the front as the pointer moves over them");
         r.switch("Focus follows mouse", tip, "tweaks.focus", field!(s, tweaks.focus_follows_mouse), false);
         if s.tweaks.focus_follows_mouse {
-            delay(r, s.tweaks.focus_delay_ms);
+            let labels = strings(&["None", "0.1 s", "0.25 s", "0.5 s", "1 s"]);
+            let at = FOCUS_DELAYS.iter().position(|d| *d == s.tweaks.focus_delay_ms).unwrap_or(2);
+            r.row("tweaks.delay", "Delay", Some("How long the pointer rests on a window before it comes forward"), true, None, |ui, right, mid| {
+                segments_at_right(ui, "tweaks.delay", right, mid, &labels, at, |i| change(move |s: &mut Settings| s.tweaks.focus_delay_ms = FOCUS_DELAYS[i]));
+            });
             r.switch("Wait for the pointer to stop", Some("Skips windows the pointer only passes over"), "tweaks.focuswait", field!(s, tweaks.focus_wait_for_stop), true);
         }
         r.switch("Three-finger click or tap is a middle click", None, "tweaks.middle", field!(s, tweaks.middle_click), false);
@@ -238,15 +217,10 @@ fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let tip = Some("If the volume is above the maximum when the Mac wakes or unlocks, Velm turns it down");
         r.switch("Limit volume after waking and unlocking", tip, "tweaks.volume", field!(s, tweaks.volume_limit), false);
         if s.tweaks.volume_limit {
-            r.add(|ui, x, y, w| max_volume_row(ui, s.tweaks.volume_max, x, y, w));
+            let f = Fader { key: "tweaks.volumemax", symbol: "speaker.wave.3", name: "Maximum volume", value: s.tweaks.volume_max, min: VOLUME_MIN, step: VOLUME_STEP };
+            r.add(|ui, x, y, w| fader(ui, &f, |v| change(move |s: &mut Settings| s.tweaks.volume_max = v), x, y, w));
         }
     })
-}
-
-/// The loudest the volume may be after waking or unlocking, in steps of `VOLUME_STEP`.
-fn max_volume_row(ui: &mut Ui, current: i64, x: f64, y: f64, w: f64) -> f64 {
-    let f = Fader { key: "tweaks.volumemax", symbol: "speaker.wave.3", name: "Maximum volume", value: current, min: VOLUME_MIN, step: VOLUME_STEP };
-    fader(ui, &f, |v| change(move |s: &mut Settings| s.tweaks.volume_max = v), x, y, w)
 }
 
 fn finder(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {

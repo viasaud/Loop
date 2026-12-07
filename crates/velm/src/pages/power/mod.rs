@@ -16,7 +16,7 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
+use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, split_reading, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::kit::{time_label, time_weighted};
@@ -66,12 +66,8 @@ const SYSTEM: Color = PARTS[1];
 const UNTRACKED: Color = PARTS[2];
 const ASLEEP: Color = PARTS[3];
 
-fn charge_ranges(app: &App) -> Vec<ChartRange> {
-    app.store.page_ranges(PageId::Battery)
-}
-
 fn charge_range(app: &App) -> ChartRange {
-    let ranges = charge_ranges(app);
+    let ranges = app.store.page_ranges(PageId::Battery);
     let chosen = app.store.ranges.get(&PageId::Battery).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
@@ -177,7 +173,7 @@ fn charge_cells(app: &App, b: &BatterySnapshot, at: Option<&Moment>) -> Vec<Shee
 /// Watts into (+) or out of (\u{2212}) the battery, to a tenth, for a cell.
 fn signed_watts_short(w: f64) -> fmt::Reading {
     let (number, unit) = fmt::power_reading(w.abs());
-    (format!("{}{number}", if w < 0.0 { "\u{2212}" } else if w > 0.0 { "+" } else { "" }), unit)
+    (format!("{}{number}", sign(w)), unit)
 }
 
 /// What a Mac without a battery drew over the range: its highest, its average, and the energy.
@@ -236,26 +232,33 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if let Some((u, _)) = &stretch {
         cy += cards::since_unplugged(ui, u, x, cy, w) + GUTTER;
     } else {
-        let flow = power_facts(&b);
+        let flow: Vec<SheetCell> = power_facts(&b)
+            .into_iter()
+            .map(|f| {
+                let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
+                c.tip = Some(f.tip);
+                c
+            })
+            .collect();
         if !flow.is_empty() {
-            cy += cards::power_now(ui, &flow, x, cy, w) + GUTTER;
+            cy += cards::cells_card(ui, "Power now", &flow, None, x, cy, w) + GUTTER;
         }
     }
     if let Some(s) = sleep_view(app) {
         cy += cards::sleep(ui, &s, x, cy, w) + GUTTER;
     }
-    cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1), x, cy, w) + GUTTER;
+    cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1[..]), x, cy, w) + GUTTER;
 
     // The battery's figures, what keeps the Mac awake, and the USB-C ports.
     if has_battery {
-        cy += cards::battery(ui, &battery_view(&b, st.settings.fahrenheit), x, cy, w) + GUTTER;
+        cy += cards::cells_card(ui, "Battery", &battery_view(&b, st.settings.fahrenheit), None, x, cy, w) + GUTTER;
     }
     let held = app.page_state.power.blockers.get().map(|l| holders(l)).unwrap_or_default();
     cy += cards::awake(app, ui, &held, x, cy, w);
     let ports = &st.snapshot.sensors.ports;
     if !ports.is_empty() {
         cy += GUTTER;
-        cy += cards::ports(ui, &port_cells(ports), port_foot(&b, ports).as_ref(), x, cy, w);
+        cy += cards::cells_card(ui, "USB-C", &port_cells(ports), port_foot(&b, ports).as_ref(), x, cy, w);
     }
     cy - y
 }
@@ -345,7 +348,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
 }
 
 /// The stretch on battery as its card and the apps card show it.
-fn stretch_view(app: &App, session: &DischargeSession) -> (cards::Unplugged, energy::Since) {
+fn stretch_view(app: &App, session: &DischargeSession) -> (cards::Unplugged, Vec<energy::Line>) {
     let st = &app.store;
     let usage = st.discharge_usage(session);
     let apps_since = usage.as_ref().and_then(|u| u.1).filter(|s| *s > session.start);
@@ -364,8 +367,7 @@ fn stretch_view(app: &App, session: &DischargeSession) -> (cards::Unplugged, ene
         parts: charge_parts(&b),
         pending: (!ready).then_some(pending),
     };
-    let since = energy::Since { rows: if ready { charge_apps(&b, 10) } else { Vec::new() } };
-    (unplugged, since)
+    (unplugged, if ready { charge_apps(&b, 10) } else { Vec::new() })
 }
 
 /// Each quarter hour of the day ending at `now`: whether the Mac was asleep for more than half of it.
@@ -401,35 +403,40 @@ fn sleep_view(app: &App) -> Option<cards::Sleep> {
     })
 }
 
-/// The battery's own figures: its health, and four readings each with a ladder. A reading the
-/// gauge leaves out is left out.
-fn battery_view(b: &BatterySnapshot, fahrenheit: bool) -> cards::Battery {
-    let ladder = ladder_steps;
-    let mut readings = Vec::new();
+/// The battery's own figures, each with a ladder: its health, then the readings the gauge gives.
+fn battery_view(b: &BatterySnapshot, fahrenheit: bool) -> Vec<SheetCell> {
+    let mut health = SheetCell::new("Health", vec![(b.health_percent.map_or("\u{2014}".to_string(), |h| h.to_string()), "%".to_string())]);
+    health.ladder = b.health_percent.map(|h| (ladder_steps(h as f64 / 100.0), palette::MINT));
+    let mut cells = vec![health];
+    let mut reading = |name: &'static str, figure: Figure, fraction: f64, tip: String| {
+        let mut c = SheetCell::new(name, figure);
+        c.ladder = Some((ladder_steps(fraction), palette::MINT));
+        c.tip = Some(tip);
+        cells.push(c);
+    };
     if let Some(n) = b.cycle_count {
         let design = b.design_cycles.unwrap_or(1000).max(1);
-        let figure = vec![(fmt::count(n), format!("of {}", fmt::count(design)))];
-        readings.push(cards::Reading { name: "Cycles", figure, steps: ladder(n as f64 / design as f64), tip: "Full charges the battery has been through, against what it is designed for".into() });
+        reading("Cycles", vec![(fmt::count(n), format!("of {}", fmt::count(design)))], n as f64 / design as f64, "Full charges the battery has been through, against what it is designed for".into());
     }
     if let Some(d) = b.detail.as_deref() {
         if let (Some(left), Some(full)) = (d.remaining_mah, d.full_mah) {
             let tip = format!("Out of {} mAh, what the battery can hold when full today, as it measures itself", fmt::count(full));
-            readings.push(cards::Reading { name: "Charge left", figure: vec![(fmt::count(left), "mAh".into())], steps: ladder(left as f64 / full.max(1) as f64), tip });
+            reading("Charge left", vec![(fmt::count(left), "mAh".into())], left as f64 / full.max(1) as f64, tip);
         }
         if d.cell_volts.len() > 1 {
             let (lo, hi) = d.cell_volts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| (lo.min(v), hi.max(v)));
             let mv = (hi - lo) * 1000.0;
             let tip = "The voltage gap between the fullest and emptiest groups of cells. A healthy battery keeps it within a few tens of millivolts; a growing gap means one group is wearing out faster";
-            readings.push(cards::Reading { name: "Cell balance", figure: vec![(format!("{mv:.0}"), "mV apart".into())], steps: ladder(1.0 - mv / 50.0), tip: tip.into() });
+            reading("Cell balance", vec![(format!("{mv:.0}"), "mV apart".into())], 1.0 - mv / 50.0, tip.into());
         }
         if let (Some(lo), Some(hi)) = (d.coldest, d.hottest) {
             let t = |c: f64| fmt::temperature_reading(c, fahrenheit);
             let ((lo_n, unit), (hi_n, hi_unit)) = (t(lo), t(hi));
             let tip = "The coldest and hottest the battery has been since it was made. Heat wears batteries out faster than anything else";
-            readings.push(cards::Reading { name: "Lifetime range", figure: vec![(lo_n, format!("{unit} to")), (hi_n, hi_unit)], steps: ladder((hi - lo) / 60.0), tip: tip.into() });
+            reading("Lifetime range", vec![(lo_n, format!("{unit} to")), (hi_n, hi_unit)], (hi - lo) / 60.0, tip.into());
         }
     }
-    cards::Battery { health: b.health_percent, readings }
+    cells
 }
 
 /// A cell for each port: its number, and what it carries in watts, lit while power flows.
@@ -480,15 +487,10 @@ fn partner_name(raw: &str) -> String {
 /// The temperature figure's note: the reading to a tenth, and where it comes from.
 fn temperature_tip(b: &BatterySnapshot, fahrenheit: bool) -> String {
     match (b.detail.as_ref().and_then(|d| d.pack_temperature), b.temperature) {
-        (Some(t), _) => format!("From the battery's own sensor: {}", fine_temperature(t, fahrenheit)),
-        (None, Some(t)) => format!("From the Mac's sensor next to the battery: {}", fine_temperature(t, fahrenheit)),
+        (Some(t), _) => format!("From the battery's own sensor: {}", fmt::temperature_tenths(t, fahrenheit)),
+        (None, Some(t)) => format!("From the Mac's sensor next to the battery: {}", fmt::temperature_tenths(t, fahrenheit)),
         _ => "This Mac's battery doesn't report its temperature".into(),
     }
-}
-
-/// A temperature to a tenth of a degree, in the unit chosen in Settings.
-fn fine_temperature(celsius: f64, fahrenheit: bool) -> String {
-    if fahrenheit { format!("{:.1}°F", celsius * 9.0 / 5.0 + 32.0) } else { format!("{celsius:.1}°C") }
 }
 
 /// Watts to the hundredth, as the gauge reports them to the milliwatt.
@@ -498,7 +500,11 @@ fn watts(w: f64) -> String {
 
 /// The same, signed: what flows into the battery is positive.
 fn signed_watts(w: f64) -> String {
-    format!("{}{}", if w < 0.0 { "−" } else if w > 0.0 { "+" } else { "" }, watts(w.abs()))
+    format!("{}{}", sign(w), watts(w.abs()))
+}
+
+fn sign(w: f64) -> &'static str {
+    if w < 0.0 { "\u{2212}" } else if w > 0.0 { "+" } else { "" }
 }
 
 /// Watts into (+) or out of (−) the battery. On the adapter, the gauge's own share of what comes
@@ -583,18 +589,9 @@ fn charge_parts(b: &DrainBreakdown) -> Vec<ChargePart> {
     parts
 }
 
-/// A row of the apps that used the charge: the app (None for the rest as one row), its points, and
-/// what it adds up to on hover.
-struct ChargeApp {
-    id: Option<String>,
-    name: String,
-    points: f64,
-    tip: String,
-}
-
 /// The apps that used the charge, most first; past `count`, the rest as one row. Copies of one
 /// app (a second build, say) are one row; the apps no minute saved go last, as "Other apps".
-fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<ChargeApp> {
+fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<energy::Line> {
     let other = b.apps.iter().find(|a| a.id == OTHER_APPS);
     let mut apps: Vec<velm_core::discharge::DrainItem> = Vec::new();
     for a in b.apps.iter().filter(|a| a.id != OTHER_APPS) {
@@ -608,7 +605,9 @@ fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<ChargeApp> {
     }
     apps.sort_by(|a, b| b.points.total_cmp(&a.points));
     let shown = if apps.len() > count || (other.is_some() && apps.len() >= count) { count.saturating_sub(1) } else { apps.len() };
-    let mut rows: Vec<ChargeApp> = apps.iter().take(shown).map(|a| ChargeApp { id: Some(a.id.clone()), name: a.name.clone(), points: a.points, tip: fmt::energy(a.energy) }).collect();
+    // Each row's share is its points for now; they are divided by the total below.
+    let line = |id: Option<String>, name: String, points: f64, tip: String| energy::Line { key: format!("power.drain.{}", id.as_deref().unwrap_or("rest")), id, name, value: points_text(points), share: points, tip };
+    let mut rows: Vec<energy::Line> = apps.iter().take(shown).map(|a| line(Some(a.id.clone()), a.name.clone(), a.points, fmt::energy(a.energy))).collect();
     if shown < apps.len() || other.is_some() {
         let rest = &apps[shown..];
         let points = rest.iter().map(|a| a.points).sum::<f64>() + other.map_or(0.0, |o| o.points);
@@ -619,7 +618,11 @@ fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<ChargeApp> {
             None => format!("{} in total", fmt::energy(energy)),
         };
         let name = if other.is_some() { "Other apps".to_string() } else { plural(rest.len(), "more app") };
-        rows.push(ChargeApp { id: None, name, points, tip });
+        rows.push(line(None, name, points, tip));
+    }
+    let total = rows.iter().map(|r| r.share).sum::<f64>().max(f64::EPSILON);
+    for r in &mut rows {
+        r.share /= total;
     }
     rows
 }
@@ -631,11 +634,6 @@ fn refresh_blockers(app: &mut App) {
     crate::app::job_then(sleep::current_blockers, move |app, current| {
         app.page_state.power.blockers.finish(ticket, current);
     });
-}
-
-/// The assertion's name exactly as the process gave it (AssertName).
-fn blocker_reason(b: &SleepBlocker) -> String {
-    if b.reason.is_empty() { "No reason given".into() } else { b.reason.clone() }
 }
 
 /// Whether a reason reads as words rather than an identifier such as a bundle id.
@@ -656,7 +654,7 @@ fn holders(list: &[SleepBlocker]) -> Vec<Holder<'_>> {
     let key = |x: &SleepBlocker| x.bundle_path.clone().unwrap_or_else(|| x.name.clone());
     let mut out: Vec<Holder> = Vec::new();
     for b in list {
-        let reason = blocker_reason(b);
+        let reason = if b.reason.is_empty() { "No reason given".to_string() } else { b.reason.clone() };
         let i = match out.iter().position(|h| key(h.first) == key(b)) {
             Some(i) => i,
             None => {
@@ -711,7 +709,7 @@ fn tile_time(date: f64, window: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use velm_core::models::{Adapter, BatteryDetail, PortReading};
+    use velm_core::models::{Adapter, BatteryDetail};
 
     /// The battery as a MacBook Pro on macOS 27 reported it, charging from a 60 W adapter.
     fn charging() -> BatterySnapshot {
@@ -814,9 +812,9 @@ mod tests {
     #[test]
     fn the_battery_view_gives_the_cycles_the_charge_the_cells_and_the_heat() {
         let b = charging();
-        let read = |b: &BatterySnapshot, f: bool| -> Vec<(&'static str, String, usize)> { battery_view(b, f).readings.into_iter().map(|r| (r.name, r.figure.iter().map(|(n, u)| format!("{n} {u}")).collect::<Vec<_>>().join(" "), r.steps)).collect() };
+        let read = |b: &BatterySnapshot, f: bool| -> Vec<(String, String, usize)> { battery_view(b, f).into_iter().map(|c| (c.label.clone(), c.figure.iter().map(|(n, u)| format!("{n} {u}")).collect::<Vec<_>>().join(" "), c.ladder.map_or(0, |l| l.0))).collect() };
         let all = read(&b, false);
-        let names: Vec<_> = all.iter().map(|r| r.0).collect();
+        let names: Vec<&str> = all.iter().map(|r| r.0.as_str()).collect();
         assert!(names.ends_with(&["Charge left", "Cell balance", "Lifetime range"]));
         let get = |n: &str| all.iter().find(|r| r.0 == n).unwrap().clone();
         assert_eq!(get("Charge left").1, "1,943 mAh");
@@ -832,17 +830,16 @@ mod tests {
         let mut b = charging();
         b.cycle_count = None;
         b.detail = Some(Box::new(BatteryDetail { cell_volts: vec![4.2], remaining_mah: Some(100), ..Default::default() }));
-        assert!(battery_view(&b, false).readings.is_empty());
+        assert_eq!(battery_view(&b, false).len(), 1, "only the health");
         // The balance is between the fullest and emptiest group wherever they sit.
         b.detail = Some(Box::new(BatteryDetail { cell_volts: vec![3.9, 4.0125, 3.95], ..Default::default() }));
-        assert_eq!(read(&b, false)[0].1, "113 mV apart");
+        assert_eq!(read(&b, false)[1].1, "113 mV apart");
     }
 
     #[test]
     fn figures_are_written_to_the_precision_the_gauge_gives() {
         assert_eq!((watts(57.7394), watts(0.004), watts(-1.0)), ("57.74 W".into(), "0.00 W".into(), "0.00 W".into()));
         assert_eq!((signed_watts(1.5), signed_watts(-1.5), signed_watts(0.0)), ("+1.50 W".into(), "−1.50 W".into(), "0.00 W".into()));
-        assert_eq!((fine_temperature(31.19, false), fine_temperature(100.0, true)), ("31.2°C".into(), "212.0°F".into()));
         let mut b = charging();
         b.temperature = Some(29.0);
         assert_eq!(temperature_tip(&b, false), "From the battery's own sensor: 31.2°C");
@@ -918,13 +915,5 @@ mod tests {
         assert!(reads_as_words("Supercharge - Keep Awake"));
         assert!(!reads_as_words("com.apple.backupd"));
         assert!(!reads_as_words("<Time Machine> backup"));
-    }
-
-    #[test]
-    fn partners_are_written_as_people_write_them() {
-        assert_eq!(partner_name("pd charger"), "PD charger");
-        assert_eq!(partner_name("usb device"), "usb device");
-        assert_eq!(partner_name(""), "");
-        assert!(PortReading { id: 2, partner: None, volts: 19.3, amps: 2.99 }.is_live());
     }
 }

@@ -21,7 +21,6 @@ use velm_core::link::PageId;
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page { opened: refresh, in_menu: false, fake: fake::enable, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
 
-/// One screen: macOS's name for it, its colour, and the facts known of it.
 /// What the page reads as it opens, kept while Velm runs.
 #[derive(Default)]
 pub struct SpecsState {
@@ -31,10 +30,11 @@ pub struct SpecsState {
     pub displays: Vec<Screen>,
 }
 
+/// One screen: macOS's name for it, its colour, and the facts known of it.
 pub struct Screen {
     name: String,
     tag: String,
-    facts: Vec<(&'static str, Figure)>,
+    facts: Vec<SheetCell>,
 }
 
 /// Reads what can change since the page was last open: the screens attached. The rest is read
@@ -72,25 +72,17 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     // The storage and the screens, two to a row; an odd one out takes the whole row.
     let storage = storage_cells(disk);
     let model = drive_model(disk);
-    let screen_cells: Vec<Vec<SheetCell>> = screens.iter().map(|sc| sc.facts.iter().map(|(l, f)| SheetCell::new(*l, f.clone())).collect()).collect();
     let mut halves: Vec<Half> = Vec::new();
     if !storage.is_empty() {
         halves.push(Box::new(|ui, x, y, w, h| readings_card(ui, "Storage", &model, &storage, x, y, w, h)));
     }
-    for (sc, cells) in screens.iter().zip(&screen_cells) {
-        halves.push(Box::new(move |ui, x, y, w, h| readings_card(ui, &sc.name, &sc.tag, cells, x, y, w, h)));
+    for sc in screens {
+        halves.push(Box::new(move |ui, x, y, w, h| readings_card(ui, &sc.name, &sc.tag, &sc.facts, x, y, w, h)));
     }
-    let mut at = 0;
-    for n in row_sizes(halves.len()) {
-        cy += pair(ui, &halves[at..at + n], x, cy, w) + GUTTER;
-        at += n;
+    for row in halves.chunks(2) {
+        cy += pair(ui, row, x, cy, w) + GUTTER;
     }
     cy - GUTTER - y
-}
-
-/// How many cards stand in each row of a flow of `n`: two, and an odd last one alone.
-fn row_sizes(n: usize) -> Vec<usize> {
-    (0..n).step_by(2).map(|i| (n - i).min(2)).collect()
 }
 
 /// A card of readings under a head of `name` and `tag`: in a half, two across; alone, as many
@@ -304,11 +296,11 @@ fn displays(app: &App) -> Vec<Screen> {
                 .and_then(|n| n.downcast::<NSNumber>().ok())
                 .map(|n| n.unsignedIntValue());
             let pair = |a: usize, b: usize| count_figure(format!("{a}\u{d7}{b}"));
-            let mut facts = Vec::new();
+            let mut facts: Vec<SheetCell> = Vec::new();
             match id.and_then(velm_core::display::panel) {
                 Some(p) => {
                     if let Some(inches) = p.inches() {
-                        facts.push(("Size", vec![(format!("{inches:.1}"), "in".to_string())]));
+                        facts.push(SheetCell::new("Size", vec![(format!("{inches:.1}"), "in".to_string())]));
                     }
                     let fastest = p.max_hz.max(screen.maximumFramesPerSecond() as f64);
                     if fastest > 0.0 {
@@ -323,14 +315,14 @@ fn displays(app: &App) -> Vec<Screen> {
                         } else {
                             vec![(format!("{fastest:.0}"), "Hz".to_string())]
                         };
-                        facts.push(("Refresh", figure));
+                        facts.push(SheetCell::new("Refresh", figure));
                     }
-                    facts.push(("Pixels", pair(p.native.0, p.native.1)));
-                    facts.push(("Looks like", pair(p.looks_like.0, p.looks_like.1)));
+                    facts.push(SheetCell::new("Pixels", pair(p.native.0, p.native.1)));
+                    facts.push(SheetCell::new("Looks like", pair(p.looks_like.0, p.looks_like.1)));
                 }
                 None => {
                     let size = screen.frame().size;
-                    facts.push(("Looks like", pair(size.width as usize, size.height as usize)));
+                    facts.push(SheetCell::new("Looks like", pair(size.width as usize, size.height as usize)));
                 }
             }
             let mut tag = vec![if screen.canRepresentDisplayGamut(NSDisplayGamut::P3) { "P3" } else { "sRGB" }];
@@ -362,15 +354,6 @@ mod tests {
         assert_eq!(mac_title(&s), ("MacBook Pro".into(), "14-inch \u{b7} Apple M5 Pro".into()));
         let s = MacSpecs { model_name: Some("Mac mini (2024)".into()), chip: Some("Apple M4".into()), ..Default::default() };
         assert_eq!(mac_title(&s), ("Mac mini (2024)".into(), "Apple M4".into()));
-    }
-
-    #[test]
-    fn an_odd_last_card_takes_its_whole_row() {
-        assert_eq!(row_sizes(0), Vec::<usize>::new());
-        assert_eq!(row_sizes(1), vec![1]);
-        assert_eq!(row_sizes(2), vec![2]);
-        assert_eq!(row_sizes(3), vec![2, 1]);
-        assert_eq!(row_sizes(5), vec![2, 2, 1]);
     }
 
     fn kind(name: &str, count: i64, per: Option<i64>) -> velm_core::specs::CoreKindSpec {
