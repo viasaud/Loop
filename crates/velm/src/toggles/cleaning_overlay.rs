@@ -2,7 +2,7 @@
 //! what is happening, with an Unlock button. Rebuilt when the displays change.
 
 use crate::ui::font::font;
-use crate::ui::theme::{Color, Typo};
+use crate::ui::theme::{palette, Color, Typo};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{define_class, msg_send, sel, MainThreadOnly};
@@ -144,8 +144,8 @@ fn window(mtm: MainThreadMarker, frame: NSRect, target: &Target) -> Retained<Ove
     if let Some(content) = w.contentView() {
         let (width, mid) = (frame.size.width, frame.size.height / 2.0);
         let at = |y: f64, h: f64| NSRect::new(NSPoint::new(0.0, y), NSSize::new(width, h));
-        content.addSubview(&label(mtm, TITLE, Typo::HEADING_32, Color::WHITE, at(mid + 8.0, 40.0)));
-        content.addSubview(&label(mtm, HINT, Typo::COPY_16, Color::WHITE.alpha(0.7), at(mid - 28.0, 24.0)));
+        content.addSubview(&label(mtm, TITLE, Typo::HEADING_32, palette::GRAY_10, at(mid + 8.0, 40.0)));
+        content.addSubview(&label(mtm, HINT, Typo::COPY_16, palette::GRAY_10.alpha(0.7), at(mid - 28.0, 24.0)));
         let target: &AnyObject = target;
         // SAFETY: `unlock:` takes the sender, as a button's action does.
         let button = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(BUTTON), Some(target), Some(sel!(unlock:)), mtm) };

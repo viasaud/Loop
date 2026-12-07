@@ -48,8 +48,8 @@ struct Shown {
     spoken: String,
     letters: &'static str,
     fraction: f64,
-    /// The window's colour for the reading, of which the menu bar shows only the states: Geist's
-    /// warning yellow or error red at the same points the window turns them (a load past 60% and
+    /// The window's colour for the reading, of which the menu bar shows only the states: the
+    /// palette's warning yellow or error red at the same points the window turns them (a load past 60% and
     /// 90%, memory under pressure, the chip's heat or macOS's thermal state as the Sensors
     /// page's dot, the battery under 20% and 10%). Rates have no limit, so network and power
     /// stay calm, as their pages do.

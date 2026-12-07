@@ -479,7 +479,7 @@ mod bitmap {
     }
 
     thread_local! {
-        /// Display P3, the space Geist's colours are given in and a Mac's display shows.
+        /// Display P3, the space Velm paints in and a Mac's display shows.
         static P3: Ref = unsafe { CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3) };
     }
 

@@ -3,7 +3,7 @@
 //! (vercel.com/geist, with values from vercel.com's stylesheets). Nothing outside this file names
 //! a colour or a size by its value.
 //!
-//! - `palette`: the colours. Eleven grays from the page's darkest to white, three state accents (mint, yellow, red) and six accents for a breakdown's parts.
+//! - `palette`: the colours. Eleven grays from the page's darkest to near white, three state accents (mint, yellow, red) and six accents for a breakdown's parts.
 //!   Each gray has a job: 0 the page, 1 the sidebar and cards, 2 raised surfaces and inputs,
 //!   3 hover, 4 selected, lines and a meter's empty track, 5 a stronger line and a switch's
 //!   track, 6 a switch's edge and faint marks, 8 disabled and tertiary text, 9 secondary text
@@ -63,7 +63,7 @@ impl Color {
 
 /// The Velm color palette, as Display P3 components converted from the sRGB hex values noted on
 /// each line (the grays are the same number in both spaces). Velm paints into Display P3
-/// surfaces. Grays run from the darkest to white.
+/// surfaces. Grays run from the darkest to near white: the top step is #ededed, not pure white, which glows on the dark page.
 pub mod palette {
     // Every step is kept, used or not, so a gray is chosen by its job.
     #![allow(dead_code)]
@@ -78,7 +78,7 @@ pub mod palette {
     pub const GRAY_7: Color = Color::rgba(0.4000, 0.4000, 0.4000, 1.0); // #666666
     pub const GRAY_8: Color = Color::rgba(0.4941, 0.4941, 0.4941, 1.0); // #7e7e7e
     pub const GRAY_9: Color = Color::rgba(0.6275, 0.6275, 0.6275, 1.0); // #a0a0a0
-    pub const GRAY_10: Color = Color::rgba(1.0000, 1.0000, 1.0000, 1.0); // #ffffff
+    pub const GRAY_10: Color = Color::rgba(0.9294, 0.9294, 0.9294, 1.0); // #ededed
     pub const RED: Color = Color::rgba(0.9362, 0.5290, 0.5161, 1.0); // #ff8080
     pub const YELLOW: Color = Color::rgba(0.9867, 0.9243, 0.6400, 1.0); // #ffeb99
     pub const PEACH: Color = Color::rgba(0.9658, 0.7890, 0.6249, 1.0); // #ffc799
