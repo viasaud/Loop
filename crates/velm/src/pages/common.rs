@@ -128,14 +128,6 @@ pub fn rank(app: &AppGroup, column: AppMetric, scale: f64) -> f64 {
     (column.value(app) / scale * 10_000.0).round()
 }
 
-/// A tooltip that repeats a name only when the name is cut short where it is drawn: one that
-/// says what the row already says in full is noise. Call right after the row's `hit`.
-pub fn tip_if_cut(ui: &mut Ui, text: &str, typo: Typo, room: f64) {
-    if ui.p.text_width(text, typo) > room {
-        ui.tip(text);
-    }
-}
-
 pub const COLUMNS: [AppMetric; 3] = [AppMetric::Cpu, AppMetric::Gpu, AppMetric::Memory];
 pub const TICKS: usize = 16;
 /// A tick's height: the capitals of the `label-14` figure beside it, so a row's meter and figure

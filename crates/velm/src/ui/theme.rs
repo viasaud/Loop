@@ -158,10 +158,9 @@ const fn hue(accent: Color) -> Hue {
 /// page's figure. A reading past a threshold is drawn in the warning or error colour instead (`chart::load_color`).
 pub const HEALTHY_HUE: Hue = hue(palette::MINT);
 
-/// Subtle badge backgrounds: gray 4, and the warning accent's tint.
+/// Subtle badge backgrounds: the warning accent's tint.
 pub mod badge {
     use super::{palette, Color};
-    pub const GRAY_FILL: Color = palette::GRAY_4;
     pub const WARNING_FILL: Color = palette::tint(palette::YELLOW);
 }
 

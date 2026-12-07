@@ -545,7 +545,7 @@ impl Painter {
     pub fn text_in(&self, text: &str, typo: Typo, color: Color, r: Rect, align: Align, truncate: Truncate) -> f64 {
         let w = text_size(text, typo).0;
         if !self.dry {
-            guides::note_text(text, align_edge(r, align), r.mid_y(), "middle");
+            guides::note_text(&shown(text, w, r.w), align_edge(r, align), r.mid_y(), "middle");
             self.draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
         }
         w.min(r.w)
@@ -557,7 +557,7 @@ impl Painter {
     pub fn text_in_inked(&self, text: &str, typo: Typo, color: Color, r: Rect, ink_x: f64, truncate: Truncate) -> f64 {
         let w = text_size(text, typo).0;
         if !self.dry {
-            guides::note_text(text, r.x, r.mid_y(), "middle");
+            guides::note_text(&shown(text, w, r.w), r.x, r.mid_y(), "middle");
             let dx = ink_x - ink_inset(text, typo) - r.x;
             self.draw_line(text, typo, color, Rect::new(r.x + dx, r.y, r.w - dx, r.h), centred_baseline(r, typo), Align::Left, truncate);
         }
@@ -570,7 +570,7 @@ impl Painter {
     pub fn text_at_baseline(&self, text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) -> f64 {
         let w = text_size(text, typo).0;
         if !self.dry {
-            guides::note_text(text, align_edge(r, align), baseline, "baseline");
+            guides::note_text(&shown(text, w, r.w), align_edge(r, align), baseline, "baseline");
             self.draw_line(text, typo, color, r, baseline, align, truncate);
         }
         w.min(r.w)
@@ -656,6 +656,12 @@ pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSi
     Some(rep)
 }
 
+/// What the guides record of a line `w` wide drawn in `room`: the line, or, cut short, the line
+/// marked as cut, so a tooltip giving it in full is not taken for a repeat.
+fn shown(text: &str, w: f64, room: f64) -> String {
+    if w > room + 0.5 { format!("{text} (cut)") } else { text.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,3 +719,4 @@ mod tests {
         }
     }
 }
+
