@@ -39,7 +39,7 @@ pub struct DiskSampler {
     startup: Option<StartupLayout>,
     /// The driver of the device the Mac starts from, found again with the volumes, and the
     /// device itself, whose health log is the one read.
-    startup_driver: Option<u64>,
+    pub startup_driver: Option<u64>,
     startup_device: Option<u64>,
     /// Read once: the drive does not change while the Mac runs.
     drive: Option<Option<DriveInfo>>,
@@ -182,11 +182,6 @@ impl DiskSampler {
         let mut devices: Vec<BlockDevice> = self.devices.values().map(|t| t.device.clone()).filter(|d| d.size > 0 || d.counters != IoCounters::default()).collect();
         devices.sort_by(|a, b| (!a.startup, a.kind == DeviceKind::Image, &a.bsd).cmp(&(!b.startup, b.kind == DeviceKind::Image, &b.bsd)));
         Tally { devices, rates: together, session: self.session }
-    }
-
-    /// Marks the driver of the drive the Mac starts from, as found from the startup volume.
-    pub fn set_startup_driver(&mut self, id: Option<u64>) {
-        self.startup_driver = id;
     }
 
     /// Reads the volumes again, asking what each could purge only once `purgeable_interval`

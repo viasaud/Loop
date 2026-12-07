@@ -620,11 +620,6 @@ pub fn parse_link_mib(b: &[u8]) -> Option<LinkMib> {
     Some(LinkMib { counters, mtu: u32_at(DATA + 8), link_speed: d(16) })
 }
 
-/// One interface's byte counters (received, sent) since it attached.
-pub fn link_counters(index: u32) -> Option<(u64, u64)> {
-    link_mib(index).map(|m| (m.counters.bytes_in, m.counters.bytes_out))
-}
-
 /// An interface's addresses, from `getifaddrs`.
 #[derive(Clone, Debug, Default)]
 struct Addresses {

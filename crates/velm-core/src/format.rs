@@ -192,7 +192,7 @@ pub fn percent(fraction: f64) -> String {
     if !fraction.is_finite() {
         return "—".into();
     }
-    format!("{}%", (fraction * 100.0).round() as i64)
+    format!("{}%", whole(fraction * 100.0))
 }
 
 /// CPU usage where 100 means one full core.
@@ -265,9 +265,9 @@ pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
         return "—".into();
     }
     if fahrenheit {
-        return format!("{}°F", (celsius * 9.0 / 5.0 + 32.0).round() as i64);
+        return format!("{}°F", whole(celsius * 9.0 / 5.0 + 32.0));
     }
-    format!("{}°C", celsius.round() as i64)
+    format!("{}°C", whole(celsius))
 }
 
 /// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
@@ -298,7 +298,7 @@ pub fn clock(mhz: f64) -> String {
     if !mhz.is_finite() || mhz <= 0.0 {
         return "—".into();
     }
-    if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", mhz.round() as i64) }
+    if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", whole(mhz)) }
 }
 
 /// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,

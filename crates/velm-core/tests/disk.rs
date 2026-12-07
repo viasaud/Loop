@@ -283,7 +283,7 @@ fn several_drives_add_up_and_their_latency_weighs_every_request() {
 #[test]
 fn the_startup_drive_is_marked_and_listed_first() {
     let mut s = DiskSampler::default();
-    s.set_startup_driver(Some(STICK));
+    s.startup_driver = Some(STICK);
     let t = s.tally(&[(SSD, io(1, 0)), (IMAGE, io(1, 0)), (STICK, io(1, 0))], 100.0, device);
     let order: Vec<_> = t.devices.iter().map(|d| (d.bsd.as_str(), d.startup)).collect();
     assert_eq!(order, [("disk9", true), ("disk0", false), ("disk4", false)]);
