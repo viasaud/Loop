@@ -6,7 +6,7 @@ use velm_core::insights::{Insight, InsightEngine, Severity};
 use velm_core::models::*;
 use velm_core::network::parse_nettop_line;
 use velm_core::processes::{self, bundle_path, display_name, is_loopback_v4, is_loopback_v6, is_system_path};
-use velm_core::query::{self, ProcessQuery, QuerySubject};
+use velm_core::query::{self, ProcessQuery, QuerySubject, Scope};
 use velm_core::sampler::{Sampler, SamplerOptions};
 use velm_core::sys;
 use std::collections::HashMap;
@@ -268,7 +268,7 @@ fn q(text: &str) -> ProcessQuery {
 }
 
 fn m(text: &str, s: &QuerySubject) -> bool {
-    q(text).matches(s, false, false)
+    q(text).matches(s, Scope::All)
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn text_matches_name_or_path_ignoring_case() {
     assert!(m("name:chrome", &subject()));
     assert_eq!(q("type:app cpu=10").unrecognised, vec!["type:app", "cpu=10"]);
     // Figures and states are skipped when asking which process a filter is about.
-    assert!(q("chrome cpu>999").matches(&subject(), true, false));
+    assert!(q("chrome cpu>999").matches(&subject(), Scope::Identity));
     assert!(!q("cpu>999").has_identity_terms());
     assert!(!m("safari", &subject()));
     assert!(m("\"google chrome\"", &subject()));
@@ -405,16 +405,16 @@ fn thing(cpu: f64, memory: u64, suspended: bool) -> QuerySubject {
 fn spaces_around_a_comparison_are_ignored() {
     let query = q("cpu > 10 mem >= 1 GB");
     assert!(query.unrecognised.is_empty());
-    assert!(query.matches(&thing(20.0, 2 << 30, false), false, false));
-    assert!(!query.matches(&thing(20.0, 1 << 20, false), false, false));
-    assert!(!query.matches(&thing(5.0, 2 << 30, false), false, false));
+    assert!(query.matches(&thing(20.0, 2 << 30, false), Scope::All));
+    assert!(!query.matches(&thing(20.0, 1 << 20, false), Scope::All));
+    assert!(!query.matches(&thing(5.0, 2 << 30, false), Scope::All));
 }
 
 #[test]
 fn a_name_after_a_figure_is_still_a_name() {
     let query = q("cpu>10 thing");
     assert!(query.unrecognised.is_empty());
-    assert!(query.matches(&thing(20.0, 0, false), false, false));
+    assert!(query.matches(&thing(20.0, 0, false), Scope::All));
 }
 
 #[test]

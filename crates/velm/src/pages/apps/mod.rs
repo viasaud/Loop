@@ -19,7 +19,7 @@ use crate::control::{self, Target};
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
 use velm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
-use velm_core::query::{ProcessQuery, QuerySubject};
+use velm_core::query::{ProcessQuery, QuerySubject, Scope};
 use crate::pages::page::{Group, Page, Reads};
 use velm_core::link::PageId;
 
@@ -136,15 +136,15 @@ fn match_app(query: &ProcessQuery, a: &AppGroup, members: &[&ProcessSample], por
     let subject = app_subject(a, members, ports_by_pid);
     let whole = |yes: bool| if yes { Match::Whole } else { Match::No };
     // A search that names one process points at that process.
-    if query.matches(&subject, false, false) && !query.targets_members() {
+    if query.matches(&subject, Scope::All) && !query.targets_members() {
         return Match::Whole;
     }
     if !query.has_identity_terms() {
         return Match::No;
     }
-    let matching: Vec<Pid> = members.iter().filter(|m| query.matches(&process_subject(m, ports_by_pid), true, false)).map(|m| m.pid).collect();
-    if matching.is_empty() || !query.matches(&subject, false, true) {
-        return whole(query.matches(&subject, false, false));
+    let matching: Vec<Pid> = members.iter().filter(|m| query.matches(&process_subject(m, ports_by_pid), Scope::Identity)).map(|m| m.pid).collect();
+    if matching.is_empty() || !query.matches(&subject, Scope::Figures) {
+        return whole(query.matches(&subject, Scope::All));
     }
     if matching.len() < members.len() { Match::Some(matching) } else { Match::Whole }
 }
