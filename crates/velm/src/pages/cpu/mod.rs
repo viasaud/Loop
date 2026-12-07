@@ -14,14 +14,13 @@
 //! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
 //! and whether an idle core was awake or asleep with its cluster.
 
-use crate::kit::{range_tabs, CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, foot_ends, sheet, split_unit, tick_chart, tick_count, Card, SheetCell, TickColumn, share_text, Stat, past, page_title};
+use crate::kit::{CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, page_title, past, share_text, share_top, sheet, split_unit, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{load_color, time_label};
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, text, HEALTHY_HUE};
-use std::cell::Cell as Slot;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::models::{ClusterClock, CoreKind, CoreLoad, CoreResidency};
@@ -63,70 +62,30 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Load
 
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 96.0;
 /// The narrowest a figure's cell gets before the sheet takes another row.
 const FIGURE_CELL_MIN: f64 = 112.0;
 
-/// The highest the chart's top goes to fit `peak` (0 to 1): a quarter, a half, or all of the CPU,
-/// and a tenth when it is nearly idle.
-fn chart_top(peak: f64) -> f64 {
-    [0.1, 0.25, 0.5].into_iter().find(|t| peak <= *t).unwrap_or(1.0)
-}
-
-/// The load card: its figures, the chart and the foot. Returns its height and the moment pointed
-/// at on the chart.
+/// The load card: the figures, a chart of user and system time in each column, its top the first
+/// step over the highest, and the foot. Returns its height and the moment pointed at on the chart.
 fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let cpu = &st.snapshot.cpu;
     let range = st.chart_range(PageId::Cpu);
-    let ranges = st.page_ranges(PageId::Cpu);
-    let (window, end) = (range.seconds(), st.snapshot.date);
-    let [peak, average] = Stat::peak_average(st, MetricKey::Cpu, range, share_text);
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, PageId::Cpu, &ranges, right, mid - 16.0, range);
-    };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("cpu.average", "Average", &average.value, average.tip.as_deref()), ("cpu.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
-    };
-    let mut head = Card::new("cpu", "Load").badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
-    let moment = Slot::new(None);
-    let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let n = tick_count(w);
-        let start = end - window;
-        let user_points = st.series_steps(MetricKey::CpuUser, range, n * 4);
-        let user = buckets(&user_points, start, end, n);
+    let load = Load { key: "cpu", symbol: "cpu", name: "Load", page: PageId::Cpu, metric: MetricKey::Cpu, cell_min: FIGURE_CELL_MIN };
+    let chart = |n: usize, start: f64, end: f64| {
+        let readings = st.series_steps(MetricKey::CpuUser, range, n * 4);
+        let user = buckets(&readings, start, end, n);
         let system = buckets(&st.series_steps(MetricKey::CpuSystem, range, n * 4), start, end, n);
         let totals: Vec<Option<f64>> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| u + s)).collect();
-        let top = chart_top(totals.iter().flatten().copied().fold(0.0, f64::max));
+        let top = share_top(totals.iter().flatten().copied().fold(0.0, f64::max));
         let columns: Vec<TickColumn> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| vec![(u / top, USER), (s / top, SYSTEM)])).collect();
-
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let now = load_cells(app, (cpu.user, cpu.system, None));
-        let cols = even_columns(now.len(), w, FIGURE_CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let pointed = tick_chart(ui, "cpu.chart", &columns, &format!("{:.0}%", top * 100.0), x, chart_y, w, CHART_H);
-        // The moment a column stands for is its last reading, so the apps of that minute are found.
-        let at = pointed.and_then(|i| {
-            let column_end = start + (i + 1) as f64 * window / n as f64;
-            user_points.iter().rev().find(|p| p.date < column_end).map(|p| p.date)
-        });
-        if !ui.dry() {
-            moment.set(at);
-        }
-        past::axis(ui, window, end, x, chart_y + CHART_H, w);
-        let shown = match pointed {
-            Some(i) => (user[i].unwrap_or(0.0), system[i].unwrap_or(0.0), at.map(|d| time_label(d, window))),
-            None => (cpu.user, cpu.system, None),
-        };
-        sheet(ui, &load_cells(app, shown), cols, x, y, w);
-        chart_y + CHART_H + 26.0 - y
-    });
-    (h, moment.get())
+        LoadChart { columns, top: format!("{:.0}%", top * 100.0), readings, values: vec![user, system] }
+    };
+    let cells = |c: &LoadChart, at: Option<Pointed>| match at {
+        Some(p) => load_cells(app, (c.values[0][p.column].unwrap_or(0.0), c.values[1][p.column].unwrap_or(0.0), p.date.map(|d| time_label(d, range.seconds())))),
+        None => load_cells(app, (cpu.user, cpu.system, None)),
+    };
+    crate::kit::load_card(app, ui, &load, chart, cells, x, y, w)
 }
 
 /// The load's figures: the total, user and system shares (at the moment pointed at, the total's
@@ -309,15 +268,6 @@ mod tests {
         assert_eq!(cluster_clock(None, &[&slept, &awake]), "");
         assert_eq!(cluster_clock(None, &[]), "");
         assert_eq!(cluster_clock(Some(2880.0), &[&slept]), fmt::clock(2880.0));
-    }
-
-    #[test]
-    fn the_charts_top_is_the_first_step_over_its_highest_column() {
-        assert_eq!(chart_top(0.0), 0.1);
-        assert_eq!(chart_top(0.1), 0.1);
-        assert_eq!(chart_top(0.19), 0.25);
-        assert_eq!(chart_top(0.3), 0.5);
-        assert_eq!(chart_top(0.51), 1.0);
     }
 
     #[test]

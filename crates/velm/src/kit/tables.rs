@@ -269,11 +269,6 @@ pub fn table_stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64
     cy - y
 }
 
-/// Facts as a table on the app list's grid: each name quiet on the left, its value on the right.
-pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y: f64, w: f64) -> f64 {
-    table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| fact_row(ui, name, value, x, cy, w))
-}
-
 /// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
 /// value comes from or what it means (nothing, when empty).
 pub struct Fact {

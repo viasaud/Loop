@@ -211,6 +211,57 @@ pub fn rate_top(peak: f64, floor: f64, factor: f64, base: f64) -> f64 {
     step * unit / factor
 }
 
+/// One mark on a tick ruler: where it stands along the scale (0 to 1), its height as a share of
+/// the ruler's top (0 to 1), and its colour.
+pub type RulerMark = (f64, f64, Color);
+
+/// The room under a tick ruler's ticks for the names of its ends.
+pub const RULER_ENDS: f64 = 26.0;
+
+/// A ruler of fine ticks from one end of a scale to the other, as many as `tick_count` gives for
+/// w: each a short tick in the track's gray, but those at `marks` grown to their share of the
+/// height and lit in their colour, as a dial's ticks grow by what they stand for. `top` says what
+/// the full height stands for, at the right over the ticks; `ends` name the scale's two ends under
+/// them. Pointed at, the mark nearest the pointer stays lit and the others step back; returns it.
+/// At x, y, w across and h tall, the top's row and the ends' included.
+#[allow(clippy::too_many_arguments)]
+pub fn tick_ruler(ui: &mut Ui, key: &str, marks: &[RulerMark], top: &str, ends: (&str, &str), x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    let n = tick_count(w);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL - RULER_ENDS);
+    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
+    let (hovered, _) = ui.hit(id(key), Rect::new(x, ty, w, th), None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "ruler");
+    // Each mark's tick; two that fall on one tick add up, the taller one standing for both.
+    let mut lit: Vec<Option<(f64, usize)>> = vec![None; n];
+    for (i, (at, share, _)) in marks.iter().enumerate() {
+        let t = ruler_tick(*at, n);
+        lit[t] = Some(match lit[t] {
+            Some((sum, j)) => (sum + share, if *share > marks[j].1 { i } else { j }),
+            None => (*share, i),
+        });
+    }
+    let pointer = hovered.then(|| ui.mouse.map(|m| ((m.x - left + 1.0) / 4.0).floor())).flatten();
+    let pointed = pointer.and_then(|p| lit.iter().enumerate().filter_map(|(t, l)| l.map(|(_, i)| (t, i))).min_by(|a, b| (a.0 as f64 - p).abs().total_cmp(&(b.0 as f64 - p).abs())).map(|(_, i)| i));
+    let tick = |t: usize, tall: f64| Rect::new(left + t as f64 * 4.0, ty + th - tall, 2.0, tall);
+    ui.p.fill_rounds(lit.iter().enumerate().filter(|(_, l)| l.is_none()).map(|(t, _)| tick(t, TICK_H)), 1.0, TRACK);
+    for (t, l) in lit.iter().enumerate() {
+        let Some((share, i)) = l else { continue };
+        let ink = marks[*i].2;
+        let ink = if pointed.is_some_and(|p| p != *i) { ink.alpha(0.4) } else { ink };
+        ui.p.fill_round(tick(t, (share.min(1.0) * th).max(TICK_H)), 1.0, ink);
+    }
+    let ey = ty + th + 10.0;
+    write(ui, text::META, ends.0, Rect::new(x, ey, w / 2.0, 14.0), Align::Left);
+    write(ui, text::META, ends.1, Rect::new(x + w / 2.0, ey, w / 2.0, 14.0), Align::Right);
+    pointed
+}
+
+/// The tick of `n` a ruler's mark at `at` (0 to 1) falls on.
+fn ruler_tick(at: f64, n: usize) -> usize {
+    ((at.clamp(0.0, 1.0) * (n - 1) as f64).round() as usize).min(n - 1)
+}
+
 /// A stepped series (each point holding until the next, the last until `end`) as `n` equal
 /// columns from `start` to `end`: each the mean of the readings that fall in it, or the reading
 /// held over it, and None where nothing was read for longer than the readings' usual gap.
@@ -365,6 +416,16 @@ mod tests {
         assert_eq!(even_columns(12, 612.0, 96.0), 6);
         assert_eq!(even_columns(5, 300.0, 96.0), 3);
         assert_eq!(even_columns(0, 300.0, 96.0), 1);
+    }
+
+    #[test]
+    fn a_rulers_ends_fall_on_its_first_and_last_ticks() {
+        assert_eq!(ruler_tick(0.0, 150), 0);
+        assert_eq!(ruler_tick(1.0, 150), 149);
+        assert_eq!(ruler_tick(0.5, 151), 75);
+        // Past the scale, a mark stays on the ruler.
+        assert_eq!(ruler_tick(1.4, 150), 149);
+        assert_eq!(ruler_tick(-0.1, 150), 0);
     }
 
     #[test]

@@ -80,6 +80,9 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     if let Some(case) = arg(args, "--network-case") {
         crate::pages::network::fake::enable(case);
     }
+    if let Some(case) = arg(args, "--gpu-case") {
+        crate::pages::gpu::fake::enable(case);
+    }
     if let Some(case) = arg(args, "--specs-case") {
         crate::pages::specs::fake::enable(case);
     }

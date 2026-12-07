@@ -52,22 +52,6 @@ pub fn share_text(fraction: f64) -> String {
     percent_text(fraction * 100.0)
 }
 
-/// What `lead` reads out for a page whose figure is one share of a whole, the line's value
-/// (0 to 1) as `share_text` says it: a reading under the pointer is drawn in `color` of its value
-/// with `moment`'s caption (given its time and value), the latest in `latest`'s colour, value and
-/// caption (the caption made only when it is shown).
-pub fn share_read<'a>(
-    color: impl Fn(f64) -> Color + 'a,
-    moment: impl Fn(f64, f64) -> String + 'a,
-    latest: f64,
-    latest_caption: impl Fn() -> String + 'a,
-) -> impl Fn(Option<(f64, &[f64])>) -> (String, Color, String) + 'a {
-    move |reading| match reading {
-        Some((date, v)) => (share_text(v[0]), color(v[0]), moment(date, v[0])),
-        None => (share_text(latest), color(latest), latest_caption()),
-    }
-}
-
 /// The stretch a figure covers, in words: "since 07:46:31" while the range reaches back before
 /// Velm started, else "in the last 5 minutes" (`preposition` "in") or "over the last hour".
 pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
