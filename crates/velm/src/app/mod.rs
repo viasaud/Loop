@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use velm_core::insights::{Health, Insight};
 use velm_core::link::{PageId as Page, VelmLink};
 use velm_core::models::Snapshot;
-use velm_core::query::ProcessQuery;
+use velm_core::query::{ProcessQuery, Scope};
 
 pub const SIDEBAR_WIDTH: f64 = 208.0;
 /// The window's one width: the sidebar and a page of one column. Every page is laid out to fit it.
@@ -654,7 +654,7 @@ impl App {
             .iter()
             .filter(|a| {
                 let members: Vec<_> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
-                query.is_empty() || query.matches(&pages::apps::app_subject(a, &members, &ports), false, false)
+                query.is_empty() || query.matches(&pages::apps::app_subject(a, &members, &ports), Scope::All)
             })
             .max_by(|a, b| a.cpu.total_cmp(&b.cpu))
             .map(|a| a.id.clone())

@@ -33,17 +33,14 @@ impl Store {
 
     fn dict(&self, key: &str) -> Option<Dict> {
         let k = cf::string(key);
-        match unsafe { cf::Owned::new(SCDynamicStoreCopyValue(self.0 .0, k.0)) }?.value() {
-            Value::Dict(d) => Some(d),
-            _ => None,
-        }
+        unsafe { cf::Owned::new(SCDynamicStoreCopyValue(self.0 .0, k.0)) }?.value().into_dict()
     }
 
     /// Every key matching a regular expression, with its value.
     fn matching(&self, pattern: &str) -> Vec<(String, Value)> {
         let p = cf::string(pattern);
         unsafe {
-            let Some(patterns) = cf::Owned::new(CFArrayCreate(std::ptr::null(), &p.0, 1, &kCFTypeArrayCallBacks)) else { return Vec::new() };
+            let Some(patterns) = cf::Owned::new(CFArrayCreate(std::ptr::null(), &raw const p.0, 1, &raw const kCFTypeArrayCallBacks)) else { return Vec::new() };
             let Some(found) = cf::Owned::new(SCDynamicStoreCopyMultiple(self.0 .0, std::ptr::null(), patterns.0)) else { return Vec::new() };
             cf::dict_pairs(found.0).into_iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v))).collect()
         }
@@ -57,7 +54,7 @@ impl Info {
             self.router = global.str("Router").map(str::to_owned);
         }
         if let Some(dns) = store.dict("State:/Network/Global/DNS") {
-            let list = |key: &str| -> Vec<String> { dns.array(key).unwrap_or(&[]).iter().filter_map(|v| v.as_str()).map(|s| unscoped(s).to_string()).collect() };
+            let list = |key: &str| -> Vec<String> { dns.array(key).unwrap_or(&[]).iter().filter_map(|v| v.as_str()).map(|s| s.split('%').next().unwrap_or(s).to_string()).collect() };
             let mut servers: Vec<String> = Vec::new();
             for s in list("ServerAddresses") {
                 if !servers.contains(&s) {
@@ -74,10 +71,7 @@ impl Info {
         // Each interface's dictionary under `State:/Network/Interface/<name>/<suffix>`.
         let per_interface = |suffix: &str| -> Vec<(String, Dict)> {
             let found = store.matching(&format!("State:/Network/Interface/[^/]+/{suffix}"));
-            let named = found.into_iter().filter_map(|(key, value)| match value {
-                Value::Dict(d) => Some((key.trim_start_matches("State:/Network/Interface/").trim_end_matches(&format!("/{suffix}")).to_string(), d)),
-                _ => None,
-            });
+            let named = found.into_iter().filter_map(|(key, value)| Some((key.trim_start_matches("State:/Network/Interface/").trim_end_matches(&format!("/{suffix}")).to_string(), value.into_dict()?)));
             named.collect()
         };
         for (name, d) in per_interface("Link") {
@@ -86,11 +80,6 @@ impl Info {
         self.proxies = store.dict("State:/Network/Global/Proxies").map(|p| proxies(&p)).unwrap_or_default();
         self.airport.extend(per_interface("AirPort"));
     }
-}
-
-/// An address without its interface suffix (fe80::1%en0): it means nothing to a reader.
-fn unscoped(address: &str) -> &str {
-    address.split('%').next().unwrap_or(address)
 }
 
 /// The proxies switched on, from `State:/Network/Global/Proxies`.
@@ -132,8 +121,3 @@ pub(super) fn display_names() -> HashMap<String, String> {
     }
     names
 }
-
-pub(super) fn display_name(bsd_name: &str) -> Option<String> {
-    display_names().remove(bsd_name)
-}
-

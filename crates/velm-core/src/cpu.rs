@@ -3,7 +3,7 @@
 //! The load comes from the kernel's tick counters (`host_processor_info`), which count whole
 //! 10 ms ticks (`kern.clockrate` stathz = 100): over a second, about 100 a core, so a core's
 //! share is good to about 1% and the whole Mac's to a few hundredths. While the CPU page is
-//! open the sampler adds the chip's own count of each core's time from IOReport (see
+//! open the sampler adds the chip's own count of each core's time from `IOReport` (see
 //! `ioreport`), which is the figure that page shows for a core. The finer flavor,
 //! `PROCESSOR_CPU_COUNTERS_INFO` (each core's time in mach units, cycles, instructions), answers
 //! `KERN_NO_ACCESS` without root.
@@ -149,7 +149,7 @@ pub fn read_ticks() -> Option<Vec<Ticks>> {
     let mut cpu_count: u32 = 0;
     let mut info: *mut i32 = std::ptr::null_mut();
     let mut info_count: u32 = 0;
-    let ok = unsafe { sys::host_processor_info(sys::mach_host_self(), sys::PROCESSOR_CPU_LOAD_INFO, &mut cpu_count, &mut info, &mut info_count) };
+    let ok = unsafe { sys::host_processor_info(sys::mach_host_self(), sys::PROCESSOR_CPU_LOAD_INFO, &raw mut cpu_count, &raw mut info, &raw mut info_count) };
     if ok != sys::KERN_SUCCESS || info.is_null() {
         return None;
     }
@@ -195,7 +195,7 @@ pub fn tick_shares(previous: &[Ticks], current: &[Ticks]) -> Option<TickShares> 
         .iter()
         .zip(current)
         .map(|(before, after)| {
-            let d = |s: usize| after[s].wrapping_sub(before[s]) as f64; // wraps: the kernel's 32-bit tick counts roll over
+            let d = |s: usize| f64::from(after[s].wrapping_sub(before[s])); // wraps: the kernel's 32-bit tick counts roll over
             let user = d(sys::CPU_STATE_USER) + d(sys::CPU_STATE_NICE);
             let system = d(sys::CPU_STATE_SYSTEM);
             let idle = d(sys::CPU_STATE_IDLE);

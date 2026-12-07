@@ -105,14 +105,14 @@ pub struct Store {
 impl Store {
     pub fn new(settings: Settings) -> Store {
         // A build run straight from Cargo, with no bundle, reads the history and leaves it be.
-        let history = Arc::new(HistoryStore::new(HistoryStore::default_path(), settings.history_days, !bundled()));
+        let history = Arc::new(HistoryStore::new(Some(HistoryStore::default_path()), settings.history_days, !bundled()));
         // Written by the same copy of Velm that writes the readings, and no other.
         let app_history = Arc::new(AppHistoryStore::new(
             apphistory::default_directory(),
             settings.history_days,
-            !bundled() || !history.is_writable,
+            !bundled() || !history.is_writable(),
         ));
-        let app_energy = Arc::new(AppEnergyStore::new(apphistory::default_directory(), !bundled() || !history.is_writable));
+        let app_energy = Arc::new(AppEnergyStore::new(apphistory::default_directory(), !bundled() || !history.is_writable()));
         let shared = Arc::new(Shared::new(settings.thresholds(), settings.update_interval.max(1.0)));
         let live = MetricKey::ALL.iter().map(|k| (*k, RingBuffer::new(3700))).collect();
         let mut store = Store {

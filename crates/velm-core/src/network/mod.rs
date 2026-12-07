@@ -25,7 +25,7 @@ pub use wifi::{band, security, standard, width};
 
 use crate::cf::{Dict, DictExt, Value};
 use crate::sys::{self, Date};
-use config::{display_name, display_names, Store};
+use config::{display_names, Store};
 use routes::{mask_prefix, PUBLIC_PROBE};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -133,7 +133,7 @@ impl LinkRates {
 pub struct NetworkInterface {
     pub name: String,
     /// What System Settings calls it ("Wi-Fi", "Thunderbolt Bridge"), or what it is for when
-    /// System Settings doesn't list it (a VPN's tunnel, AirDrop's link).
+    /// System Settings doesn't list it (a VPN's tunnel, `AirDrop`'s link).
     pub label: String,
     /// Counted in the Mac's throughput: a hardware link, not a tunnel or bridge whose traffic a
     /// hardware link also carries.
@@ -165,7 +165,7 @@ pub struct Route {
     pub prefix: u8,
 }
 
-/// The Wi-Fi radio, from CoreWLAN and the configuration daemon. The network's name and the
+/// The Wi-Fi radio, from `CoreWLAN` and the configuration daemon. The network's name and the
 /// access point's address are left out: macOS hands them only to apps allowed Location
 /// Services, and Velm never asks.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -202,7 +202,7 @@ impl WifiInfo {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct NetworkDetail {
     pub wifi: Option<WifiInfo>,
-    /// Proxies in use, each as "HTTP 10.0.0.1:8080", "Automatic (http://wpad/proxy.pac)".
+    /// Proxies in use, each as "HTTP 10.0.0.1:8080", "Automatic (<http://wpad/proxy.pac>)".
     pub proxies: Vec<String>,
     pub route: Option<Route>,
 }
@@ -245,14 +245,14 @@ impl NetworkSnapshot {
 // MARK: - Which interfaces count
 
 /// Hardware links, whose traffic is the Mac's: Ethernet and Wi-Fi (`en`), cellular (`pdp_ip`),
-/// the Wi-Fi radio's direct links to other Apple devices (`awdl`, for AirDrop and AirPlay; `llw`,
+/// the Wi-Fi radio's direct links to other Apple devices (`awdl`, for `AirDrop` and `AirPlay`; `llw`,
 /// for Sidecar and Universal Control), and USB-C peripherals' links (`anpi`). Tunnels, bridges
 /// and the hotspot (`ap`) carry traffic a hardware link also counts.
 pub fn is_counted(name: &str) -> bool {
     ["en", "pdp_ip", "awdl", "llw", "anpi"].iter().any(|p| name.starts_with(p))
 }
 
-/// The Wi-Fi radio's direct links to other Apple devices: `awdl` for AirDrop and AirPlay, `llw`
+/// The Wi-Fi radio's direct links to other Apple devices: `awdl` for `AirDrop` and `AirPlay`, `llw`
 /// for Sidecar and Universal Control. Up whenever Wi-Fi is, they are links to a device nearby,
 /// not to a network.
 pub fn is_peer_link(name: &str) -> bool {
@@ -262,12 +262,6 @@ pub fn is_peer_link(name: &str) -> bool {
 /// A tunnel a VPN or other software makes.
 pub fn is_tunnel(name: &str) -> bool {
     ["utun", "ipsec", "ppp", "tun", "tap", "wg"].iter().any(|p| name.starts_with(p))
-}
-
-/// Interfaces that are never a link of their own: loopback and the kernel's IPv6 transition
-/// pseudo-interfaces.
-fn is_internal(name: &str) -> bool {
-    ["lo", "gif", "stf"].iter().any(|p| name.starts_with(p))
 }
 
 /// What an interface is for, when System Settings has no name for it.
@@ -394,7 +388,7 @@ impl NetworkSampler {
 
     /// The interfaces the page lists: each one shown, the primary always first among them so its
     /// address can be found, and a counted link that has carried traffic even while it is down or
-    /// has no address (AirDrop's `awdl0`, mostly): its bytes are in the totals, so the rows must
+    /// has no address (`AirDrop`'s `awdl0`, mostly): its bytes are in the totals, so the rows must
     /// add up to them.
     fn listed_interfaces(&self) -> Vec<NetworkInterface> {
         let mut listed: Vec<NetworkInterface> = self.links.iter().filter(|l| l.shown || (l.counted && l.mib.as_ref().is_some_and(|m| m.counters.moved()))).map(|l| self.interface(l)).collect();
@@ -410,8 +404,8 @@ impl NetworkSampler {
     /// The route the internet's traffic takes, by the routing table.
     fn internet_route(&self) -> Option<Route> {
         let r = best_route(&self.info.routes, PUBLIC_PROBE)?;
-        let name = self.links.iter().find(|l| l.index == r.index as u32)?.name.clone();
-        Some(Route { interface: name, gateway: r.gateway.map(ipv4_text), prefix: r.prefix })
+        let name = self.links.iter().find(|l| l.index == u32::from(r.index))?.name.clone();
+        Some(Route { interface: name, gateway: r.gateway.map(|g| std::net::Ipv4Addr::from(g).to_string()), prefix: r.prefix })
     }
 
     /// Reads each link's counters, or forgets them for a link not wanted now. Returns the counted
@@ -471,7 +465,7 @@ impl NetworkSampler {
             ipv4,
             ipv4_prefix: a.and_then(|a| a.ipv4_prefix),
             ipv6,
-            routes: self.info.routes.iter().filter(|r| r.index as u32 == link.index && !r.host).count(),
+            routes: self.info.routes.iter().filter(|r| u32::from(r.index) == link.index && !r.host).count(),
             mtu: link.mib.as_ref().map_or(0, |m| m.mtu),
             link_speed: link.mib.as_ref().map_or(0, |m| m.link_speed),
             counters: link.mib.as_ref().map(|m| m.counters),
@@ -497,14 +491,15 @@ impl NetworkSampler {
             }
         } else if let Some(p) = &info.primary
             && !self.labels.1.contains_key(p)
-            && let Some(name) = display_name(p)
+            && let Some(name) = display_names().remove(p)
         {
             // Only the primary's name is needed; the rest wait for the page.
             self.labels.1.insert(p.clone(), name);
         }
         let mut links = Vec::new();
         for (index, name) in interfaces {
-            if is_internal(&name) {
+            // Never a link of their own: loopback and the kernel's IPv6 transition pseudo-interfaces.
+            if ["lo", "gif", "stf"].iter().any(|p| name.starts_with(p)) {
                 continue;
             }
             let a = info.addresses.get(&name);
@@ -596,7 +591,7 @@ pub fn link_mib(index: u32) -> Option<LinkMib> {
     let mut mib = [libc::CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, index as i32, IFDATA_GENERAL];
     let mut buffer = [0u8; 256];
     let mut length = buffer.len();
-    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 6, buffer.as_mut_ptr().cast(), &mut length, std::ptr::null_mut(), 0) } == 0;
+    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 6, buffer.as_mut_ptr().cast(), &raw mut length, std::ptr::null_mut(), 0) } == 0;
     if !ok {
         return None;
     }
@@ -620,14 +615,9 @@ pub fn parse_link_mib(b: &[u8]) -> Option<LinkMib> {
         bytes_in: d(64),
         bytes_out: d(72),
         drops_in: d(96),
-        drops_out: u32_at(16 + 4 * 4) as u64,
+        drops_out: u64::from(u32_at(16 + 4 * 4)),
     };
     Some(LinkMib { counters, mtu: u32_at(DATA + 8), link_speed: d(16) })
-}
-
-/// One interface's byte counters (received, sent) since it attached.
-pub fn link_counters(index: u32) -> Option<(u64, u64)> {
-    link_mib(index).map(|m| (m.counters.bytes_in, m.counters.bytes_out))
 }
 
 /// An interface's addresses, from `getifaddrs`.
@@ -643,7 +633,7 @@ fn addresses() -> HashMap<String, Addresses> {
     let mut map: HashMap<String, Addresses> = HashMap::new();
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 || list.is_null() {
+        if libc::getifaddrs(&raw mut list) != 0 || list.is_null() {
             return map;
         }
         let mut cursor = list;
@@ -656,7 +646,7 @@ fn addresses() -> HashMap<String, Addresses> {
             let name = CStr::from_ptr(entry.ifa_name).to_string_lossy().into_owned();
             let a = map.entry(name).or_default();
             a.up |= entry.ifa_flags & libc::IFF_UP as u32 != 0;
-            match (*entry.ifa_addr).sa_family as i32 {
+            match i32::from((*entry.ifa_addr).sa_family) {
                 libc::AF_INET if a.ipv4.is_none() => {
                     a.ipv4 = host_string(entry.ifa_addr, std::mem::size_of::<libc::sockaddr_in>() as u32);
                     if !entry.ifa_netmask.is_null() {
@@ -691,9 +681,4 @@ unsafe fn host_string(address: *const libc::sockaddr, length: u32) -> Option<Str
         }
         Some(CStr::from_ptr(host.as_ptr()).to_string_lossy().into_owned())
     }
-}
-
-fn ipv4_text(address: u32) -> String {
-    let b = address.to_be_bytes();
-    format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])
 }

@@ -1,6 +1,6 @@
 //! A small, owned view of Core Foundation property lists, and the FFI needed to read them.
 //!
-//! IOKit, the power-source API and a few system calls hand back CF objects. Everything Velm
+//! `IOKit`, the power-source API and a few system calls hand back CF objects. Everything Velm
 //! reads from them is turned into [`Value`] straight away, so no CF object outlives the call.
 
 #![allow(non_upper_case_globals, non_snake_case)]
@@ -106,21 +106,21 @@ pub fn string(text: &str) -> Owned {
 /// A file URL for a path, owned.
 pub fn file_url(path: &str, is_dir: bool) -> Option<Owned> {
     Owned::new(unsafe {
-        CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path.as_ptr(), path.len() as CFIndex, is_dir as u8)
+        CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path.as_ptr(), path.len() as CFIndex, u8::from(is_dir))
     })
 }
 
 /// A new CF number holding a 64-bit integer, owned.
 pub fn number(value: i64) -> Owned {
     unsafe {
-        Owned(CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value as *const i64 as *const c_void))
+        Owned(CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, (&raw const value).cast::<c_void>()))
     }
 }
 
 /// Reads a CF string into Rust.
 ///
 /// # Safety
-/// `s` must be a valid CFString.
+/// `s` must be a valid `CFString`.
 pub unsafe fn read_string(s: CFStringRef) -> String {
     unsafe {
         let len = CFStringGetLength(s);
@@ -171,11 +171,11 @@ impl Value {
             } else if t == CFNumberGetTypeID() {
                 if CFNumberIsFloatType(cf) != 0 {
                     let mut v = 0f64;
-                    CFNumberGetValue(cf, kCFNumberFloat64Type, &mut v as *mut f64 as *mut c_void);
+                    CFNumberGetValue(cf, kCFNumberFloat64Type, (&raw mut v).cast::<c_void>());
                     Value::Float(v)
                 } else {
                     let mut v = 0i64;
-                    CFNumberGetValue(cf, kCFNumberSInt64Type, &mut v as *mut i64 as *mut c_void);
+                    CFNumberGetValue(cf, kCFNumberSInt64Type, (&raw mut v).cast::<c_void>());
                     Value::Int(v)
                 }
             } else if t == CFDictionaryGetTypeID() {
@@ -190,7 +190,7 @@ impl Value {
             } else if t == CFDateGetTypeID() {
                 Value::Date(CFDateGetAbsoluteTime(cf) + CF_EPOCH_OFFSET)
             } else if t == _CFKeyedArchiverUIDGetTypeID() {
-                Value::Uid(_CFKeyedArchiverUIDGetValue(cf) as u64)
+                Value::Uid(u64::from(_CFKeyedArchiverUIDGetValue(cf)))
             } else {
                 Value::Other
             }
@@ -198,34 +198,25 @@ impl Value {
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
-        match self {
-            Value::Dict(d) => d.get(key),
-            _ => None,
-        }
+        self.as_dict()?.get(key)
     }
     pub fn as_dict(&self) -> Option<&Dict> {
-        match self {
-            Value::Dict(d) => Some(d),
-            _ => None,
-        }
+        if let Value::Dict(d) = self { Some(d) } else { None }
+    }
+    pub fn into_dict(self) -> Option<Dict> {
+        if let Value::Dict(d) = self { Some(d) } else { None }
     }
     pub fn as_array(&self) -> Option<&[Value]> {
-        match self {
-            Value::Array(a) => Some(a),
-            _ => None,
-        }
+        if let Value::Array(a) = self { Some(a) } else { None }
     }
     pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
+        if let Value::Str(s) = self { Some(s) } else { None }
     }
     pub fn as_i64(&self) -> Option<i64> {
         match *self {
             Value::Int(i) => Some(i),
             Value::Float(f) if f.is_finite() => Some(f as i64),
-            Value::Bool(b) => Some(b as i64),
+            Value::Bool(b) => Some(i64::from(b)),
             _ => None,
         }
     }
@@ -241,14 +232,14 @@ impl Value {
         match *self {
             Value::Int(i) => Some(i as f64),
             Value::Float(f) => Some(f),
-            Value::Bool(b) => Some(b as i64 as f64),
+            Value::Bool(b) => Some(i64::from(b) as f64),
             _ => None,
         }
     }
     pub fn as_bool(&self) -> Option<bool> {
         match *self {
             Value::Bool(b) => Some(b),
-            Value::Int(i) if i == 0 || i == 1 => Some(i == 1),
+            Value::Int(i @ (0 | 1)) => Some(i == 1),
             _ => None,
         }
     }
@@ -256,10 +247,7 @@ impl Value {
     pub fn data_string(&self) -> Option<String> {
         match self {
             Value::Str(s) => Some(s.clone()),
-            Value::Data(d) => {
-                let end = d.iter().position(|&b| b == 0).unwrap_or(d.len());
-                std::str::from_utf8(&d[..end]).ok().map(str::to_owned)
-            }
+            Value::Data(d) => std::str::from_utf8(d.split(|&b| b == 0).next()?).ok().map(str::to_owned),
             _ => None,
         }
     }
@@ -309,7 +297,7 @@ pub fn cstr(text: &str) -> CString {
 /// assertions, are keyed by number).
 ///
 /// # Safety
-/// `cf` must be a valid CFDictionary.
+/// `cf` must be a valid `CFDictionary`.
 pub unsafe fn dict_pairs(cf: CFTypeRef) -> Vec<(Value, Value)> {
     unsafe {
         if cf.is_null() || CFGetTypeID(cf) != CFDictionaryGetTypeID() {
@@ -356,8 +344,5 @@ pub fn plist_from_bytes(bytes: &[u8]) -> Option<Value> {
 
 /// A property list file, read as a dictionary (what `NSDictionary(contentsOfFile:)` reads).
 pub fn read_plist_dict(path: &str) -> Option<Dict> {
-    match plist_from_bytes(&std::fs::read(path).ok()?)? {
-        Value::Dict(d) => Some(d),
-        _ => None,
-    }
+    plist_from_bytes(&std::fs::read(path).ok()?)?.into_dict()
 }

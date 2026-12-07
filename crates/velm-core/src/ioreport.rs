@@ -1,4 +1,4 @@
-//! Clock speeds and energy from IOReport, the kernel's reporting channels: how long each core
+//! Clock speeds and energy from `IOReport`, the kernel's reporting channels: how long each core
 //! and the GPU spent at each of their speeds, and the energy the chip's power model counts for
 //! its parts. This is what `powermetrics` reads, without the root it asks for. Only some of the
 //! energy channels fill in without root (on an M5 Pro, only the GPU's), so a part's power is
@@ -61,20 +61,21 @@ pub enum ChipPart {
 }
 
 impl ChipPart {
-    /// Its slot in the energy channels' bookkeeping.
-    fn slot(self) -> usize {
-        match self {
-            ChipPart::Cpu => 0,
-            ChipPart::Gpu => 1,
-        }
-    }
-
     fn energy_channel(self) -> &'static str {
         match self {
             ChipPart::Cpu => "CPU Energy",
             ChipPart::Gpu => "GPU Energy",
         }
     }
+}
+
+/// What is known of a part's energy channel: how many readings in a row it has counted nothing
+/// before it ever counted, or that it has counted. One that never fills in without root is not
+/// shown as drawing nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Energy {
+    Silent(u32),
+    Counted,
 }
 
 /// The channels a subscription covers.
@@ -113,11 +114,7 @@ pub struct ChipSampler {
     /// Which table each kind of core and the GPU use, chosen once their state counts are known.
     chosen: HashMap<String, Option<Vec<f64>>>,
     top_is_super: bool,
-    /// Energy channels that have counted something, so a channel that never fills in without
-    /// root is not shown as drawing nothing.
-    counted: [bool; 2],
-    /// Readings in a row each energy channel has counted nothing, before it ever counted.
-    silent: [u32; 2],
+    energy: HashMap<ChipPart, Energy>,
     /// The last reading, handed back once when the channels change and the next delta is a
     /// reading away, so the page's figures don't blink.
     last: Option<ChipReading>,
@@ -135,7 +132,7 @@ impl Default for ChipSampler {
     }
 }
 
-/// The channels of an IOReport dictionary (a sample, a delta or a subscription), borrowed from it.
+/// The channels of an `IOReport` dictionary (a sample, a delta or a subscription), borrowed from it.
 unsafe fn channels_of(dict: CFTypeRef) -> Option<Vec<CFDictionaryRef>> {
     unsafe {
         let key = cf::string("IOReportChannels");
@@ -165,8 +162,7 @@ impl ChipSampler {
             tables: speed_tables(),
             chosen: HashMap::new(),
             top_is_super: sysctl::string("hw.perflevel0.name").is_some_and(|n| n.eq_ignore_ascii_case("super")),
-            counted: [false; 2],
-            silent: [0; 2],
+            energy: HashMap::new(),
             last: None,
             carried: Vec::new(),
         }
@@ -175,8 +171,7 @@ impl ChipSampler {
     /// What a page showing `part` needs: its states, and its energy unless that channel has
     /// been found not to count.
     fn wanted(&self, part: ChipPart) -> Channels {
-        let slot = part.slot();
-        let given_up = part == ChipPart::Cpu && !self.counted[slot] && self.silent[slot] >= SILENT_LIMIT;
+        let given_up = part == ChipPart::Cpu && matches!(self.energy.get(&part), Some(Energy::Silent(n)) if *n >= SILENT_LIMIT);
         let energy = (!given_up).then_some(part);
         Channels { cpu_states: part == ChipPart::Cpu, gpu_states: part == ChipPart::Gpu, energy }
     }
@@ -208,14 +203,14 @@ impl ChipSampler {
                 let sg = subgroup.map(cf::string);
                 let Some(found) = cf::Owned::new(IOReportCopyChannelsInGroup(g.0, sg.as_ref().map_or(std::ptr::null(), |s| s.0), 0, 0, 0)) else { continue };
                 match &merged {
-                    None => merged = cf::Owned::new(CFDictionaryCreateMutableCopy(cf::kCFAllocatorDefault, 0, found.0) as CFTypeRef),
+                    None => merged = cf::Owned::new(CFDictionaryCreateMutableCopy(cf::kCFAllocatorDefault, 0, found.0).cast_const()),
                     Some(m) => IOReportMergeChannels(m.0, found.0, std::ptr::null()),
                 }
             }
             let merged = merged?;
             // Of the energy model's hundreds of channels, only the part's total is wanted.
             let all = channels_of(merged.0)?;
-            let keep = cf::Owned::new(CFArrayCreateMutable(cf::kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks))?;
+            let keep = cf::Owned::new(CFArrayCreateMutable(cf::kCFAllocatorDefault, 0, &raw const kCFTypeArrayCallBacks))?;
             for channel in all {
                 let group = text(IOReportChannelGetGroup(channel));
                 let name = text(IOReportChannelGetChannelName(channel));
@@ -223,10 +218,10 @@ impl ChipSampler {
                     CFArrayAppendValue(keep.0, channel);
                 }
             }
-            cf::CFDictionarySetValue(merged.0 as CFMutableDictionaryRef, cf::string("IOReportChannels").0, keep.0);
+            cf::CFDictionarySetValue(merged.0.cast_mut(), cf::string("IOReportChannels").0, keep.0);
             let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
-            let sub = cf::Owned::new(IOReportCreateSubscription(std::ptr::null(), merged.0 as CFMutableDictionaryRef, &mut subscribed, 0, std::ptr::null()))?;
-            let subscribed = cf::Owned::new(subscribed as CFTypeRef)?;
+            let sub = cf::Owned::new(IOReportCreateSubscription(std::ptr::null(), merged.0.cast_mut(), &raw mut subscribed, 0, std::ptr::null()))?;
+            let subscribed = cf::Owned::new(subscribed.cast_const())?;
             self.subscription = Some((want, sub, subscribed));
         }
         Some(())
@@ -243,7 +238,7 @@ impl ChipSampler {
         let bridge = if narrowed { self.last.take() } else { None };
         self.subscribe(want)?;
         let (_, sub, channels) = self.subscription.as_ref()?;
-        let current = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) })?;
+        let current = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0.cast_mut(), std::ptr::null()) })?;
         let previous = self.previous.replace((current, now));
         let Some((before, then)) = previous else {
             // A new count: nothing carried belongs to it.
@@ -278,15 +273,16 @@ impl ChipSampler {
                 let format = IOReportChannelGetFormat(channel);
                 if group == ENERGY && format == SIMPLE {
                     let joules = IOReportSimpleGetIntegerValue(channel, 0) as f64 * joules_per(&text(IOReportChannelGetUnitLabel(channel)));
-                    let slot = if name == "CPU Energy" { 0 } else { 1 };
+                    let part = if name == ChipPart::Cpu.energy_channel() { ChipPart::Cpu } else { ChipPart::Gpu };
+                    let energy = self.energy.entry(part).or_insert(Energy::Silent(0));
                     if joules > 0.0 {
-                        self.counted[slot] = true;
-                    } else if !self.counted[slot] {
-                        self.silent[slot] += 1;
+                        *energy = Energy::Counted;
+                    } else if let Energy::Silent(n) = energy {
+                        *n += 1;
                     }
-                    if self.counted[slot] {
+                    if *energy == Energy::Counted {
                         let watts = Some((joules / seconds).max(0.0));
-                        if slot == 0 { reading.cpu_power = watts } else { reading.gpu_power = watts }
+                        if part == ChipPart::Cpu { reading.cpu_power = watts } else { reading.gpu_power = watts }
                     }
                     continue;
                 }
@@ -384,7 +380,7 @@ fn active(states: &[(String, f64)]) -> impl Iterator<Item = f64> + '_ {
 /// milliseconds from either side of it; past this, its counts are not of this reading.
 pub const COVERAGE_SLACK: f64 = 0.1;
 
-/// One core's time over a reading, from its channel's states (name, counts) in IOReport's order,
+/// One core's time over a reading, from its channel's states (name, counts) in `IOReport`'s order,
 /// slowest speed first: the shares running and powered down, and with its speed table
 /// (megahertz, slowest first) its clock while running. With `expected`, the counts the time that
 /// passed comes to, a channel whose states sum to more than `COVERAGE_SLACK` away from it gives
@@ -402,7 +398,7 @@ pub fn core_residency(states: &[(String, f64)], table: Option<&[f64]>, expected:
     Some(CoreResidency { active: running / whole, down: down / whole, mhz: weighted.filter(|_| running > 0.0).map(|w| w / running), span: 0.0 })
 }
 
-/// A state channel's states as IOReport lists them: each name with its counts.
+/// A state channel's states as `IOReport` lists them: each name with its counts.
 pub type States = Vec<(String, f64)>;
 
 /// The most readings a core's counts are carried over while they fall short.
@@ -500,7 +496,7 @@ pub fn decode_table(name: &str, bytes: &[u8]) -> Vec<f64> {
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64 / per_mhz)
+        .map(|c| f64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]])) / per_mhz)
         .filter(|&mhz| mhz > 0.0)
         .collect()
 }
@@ -513,7 +509,7 @@ fn speed_tables() -> HashMap<String, Vec<f64>> {
         if !is_pmgr {
             return;
         }
-        for (key, value) in ioreg::properties(entry).iter() {
+        for (key, value) in &ioreg::properties(entry) {
             if let (true, Value::Data(bytes)) = (key.starts_with("voltage-states"), value) {
                 tables.insert(key.clone(), decode_table(key, bytes));
             }
@@ -533,7 +529,7 @@ impl ChipSampler {
             return (cores, gpu);
         }
         let Some((_, sub, channels)) = self.subscription.as_ref() else { return (cores, gpu) };
-        let Some(sample) = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, std::ptr::null()) }) else { return (cores, gpu) };
+        let Some(sample) = cf::Owned::new(unsafe { IOReportCreateSamples(sub.0, channels.0.cast_mut(), std::ptr::null()) }) else { return (cores, gpu) };
         unsafe {
             let Some(list) = channels_of(sample.0) else { return (cores, gpu) };
             for channel in list {
@@ -572,12 +568,12 @@ mod tests {
         assert_eq!(chip.wanted(ChipPart::Cpu), Channels { cpu_states: true, gpu_states: false, energy: Some(ChipPart::Cpu) });
         assert_eq!(chip.wanted(ChipPart::Gpu), Channels { cpu_states: false, gpu_states: true, energy: Some(ChipPart::Gpu) });
         // Five readings of nothing: the CPU's channel can't count here, and is no longer read.
-        chip.silent = [SILENT_LIMIT, SILENT_LIMIT];
+        chip.energy = HashMap::from([(ChipPart::Cpu, Energy::Silent(SILENT_LIMIT)), (ChipPart::Gpu, Energy::Silent(SILENT_LIMIT))]);
         assert_eq!(chip.wanted(ChipPart::Cpu).energy, None);
         // A GPU at rest counts nothing too, honestly: its channel is always read.
         assert_eq!(chip.wanted(ChipPart::Gpu).energy, Some(ChipPart::Gpu));
         // A channel that has counted once is never given up.
-        chip.counted[0] = true;
+        chip.energy.insert(ChipPart::Cpu, Energy::Counted);
         assert_eq!(chip.wanted(ChipPart::Cpu).energy, Some(ChipPart::Cpu));
     }
 }

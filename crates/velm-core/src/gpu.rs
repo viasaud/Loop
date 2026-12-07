@@ -1,4 +1,4 @@
-//! The graphics processor: what the driver says about its memory, and how IOReport's counts of
+//! The graphics processor: what the driver says about its memory, and how `IOReport`'s counts of
 //! its states become a sample's clock, powered-on time and limits.
 //!
 //! How busy the GPU is comes from neither: it is the processes' own GPU time, summed by the
@@ -33,7 +33,7 @@ impl GpuSampler {
     }
 }
 
-/// A sample's GPU states from IOReport's residencies, each a count of ticks, `ticks_per_second`
+/// A sample's GPU states from `IOReport`'s residencies, each a count of ticks, `ticks_per_second`
 /// of them a second (the channel's unit, "24Mticks"). The sample's length is the ticks it
 /// counted, which time it exactly; `seconds`, the caller's clock, only stands in when the unit
 /// can't be read. The states:
@@ -41,7 +41,7 @@ impl GpuSampler {
 /// - `speeds`: the power manager's speed table, megahertz from slowest, one per state above OFF
 ///   (a table shorter than the states puts the last states at its top speed);
 /// - `controller`: the power controller's states (`PWRCTRL`), why the clock is where it is;
-/// - `thermal`: the clock cap the thermal controller set (`GPU_CLTM`), "NO_CLTM" when none.
+/// - `thermal`: the clock cap the thermal controller set (`GPU_CLTM`), "`NO_CLTM`" when none.
 ///
 /// Speeds that share a megahertz figure are counted as one.
 pub fn states(seconds: f64, ticks_per_second: Option<f64>, performance: &[(String, f64)], speeds: &[f64], controller: &[(String, f64)], thermal: &[(String, f64)]) -> Option<GpuStates> {

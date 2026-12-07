@@ -6,7 +6,7 @@ use crate::sys::Date;
 const DECIMALS: [usize; 5] = [0, 0, 1, 2, 2];
 
 fn fixed(value: f64, decimals: usize) -> String {
-    format!("{:.*}", decimals, value)
+    format!("{value:.decimals$}")
 }
 
 /// Memory-style sizes (binary, 1024-based), with Activity Monitor's precision: whole kilobytes,
@@ -20,77 +20,104 @@ pub fn bytes_f(value: f64) -> String {
     scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"])
 }
 
-/// A fixed capacity such as installed memory: a round number is shown round ("24 GB").
-pub fn capacity(value: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB", "PB"];
-    let mut v = value as f64;
-    let mut i = 0;
-    while v >= 1000.0 && i < units.len() - 1 {
-        v /= 1024.0;
+const SIZE_UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+
+/// `value` divided by `base` until it is under 1000 (or the units run out), with its unit's
+/// place in `SIZE_UNITS` and name.
+fn shrink(value: u64, base: f64) -> (f64, usize, &'static str) {
+    let (mut v, mut i) = (value as f64, 0);
+    while v >= 1000.0 && i < SIZE_UNITS.len() - 1 {
+        v /= base;
         i += 1;
     }
-    format!("{} {}", trimmed(v), units[i])
+    (v, i, SIZE_UNITS.get(i).copied().unwrap_or_default())
+}
+
+/// A fixed capacity such as installed memory: a round number is shown round ("24 GB").
+pub fn capacity(value: u64) -> String {
+    let (v, _, unit) = shrink(value, 1024.0);
+    format!("{} {unit}", trimmed(v))
 }
 
 /// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
 pub fn storage(value: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB", "PB"];
-    let mut v = value as f64;
-    let mut i = 0;
-    while v >= 1000.0 && i < units.len() - 1 {
-        v /= 1000.0;
-        i += 1;
+    let (v, i, unit) = shrink(value, 1000.0);
+    if i >= 4 { format!("{v:.2} {unit}") } else { format!("{} {unit}", v.round()) }
+}
+
+/// How a rate is counted: bytes a second in steps of 1024, or bits a second (Mbps), the way
+/// internet plans are sold, in steps of 1000.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RateUnit {
+    Bytes,
+    Bits,
+}
+
+impl RateUnit {
+    /// Units from the smallest, and what a byte a second is worth in the first.
+    fn units(self) -> [&'static str; 5] {
+        match self {
+            RateUnit::Bytes => ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"],
+            RateUnit::Bits => ["bps", "Kbps", "Mbps", "Gbps", "Tbps"],
+        }
     }
-    if i >= 4 {
-        return format!("{:.2} {}", v, units[i]);
+
+    fn factor_base(self) -> (f64, f64) {
+        match self {
+            RateUnit::Bytes => (1.0, 1024.0),
+            RateUnit::Bits => (8.0, 1000.0),
+        }
     }
-    format!("{} {}", v.round() as i64, units[i])
+
+    /// A rate given in bytes a second, in this unit. Never bytes: under a kilobyte a second is
+    /// said as "<1 KB/s", so one row never mixes units; nothing at all is "0 KB/s".
+    fn text(self, bytes_per_second: f64) -> String {
+        let (factor, base) = self.factor_base();
+        let first = self.units().get(1).copied().unwrap_or_default();
+        if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
+            return format!("0 {first}");
+        }
+        let value = bytes_per_second * factor;
+        if value < base {
+            return format!("<1 {first}");
+        }
+        scaled(value, base, &self.units())
+    }
+
+    /// Two rates and their total, all three in the unit the total calls for. The total is the
+    /// sum rounded, as `text` would write it, so it never reads above a peak of the same moment;
+    /// the parts are rounded to add up to it, the step left over going to the part nearest the
+    /// next.
+    fn parts(self, first: f64, second: f64) -> (String, String, String) {
+        let (factor, base) = self.factor_base();
+        let units = self.units();
+        let clean = |v: f64| if v.is_finite() { v.max(0.0) * factor } else { 0.0 };
+        let (a, b) = (clean(first), clean(second));
+        let (i, divisor) = unit_step(a + b, base, units.len());
+        let scale = 10f64.powi(DECIMALS[i] as i32);
+        // In steps of the last digit shown.
+        let (sa, sb) = (a / divisor * scale, b / divisor * scale);
+        let total = (sa + sb).round();
+        let (mut ra, mut rb) = (sa.floor(), sb.floor());
+        let left = total - ra - rb;
+        if left >= 1.0 {
+            if sa.fract() >= sb.fract() { ra += 1.0 } else { rb += 1.0 }
+        }
+        if left >= 2.0 {
+            if sa.fract() >= sb.fract() { rb += 1.0 } else { ra += 1.0 }
+        }
+        let text = |v: f64| format!("{} {}", fixed(v / scale, DECIMALS[i]), units[i]);
+        (text(total), text(ra), text(rb))
+    }
 }
 
 /// Transfer rate in bytes per second.
 pub fn rate(bytes_per_second: f64) -> String {
-    // Never bytes: under a kilobyte a second is said as that, so one row never mixes units.
-    rate_in(bytes_per_second, 1.0, 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"], "KB/s")
+    RateUnit::Bytes.text(bytes_per_second)
 }
 
-/// A rate given in bytes a second, taken as `factor` of the unit counted in steps of `base`;
-/// nothing is "0", under one of the first unit above bytes "<1".
-fn rate_in(bytes_per_second: f64, factor: f64, base: f64, units: &[&str; 5], first: &str) -> String {
-    if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
-        return format!("0 {first}");
-    }
-    let value = bytes_per_second * factor;
-    if value < base {
-        return format!("<1 {first}");
-    }
-    scaled(value, base, units)
-}
-
-/// Two rates and their total, all three in the unit the total calls for. The total is the sum
-/// rounded, as `rate` would write it, so it never reads above a peak of the same moment; the
-/// parts are rounded to add up to it, the step left over going to the part nearest the next.
 pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
-    parts(first, second, 1.0, 1024.0, &["B/s", "KB/s", "MB/s", "GB/s", "TB/s"])
-}
-
-fn parts(first: f64, second: f64, factor: f64, base: f64, units: &[&str; 5]) -> (String, String, String) {
-    let clean = |v: f64| if v.is_finite() { v.max(0.0) * factor } else { 0.0 };
-    let (a, b) = (clean(first), clean(second));
-    let (i, divisor) = unit_step(a + b, base, units.len());
-    let scale = 10f64.powi(DECIMALS[i] as i32);
-    // In steps of the last digit shown.
-    let (sa, sb) = (a / divisor * scale, b / divisor * scale);
-    let total = (sa + sb).round();
-    let (mut ra, mut rb) = (sa.floor(), sb.floor());
-    let mut left = total - ra - rb;
-    for first_gets in if sa.fract() >= sb.fract() { [true, false] } else { [false, true] } {
-        if left >= 1.0 {
-            if first_gets { ra += 1.0 } else { rb += 1.0 }
-            left -= 1.0;
-        }
-    }
-    let text = |v: f64| format!("{} {}", fixed(v / scale, DECIMALS[i]), units[i]);
-    (text(total), text(ra), text(rb))
+    RateUnit::Bytes.parts(first, second)
 }
 
 static NETWORK_BITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -104,19 +131,18 @@ pub fn network_bits() -> bool {
     NETWORK_BITS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-const BIT_UNITS: [&str; 5] = ["bps", "Kbps", "Mbps", "Gbps", "Tbps"];
+fn network_unit() -> RateUnit {
+    if network_bits() { RateUnit::Bits } else { RateUnit::Bytes }
+}
 
 /// A network rate, given in bytes a second, in the unit chosen for the network.
 pub fn net_rate(bytes_per_second: f64) -> String {
-    if !network_bits() {
-        return rate(bytes_per_second);
-    }
-    rate_in(bytes_per_second, 8.0, 1000.0, &BIT_UNITS, "Kbps")
+    network_unit().text(bytes_per_second)
 }
 
 /// `rate_parts` for the network, in the unit chosen for it.
 pub fn net_rate_parts(first: f64, second: f64) -> (String, String, String) {
-    if network_bits() { parts(first, second, 8.0, 1000.0, &BIT_UNITS) } else { rate_parts(first, second) }
+    network_unit().parts(first, second)
 }
 
 /// The unit a figure is shown in and what to divide it by: it steps up a unit before a figure
@@ -144,11 +170,11 @@ fn scaled(value: f64, base: f64, units: &[&str]) -> String {
 /// Up to three significant figures with no trailing zeros: 24, 9.5, 1.37.
 pub fn trimmed(value: f64) -> String {
     let mut text = if value >= 100.0 {
-        format!("{:.0}", value)
+        format!("{value:.0}")
     } else if value >= 10.0 {
-        format!("{:.1}", value)
+        format!("{value:.1}")
     } else {
-        format!("{:.2}", value)
+        format!("{value:.2}")
     };
     if text.contains('.') {
         while text.ends_with('0') {
@@ -166,7 +192,7 @@ pub fn percent(fraction: f64) -> String {
     if !fraction.is_finite() {
         return "—".into();
     }
-    format!("{}%", (fraction * 100.0).round() as i64)
+    format!("{}%", whole(fraction * 100.0))
 }
 
 /// CPU usage where 100 means one full core.
@@ -178,26 +204,28 @@ pub fn cpu(percent_of_core: f64) -> String {
         return "0.0%".into();
     }
     if percent_of_core < 100.0 {
-        return format!("{:.1}%", percent_of_core);
+        return format!("{percent_of_core:.1}%");
     }
-    format!("{:.0}%", percent_of_core)
+    format!("{percent_of_core:.0}%")
 }
 
 /// When something happened, the same way everywhere: the clock time to the second today, and
 /// the full date before it (2026-11-29 20:31:05). Never "yesterday" or a weekday.
 pub fn when(date: Date, now: Date) -> String {
-    if crate::time::same_day(date, now) {
-        return crate::time::format(date, "%H:%M:%S");
-    }
-    crate::time::format(date, "%Y-%m-%d %H:%M:%S")
+    stamp(date, now, "%H:%M:%S")
 }
 
 /// The same, to the minute, for times that are only known to the minute.
 pub fn when_minute(date: Date, now: Date) -> String {
+    stamp(date, now, "%H:%M")
+}
+
+fn stamp(date: Date, now: Date, clock: &str) -> String {
     if crate::time::same_day(date, now) {
-        return crate::time::format(date, "%H:%M");
+        crate::time::format(date, clock)
+    } else {
+        crate::time::format(date, &format!("%Y-%m-%d {clock}"))
     }
-    crate::time::format(date, "%Y-%m-%d %H:%M")
 }
 
 pub fn duration(seconds: f64) -> String {
@@ -229,7 +257,7 @@ pub fn cpu_time(seconds: f64) -> String {
     if h > 0 {
         return format!("{}:{:02}:{:02}", h, m, s as i64);
     }
-    format!("{}:{:05.2}", m, s)
+    format!("{m}:{s:05.2}")
 }
 
 pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
@@ -237,9 +265,9 @@ pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
         return "—".into();
     }
     if fahrenheit {
-        return format!("{}°F", (celsius * 9.0 / 5.0 + 32.0).round() as i64);
+        return format!("{}°F", whole(celsius * 9.0 / 5.0 + 32.0));
     }
-    format!("{}°C", celsius.round() as i64)
+    format!("{}°C", whole(celsius))
 }
 
 /// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
@@ -262,7 +290,7 @@ pub fn power(watts: f64) -> String {
     }
     let w = watts.max(0.0);
     // 9.996 W prints as "10.0 W", never as "10.00 W".
-    if (w * 100.0).round() / 100.0 < 10.0 { format!("{:.2} W", w) } else { format!("{:.1} W", w) }
+    if (w * 100.0).round() / 100.0 < 10.0 { format!("{w:.2} W") } else { format!("{w:.1} W") }
 }
 
 /// A clock speed: gigahertz to two decimals from 1 GHz up, whole megahertz below.
@@ -270,7 +298,7 @@ pub fn clock(mhz: f64) -> String {
     if !mhz.is_finite() || mhz <= 0.0 {
         return "—".into();
     }
-    if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", mhz.round() as i64) }
+    if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", whole(mhz)) }
 }
 
 /// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
@@ -280,7 +308,7 @@ pub fn energy(joules: f64) -> String {
         return "—".into();
     }
     let wh = joules.max(0.0) / 3600.0;
-    if (wh * 100.0).round() / 100.0 < 10.0 { format!("{:.2} Wh", wh) } else { format!("{:.1} Wh", wh) }
+    if (wh * 100.0).round() / 100.0 < 10.0 { format!("{wh:.2} Wh") } else { format!("{wh:.1} Wh") }
 }
 
 /// Energy in watt-hours from whole nanojoules, to the precision a week of one app's use has:

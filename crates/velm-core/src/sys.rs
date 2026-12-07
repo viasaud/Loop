@@ -22,12 +22,12 @@ pub const DISTANT_PAST: Date = -62_135_596_800.0;
 // MARK: - sysctl
 
 pub mod sysctl {
-    use super::*;
+    use super::{cf, c_void, c_int, errno};
 
     /// A number of four or eight bytes (the kernel's `int` or `long`), widened.
     pub fn int(name: &str) -> Option<i64> {
         let (value, size) = read(name, 0i64)?;
-        Some(if size == 4 { value as i32 as i64 } else { value })
+        Some(if size == 4 { i64::from(value as i32) } else { value })
     }
 
     pub fn string(name: &str) -> Option<String> {
@@ -40,11 +40,11 @@ pub mod sysctl {
         let c = cf::cstr(name);
         let mut size = 0usize;
         unsafe {
-            if libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+            if libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), &raw mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
                 return None;
             }
             let mut buf = vec![0u8; size];
-            if libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) != 0 {
+            if libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr().cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0) != 0 {
                 return None;
             }
             buf.truncate(size);
@@ -63,7 +63,7 @@ pub mod sysctl {
         let mut value = initial;
         let mut size = std::mem::size_of::<T>();
         let r = unsafe {
-            libc::sysctlbyname(c.as_ptr(), &mut value as *mut T as *mut c_void, &mut size, std::ptr::null_mut(), 0)
+            libc::sysctlbyname(c.as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0)
         };
         if r == 0 { Some((value, size)) } else { None }
     }
@@ -76,13 +76,13 @@ pub mod sysctl {
         for _ in 0..4 {
             let mut size = 0usize;
             let mut buf = unsafe {
-                if libc::sysctl(ptr, len, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+                if libc::sysctl(ptr, len, std::ptr::null_mut(), &raw mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
                     return None;
                 }
                 vec![0u8; size + headroom]
             };
             size = buf.len();
-            if unsafe { libc::sysctl(ptr, len, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) } == 0 {
+            if unsafe { libc::sysctl(ptr, len, buf.as_mut_ptr().cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0) } == 0 {
                 buf.truncate(size);
                 return Some(buf);
             }
@@ -97,7 +97,7 @@ pub mod sysctl {
 
 /// `N` bytes of `buf` from `at`, for `u32::from_le_bytes(sys::rd(b, at))` and the like.
 pub fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
-    buf[at..at + N].try_into().unwrap()
+    buf.get(at..at + N).and_then(|b| b.try_into().ok()).unwrap_or([0; N])
 }
 
 // MARK: - I/O Registry
@@ -140,19 +140,16 @@ unsafe extern "C" {
 }
 
 pub mod ioreg {
-    use super::*;
+    use super::{io_object_t, Dict, CFMutableDictionaryRef, IORegistryEntryCreateCFProperties, cf, KERN_SUCCESS, Value, IORegistryEntryCreateCFProperty, IOServiceMatching, IOServiceGetMatchingServices, kIOMainPortDefault, IOIteratorNext, IOObjectRelease, IORegistryEntryGetChildIterator, IOServiceGetMatchingService, IORegistryEntryFromPath};
 
     /// All properties of a registry entry.
     pub fn properties(entry: io_object_t) -> Dict {
         let mut props: CFMutableDictionaryRef = std::ptr::null_mut();
         unsafe {
-            if IORegistryEntryCreateCFProperties(entry, &mut props, cf::kCFAllocatorDefault, 0) != KERN_SUCCESS {
+            if IORegistryEntryCreateCFProperties(entry, &raw mut props, cf::kCFAllocatorDefault, 0) != KERN_SUCCESS {
                 return Dict::new();
             }
-            match cf::Owned::new(props as CFTypeRef).map(|o| o.value()) {
-                Some(Value::Dict(d)) => d,
-                _ => Dict::new(),
-            }
+            cf::Owned::new(props.cast_const()).and_then(|o| o.value().into_dict()).unwrap_or_default()
         }
     }
 
@@ -163,14 +160,14 @@ pub mod ioreg {
         }
     }
 
-    /// Visits every service matching an IOKit class name.
+    /// Visits every service matching an `IOKit` class name.
     pub fn for_each(class_name: &str, body: impl FnMut(io_object_t)) {
         let c = cf::cstr(class_name);
         unsafe {
             // The matching dictionary is consumed by the call.
             let matching = IOServiceMatching(c.as_ptr());
             let mut iter: io_object_t = 0;
-            if matching.is_null() || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &mut iter) != KERN_SUCCESS {
+            if matching.is_null() || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &raw mut iter) != KERN_SUCCESS {
                 return;
             }
             drain(iter, body);
@@ -190,12 +187,12 @@ pub mod ioreg {
         }
     }
 
-    /// Visits each child of an entry in a plane ("IOService", "IODeviceTree").
+    /// Visits each child of an entry in a plane ("`IOService`", "`IODeviceTree`").
     pub fn for_each_child(entry: io_object_t, plane: &str, body: impl FnMut(io_object_t)) {
         let p = cf::cstr(plane);
         unsafe {
             let mut iter: io_object_t = 0;
-            if IORegistryEntryGetChildIterator(entry, p.as_ptr(), &mut iter) != KERN_SUCCESS {
+            if IORegistryEntryGetChildIterator(entry, p.as_ptr(), &raw mut iter) != KERN_SUCCESS {
                 return;
             }
             drain(iter, body);
@@ -401,22 +398,22 @@ fn spawn_piped(path: &str, args: &[&str]) -> Option<(libc::pid_t, Fd)> {
 
         let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
         let mut attributes: libc::posix_spawnattr_t = std::ptr::null_mut();
-        libc::posix_spawn_file_actions_init(&mut actions);
-        libc::posix_spawnattr_init(&mut attributes);
+        libc::posix_spawn_file_actions_init(&raw mut actions);
+        libc::posix_spawnattr_init(&raw mut attributes);
         let devnull = cf::cstr("/dev/null");
-        libc::posix_spawn_file_actions_addopen(&mut actions, 0, devnull.as_ptr(), libc::O_RDONLY, 0);
-        libc::posix_spawn_file_actions_adddup2(&mut actions, write_end, 1);
-        libc::posix_spawn_file_actions_addopen(&mut actions, 2, devnull.as_ptr(), libc::O_WRONLY, 0);
-        libc::posix_spawnattr_setflags(&mut attributes, 0x4000 /* POSIX_SPAWN_CLOEXEC_DEFAULT */);
+        libc::posix_spawn_file_actions_addopen(&raw mut actions, 0, devnull.as_ptr(), libc::O_RDONLY, 0);
+        libc::posix_spawn_file_actions_adddup2(&raw mut actions, write_end, 1);
+        libc::posix_spawn_file_actions_addopen(&raw mut actions, 2, devnull.as_ptr(), libc::O_WRONLY, 0);
+        libc::posix_spawnattr_setflags(&raw mut attributes, 0x4000 /* POSIX_SPAWN_CLOEXEC_DEFAULT */);
 
         let path_c = cf::cstr(path);
         let owned: Vec<std::ffi::CString> = std::iter::once(path).chain(args.iter().copied()).map(cf::cstr).collect();
-        let mut argv: Vec<*mut c_char> = owned.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+        let mut argv: Vec<*mut c_char> = owned.iter().map(|s| s.as_ptr().cast_mut()).collect();
         argv.push(std::ptr::null_mut());
         let mut pid: libc::pid_t = 0;
-        let spawned = libc::posix_spawn(&mut pid, path_c.as_ptr(), &actions, &attributes, argv.as_ptr(), *_NSGetEnviron());
-        libc::posix_spawn_file_actions_destroy(&mut actions);
-        libc::posix_spawnattr_destroy(&mut attributes);
+        let spawned = libc::posix_spawn(&raw mut pid, path_c.as_ptr(), &raw const actions, &raw const attributes, argv.as_ptr(), *_NSGetEnviron());
+        libc::posix_spawn_file_actions_destroy(&raw mut actions);
+        libc::posix_spawnattr_destroy(&raw mut attributes);
         libc::close(write_end);
         (spawned == 0).then_some((pid, read_end))
     }
@@ -432,7 +429,7 @@ impl Child {
     /// Milliseconds left until the deadline, rounded up, for `poll`; 0 once it has passed.
     fn remaining(&self) -> c_int {
         let now = Instant::now();
-        if now >= self.deadline { 0 } else { ((self.deadline - now).as_millis() as i64 + 1).min(i32::MAX as i64) as c_int }
+        if now >= self.deadline { 0 } else { ((self.deadline - now).as_millis() as i64 + 1).min(i64::from(i32::MAX)) as c_int }
     }
 
     /// Stops the tool and collects it: it ran past its deadline.
@@ -440,7 +437,7 @@ impl Child {
         unsafe {
             libc::kill(self.pid, libc::SIGKILL);
             let mut status = 0;
-            while libc::waitpid(self.pid, &mut status, 0) == -1 && errno() == libc::EINTR {}
+            while libc::waitpid(self.pid, &raw mut status, 0) == -1 && errno() == libc::EINTR {}
         }
     }
 
@@ -452,7 +449,7 @@ impl Child {
         loop {
             let mut fd = libc::pollfd { fd: pipe.0, events: libc::POLLIN, revents: 0 };
             let wait = self.remaining();
-            let ready = if wait > 0 { unsafe { libc::poll(&mut fd, 1, wait) } } else { 0 };
+            let ready = if wait > 0 { unsafe { libc::poll(&raw mut fd, 1, wait) } } else { 0 };
             if ready < 0 && errno() == libc::EINTR {
                 continue;
             }
@@ -460,7 +457,7 @@ impl Child {
                 self.abandon();
                 return None;
             }
-            let count = unsafe { libc::read(pipe.0, chunk.as_mut_ptr() as *mut c_void, chunk.len()) };
+            let count = unsafe { libc::read(pipe.0, chunk.as_mut_ptr().cast::<c_void>(), chunk.len()) };
             if count < 0 && errno() == libc::EINTR {
                 continue;
             }
@@ -476,7 +473,7 @@ impl Child {
     fn exited(&self) -> bool {
         let mut status = 0;
         loop {
-            let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
+            let result = unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) };
             if result == self.pid {
                 return status & 0x7f == 0;
             }
@@ -552,7 +549,7 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
 /// A random (version 4) UUID, in capitals as Foundation writes it.
 pub fn new_uuid() -> String {
     let mut b = [0u8; 16];
-    unsafe { libc::arc4random_buf(b.as_mut_ptr() as *mut c_void, 16) };
+    unsafe { libc::arc4random_buf(b.as_mut_ptr().cast::<c_void>(), 16) };
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     uuid_text(&b)

@@ -2,7 +2,7 @@
 
 use velm_core::link::{PageId, VelmLink};
 use velm_core::gputime;
-use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord};
+use velm_core::history::{self, HistoryStore, Keep, MetricKey, MinuteRecord};
 use velm_core::sys;
 use std::collections::HashMap;
 
@@ -75,22 +75,22 @@ fn store_drops_records_older_than_retention() {
 fn series_thins_without_losing_the_peak() {
     let now = (sys::now() / 60.0).floor() * 60.0;
     let mut records: Vec<MinuteRecord> =
-        (0..1000).map(|i| MinuteRecord::new(now - (1000 - i) as f64 * 60.0, &[0.2; MinuteRecord::FIELD_COUNT])).collect();
+        (0..1000).map(|i| MinuteRecord::new(now - f64::from(1000 - i) * 60.0, &[0.2; MinuteRecord::FIELD_COUNT])).collect();
     // One minute far above the rest, in the middle of a long stretch.
     records[517] = MinuteRecord::new(records[517].timestamp, &[0.9; MinuteRecord::FIELD_COUNT]);
     let since = now - 1000.0 * 60.0;
-    let series = history::series(&records, MetricKey::Cpu, since, 100, false);
+    let series = history::series(&records, MetricKey::Cpu, since, 100, Keep::Highest);
     assert!(series.len() <= 101 && series.len() >= 90, "{}", series.len());
     // The spike survives thinning, at the minute it happened.
     let top = series.iter().copied().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
     assert!((top.value - 0.9).abs() < 0.0001);
     assert_eq!(top.date, records[517].timestamp + 30.0);
-    assert!(history::series(&records, MetricKey::Cpu, now + 60.0, 400, false).is_empty());
+    assert_eq!(history::series(&records, MetricKey::Cpu, now + 60.0, 400, Keep::Highest), [] as [velm_core::history::TimedValue; 0]);
 }
 
 #[test]
 fn a_window_is_found_without_reading_the_whole_history() {
-    let records: Vec<MinuteRecord> = (0..10).map(|i| MinuteRecord::new(i as f64 * 60.0 + 600.0, &[])).collect();
+    let records: Vec<MinuteRecord> = (0..10).map(|i| MinuteRecord::new(f64::from(i) * 60.0 + 600.0, &[])).collect();
     assert_eq!(history::first_index(&records, 0.0), 0);
     assert_eq!(history::first_index(&records, 600.0), 0);
     assert_eq!(history::first_index(&records, 601.0), 1);
@@ -130,18 +130,18 @@ fn only_one_store_writes_a_file() {
     let path = temp("one.velm");
     let start = (sys::now() / 60.0).floor() * 60.0 - 600.0;
     let first = HistoryStore::new(Some(path.clone()), 30, false);
-    assert!(first.is_writable);
+    assert!(first.is_writable());
     first.add(start, &cpu(0.5));
     first.flush();
     // A second copy of Velm reads the history but leaves the file to the first.
     let second = HistoryStore::new(Some(path.clone()), 30, false);
-    assert!(!second.is_writable);
+    assert!(!second.is_writable());
     assert_eq!(second.snapshot().len(), 1);
     second.add(start + 120.0, &cpu(0.9));
     second.flush();
     assert_eq!(second.snapshot().len(), 2);
     assert_eq!(std::fs::read(&path).unwrap().len(), history::HEADER_SIZE + MinuteRecord::BYTE_SIZE);
-    assert!(!HistoryStore::new(None, 30, false).is_writable);
+    assert!(!HistoryStore::new(None, 30, false).is_writable());
     drop(first);
     remove(&path);
 }
@@ -168,9 +168,8 @@ fn a_torn_tail_is_repaired() {
 }
 
 #[test]
-fn every_metric_fits_in_a_record() {
-    assert!(MetricKey::ALL.len() <= MinuteRecord::CAPACITY);
-    // Missing readings compare equal, so two records read from the same file are equal.
+fn missing_readings_compare_equal() {
+
     assert_eq!(MinuteRecord::new(60.0, &[f32::NAN, 1.0]), MinuteRecord::new(60.0, &[f32::NAN, 1.0]));
     assert_ne!(MinuteRecord::new(60.0, &[0.0, 1.0]), MinuteRecord::new(60.0, &[f32::NAN, 1.0]));
 }

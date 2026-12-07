@@ -86,70 +86,63 @@ impl ProcessQuery {
         self.terms.iter().any(|t| matches!(t, Term::Text(_) | Term::Pid(_) | Term::User(_) | Term::Port(_)))
     }
 
-    /// `identity_only` tests just the terms that can single out a process, for deciding which of
-    /// an app's processes a filter is about. `figures_only` is the other half.
-    pub fn matches(&self, s: &QuerySubject, identity_only: bool, figures_only: bool) -> bool {
-        for term in &self.terms {
-            let is_figure = matches!(term, Term::Compare(..) | Term::Flag(..));
-            if (identity_only && is_figure) || (figures_only && !is_figure) {
-                continue;
+    /// Whether `s` passes the terms `scope` selects.
+    pub fn matches(&self, s: &QuerySubject, scope: Scope) -> bool {
+        self.terms.iter().filter(|t| scope.includes(t)).all(|t| term_holds(t, s))
+    }
+}
+
+/// Which of a filter's terms a test takes into account: all of them, only those that can
+/// single out a process (to decide which of an app's processes the filter is about), or only
+/// the figures and states, which describe the app as a whole.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Identity,
+    Figures,
+}
+
+impl Scope {
+    fn includes(self, term: &Term) -> bool {
+        let is_figure = matches!(term, Term::Compare(..) | Term::Flag(..));
+        match self {
+            Scope::All => true,
+            Scope::Identity => !is_figure,
+            Scope::Figures => is_figure,
+        }
+    }
+}
+
+fn term_holds(term: &Term, s: &QuerySubject) -> bool {
+    match term {
+        Term::Text(text) => text_matches(text, s),
+        Term::Compare(field, cmp, value) => {
+            let actual = match field {
+                Field::Cpu => s.cpu,
+                Field::Memory => s.memory as f64,
+                Field::Power => s.power,
+                Field::Network => s.network,
+                Field::Disk => s.disk,
+            };
+            // A figure macOS keeps to itself is unknown, not zero: it is neither above nor
+            // below anything.
+            if s.is_restricted && matches!(field, Field::Power | Field::Disk) {
+                return false;
             }
-            match term {
-                Term::Text(text) => {
-                    if !text_matches(text, s) {
-                        return false;
-                    }
-                }
-                Term::Compare(field, cmp, value) => {
-                    let actual = match field {
-                        Field::Cpu => s.cpu,
-                        Field::Memory => s.memory as f64,
-                        Field::Power => s.power,
-                        Field::Network => s.network,
-                        Field::Disk => s.disk,
-                    };
-                    // A figure macOS keeps to itself is unknown, not zero: it is neither above
-                    // nor below anything.
-                    if s.is_restricted && matches!(field, Field::Power | Field::Disk) {
-                        return false;
-                    }
-                    let holds = match cmp {
-                        Comparison::Greater => actual > *value,
-                        Comparison::Less => actual < *value,
-                        Comparison::GreaterOrEqual => actual >= *value,
-                        Comparison::LessOrEqual => actual <= *value,
-                    };
-                    if !holds {
-                        return false;
-                    }
-                }
-                Term::Pid(pid) => {
-                    if !s.pids.contains(pid) {
-                        return false;
-                    }
-                }
-                Term::User(user) => {
-                    if !s.users.iter().any(|u| u.to_lowercase() == *user) {
-                        return false;
-                    }
-                }
-                Term::Port(port) => {
-                    if !s.ports.contains(port) {
-                        return false;
-                    }
-                }
-                Term::Flag(flag, negated) => {
-                    let value = match flag.as_str() {
-                        "suspended" | "paused" => s.is_suspended,
-                        _ => continue,
-                    };
-                    if value == *negated {
-                        return false;
-                    }
-                }
+            match cmp {
+                Comparison::Greater => actual > *value,
+                Comparison::Less => actual < *value,
+                Comparison::GreaterOrEqual => actual >= *value,
+                Comparison::LessOrEqual => actual <= *value,
             }
         }
-        true
+        Term::Pid(pid) => s.pids.contains(pid),
+        Term::User(user) => s.users.iter().any(|u| u.to_lowercase() == *user),
+        Term::Port(port) => s.ports.contains(port),
+        Term::Flag(flag, negated) => match flag.as_str() {
+            "suspended" | "paused" => s.is_suspended != *negated,
+            _ => true,
+        },
     }
 }
 
@@ -272,12 +265,10 @@ pub fn parse(token: &str) -> Option<Term> {
             "is" | "not" => {
                 // The start of a state is enough when only one state starts that way: "is:susp".
                 let wanted = value.to_lowercase();
-                let matches: Vec<&str> = if FLAGS.contains(&wanted.as_str()) {
-                    vec![FLAGS.iter().find(|f| **f == wanted).unwrap()]
-                } else if wanted.is_empty() {
-                    vec![]
-                } else {
-                    FLAGS.iter().copied().filter(|f| f.starts_with(&wanted)).collect()
+                let matches: Vec<&str> = match FLAGS.iter().copied().find(|f| *f == wanted) {
+                    Some(exact) => vec![exact],
+                    None if wanted.is_empty() => vec![],
+                    None => FLAGS.iter().copied().filter(|f| f.starts_with(&wanted)).collect(),
                 };
                 return if matches.len() == 1 { Some(Term::Flag(matches[0].to_string(), key == "not")) } else { None };
             }
@@ -336,7 +327,7 @@ pub fn parse_power(text: &str) -> Option<f64> {
 
 /// A word is looked for in the name and in the file's own name. The folders above it only count
 /// when the word is itself a path ("/opt/homebrew"): otherwise "core" would match everything in
-/// CoreServices.
+/// `CoreServices`.
 fn text_matches(text: &str, s: &QuerySubject) -> bool {
     if s.name.to_lowercase().contains(text) {
         return true;

@@ -151,7 +151,7 @@ pub struct AppHistoryStore {
 }
 
 pub fn default_directory() -> Option<PathBuf> {
-    crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    crate::history::HistoryStore::default_path().parent().map(std::path::Path::to_path_buf)
 }
 
 /// The running totals for the app on name line `ni`, started the first time it is met.

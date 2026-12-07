@@ -27,17 +27,16 @@ impl CoreKindSpec {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MacSpecs {
-    /// "MacBook Pro (14-inch, M5 Pro)", from the device tree.
+    /// "`MacBook` Pro (14-inch, M5 Pro)", from the device tree.
     pub model_name: Option<String>,
     /// "Mac17,9" (hw.model).
     pub identifier: Option<String>,
-    /// "Apple M5 Pro" (machdep.cpu.brand_string).
+    /// "Apple M5 Pro" (`machdep.cpu.brand_string`).
     pub chip: Option<String>,
     /// "27.2.1" and "26B131".
     pub os_version: Option<String>,
     pub os_build: Option<String>,
     pub cores: Vec<CoreKindSpec>,
-    pub logical_cpus: i64,
     pub gpu_name: Option<String>,
     pub gpu_cores: Option<i64>,
     pub gpu_max_mhz: Option<f64>,
@@ -73,7 +72,7 @@ fn device_string(path: &str, key: &str) -> Option<String> {
     value.filter(|s| !s.is_empty())
 }
 
-/// What the Overview calls the Mac by, as About This Mac does: its name, "MacBook Pro", and
+/// What the Overview calls the Mac by, as About This Mac does: its name, "`MacBook` Pro", and
 /// under it what tells it apart, "14-inch · M5 Pro · 24 GB · macOS 27.2.1".
 #[derive(Clone, Debug, PartialEq)]
 pub struct MacTitle {
@@ -89,7 +88,7 @@ pub fn mac_title() -> Option<MacTitle> {
     Some(title_from(&product, memory, os))
 }
 
-/// Splits Apple's "MacBook Pro (14-inch, M5 Pro)" into the name and the parts in brackets, and
+/// Splits Apple's "`MacBook` Pro (14-inch, M5 Pro)" into the name and the parts in brackets, and
 /// adds the memory and macOS to those parts.
 pub fn title_from(product: &str, memory: Option<String>, os: Option<String>) -> MacTitle {
     let (name, inner) = match product.strip_suffix(')').and_then(|p| p.split_once(" (")) {
@@ -109,7 +108,6 @@ pub fn read() -> MacSpecs {
         os_version: sysctl::string("kern.osproductversion").filter(|s| !s.is_empty()),
         os_build: sysctl::string("kern.osversion").filter(|s| !s.is_empty()),
         cores: core_kinds(),
-        logical_cpus: sysctl::int("hw.logicalcpu").unwrap_or(0),
         memory: sysctl::int("hw.memsize").unwrap_or(0).max(0) as u64,
         memory_type: device_string("IODeviceTree:/chosen", "dram-type"),
         gpu_wire_limit_mb: gpu_wire_limit_mb(),
@@ -137,21 +135,27 @@ pub fn read() -> MacSpecs {
 
 /// Each kind of core, fastest first (hw.perflevelN); a Mac with one kind lists it once.
 fn core_kinds() -> Vec<CoreKindSpec> {
+    let positive = |key: &str| sysctl::int(key).filter(|&n| n > 0);
+    // The kind whose counts sit under `prefix` ("hw.perflevel0", or "hw" for the whole Mac).
+    let kind = |prefix: &str, name: String| {
+        Some(CoreKindSpec {
+            name,
+            count: positive(&format!("{prefix}.physicalcpu"))?,
+            l2_cache: positive(&format!("{prefix}.l2cachesize")).map(|n| n as u64),
+            cores_per_l2: positive(&format!("{prefix}.cpusperl2")),
+            max_mhz: None,
+        })
+    };
     let levels = sysctl::int("hw.nperflevels").unwrap_or(0);
     let mut kinds: Vec<CoreKindSpec> = (0..levels)
         .filter_map(|i| {
-            let count = sysctl::int(&format!("hw.perflevel{i}.physicalcpu")).filter(|&n| n > 0)?;
-            Some(CoreKindSpec {
-                name: sysctl::string(&format!("hw.perflevel{i}.name")).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Level {i}")),
-                count,
-                l2_cache: sysctl::int(&format!("hw.perflevel{i}.l2cachesize")).filter(|&n| n > 0).map(|n| n as u64),
-                cores_per_l2: sysctl::int(&format!("hw.perflevel{i}.cpusperl2")).filter(|&n| n > 0),
-                max_mhz: None,
-            })
+            let prefix = format!("hw.perflevel{i}");
+            let name = sysctl::string(&format!("{prefix}.name")).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Level {i}"));
+            kind(&prefix, name)
         })
         .collect();
-    if kinds.is_empty() && let Some(count) = sysctl::int("hw.physicalcpu").filter(|&n| n > 0) {
-        kinds.push(CoreKindSpec { name: String::new(), count, l2_cache: sysctl::int("hw.l2cachesize").filter(|&n| n > 0).map(|n| n as u64), cores_per_l2: sysctl::int("hw.cpusperl2").filter(|&n| n > 0), max_mhz: None });
+    if kinds.is_empty() {
+        kinds.extend(kind("hw", String::new()));
     }
     kinds
 }

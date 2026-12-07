@@ -2,7 +2,6 @@
 //! refresh, its physical size, and the mode it is in now.
 
 use crate::cf::{self, CFTypeRef};
-use std::ffi::c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -30,7 +29,7 @@ unsafe extern "C" {
     static kCFBooleanTrue: CFTypeRef;
 }
 
-/// IOKit's kDisplayModeNativeFlag: the panel's own resolution.
+/// `IOKit`'s kDisplayModeNativeFlag: the panel's own resolution.
 const NATIVE: u32 = 0x0200_0000;
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -56,9 +55,9 @@ impl Panel {
 
 pub fn panel(display: u32) -> Option<Panel> {
     unsafe {
-        let (keys, values) = (&cf::kCFTypeDictionaryKeyCallBacks as *const c_void, &cf::kCFTypeDictionaryValueCallBacks as *const c_void);
-        let options = cf::Owned::new(cf::CFDictionaryCreateMutable(cf::kCFAllocatorDefault, 0, keys, values) as CFTypeRef)?;
-        cf::CFDictionarySetValue(options.0 as cf::CFMutableDictionaryRef, kCGDisplayShowDuplicateLowResolutionModes, kCFBooleanTrue);
+        let (keys, values) = (&raw const cf::kCFTypeDictionaryKeyCallBacks, &raw const cf::kCFTypeDictionaryValueCallBacks);
+        let options = cf::Owned::new(cf::CFDictionaryCreateMutable(cf::kCFAllocatorDefault, 0, keys, values).cast_const())?;
+        cf::CFDictionarySetValue(options.0.cast_mut(), kCGDisplayShowDuplicateLowResolutionModes, kCFBooleanTrue);
         let modes = cf::Owned::new(CGDisplayCopyAllDisplayModes(display, options.0))?;
         let current = cf::Owned::new(CGDisplayCopyDisplayMode(display))?;
         let mut native: Option<(usize, usize)> = None;

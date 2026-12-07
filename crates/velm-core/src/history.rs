@@ -2,68 +2,45 @@
 
 use crate::models::Snapshot;
 use crate::sys::{self, Date};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Fixed-capacity buffer that overwrites its oldest element.
 #[derive(Clone, Debug)]
-pub struct RingBuffer<T: Clone> {
-    storage: Vec<T>,
-    head: usize,
-    pub capacity: usize,
+pub struct RingBuffer<T> {
+    items: VecDeque<T>,
+    capacity: usize,
 }
 
 impl<T: Clone> RingBuffer<T> {
     pub fn new(capacity: usize) -> RingBuffer<T> {
         let capacity = capacity.max(1);
-        RingBuffer { storage: Vec::with_capacity(capacity), head: 0, capacity }
-    }
-    pub fn push(&mut self, element: T) {
-        if self.storage.len() < self.capacity {
-            self.storage.push(element);
-        } else {
-            self.storage[self.head] = element;
-            self.head = (self.head + 1) % self.capacity;
-        }
-    }
-    /// Elements from oldest to newest.
-    pub fn elements(&self) -> Vec<T> {
-        if self.storage.len() != self.capacity || self.head == 0 {
-            return self.storage.clone();
-        }
-        let mut v = self.storage[self.head..].to_vec();
-        v.extend_from_slice(&self.storage[..self.head]);
-        v
-    }
-    pub fn last(&self) -> Option<&T> {
-        if self.storage.is_empty() {
-            return None;
-        }
-        Some(&self.storage[(self.head + self.storage.len() - 1) % self.storage.len()])
-    }
-    /// The elements from the first that passes `keep` onwards, oldest first, read in place.
-    /// `keep` must hold for every element after the first that passes it (a time cutoff, say), so
-    /// the start is found by binary search.
-    pub fn since(&self, keep: impl Fn(&T) -> bool) -> Vec<T> {
-        let len = self.storage.len();
-        let first = if len == self.capacity { self.head } else { 0 };
-        let at = |i: usize| &self.storage[(first + i) % len];
-        let (mut low, mut high) = (0, len);
-        while low < high {
-            let mid = (low + high) / 2;
-            if keep(at(mid)) { high = mid } else { low = mid + 1 }
-        }
-        (low..len).map(|i| at(i).clone()).collect()
+        RingBuffer { items: VecDeque::with_capacity(capacity), capacity }
     }
 
-    /// The newest `n` elements, oldest first, read in place.
-    pub fn suffix(&self, n: usize) -> Vec<T> {
-        let len = self.storage.len();
-        let take = n.min(len);
-        let first = if len == self.capacity { self.head } else { 0 };
-        (len - take..len).map(|i| self.storage[(first + i) % len].clone()).collect()
+    pub fn push(&mut self, element: T) {
+        if self.items.len() == self.capacity {
+            self.items.pop_front();
+        }
+        self.items.push_back(element);
+    }
+
+    /// Elements from oldest to newest.
+    pub fn elements(&self) -> Vec<T> {
+        self.items.iter().cloned().collect()
+    }
+
+    pub fn last(&self) -> Option<&T> {
+        self.items.back()
+    }
+
+    /// The elements from the first that passes `keep` onwards, oldest first. `keep` must hold for
+    /// every element after the first that passes it (a time cutoff, say), so the start is found
+    /// by binary search.
+    pub fn since(&self, keep: impl Fn(&T) -> bool) -> Vec<T> {
+        self.items.range(self.items.partition_point(|e| !keep(e))..).cloned().collect()
     }
 }
 
@@ -126,13 +103,11 @@ pub struct TimedValue {
 #[derive(Clone, Copy, Debug)]
 pub struct MinuteRecord {
     pub timestamp: f64,
-    /// Room for every metric. Unused slots hold NaN.
-    slots: [f32; MinuteRecord::CAPACITY],
+    /// A reading per metric; one not available during the minute is NaN.
+    slots: [f32; MinuteRecord::FIELD_COUNT],
 }
 
 impl MinuteRecord {
-    /// How many readings a record can hold. `MetricKey` must never outgrow it (checked below).
-    pub const CAPACITY: usize = 16;
     pub const FIELD_COUNT: usize = MetricKey::ALL.len();
     pub const BYTE_SIZE: usize = Self::byte_size(Self::FIELD_COUNT);
 
@@ -142,24 +117,21 @@ impl MinuteRecord {
 
     /// Readings beyond `values.len()` are recorded as missing.
     pub fn new(timestamp: f64, values: &[f32]) -> MinuteRecord {
-        let mut slots = [f32::NAN; Self::CAPACITY];
-        for (i, v) in values.iter().take(Self::CAPACITY).enumerate() {
-            slots[i] = *v;
+        let mut slots = [f32::NAN; Self::FIELD_COUNT];
+        for (slot, v) in slots.iter_mut().zip(values) {
+            *slot = *v;
         }
         MinuteRecord { timestamp, slots }
     }
 
     /// The minute's average, or NaN when that reading was not available during the minute.
     pub fn value(&self, key: MetricKey) -> f64 {
-        self.slots[key.index()] as f64
+        self.slots.get(key.index()).copied().map_or(f64::NAN, f64::from)
     }
 
     pub fn encoded(&self) -> Vec<u8> {
-        let mut data = Vec::with_capacity(Self::BYTE_SIZE);
-        data.extend_from_slice(&self.timestamp.to_bits().to_le_bytes());
-        for v in &self.slots[..Self::FIELD_COUNT] {
-            data.extend_from_slice(&v.to_bits().to_le_bytes());
-        }
+        let mut data = self.timestamp.to_bits().to_le_bytes().to_vec();
+        data.extend(self.slots.iter().flat_map(|v| v.to_bits().to_le_bytes()));
         data
     }
 
@@ -169,37 +141,22 @@ impl MinuteRecord {
         if stored_fields == 0 {
             return Vec::new();
         }
-        let size = Self::byte_size(stored_fields);
-        let count = data.len() / size;
-        let mut records = Vec::with_capacity(count);
-        for i in 0..count {
-            let base = i * size;
-            let ts = f64::from_bits(u64::from_le_bytes(crate::sys::rd(data, base)));
-            if !(ts.is_finite() && ts > 0.0) {
-                continue;
-            }
-            let mut values = vec![f32::NAN; Self::FIELD_COUNT];
-            for (field, v) in values.iter_mut().enumerate().take(stored_fields.min(Self::FIELD_COUNT)) {
-                let o = base + 8 + field * 4;
-                *v = f32::from_bits(u32::from_le_bytes(crate::sys::rd(data, o)));
-            }
-            records.push(MinuteRecord::new(ts, &values));
-        }
-        records
+        data.chunks_exact(Self::byte_size(stored_fields))
+            .filter_map(|chunk| {
+                let (time, fields) = chunk.split_first_chunk::<8>()?;
+                let timestamp = f64::from_bits(u64::from_le_bytes(*time));
+                let values: Vec<f32> = fields.as_chunks::<4>().0.iter().map(|b| f32::from_bits(u32::from_le_bytes(*b))).collect();
+                (timestamp.is_finite() && timestamp > 0.0).then(|| MinuteRecord::new(timestamp, &values))
+            })
+            .collect()
     }
 }
-
-const _: () = assert!(MinuteRecord::FIELD_COUNT <= MinuteRecord::CAPACITY);
 
 /// Missing readings compare equal to each other, unlike NaN itself.
 impl PartialEq for MinuteRecord {
     fn eq(&self, other: &Self) -> bool {
-        if self.timestamp != other.timestamp {
-            return false;
-        }
-        (0..Self::CAPACITY).all(|i| {
-            self.slots[i].to_bits() == other.slots[i].to_bits() || (self.slots[i].is_nan() && other.slots[i].is_nan())
-        })
+        self.timestamp.to_bits() == other.timestamp.to_bits()
+            && self.slots.iter().zip(&other.slots).all(|(a, b)| a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()))
     }
 }
 
@@ -208,38 +165,49 @@ pub const HEADER_SIZE: usize = 16;
 
 pub fn header(field_count: usize) -> Vec<u8> {
     let mut d = MAGIC.to_vec();
-    d.extend_from_slice(&(field_count as u32).to_le_bytes());
-    d.extend_from_slice(&[0, 0, 0, 0]);
+    d.extend_from_slice(&u32::try_from(field_count).unwrap_or_default().to_le_bytes());
+    d.extend_from_slice(&[0; 4]);
     d
 }
 
 /// Reads a history file: the records, and whether the file is current (whole, and with as many
 /// readings a record as this build keeps). None when it is not one.
 pub fn parse(data: &[u8]) -> Option<(Vec<MinuteRecord>, bool)> {
-    if data.starts_with(MAGIC) && data.len() >= HEADER_SIZE {
-        let stored = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
-        if stored == 0 || stored > 4096 {
-            return None;
-        }
-        // A file that ends part-way through a record (a full disk, a power cut) is not current:
-        // it is rewritten whole, so nothing is ever appended after the stray bytes.
-        let whole = (data.len() - HEADER_SIZE).is_multiple_of(MinuteRecord::byte_size(stored));
-        return Some((
-            MinuteRecord::decode(&data[HEADER_SIZE..], stored),
-            stored == MinuteRecord::FIELD_COUNT && whole,
-        ));
-    }
-    None
+    let body = data.strip_prefix(MAGIC)?;
+    let stored = usize::try_from(u32::from_le_bytes(body.get(..4)?.try_into().ok()?)).ok().filter(|n| (1..=4096).contains(n))?;
+    let records = data.get(HEADER_SIZE..)?;
+    // A file that ends part-way through a record (a full disk, a power cut) is not current:
+    // it is rewritten whole, so nothing is ever appended after the stray bytes.
+    let whole = records.len().is_multiple_of(MinuteRecord::byte_size(stored));
+    Some((MinuteRecord::decode(records, stored), stored == MinuteRecord::FIELD_COUNT && whole))
+}
+
+/// One minute being averaged: its start, and each metric's sum and how many samples reported
+/// it. Some, like power, come and go.
+struct Bucket {
+    start: f64,
+    sums: [(f64, u32); MinuteRecord::FIELD_COUNT],
 }
 
 struct Inner {
     records: Arc<Vec<MinuteRecord>>,
-    bucket_start: f64,
-    sums: Vec<f64>,
-    /// How many samples reported each reading this minute. Some, like power, come and go.
-    counts: Vec<u32>,
-    bucket_count: u32,
+    bucket: Option<Bucket>,
     retention: f64,
+}
+
+impl Inner {
+    fn lock(mutex: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps only the records no older than `cutoff`.
+    fn retain_since(&mut self, cutoff: f64) {
+        Arc::make_mut(&mut self.records).retain(|r| r.timestamp >= cutoff);
+    }
+}
+
+fn seconds(days: i64) -> f64 {
+    days.max(1) as f64 * 86400.0
 }
 
 /// Averages live samples into one record per minute and persists them.
@@ -250,9 +218,8 @@ struct Inner {
 pub struct HistoryStore {
     inner: Mutex<Inner>,
     file: Option<PathBuf>,
-    /// False when another copy of Velm already owns the file, or there is no file.
-    pub is_writable: bool,
-    _lock: Option<sys::FileLock>,
+    /// Held while this copy of Velm owns the file.
+    lock: Option<sys::FileLock>,
 }
 
 impl HistoryStore {
@@ -260,51 +227,46 @@ impl HistoryStore {
     pub fn new(file: Option<PathBuf>, retention_days: i64, read_only: bool) -> HistoryStore {
         let lock = file.as_ref().filter(|_| !read_only).and_then(|f| sys::FileLock::take(f));
         let store = HistoryStore {
-            inner: Mutex::new(Inner {
-                records: Arc::new(Vec::new()),
-                bucket_start: 0.0,
-                sums: vec![0.0; MinuteRecord::FIELD_COUNT],
-                counts: vec![0; MinuteRecord::FIELD_COUNT],
-                bucket_count: 0,
-                retention: retention_days.max(1) as f64 * 86400.0,
-            }),
+            inner: Mutex::new(Inner { records: Arc::new(Vec::new()), bucket: None, retention: seconds(retention_days) }),
             file,
-            is_writable: lock.is_some(),
-            _lock: lock,
+            lock,
         };
         store.load();
         store
     }
 
-    pub fn default_path() -> Option<PathBuf> {
+    pub fn default_path() -> PathBuf {
         let dir = PathBuf::from(sys::home_dir()).join("Library/Application Support/Velm");
-        let _ = std::fs::create_dir_all(&dir);
-        Some(dir.join("history.velm"))
+        std::fs::create_dir_all(&dir).ok();
+        dir.join("history.velm")
+    }
+
+    /// False when another copy of Velm already owns the file, or there is no file.
+    pub fn is_writable(&self) -> bool {
+        self.lock.is_some()
     }
 
     /// Changes how long history is kept, at once. A shorter period drops the older records now.
     pub fn set_retention(&self, days: i64) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.retention = days.max(1) as f64 * 86400.0;
+        let mut inner = Inner::lock(&self.inner);
+        inner.retention = seconds(days);
         let cutoff = sys::now() - inner.retention;
         if inner.records.first().is_some_and(|r| r.timestamp < cutoff) {
-            Arc::make_mut(&mut inner.records).retain(|r| r.timestamp >= cutoff);
+            inner.retain_since(cutoff);
             self.rewrite(&inner.records);
         }
     }
 
     /// Deletes every saved minute, here and on disk.
     pub fn clear(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = Inner::lock(&self.inner);
         Arc::make_mut(&mut inner.records).clear();
         self.rewrite(&inner.records);
     }
 
     fn load(&self) {
-        let Some(file) = &self.file else { return };
-        let Ok(data) = std::fs::read(file) else { return };
-        let Some((parsed, current)) = parse(&data) else { return };
-        let mut inner = self.inner.lock().unwrap();
+        let Some((parsed, current)) = self.file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|d| parse(&d)) else { return };
+        let mut inner = Inner::lock(&self.inner);
         let cutoff = sys::now() - inner.retention;
         let mut records: Vec<MinuteRecord> = parsed.iter().filter(|r| r.timestamp >= cutoff).copied().collect();
         records.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
@@ -318,67 +280,48 @@ impl HistoryStore {
     }
 
     fn rewrite(&self, records: &[MinuteRecord]) {
-        let (true, Some(file)) = (self.is_writable, &self.file) else { return };
+        let (Some(_), Some(file)) = (&self.lock, &self.file) else { return };
         let mut data = header(MinuteRecord::FIELD_COUNT);
-        data.reserve(records.len() * MinuteRecord::BYTE_SIZE);
-        for r in records {
-            data.extend_from_slice(&r.encoded());
-        }
-        crate::sys::write_atomic(file, &data);
+        data.extend(records.iter().flat_map(MinuteRecord::encoded));
+        sys::write_atomic(file, &data);
     }
 
     /// Feeds one live sample. Returns the minute record it completed, if any.
     pub fn add(&self, date: Date, values: &HashMap<MetricKey, f64>) -> Option<MinuteRecord> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = Inner::lock(&self.inner);
         let minute = (date / 60.0).floor() * 60.0;
         // A clock set back must not put an older minute after a newer one: the records are
         // searched in time order.
         if inner.records.last().is_some_and(|l| minute <= l.timestamp) {
             return None;
         }
-        let mut finished = None;
-        if inner.bucket_count > 0 && minute != inner.bucket_start {
-            finished = self.flush_locked(&mut inner);
-        }
-        inner.bucket_start = minute;
-        for key in MetricKey::ALL {
-            if let Some(&v) = values.get(&key) && v.is_finite() {
-                inner.sums[key.index()] += v;
-                inner.counts[key.index()] += 1;
+        let finished = if inner.bucket.as_ref().is_some_and(|b| b.start != minute) { self.flush_locked(&mut inner) } else { None };
+        let bucket = inner.bucket.get_or_insert(Bucket { start: minute, sums: [(0.0, 0); MinuteRecord::FIELD_COUNT] });
+        for (key, (sum, count)) in MetricKey::ALL.iter().zip(&mut bucket.sums) {
+            if let Some(&v) = values.get(key).filter(|v| v.is_finite()) {
+                *sum += v;
+                *count += 1;
             }
         }
-        inner.bucket_count += 1;
         finished
     }
 
     fn flush_locked(&self, inner: &mut Inner) -> Option<MinuteRecord> {
-        if inner.bucket_count == 0 {
-            return None;
-        }
+        let bucket = inner.bucket.take()?;
         // A reading nobody reported is recorded as missing, never as a zero that would draw a dip.
-        let values: Vec<f32> = inner
-            .sums
-            .iter()
-            .zip(&inner.counts)
-            .map(|(&s, &c)| if c > 0 { (s / c as f64) as f32 } else { f32::NAN })
-            .collect();
-        let record = MinuteRecord::new(inner.bucket_start, &values);
-        inner.sums = vec![0.0; MinuteRecord::FIELD_COUNT];
-        inner.counts = vec![0; MinuteRecord::FIELD_COUNT];
-        inner.bucket_count = 0;
+        let values = bucket.sums.map(|(sum, count)| if count > 0 { (sum / f64::from(count)) as f32 } else { f32::NAN });
+        let record = MinuteRecord::new(bucket.start, &values);
         Arc::make_mut(&mut inner.records).push(record);
 
         let cutoff = record.timestamp - inner.retention;
         if inner.records.first().is_some_and(|f| f.timestamp < cutoff - 86400.0) {
-            Arc::make_mut(&mut inner.records).retain(|r| r.timestamp >= cutoff);
+            inner.retain_since(cutoff);
             self.rewrite(&inner.records);
-        } else if let (true, Some(file)) = (self.is_writable, &self.file) {
+        } else if let (Some(_), Some(file)) = (&self.lock, &self.file) {
             let appended = (|| -> Option<()> {
                 let mut f = std::fs::OpenOptions::new().write(true).open(file).ok()?;
-                let end = f.seek(SeekFrom::End(0)).ok()? as usize;
-                if end < HEADER_SIZE || !(end - HEADER_SIZE).is_multiple_of(MinuteRecord::BYTE_SIZE) {
-                    return None;
-                }
+                let end = usize::try_from(f.seek(SeekFrom::End(0)).ok()?).ok()?;
+                end.checked_sub(HEADER_SIZE).filter(|n| n.is_multiple_of(MinuteRecord::BYTE_SIZE))?;
                 f.write_all(&record.encoded()).ok()
             })();
             if appended.is_none() {
@@ -389,14 +332,13 @@ impl HistoryStore {
     }
 
     pub fn flush(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        self.flush_locked(&mut inner);
+        self.flush_locked(&mut Inner::lock(&self.inner));
     }
 
     /// Every record kept, oldest first. Taking it is free: the vector is shared, and copied once
     /// the next time a minute is added while the caller still holds it.
     pub fn snapshot(&self) -> Arc<Vec<MinuteRecord>> {
-        self.inner.lock().unwrap().records.clone()
+        Inner::lock(&self.inner).records.clone()
     }
 }
 
@@ -406,49 +348,40 @@ pub fn first_index(records: &[MinuteRecord], timestamp: f64) -> usize {
     records.partition_point(|r| r.timestamp < timestamp)
 }
 
-/// One metric over a time window, thinned to about `max_points`. Each point is the highest
+/// Which minute of a stretch a thinned point keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    Highest,
+    Lowest,
+}
+
+/// One metric over a time window, thinned to about `max_points`. Each point is the `keep`
 /// minute in its stretch of time, at the moment it happened, so a spike is never averaged away
 /// and the tallest point is always the window's peak.
-pub fn series(records: &[MinuteRecord], key: MetricKey, since: Date, max_points: usize, keep_lowest: bool) -> Vec<TimedValue> {
-    let first = first_index(records, since);
-    if first >= records.len() {
-        return Vec::new();
-    }
-    let span = (records[records.len() - 1].timestamp - since).max(60.0);
+pub fn series(records: &[MinuteRecord], key: MetricKey, since: Date, max_points: usize, keep: Keep) -> Vec<TimedValue> {
+    let Some(newest) = records.last() else { return Vec::new() };
+    let span = (newest.timestamp - since).max(60.0);
     // Whole minutes, anchored to the clock, so a point does not change as the window slides.
     let step = ((span / max_points.max(1) as f64 / 60.0).ceil() * 60.0).max(60.0);
-    let mut result = Vec::with_capacity((records.len() - first).min(max_points.saturating_add(2)));
+    let mut result: Vec<TimedValue> = Vec::new();
     let mut bucket = f64::NEG_INFINITY;
-    let mut best: Option<TimedValue> = None;
-    for r in &records[first..] {
+    for r in records.iter().skip(first_index(records, since)) {
         let value = r.value(key);
         // Minutes with no reading leave a gap in the line rather than a point.
         if !value.is_finite() {
             continue;
         }
         let current = (r.timestamp / step).floor();
-        if current != bucket {
-            if let Some(b) = best.take() {
-                result.push(b);
-            }
-            bucket = current;
-        }
-        let better = match best {
-            None => true,
-            Some(b) => {
-                if keep_lowest {
-                    value < b.value
-                } else {
-                    value > b.value
+        let point = TimedValue { date: r.timestamp + 30.0, value };
+        match result.last_mut() {
+            Some(best) if current == bucket => {
+                if (keep == Keep::Lowest && value < best.value) || (keep == Keep::Highest && value > best.value) {
+                    *best = point;
                 }
             }
-        };
-        if better {
-            best = Some(TimedValue { date: r.timestamp + 30.0, value });
+            _ => result.push(point),
         }
-    }
-    if let Some(b) = best {
-        result.push(b);
+        bucket = current;
     }
     result
 }

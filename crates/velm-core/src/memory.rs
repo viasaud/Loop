@@ -68,7 +68,7 @@ impl MemorySampler {
         let host = unsafe { sys::mach_host_self() };
         let mut size = 0usize;
         // The kernel's page size, which the virtual memory counters are counted in.
-        let page_size = if unsafe { sys::host_page_size(host, &mut size) } == sys::KERN_SUCCESS && size > 0 {
+        let page_size = if unsafe { sys::host_page_size(host, &raw mut size) } == sys::KERN_SUCCESS && size > 0 {
             size as u64
         } else {
             unsafe { libc::sysconf(libc::_SC_PAGESIZE) as u64 }
@@ -82,7 +82,7 @@ impl MemorySampler {
         let mut snapshot = MemorySnapshot { total: self.total, page_size: self.page_size, ..Default::default() };
         let mut stats = sys::vm_statistics64::default();
         let mut count = (std::mem::size_of::<sys::vm_statistics64>() / std::mem::size_of::<i32>()) as u32;
-        let result = unsafe { sys::host_statistics64(self.host, sys::HOST_VM_INFO64, &mut stats as *mut _ as *mut i32, &mut count) };
+        let result = unsafe { sys::host_statistics64(self.host, sys::HOST_VM_INFO64, (&raw mut stats).cast::<i32>(), &raw mut count) };
         if result == sys::KERN_SUCCESS {
             let pages = vm_pages(&stats, sys::vm_revision(count));
             add_kinds(&mut snapshot, &pages);
@@ -109,7 +109,7 @@ impl MemorySampler {
 /// The kernel's counts as Velm keeps them, those a `revision` older than 6 doesn't fill left
 /// at zero.
 pub fn vm_pages(s: &sys::vm_statistics64, revision: u8) -> VmPages {
-    let n = |v: u32| v as u64;
+    let n = |v: u32| u64::from(v);
     let speculative = n(s.speculative_count);
     VmPages {
         revision,

@@ -36,7 +36,7 @@ pub fn per_process() -> FastMap<Pid, u64> {
     totals
 }
 
-/// The process number in a creator string such as "pid 414, WindowServer".
+/// The process number in a creator string such as "pid 414, `WindowServer`".
 pub fn pid(creator: &str) -> Option<Pid> {
     let rest = creator.strip_prefix("pid ")?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -55,7 +55,7 @@ pub struct Interval<'a> {
 
 impl<'a> Interval<'a> {
     /// `before` is the last reading, `now_read` whether this one found anything. A first
-    /// reading, or either one empty, tells nothing: WindowServer always has GPU time, so an empty
+    /// reading, or either one empty, tells nothing: `WindowServer` always has GPU time, so an empty
     /// reading is a failed one, and counting from it would put every process's whole lifetime
     /// into one interval.
     pub fn new(before: &'a FastMap<Pid, (Date, u64)>, now_read: bool, seconds: f64) -> Interval<'a> {
@@ -115,7 +115,7 @@ mod tests {
                 i.percent(used)
             })
             .sum();
-        assert_eq!(i.busy(), Some((123_456_789 + 1 + 98_765_432) as f64 / 1e9));
+        assert_eq!(i.busy(), Some(f64::from(123_456_789 + 1 + 98_765_432) / 1e9));
         assert!((shares / 100.0 - i.busy().unwrap()).abs() < 1e-15);
     }
 

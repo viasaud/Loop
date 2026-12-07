@@ -40,7 +40,7 @@ fn the_gpu_is_exactly_as_busy_as_its_processes_add_up_to() {
     assert!(snapshot.processes.iter().any(|p| p.name == "WindowServer"), "WindowServer is listed");
 }
 
-/// IOReport's states cover the whole sample: off plus every speed is all of it, and every speed
+/// `IOReport`'s states cover the whole sample: off plus every speed is all of it, and every speed
 /// is one the GPU can run at.
 #[test]
 fn the_gpu_s_states_cover_the_whole_sample() {
@@ -151,7 +151,7 @@ fn the_sampler_hands_the_page_what_it_shows() {
 }
 
 /// Twenty one-second windows of the GPU's sources side by side, each timed at its own read:
-/// IOReport's ticks against the clock, powered-on time, the apps' GPU time and the driver's
+/// `IOReport`'s ticks against the clock, powered-on time, the apps' GPU time and the driver's
 /// "Device Utilization %" averaged fifty times a second. Run by hand to look into a figure:
 /// `cargo test -p velm-core --test gpu probe_sources -- --ignored --nocapture`.
 #[test]

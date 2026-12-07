@@ -184,7 +184,7 @@ fn collect(name: &str, mut stream: impl Read + Send + 'static, into: Arc<Mutex<V
             if n == 0 {
                 break;
             }
-            into.lock().unwrap().extend_from_slice(&buf[..n]);
+            into.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(&buf[..n]);
         }
     })
 }
@@ -215,9 +215,9 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
             Err(_) => return None,
         }
     };
-    let _ = t1.join();
-    let _ = t2.join();
-    let data = collected.lock().unwrap().clone();
+    t1.join().ok();
+    t2.join().ok();
+    let data = collected.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     Some((status.code().unwrap_or(-1), plain(&String::from_utf8_lossy(&data))))
 }
 
@@ -303,16 +303,11 @@ pub struct Report {
     pub list_file: Option<String>,
 }
 
+const FINE: [&str; 9] = ["already", "healthy", "valid", "skipped", "not available", "unavailable", "nothing to", "not needed", "up to date"];
+
 /// The first size in a piece of text: "4 items, 52.8MB" → 52800000.
 fn first_size(text: &str) -> u64 {
     text.split([' ', ',', '·', '(', ')']).find_map(|w| bytes(w).filter(|_| w.chars().next().is_some_and(|c| c.is_ascii_digit()))).unwrap_or(0)
-}
-
-/// Lines that say something is already fine, which Optimize lists among what it would do.
-fn says_fine(text: &str) -> bool {
-    let t = text.to_lowercase();
-    ["already", "healthy", "valid", "skipped", "not available", "unavailable", "nothing to", "not needed", "up to date"].iter().any(|w| t.contains(w))
-        || t.starts_with("no ")
 }
 
 /// A picker's row (Installer's): "➤ ○ Aside.dmg      210.7MB | Downloads", the arrow marking
@@ -395,7 +390,10 @@ pub fn parse_report(text: &str) -> Report {
             None => continue,
         };
         let detail = detail.trim_end_matches(" dry").replace("would clean", "").trim().to_string();
-        if name.is_empty() || (detail.is_empty() && says_fine(&name)) {
+        // A line that says something is already fine, which Optimize lists among what it would do.
+        let lower = name.to_lowercase();
+        let says_fine = FINE.iter().any(|w| lower.contains(w)) || lower.starts_with("no ");
+        if name.is_empty() || (detail.is_empty() && says_fine) {
             continue;
         }
         r.findings.push(Finding { group: group.clone(), bytes: first_size(&detail), name, detail });
@@ -404,10 +402,10 @@ pub fn parse_report(text: &str) -> Report {
         r.bytes = r.findings.iter().map(|f| f.bytes).sum();
     }
     if r.summary.is_empty() {
-        r.summary = if !r.findings.is_empty() {
-            format!("{} item{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" })
-        } else {
+        r.summary = if r.findings.is_empty() {
             "Nothing to clean".into()
+        } else {
+            format!("{} item{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" })
         };
     }
     r

@@ -223,7 +223,7 @@ impl Store {
         if !bundled() {
             return None;
         }
-        HistoryStore::default_path().and_then(|p| p.parent().map(|d| d.join("alerts.json")))
+        HistoryStore::default_path().parent().map(|d| d.join("alerts.json"))
     }
 
     pub(super) fn load_events(&mut self) {

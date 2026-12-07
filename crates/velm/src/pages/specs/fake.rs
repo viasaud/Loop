@@ -74,7 +74,6 @@ fn base(model: &str, id: &str, chip: &str) -> MacSpecs {
 fn m1() -> Mac {
     let specs = MacSpecs {
         cores: vec![kind("Performance", 4, 3204.0, 12, 4), kind("Efficiency", 4, 2064.0, 4, 4)],
-        logical_cpus: 8,
         gpu_cores: Some(7),
         memory: 8 << 30,
         memory_type: Some("LPDDR4X".into()),
@@ -89,7 +88,6 @@ fn m1() -> Mac {
 fn max() -> Mac {
     let specs = MacSpecs {
         cores: vec![kind("Performance", 12, 4056.0, 16, 6), kind("Efficiency", 4, 2748.0, 4, 4)],
-        logical_cpus: 16,
         gpu_cores: Some(40),
         gpu_max_mhz: Some(1398.0),
         memory: 128 << 30,
@@ -105,7 +103,6 @@ fn max() -> Mac {
 fn ultra() -> Mac {
     let specs = MacSpecs {
         cores: vec![kind("Performance", 16, 3504.0, 16, 4), kind("Efficiency", 8, 2424.0, 4, 4)],
-        logical_cpus: 24,
         gpu_cores: Some(76),
         gpu_max_mhz: Some(1398.0),
         memory: 192 << 30,

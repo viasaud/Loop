@@ -3,7 +3,7 @@
 //! - The kernel's ticks: the arithmetic on made-up counters (nice, a wrapped counter, a core
 //!   with no ticks, a change of CPU count), and the live per-core counters against the kernel's
 //!   own whole-Mac totals for the same moment.
-//! - The chip's counts: the per-core arithmetic on counts captured from IOReport on an M5 Pro,
+//! - The chip's counts: the per-core arithmetic on counts captured from `IOReport` on an M5 Pro,
 //!   counts carried while they lag, and the live counts against the ticks.
 //! - The cores: kinds and clusters against `sysctl` and against `ioreg`'s own listing of the
 //!   device tree, the cluster letters on every Apple chip so far, and the fallback without it.
@@ -17,7 +17,7 @@ use velm_core::models::{CoreKind, CoreLoad, CpuSnapshot, Snapshot};
 use velm_core::history::MetricKey;
 use velm_core::sys::{self, sysctl};
 
-/// One channel's states as IOReport lists them: powered down, idle, then each speed, slowest
+/// One channel's states as `IOReport` lists them: powered down, idle, then each speed, slowest
 /// first.
 fn states(down: f64, idle: f64, speeds: &[f64]) -> Vec<(String, f64)> {
     let mut s = vec![("DOWN".to_string(), down), ("IDLE".to_string(), idle)];
@@ -206,7 +206,7 @@ fn the_chips_counts_cover_every_core_and_agree_with_the_kernels_ticks() {
             let Some(r) = r else { continue };
             counted[i] = true;
             assert!(r.active >= 0.0 && r.down >= 0.0 && r.active + r.down <= 1.0 + 1e-9, "CPU {i}: {r:?}");
-            assert!(r.span > 0.5 && r.span < 1.2 * velm_core::ioreport::CARRY_READINGS as f64, "CPU {i}: over {} s", r.span);
+            assert!(r.span > 0.5 && r.span < 1.2 * f64::from(velm_core::ioreport::CARRY_READINGS), "CPU {i}: over {} s", r.span);
             if let (Some(m), Some(max)) = (r.mhz, top(*kind)) {
                 assert!((300.0..=max + 1e-6).contains(&m), "CPU {i}: {m} MHz of {max} at most");
             }
@@ -297,14 +297,14 @@ fn no_ticks_is_idle_and_other_cpus_are_no_reading() {
 fn host_ticks() -> [u64; 4] {
     let mut info = [0i32; 4];
     let mut count = 4u32;
-    let ok = unsafe { sys::host_statistics(sys::mach_host_self(), sys::HOST_CPU_LOAD_INFO, info.as_mut_ptr(), &mut count) };
+    let ok = unsafe { sys::host_statistics(sys::mach_host_self(), sys::HOST_CPU_LOAD_INFO, info.as_mut_ptr(), &raw mut count) };
     assert_eq!(ok, sys::KERN_SUCCESS);
-    info.map(|t| t as u32 as u64)
+    info.map(|t| u64::from(t as u32))
 }
 
 #[test]
 fn the_cores_ticks_add_up_to_the_kernels_whole_mac_count() {
-    let sum = |t: &[Ticks]| (0..4).map(|s| t.iter().map(|c| c[s] as u64).sum::<u64>()).collect::<Vec<u64>>();
+    let sum = |t: &[Ticks]| (0..4).map(|s| t.iter().map(|c| u64::from(c[s])).sum::<u64>()).collect::<Vec<u64>>();
     let mut last = String::new();
     // The per-core counters read before and after the kernel's own totals must hold them
     // between, state by state. The kernel rations `host_statistics` for apps, answering a
@@ -376,7 +376,7 @@ fn cpus_by_ioreg() -> Vec<(usize, char, u32)> {
             (id, letter, cluster) = (None, None, None);
         }
     }
-    cpus.sort();
+    cpus.sort_unstable();
     cpus
 }
 

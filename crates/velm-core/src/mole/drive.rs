@@ -223,7 +223,7 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().ok()?;
     let (Some(input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
+        child.kill().ok();
         return None;
     };
     let buffer = Captured::default();
@@ -234,7 +234,7 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
 
 /// Mole's output so far: escape codes removed, carriage returns kept as line breaks.
 fn captured_text(buffer: &Captured) -> String {
-    let raw = String::from_utf8_lossy(&buffer.lock().unwrap()).into_owned();
+    let raw = String::from_utf8_lossy(&buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)).into_owned();
     strip_escapes(&raw).replace('\r', "\n")
 }
 
@@ -245,8 +245,8 @@ fn running(child: &mut std::process::Child) -> bool {
 /// Mole clears typed-ahead keys just before it reads, so each key waits for it to.
 fn press(input: &mut std::process::ChildStdin, key: &str) {
     std::thread::sleep(Duration::from_millis(400));
-    let _ = input.write_all(key.as_bytes());
-    let _ = input.flush();
+    input.write_all(key.as_bytes()).ok();
+    input.flush().ok();
 }
 
 /// Answers one prompt; `before` is the output ahead of it. Err is how the job ends instead.
@@ -265,8 +265,8 @@ fn answer(input: &mut std::process::ChildStdin, reply: &Reply, before: &str, pas
         }
         Reply::Password => {
             let p = password(before.contains("Sorry, try again")).ok_or(Ended::Cancelled)?;
-            let _ = input.write_all(format!("{p}\n").as_bytes());
-            let _ = input.flush();
+            input.write_all(format!("{p}\n").as_bytes()).ok();
+            input.flush().ok();
         }
     }
     Ok(())
@@ -276,8 +276,8 @@ fn answer(input: &mut std::process::ChildStdin, reply: &Reply, before: &str, pas
 /// then SIGTERM if it is still there. Returns its exit code, or -1.
 fn stop_child(child: &mut std::process::Child, input: &mut std::process::ChildStdin) -> i32 {
     if running(child) {
-        let _ = input.write_all(ESCAPE.as_bytes());
-        let _ = input.write_all(&[0x03]);
+        input.write_all(ESCAPE.as_bytes()).ok();
+        input.write_all(&[0x03]).ok();
         std::thread::sleep(Duration::from_millis(400));
         if running(child) {
             unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };

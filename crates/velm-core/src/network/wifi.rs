@@ -1,9 +1,9 @@
-//! The Wi-Fi radio, through CoreWLAN.
+//! The Wi-Fi radio, through `CoreWLAN`.
 
 use super::WifiInfo;
 use std::ffi::{c_char, c_void, CStr};
 
-/// The Wi-Fi radio through CoreWLAN, called through the Objective-C runtime. The framework is
+/// The Wi-Fi radio through `CoreWLAN`, called through the Objective-C runtime. The framework is
 /// loaded the first time the Network page asks, so a Velm that never shows it never maps it.
 pub(super) struct Wlan {
     client_class: *mut c_void,
@@ -60,7 +60,7 @@ impl Wlan {
         }
     }
 
-    /// Everything CoreWLAN says about the radio.
+    /// Everything `CoreWLAN` says about the radio.
     pub(super) fn read(&self) -> Option<WifiInfo> {
         self.with_interface(|i| unsafe {
             let mut w = WifiInfo {

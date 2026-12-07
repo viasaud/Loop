@@ -1,12 +1,12 @@
 //! Formatting, history, filters, parsers, grouping, insights and a live sample.
 
 use velm_core::format as fmt;
-use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord, RingBuffer};
+use velm_core::history::{self, HistoryStore, Keep, MetricKey, MinuteRecord, RingBuffer};
 use velm_core::insights::{Insight, InsightEngine, Severity};
 use velm_core::models::*;
 use velm_core::network::parse_nettop_line;
 use velm_core::processes::{self, bundle_path, display_name, is_loopback_v4, is_loopback_v6, is_system_path};
-use velm_core::query::{self, ProcessQuery, QuerySubject};
+use velm_core::query::{self, ProcessQuery, QuerySubject, Scope};
 use velm_core::sampler::{Sampler, SamplerOptions};
 use velm_core::sys;
 use std::collections::HashMap;
@@ -154,8 +154,6 @@ fn ring_buffer_keeps_newest_in_order() {
     }
     assert_eq!(buffer.elements(), vec![3, 4, 5]);
     assert_eq!(buffer.last(), Some(&5));
-    assert_eq!(buffer.suffix(2), vec![4, 5]);
-    assert_eq!(buffer.suffix(10), vec![3, 4, 5]);
 }
 
 #[test]
@@ -241,7 +239,7 @@ fn a_reading_that_was_missing_stays_missing() {
     assert!((record.value(MetricKey::Power) - 12.0).abs() < 0.001);
     assert!(record.value(MetricKey::Gpu).is_nan());
     // A missing minute leaves a gap in the series instead of a zero.
-    assert!(history::series(&store.snapshot(), MetricKey::Gpu, start - 60.0, 400, false).is_empty());
+    assert!(history::series(&store.snapshot(), MetricKey::Gpu, start - 60.0, 400, Keep::Highest).is_empty());
 }
 
 // MARK: - Filters
@@ -268,7 +266,7 @@ fn q(text: &str) -> ProcessQuery {
 }
 
 fn m(text: &str, s: &QuerySubject) -> bool {
-    q(text).matches(s, false, false)
+    q(text).matches(s, Scope::All)
 }
 
 #[test]
@@ -328,7 +326,7 @@ fn text_matches_name_or_path_ignoring_case() {
     assert!(m("name:chrome", &subject()));
     assert_eq!(q("type:app cpu=10").unrecognised, vec!["type:app", "cpu=10"]);
     // Figures and states are skipped when asking which process a filter is about.
-    assert!(q("chrome cpu>999").matches(&subject(), true, false));
+    assert!(q("chrome cpu>999").matches(&subject(), Scope::Identity));
     assert!(!q("cpu>999").has_identity_terms());
     assert!(!m("safari", &subject()));
     assert!(m("\"google chrome\"", &subject()));
@@ -405,16 +403,16 @@ fn thing(cpu: f64, memory: u64, suspended: bool) -> QuerySubject {
 fn spaces_around_a_comparison_are_ignored() {
     let query = q("cpu > 10 mem >= 1 GB");
     assert!(query.unrecognised.is_empty());
-    assert!(query.matches(&thing(20.0, 2 << 30, false), false, false));
-    assert!(!query.matches(&thing(20.0, 1 << 20, false), false, false));
-    assert!(!query.matches(&thing(5.0, 2 << 30, false), false, false));
+    assert!(query.matches(&thing(20.0, 2 << 30, false), Scope::All));
+    assert!(!query.matches(&thing(20.0, 1 << 20, false), Scope::All));
+    assert!(!query.matches(&thing(5.0, 2 << 30, false), Scope::All));
 }
 
 #[test]
 fn a_name_after_a_figure_is_still_a_name() {
     let query = q("cpu>10 thing");
     assert!(query.unrecognised.is_empty());
-    assert!(query.matches(&thing(20.0, 0, false), false, false));
+    assert!(query.matches(&thing(20.0, 0, false), Scope::All));
 }
 
 #[test]
@@ -831,10 +829,6 @@ fn a_sample_looks_like_a_mac() {
     // Every process belongs to exactly one group.
     assert_eq!(s.processes.apps.iter().map(|a| a.pids.len()).sum::<usize>(), s.processes.processes.len());
     assert!(s.processes.process(std::process::id() as i32).is_some());
-    // The loopback interface (index 1) always exists, and its full 64-bit counters only grow.
-    let first = velm_core::network::link_counters(1).expect("lo0's counters");
-    let second = velm_core::network::link_counters(1).expect("lo0's counters");
-    assert!(second.0 >= first.0 && second.1 >= first.1);
     // Throughput is a rate over the gap between the two samples, never negative.
     assert!(s.network.down_rate.is_finite() && s.network.down_rate >= 0.0);
     assert!(s.network.up_rate.is_finite() && s.network.up_rate >= 0.0);
