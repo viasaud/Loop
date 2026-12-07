@@ -37,7 +37,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     }
     let Some(dir) = arg(args, "--snapshot").map(str::to_owned) else { return };
     app.store.refresh_sleep_log(true);
-    app.store.refresh_background_items(true);
+    app.store.background.refresh(true);
     crate::pages::mole::refresh(app);
     let size = arg(args, "--size")
         .and_then(|s| {

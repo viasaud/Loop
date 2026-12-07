@@ -58,10 +58,8 @@ pub struct PageState {
     pub settings: settings::SettingsState,
     /// Small on/off view choices, by name: a group of sensors listed in full, and the like.
     pub flags: std::collections::HashSet<String>,
-    /// What is keeping the Mac awake, read every few seconds while it is on show.
-    pub blockers: crate::fetch::Fetch<Vec<velm_core::sleep::SleepBlocker>>,
-    /// Each screen's facts for the Specs page, by name, read as the page opens.
-    pub displays: Vec<specs::Screen>,
+    pub power: power::PowerState,
+    pub specs: specs::SpecsState,
 }
 
 /// The page's content, its title block on top, within the page margin.

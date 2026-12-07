@@ -22,6 +22,15 @@ use velm_core::link::PageId;
 pub const PAGE: Page = Page { opened: refresh, in_menu: false, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
 
 /// One screen: macOS's name for it, its colour, and the facts known of it.
+/// What the page reads as it opens, kept while Velm runs.
+#[derive(Default)]
+pub struct SpecsState {
+    /// What the Mac is made of, read the first time the page opens.
+    pub mac: Option<velm_core::specs::MacSpecs>,
+    /// Each screen's facts, by name, read each time the page opens.
+    pub displays: Vec<Screen>,
+}
+
 pub struct Screen {
     name: String,
     tag: String,
@@ -31,15 +40,15 @@ pub struct Screen {
 /// Reads what can change since the page was last open: the screens attached. The rest is read
 /// the first time only.
 pub fn refresh(app: &mut App) {
-    match &mut app.store.specs {
+    match &mut app.page_state.specs.mac {
         Some(specs) => velm_core::specs::refresh(specs),
-        None => app.store.specs = Some(velm_core::specs::read()),
+        None => app.page_state.specs.mac = Some(velm_core::specs::read()),
     }
-    app.page_state.displays = displays(app);
+    app.page_state.specs.displays = displays(app);
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    if app.store.specs.is_none() {
+    if app.page_state.specs.mac.is_none() {
         refresh(app);
     }
     let app = &*app;
@@ -47,7 +56,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let made_up = fake::mac();
     let (specs, disk, memory, screens) = match &made_up {
         Some(m) => (Some(&m.specs), &m.disk, &m.memory, &m.screens),
-        None => (st.specs.as_ref(), &st.snapshot.disk, &st.snapshot.memory, &app.page_state.displays),
+        None => (app.page_state.specs.mac.as_ref(), &st.snapshot.disk, &st.snapshot.memory, &app.page_state.specs.displays),
     };
     let Some(specs) = specs else { return 0.0 };
     let s = &st.snapshot;

@@ -39,6 +39,13 @@ use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
 use crate::pages::page::{Group, Page, Reads};
 use velm_core::link::PageId;
 
+/// What the page reads for itself while it is on show.
+#[derive(Default)]
+pub struct PowerState {
+    /// What is keeping the Mac awake, read every few seconds.
+    pub blockers: crate::fetch::Fetch<Vec<velm_core::sleep::SleepBlocker>>,
+}
+
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     opened: |app| app.store.refresh_sleep_log(false),
@@ -233,7 +240,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1), x, cy, w) + GUTTER;
 
     // The battery's figures and what keeps the Mac awake.
-    let held = app.page_state.blockers.get().map(|l| holders(l)).unwrap_or_default();
+    let held = app.page_state.power.blockers.get().map(|l| holders(l)).unwrap_or_default();
     let view = has_battery.then(|| battery_view(&b, st.settings.fahrenheit));
     let mut halves: Vec<Half> = Vec::new();
     if let Some(v) = &view {
@@ -618,9 +625,9 @@ fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<ChargeApp> {
 // MARK: Keeping the Mac awake
 
 fn refresh_blockers(app: &mut App) {
-    let Some(ticket) = app.page_state.blockers.begin_if_due(5.0) else { return };
+    let Some(ticket) = app.page_state.power.blockers.begin_if_due(5.0) else { return };
     crate::app::job_then(sleep::current_blockers, move |app, current| {
-        app.page_state.blockers.finish(ticket, current);
+        app.page_state.power.blockers.finish(ticket, current);
     });
 }
 
