@@ -110,3 +110,20 @@ fn relaunch_finder() {
     );
 }
 
+thread_local! {
+    /// What the last `fit_columns` wanted; unknown before the first.
+    static WANTED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The Fit Columns tweak: Finder reads `_FXEnableColumnAutoSizing` when it starts, so a change
+/// relaunches it like the toggles above. Main thread only. Finder is left alone unless its
+/// preference differs from the choice, and at launch with the tweak off it isn't even looked at.
+pub fn fit_columns(want: bool) {
+    let before = WANTED.with(|w| w.replace(Some(want)));
+    if before == Some(want) || (before.is_none() && !want) {
+        return;
+    }
+    if column_auto_sizing() != want {
+        set_column_auto_sizing(want);
+    }
+}

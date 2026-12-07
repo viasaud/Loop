@@ -4,7 +4,7 @@
 //! on the Accessibility queue for after the chosen delay. Nothing runs while the pointer rests.
 
 use super::ax::{self, Element};
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use super::tap::{bit, MOUSE_MOVED};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::{AcqRel, Relaxed}};
@@ -31,9 +31,9 @@ static BROUGHT: AtomicI32 = AtomicI32::new(0);
 
 /// Main thread only.
 pub fn set(t: &Tweaks, trusted: bool) {
-    let active = t.focus_follows_mouse && trusted;
+    let active = t.has(Tweak::FocusFollowsMouse) && trusted;
     DELAY_NS.store(u64::try_from(t.focus_delay_ms.max(0)).unwrap_or(0) * 1_000_000, Relaxed);
-    WAIT_FOR_STOP.store(t.focus_wait_for_stop, Relaxed);
+    WAIT_FOR_STOP.store(t.has(Tweak::FocusWaitForStop), Relaxed);
     ENABLED.store(active, Relaxed);
     ax::track_front(WATCHER, active);
 }

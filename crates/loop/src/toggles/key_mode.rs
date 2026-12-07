@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use crate::tweaks::cg::CGEventGetIntegerValueField;
+use crate::sys::CGEventGetIntegerValueField;
 use crate::tweaks::tap::{AUTOREPEAT, KEYCODE, KEY_DOWN};
 
 /// A mode ends by itself after this long.

@@ -6,10 +6,10 @@
 //! clicked while it is held. A crash can't leave the remap behind for good: the applied key is
 //! recorded in the defaults, and the next launch takes it away unless the tweak still wants it.
 
-use super::cg::{kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFArrayGetCount, CFArrayGetValueAtIndex, CFDictionaryCreate, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
+use crate::sys::{kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFArrayGetCount, CFArrayGetValueAtIndex, CFDictionaryCreate, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
 use crate::sys::CFRelease;
 use super::keymap;
-use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweaks};
+use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweak, Tweaks};
 use super::tap::{
     bit, post, wants, AUTOREPEAT, COMMAND, CONTROL, FLAGS_CHANGED, KEYCODE, KEY_DOWN, KEY_UP, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP,
     RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP, SCROLL_WHEEL, OPTION, SHIFT, USER_DATA,
@@ -334,7 +334,7 @@ fn record(source: Option<SuperSource>) {
 pub fn set(t: &Tweaks, trusted: bool) {
     FLAGS.store(modifier_flags(t.super_modifiers), Ordering::Relaxed);
     *crate::sys::locked(&TAP) = t.super_tap;
-    let wanted = (t.super_key && trusted).then_some(t.super_source);
+    let wanted = (t.has(Tweak::SuperKey) && trusted).then_some(t.super_source);
     let mut applied = crate::sys::locked(&APPLIED);
     if *applied != wanted {
         // A mapping that can't be removed stays recorded and applied.

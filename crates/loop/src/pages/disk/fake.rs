@@ -3,22 +3,13 @@
 //! <several|trouble|loading|empty>`: several volumes and drives with long names, a worn drive in
 //! trouble, the first moments before two readings, and nothing mounted at all.
 
-use std::sync::Mutex;
+use loop_core::link::PageId;
 use loop_core::models::{BlockDevice, DeviceKind, DiskSnapshot, DriveInfo, IoCounters, IoRates, StartupLayout, VolumeInfo};
 use loop_core::nvme::DriveHealth;
 
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
 /// The made-up reading asked for, in a debug build.
 pub fn disk() -> Option<DiskSnapshot> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Disk)?;
     match name.as_str() {
         "several" => Some(several()),
         "trouble" => Some(trouble()),

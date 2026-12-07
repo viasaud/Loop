@@ -5,7 +5,7 @@
 //! the pasteboard's change count twice a second (0.25 s of leeway lets the system fold the wake
 //! into others). That is one integer read per tick; the text is touched only when the count moved.
 
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSPasteboardTypeURL};
 use objc2_foundation::{NSString, NSTimer};
@@ -25,10 +25,10 @@ thread_local! {
 
 pub fn set(t: &Tweaks) {
     let running = TIMER.with(|c| c.borrow().is_some());
-    if t.url_cleaner == running {
+    if t.has(Tweak::UrlCleaner) == running {
         return;
     }
-    if t.url_cleaner {
+    if t.has(Tweak::UrlCleaner) {
         // What is on the clipboard now was copied before the tweak; leave it be.
         SEEN.with(|s| s.set(NSPasteboard::generalPasteboard().changeCount()));
         let block = block2::RcBlock::new(|_timer: std::ptr::NonNull<NSTimer>| tick());

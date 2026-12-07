@@ -45,7 +45,6 @@ pub struct PowerState {
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     opened: |app| app.store.refresh_sleep_log(false),
-    fake: fake::enable,
     // Without a battery the page is still worth having for the power draw.
     available: |st| st.snapshot.battery.present || st.snapshot.battery.system_power.is_some(),
     figure: |st| {

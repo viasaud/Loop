@@ -34,7 +34,6 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    fake: fake::enable,
     figure: |st| fmt::net_rate(st.snapshot.network.down_rate + st.snapshot.network.up_rate),
     reads: Reads { app_traffic: true, network_detail: true, ..Reads::NONE },
     ..Page::new(PageId::Network, "Network", "arrow.up.arrow.down", Group::Hardware, render)

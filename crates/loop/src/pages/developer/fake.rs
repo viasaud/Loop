@@ -2,26 +2,13 @@
 //! so states this Mac is rarely in can be checked. `--snapshot <folder> --only developer
 //! --developer-case <many|open|long|one|empty|loading>`.
 
+use loop_core::link::PageId;
 use crate::app::App;
-use std::sync::Mutex;
 use loop_core::models::{AgentSession, DeveloperSnapshot, ListeningPort};
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
-fn case() -> Option<String> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    loop_core::sys::lock(&CASE).clone()
-}
 
 /// The made-up reading asked for, in a debug build: `Some(None)` for one not taken yet.
 pub fn developer(now: f64) -> Option<Option<DeveloperSnapshot>> {
-    match case()?.as_str() {
+    match crate::pages::cases::get(PageId::Developer)?.as_str() {
         "many" | "open" => Some(Some(many(now))),
         "long" => Some(Some(long(now))),
         "one" => Some(Some(DeveloperSnapshot { agents: many(now).agents.into_iter().take(1).collect(), ports: vec![port(4120, 5173, "node", "127.0.0.1", Some("site"))] })),
@@ -33,7 +20,7 @@ pub fn developer(now: f64) -> Option<Option<DeveloperSnapshot>> {
 
 /// The `open` case opens the first agent and server and macOS's card, once.
 pub fn apply(app: &mut App) {
-    if case().as_deref() == Some("open") && !app.page_state.flags.contains("developer.macos") {
+    if crate::pages::cases::get(PageId::Developer).as_deref() == Some("open") && !app.page_state.flags.contains("developer.macos") {
         for key in ["developer.macos", "developer.agent.4012", "developer.port.4120.5173"] {
             app.page_state.flags.insert(key.into());
         }

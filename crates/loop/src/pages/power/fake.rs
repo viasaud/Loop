@@ -3,21 +3,12 @@
 //! where case is `unplugged` (on battery, drawing 9 W), `low` (unplugged and nearly flat) or
 //! `desktop` (no battery, the Mac drawing 14 W).
 
-use std::sync::Mutex;
+use loop_core::link::PageId;
 use loop_core::models::BatterySnapshot;
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
 
 /// The made-up battery asked for, in a debug build, made from this Mac's own reading.
 pub fn battery(real: &BatterySnapshot) -> Option<BatterySnapshot> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Power)?;
     if name == "desktop" {
         return Some(BatterySnapshot { system_power: Some(14.2), ..Default::default() });
     }

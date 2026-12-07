@@ -11,12 +11,11 @@ mod display;
 mod eject;
 pub mod finder;
 mod key_mode;
-mod lock;
 pub mod mic;
 mod notifications;
-mod quit;
 pub mod settings;
-mod trash;
+
+use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
 
 pub use settings::ToggleSettings;
 
@@ -93,12 +92,12 @@ impl Toggle {
         match self {
             Toggle::DarkMode => spec("darkMode", "Dark Mode", None, "moon", slow(dark::is_dark, dark::set, || true)),
             Toggle::MicMute => spec("micMute", "Mute Microphone", None, "mic.slash", switch(mic::is_muted, mic::set_muted)),
-            Toggle::EmptyTrash => spec("emptyTrash", "Empty Trash", None, "trash", Kind::Action(trash::empty)),
-            Toggle::QuitAllApps => spec("quitAllApps", "Quit All Apps", Some("Ask every open app to quit, except Loop and Finder"), "xmark.circle", Kind::Action(quit::quit_all)),
+            Toggle::EmptyTrash => spec("emptyTrash", "Empty Trash", None, "trash", Kind::Action(empty_trash)),
+            Toggle::QuitAllApps => spec("quitAllApps", "Quit All Apps", Some("Ask every open app to quit, except Loop and Finder"), "xmark.circle", Kind::Action(quit_all)),
             Toggle::EjectDisks => spec("ejectDisks", "Eject All Disks", Some("Eject every external disk and disk image"), "eject", Kind::Action(eject::eject_all)),
             Toggle::HiddenFiles => spec("hiddenFiles", "Show Hidden Files", None, "eye", switch(finder::hidden_files, finder::set_hidden_files)),
             Toggle::DesktopIcons => spec("desktopIcons", "Hide Desktop Icons", Some("Hide the Desktop's icons; the files stay put"), "eye.slash", switch(finder::desktop_icons_hidden, finder::set_desktop_icons_hidden)),
-            Toggle::LockScreen => spec("lockScreen", "Lock Screen", None, "lock", Kind::Action(lock::lock)),
+            Toggle::LockScreen => spec("lockScreen", "Lock Screen", None, "lock", Kind::Action(lock_screen)),
             Toggle::KeepAwake => spec("keepAwake", "Keep Awake", Some("Keep the Mac and its display from going to sleep"), "cup.and.saucer", switch(awake::is_on, awake::set)),
             Toggle::CleaningMode => spec("cleaningMode", "Cleaning Mode", Some("Turn the keyboard and scrolling off while you wipe them"), "keyboard", Kind::Action(cleaning::start)),
             Toggle::ClearNotifications => spec("clearNotifications", "Clear Notifications", None, "bell.slash", Kind::Action(notifications::clear)),
@@ -214,6 +213,59 @@ fn job_once<T: Send + 'static>(
             then(app, value);
         },
     );
+}
+
+
+/// Asks each regular app to quit, at once. An app with unsaved changes asks the person
+/// first, as it does for ⌘Q; none is forced. Main thread.
+fn quit_all() {
+    crate::app::run_free(|| {
+        let me = std::process::id() as i32;
+        for app in NSWorkspace::sharedWorkspace().runningApplications() {
+            let finder = app.bundleIdentifier().is_some_and(|b| b.to_string() == finder::BUNDLE);
+            if app.activationPolicy() == NSApplicationActivationPolicy::Regular && app.processIdentifier() != me && !finder {
+                app.terminate();
+            }
+        }
+    });
+}
+
+/// Locks the screen. Main thread.
+fn lock_screen() {
+    // SAFETY: `int SACLockScreenImmediate(void)`, which the type declares.
+    let found = unsafe { crate::sys::private_fn::<unsafe extern "C" fn() -> i32>(c"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", c"SACLockScreenImmediate") };
+    match found {
+        // SAFETY: it takes nothing.
+        Some(lock) => drop(unsafe { lock() }),
+        None => eprintln!("loop: this macOS has no SACLockScreenImmediate; Lock Screen did nothing"),
+    }
+}
+
+/// Has Finder empty the Trash at once, on a thread of its own, since Finder may take a
+/// while. Says so if Finder or macOS refuses (the first time, macOS asks to allow it). Main thread.
+fn empty_trash() {
+    crate::app::run_free(|| {
+        crate::app::job_then(run_script, |_, result| {
+            if let Err(message) = result {
+                crate::app::run_free(move || crate::app::notice("Couldn't empty the Trash", &message));
+            }
+        });
+    });
+}
+
+/// Runs the request with `osascript`, which, unlike `NSAppleScript`, is safe off the main thread;
+/// macOS still asks on Loop's behalf. Returns macOS's own words for what went wrong.
+#[allow(clippy::disallowed_methods, reason = "the first run waits on a person answering macOS's permission prompt, with no deadline to cut it short, and Finder's refusal comes back on stderr")]
+fn run_script() -> Result<(), String> {
+    let out = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", "tell application \"Finder\" to empty trash"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let message = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if message.is_empty() { "Finder didn't empty it.".into() } else { message })
 }
 
 #[cfg(test)]

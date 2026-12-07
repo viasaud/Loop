@@ -9,9 +9,9 @@
 //! The release of a swallowed key is swallowed too, and a key held down repeats only when it was
 //! passed on, so nothing is left pressed and nothing opens twice.
 
-use super::cg::{CGEventGetFlags, CGEventGetIntegerValueField};
+use crate::sys::{CGEventGetFlags, CGEventGetIntegerValueField};
 use super::ax::{self, Element};
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use super::tap::{bit, post_key, wants, AUTOREPEAT, COMMAND, KEYCODE, KEY_DOWN, KEY_UP, MODIFIERS, SHIFT, USER_DATA};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering::Relaxed};
@@ -108,10 +108,10 @@ fn pending() -> std::sync::MutexGuard<'static, Pending> {
 /// Main thread only.
 pub fn set(t: &Tweaks, trusted: bool) {
     let mut modes = 0;
-    if trusted && t.finder_return_opens {
+    if trusted && t.has(Tweak::FinderReturnOpens) {
         modes |= RETURN_OPENS;
     }
-    if trusted && t.finder_delete_trashes {
+    if trusted && t.has(Tweak::FinderDeleteTrashes) {
         modes |= DELETE_TRASHES;
     }
     MODES.store(modes, Relaxed);

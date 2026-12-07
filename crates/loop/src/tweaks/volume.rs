@@ -5,8 +5,8 @@
 //! The volume is the device's virtual main volume (what the volume keys move), or, for a device
 //! without one, its main or per-channel scalar. A device whose volume can't be set is left alone.
 
-use super::settings::Tweaks;
-use crate::audio::{read, settable, write, Address, GLOBAL, OUTPUT, SYSTEM_OBJECT};
+use super::settings::{Tweak, Tweaks};
+use crate::sys::{read, settable, write, Address, GLOBAL, OUTPUT, SYSTEM_OBJECT};
 use crate::app::dispatch_after;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -40,12 +40,12 @@ thread_local! {
 /// Main thread only.
 pub fn set(t: &Tweaks) {
     let lowered = MAX.swap(t.volume_max, Relaxed) > t.volume_max;
-    let turned_on = ACTIVE.swap(t.volume_limit, Relaxed) != t.volume_limit;
+    let turned_on = ACTIVE.swap(t.has(Tweak::VolumeLimit), Relaxed) != t.has(Tweak::VolumeLimit);
     if turned_on {
-        if t.volume_limit { observe() } else { unobserve() }
+        if t.has(Tweak::VolumeLimit) { observe() } else { unobserve() }
     }
     // Turning the limit on, or lowering it, takes effect at once, not at the next wake.
-    if t.volume_limit && (turned_on || lowered) && let Some(device) = default_output() {
+    if t.has(Tweak::VolumeLimit) && (turned_on || lowered) && let Some(device) = default_output() {
         limit(device);
     }
 }

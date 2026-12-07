@@ -1,7 +1,7 @@
 //! One event tap shared by every tweak that watches or changes input, on a thread of its own
 //! with its own run loop. With no tweak asking for events there is no tap and no thread.
 
-use super::cg::{CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
+use crate::sys::{CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
 use crate::sys::CFRelease;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
