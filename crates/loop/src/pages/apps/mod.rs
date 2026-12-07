@@ -7,7 +7,7 @@ mod model;
 
 pub use model::{AppSection, AppsModel, Selection};
 
-use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
+use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Trail, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
@@ -366,7 +366,7 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &Proc
             }
             let matches: Vec<&ProcessSample> = l.partial.get(&a.id).map(|p| p.iter().filter_map(|x| by_pid.get(x).copied()).collect()).unwrap_or_default();
             let top = cy;
-            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || kit::Line { chosen: is_open, rule: i > 0, ..app_line(app, a, cols, &matches) }, |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
+            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..app_line(app, a, cols, &matches) }, |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
             if is_open {
                 open_y.set(Some((top, h)));
             }
@@ -377,9 +377,9 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &Proc
 }
 
 /// An app's row: its icon, name, any badge and what it matches, and its figures.
-fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], matches: &[&ProcessSample]) -> kit::Line<'a> {
+fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], matches: &[&ProcessSample]) -> kit::Row<'a> {
     let aid = a.id.clone();
-    let mut l = kit::Line::new(format!("apps.row.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
+    let mut l = kit::Row::new(format!("apps.row.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
     l.click = Some(action(move |app: &mut App| {
         app.store.apps.selection = if open_app(app).as_deref() == Some(aid.as_str()) { None } else { Some(Selection::App(aid.clone())) };
     }));
@@ -391,7 +391,7 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], matches: &[&Proc
     }));
     l.badge = a.is_suspended.then_some("Suspended");
     l.note = matches_note(&matches.iter().map(|m| (short_name(&m.name, &a.name), m.pid)).collect::<Vec<_>>());
-    l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, &app.store.snapshot))).collect();
+    l.cells = cols.iter().map(|c| Trail::Figure(figure(a, *c, &app.store.snapshot))).collect();
     l
 }
 
@@ -472,11 +472,11 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
         let label = plural(a.process_count(), "process");
         disclosure(ui, &format!("apps.procs.{}", a.id), &label, open, nx, y, CARD_ROW, action(move |app: &mut App| toggle_processes(app, &aid)));
     } else {
-        let mut l = kit::Line::new(format!("apps.pid.{}", a.id), Lead::Bare, "Process");
+        let mut l = kit::Row::new(format!("apps.pid.{}", a.id), Lead::Bare, "Process");
         l.name_style = text::MUTED;
         l.aside = Some(a.leader_pid.to_string());
-        l.rule = false;
-        kit::line(ui, l, nx, y, w * 0.5);
+        l.rule = kit::Rule::None;
+        kit::row(ui, l, nx, y, w * 0.5);
     }
     let more = Rect::new(x + w - sh, top, sh, sh);
     let ma = a.clone();
@@ -515,7 +515,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
     let limit = if show_all { members.len() } else { FEW };
     let mut cy = y;
     for p in members.iter().take(limit) {
-        cy += kit::line(ui, process_line(app, a, p, m, cols), x, cy, w);
+        cy += kit::row(ui, process_line(app, a, p, m, cols), x, cy, w);
     }
     if members.len() > FEW {
         let aid = a.id.clone();
@@ -527,15 +527,15 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
 
 /// A process's row under its app: its name, number and any badge, and its figures under the
 /// list's own columns, the one ranked by (`m`) brightest.
-fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric, cols: &[AppMetric]) -> kit::Line<'a> {
+fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric, cols: &[AppMetric]) -> kit::Row<'a> {
     let s = &app.store.snapshot;
     let selected = app.store.apps.selection == Some(Selection::Process(p.pid));
     let name = short_name(&p.name, &a.name);
-    let mut l = kit::Line::new(format!("apps.proc.{}", p.pid), Lead::Bare, name);
+    let mut l = kit::Row::new(format!("apps.proc.{}", p.pid), Lead::Bare, name);
     l.name_style = text::MUTED;
     l.h = PROC_ROW;
-    l.rule = false;
-    l.chosen = selected;
+    l.rule = kit::Rule::None;
+    l.tint = selected.into();
     l.aside = Some(p.pid.to_string());
     l.aside_tip = Some(format!("Process {}", p.pid));
     l.badge = p.is_suspended.then_some("Suspended");
@@ -700,7 +700,11 @@ mod tests {
     #[test]
     fn words_under_figures_line_up_with_the_figures_columns() {
         let cells = kit::under_figures(vec![("1%".into(), palette::GRAY_10), ("2%".into(), palette::GRAY_10)]);
-        let figures = vec![Column::Text(String::new(), palette::GRAY_10, COLUMN_W); 2];
-        assert!((crate::kit::cells_width(&cells, COLUMN_GAP) - crate::kit::cells_width(&figures, COLUMN_GAP)).abs() < 0.01);
+        let width = |t: &Trail| match t {
+            Trail::Text(_, _, w) => *w,
+            Trail::Figure(_) | Trail::Split(..) | Trail::Value(..) | Trail::Switch(..) | Trail::Spread(_) => 0.0,
+        };
+        let total = cells.iter().map(width).sum::<f64>() + COLUMN_GAP * (cells.len() - 1) as f64;
+        assert!((total - (2.0 * COLUMN_W + COLUMN_GAP)).abs() < 0.01);
     }
 }

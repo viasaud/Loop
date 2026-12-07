@@ -9,11 +9,7 @@
 pub mod fake;
 
 use crate::app::App;
-use crate::kit::{
-    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, share_top,
-    tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
-    GUTTER,
-};
+use crate::kit::{card, column_title, empty_text, event_lane, figure, foot_ends, row, note, page_title, pick_top, range_tabs, share_reading, share_text, share_top, tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, EventMark, Head, Lead, Row, Trail, SheetCell, Stat, TickColumn, CARD_ROW, GUTTER, CHART_H, sheet_card};
 use crate::pages::page::{Group, Page};
 use crate::store::{AppMetric, ChartRange, InsightEvent};
 use crate::kit::{heat_color, load_color, time_label};
@@ -101,15 +97,15 @@ fn attention(seen: &Seen, ui: &mut Ui, active: &[&Insight], x: f64, y: f64, w: f
         let mut cy = y;
         for (n, i) in active.iter().enumerate() {
             let (iid, iapp) = (i.id.clone(), i.app_id.clone());
-            let mut l = Line::new(format!("overview.alert.{}", i.id), Lead::Symbol(&i.symbol), &i.title);
+            let mut l = Row::new(format!("overview.alert.{}", i.id), Lead::Symbol(&i.symbol, palette::GRAY_9), &i.title);
             l.name_style = text::BODY.ink(severity_color(i.severity));
             l.note = (!i.detail.is_empty()).then(|| i.detail.clone());
-            l.cells = vec![Column::Text(fmt::duration((now - i.since).max(0.0)), palette::GRAY_9, 60.0)];
+            l.cells = vec![Trail::Text(fmt::duration((now - i.since).max(0.0)), palette::GRAY_9, 60.0)];
             l.h = ATTENTION_ROW;
             l.tip = Some(format!("Active since {}", fmt::when(i.since, now)));
-            l.rule = n > 0;
+            l.rule = (n > 0).into();
             l.click = Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref())));
-            cy += line(ui, l, x, cy, w);
+            cy += row(ui, l, x, cy, w);
         }
         cy - y
     })
@@ -127,7 +123,7 @@ const READING_MIN: f64 = 120.0;
 /// its state's colour. A cell opens its page.
 fn readings(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let cells = reading_cells(seen);
-    card(ui, &Card::headless(), x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, READING_MIN), x, y, w))
+    sheet_card(ui, &Card::headless(), &cells, READING_MIN, 0.0, x, y, w)
 }
 
 fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
@@ -216,9 +212,6 @@ fn rate_share(bytes_per_second: f64) -> f64 {
 }
 
 // MARK: Load
-
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 96.0;
 
 /// The load over the range as ticks, each in its load's colour, the alerts of that time marked
 /// along it, and in the foot how many there were and the peak. Pointed at, the foot gives the
@@ -335,12 +328,12 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         }
         let mut cy = y;
         for (n, a) in apps.iter().enumerate() {
-            let mut l = Line::new(format!("overview.app.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
-            l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, s))).collect();
-            l.rule = n > 0;
+            let mut l = Row::new(format!("overview.app.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
+            l.cells = cols.iter().map(|c| Trail::Figure(figure(a, *c, s))).collect();
+            l.rule = (n > 0).into();
             let aid = a.id.clone();
             l.click = Some(action(move |app: &mut App| app.store.reveal_app(&aid)));
-            cy += line(ui, l, x, cy, w);
+            cy += row(ui, l, x, cy, w);
         }
         cy - y
     })

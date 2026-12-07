@@ -2,16 +2,13 @@
 //! own health log as a sheet of gauges, with any trouble it reports under it.
 
 use super::latency;
-use crate::kit::{card, count, even_columns, flow_parts, flow_total, hairline, per_second, sheet, split_reading, status_note, words, Card, Fact, SheetCell};
+use crate::kit::{card, even_columns, count, flow_parts, flow_total, hairline, per_second, sheet, status_note, words, Card, Fact, SheetCell, CELL_MIN, sheet_card};
 use crate::kit::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, Color};
 use loop_core::format as fmt;
 use loop_core::models::{BlockDevice, DeviceKind, DiskSnapshot};
 use loop_core::nvme::DriveHealth;
-
-/// The narrowest a cell gets before a sheet takes another row.
-const CELL_MIN: f64 = 128.0;
 
 // MARK: Drives
 
@@ -28,7 +25,7 @@ pub(super) fn drives(d: &DiskSnapshot) -> Vec<Fact> {
 /// A card of the drives, each a cell of what is moving through it now.
 pub(super) fn drives_card(ui: &mut Ui, drives: &[Fact], x: f64, y: f64, w: f64) -> f64 {
     let cells: Vec<SheetCell> = drives.iter().map(|f| cell(f, None, None)).collect();
-    card(ui, &Card::plain("Drives"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN * 1.25), x, y, w))
+    sheet_card(ui, &Card::plain("Drives"), &cells, CELL_MIN * 1.25, 0.0, x, y, w)
 }
 
 pub(super) fn device(dev: &BlockDevice) -> Fact {
@@ -104,8 +101,7 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
 
 /// A fact as a cell of a sheet: its figure split from its unit, its tip, a gauge and an ink.
 fn cell(f: &Fact, ladder: Option<(usize, Color)>, ink: Option<Color>) -> SheetCell {
-    let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
-    c.tip = Some(f.tip.clone());
+    let mut c = SheetCell::from(f);
     c.ladder = ladder;
     if let Some(ink) = ink {
         c.ink = ink;

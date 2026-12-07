@@ -21,16 +21,12 @@
 mod drive;
 pub mod fake;
 
-use crate::kit::{
-    aside, breakdown, exact_bytes, buckets, card, even_columns, foot_ends, held_peak, mirror_chart, nothing, hairline, page_title, past, range_tabs, sheet, split_reading, stack, sum_series, tick_count, Card,
-    SheetCell, Space, TickColumn, GUTTER, TICK_H, TRACK,
-};
+use crate::kit::{aside, breakdown, exact_bytes, buckets, card, even_columns, held_peak, load_card, nothing, hairline, page_title, past, sheet, split_reading, stack, sum_series, tick_count, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, Space, TickColumn, CELL_MIN, GUTTER, TICK_H, TRACK, sheet_card};
 use crate::app::App;
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::AppMetric;
 use crate::kit::{nice_ceiling, time_label};
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Rect;
 use crate::ui::theme::palette::PARTS;
 
 /// What a disk reads, in the colour Network gives what comes in.
@@ -38,7 +34,6 @@ const READ: Color = crate::ui::theme::palette::SKY;
 /// What it writes, in the colour Network gives what goes out.
 const WRITE: Color = crate::ui::theme::palette::VIOLET;
 use crate::ui::theme::{role, text, Color};
-use std::cell::Cell as Slot;
 use loop_core::format as fmt;
 use loop_core::history::MetricKey;
 use loop_core::link::PageId;
@@ -77,10 +72,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Activity
 
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 112.0;
-/// The narrowest a figure's cell gets before the sheet takes another row.
-const CELL_MIN: f64 = 128.0;
 /// The least a half of the chart stands for, so a drive at rest doesn't fill it with noise.
 const CHART_FLOOR: f64 = 256.0 * 1024.0;
 
@@ -95,7 +86,6 @@ fn chart_top(busiest: f64) -> f64 {
 fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Disk);
-    let ranges = st.page_ranges(PageId::Disk);
     let (window, end) = (range.seconds(), st.snapshot.date);
     let start = end - window;
     let n = tick_count(w - crate::kit::CARD_PAD * 2.0);
@@ -112,46 +102,22 @@ fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f6
     let s = &d.session;
     let moved = fmt::bytes(s.bytes_read.saturating_add(s.bytes_written));
     let moved_tip = format!("{} read and {} written since Loop opened at {}", fmt::bytes(s.bytes_read), fmt::bytes(s.bytes_written), fmt::when(st.started, end));
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, PageId::Disk, &ranges, right, mid - 16.0, range);
-    };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("disk.moved", "Since Loop opened", &moved, Some(&moved_tip)), ("disk.peak", "Peak", &peak_value, Some(&peak_tip))], x, y, w);
-    };
-    let mut head = Card::new("internaldrive", "Activity").badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
-    let moment = Slot::new(None);
-    let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let reads = buckets(&read_points, start, end, n);
-        let writes = buckets(&write_points, start, end, n);
+    let ends = [("disk.moved", "Since Loop opened", moved.as_str(), Some(moved_tip.as_str())), ("disk.peak", "Peak", peak_value.as_str(), Some(peak_tip.as_str()))];
+    let load = Load { key: "disk", symbol: "internaldrive", name: "Activity", page: PageId::Disk, range, events: &[], foot: Foot::Ends(ends) };
+    let top_of = |c: &LoadChart| chart_top(c.values.iter().flatten().flatten().copied().fold(0.0, f64::max));
+    let chart = |n: usize, start: f64, end: f64| {
+        let (reads, writes) = (buckets(&read_points, start, end, n), buckets(&write_points, start, end, n));
         let top = chart_top(reads.iter().chain(&writes).flatten().copied().fold(0.0, f64::max));
         let half = |v: &[Option<f64>], ink: Color| -> Vec<TickColumn> { v.iter().map(|r| r.map(|r| vec![(r / top, ink)])).collect() };
-
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let now = Moment { when: None, read: d.read_rate, write: d.write_rate, rates: d.rates, live: true };
-        let cols = even_columns(4, w, CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &activity_cells(&now, top), cols, x, y, w)) + 16.0;
-        let pointed = mirror_chart(ui, "disk.chart", &half(&reads, READ), &half(&writes, WRITE), ["Read", &crate::kit::words::round_scale(&fmt::rate(top)), ""], Rect::new(x, chart_y, w, CHART_H));
-        // The moment a column stands for is its last reading, so the apps of that minute are found.
-        let at = pointed.and_then(|i| {
-            let column_end = start + (i + 1) as f64 * window / n as f64;
-            read_points.iter().rev().find(|p| p.date < column_end).map(|p| p.date)
-        });
-        if !ui.dry() {
-            moment.set(at);
-        }
-        past::axis_named(ui, "Write", window, end, x, chart_y + CHART_H, w);
-        let shown = match (pointed, at) {
-            (Some(i), Some(date)) => Moment { when: Some(time_label(date, window)), read: reads[i].unwrap_or(0.0), write: writes[i].unwrap_or(0.0), rates: None, live: false },
-            _ => now,
-        };
-        sheet(ui, &activity_cells(&shown, top), cols, x, y, w);
-        chart_y + CHART_H + 26.0 - y
-    });
-    (h, moment.get())
+        let words = ["Read".to_string(), crate::kit::words::round_scale(&fmt::rate(top)), String::new()];
+        let plot = Plot::Mirror { up: half(&reads, READ), down: half(&writes, WRITE), words, lower: "Write" };
+        LoadChart { plot, readings: read_points.clone(), values: vec![reads, writes] }
+    };
+    let cells = |c: &LoadChart, at: Option<Pointed>| match at.and_then(|p| Some((p, time_label(p.date?, window)))) {
+        Some((p, when)) => activity_cells(&Moment { when: Some(when), read: c.values[0][p.column].unwrap_or(0.0), write: c.values[1][p.column].unwrap_or(0.0), rates: None, live: false }, top_of(c)),
+        None => activity_cells(&Moment { when: None, read: d.read_rate, write: d.write_rate, rates: d.rates, live: true }, top_of(c)),
+    };
+    load_card(app, ui, &load, chart, cells, x, y, w)
 }
 
 /// What the activity card's figures show: now, or a moment the history kept.
@@ -293,7 +259,7 @@ fn other_volumes(d: &DiskSnapshot) -> Vec<&VolumeInfo> {
 /// A card of the other volumes, each a cell of its free space over a meter of how full it is.
 fn volumes_card(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) -> f64 {
     let cells: Vec<SheetCell> = volumes.iter().map(|v| volume_cell(v)).collect();
-    card(ui, &Card::plain("Volumes"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN * 1.25), x, y, w))
+    sheet_card(ui, &Card::plain("Volumes"), &cells, CELL_MIN * 1.25, 0.0, x, y, w)
 }
 
 /// A volume besides the startup disk as a cell: its free space, and how full it is as a meter

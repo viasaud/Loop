@@ -2,7 +2,7 @@
 //! figure; and a whole split into kinds, each a row with its share.
 
 use crate::ui::num::{fl, index};
-use super::{Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
+use super::{card, split_reading, Card, Fact, Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
@@ -38,6 +38,9 @@ impl SheetCell {
         SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None, swatch: None, click: None }
     }
 }
+
+/// The narrowest a figure's cell gets before a sheet takes another row.
+pub const CELL_MIN: f64 = 128.0;
 
 /// A cell's height.
 pub const CELL_H: f64 = 72.0;
@@ -107,6 +110,19 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         }
     }
     fl(rows) * cell_h
+}
+
+/// A card of `cells` under `head`, in even columns none narrower than `min_w`, at least `min_h`
+/// tall. Returns the height.
+pub fn sheet_card(ui: &mut Ui, head: &Card, cells: &[SheetCell], min_w: f64, min_h: f64, x: f64, y: f64, w: f64) -> f64 {
+    card(ui, head, x, y, w, min_h, |ui, x, y, w| sheet(ui, cells, even_columns(cells.len(), w, min_w), x, y, w))
+}
+
+impl From<&Fact> for SheetCell {
+    /// A fact as a cell: its figure split from its unit, and its tip.
+    fn from(f: &Fact) -> SheetCell {
+        SheetCell { tip: Some(f.tip.clone()), ..SheetCell::new(&f.name, vec![split_reading(&f.value)]) }
+    }
 }
 
 /// How many columns an even grid of `n` cells takes across w, none narrower than `min_w`: all

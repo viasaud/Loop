@@ -3,7 +3,7 @@
 //! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
 //! read only while this page is open.
 
-use crate::kit::{CARD_ROW, GUTTER, aside, buckets, card, even_columns, page_title, past, share_reading, share_text, share_top, sheet, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
+use crate::kit::{CARD_ROW, GUTTER, aside, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -50,16 +50,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Load
 
-/// The narrowest a figure's cell gets before the sheet takes another row.
-const FIGURE_CELL_MIN: f64 = 112.0;
-
 /// The load card: the figures, a chart of user and system time in each column, its top the first
 /// step over the highest, and the foot. Returns its height and the moment pointed at on the chart.
 fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let cpu = &st.snapshot.cpu;
     let range = st.chart_range(PageId::Cpu);
-    let load = Load { key: "cpu", symbol: "cpu", name: "Load", page: PageId::Cpu, metric: MetricKey::Cpu, cell_min: FIGURE_CELL_MIN };
+    let load = Load { key: "cpu", symbol: "cpu", name: "Load", page: PageId::Cpu, range, events: &[], foot: Foot::Share(MetricKey::Cpu) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::CpuUser, range, n * 4);
         let user = buckets(&readings, start, end, n);
@@ -67,7 +64,7 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
         let totals: Vec<Option<f64>> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| u + s)).collect();
         let top = share_top(totals.iter().flatten().copied().fold(0.0, f64::max));
         let columns: Vec<TickColumn> = user.iter().zip(&system).map(|(u, s)| u.zip(*s).map(|(u, s)| vec![(u / top, USER), (s / top, SYSTEM)])).collect();
-        LoadChart { columns, top: format!("{:.0}%", top * 100.0), readings, values: vec![user, system] }
+        LoadChart { plot: Plot::Ticks { columns, top: format!("{:.0}%", top * 100.0) }, readings, values: vec![user, system] }
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| match at {
         Some(p) => load_cells(app, (c.values[0][p.column].unwrap_or(0.0), c.values[1][p.column].unwrap_or(0.0), p.date.map(|d| time_label(d, range.seconds())))),
@@ -138,7 +135,7 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
     };
     let head = Card::plain(name).control(&control);
     let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| core_cell(*cpu, core)).collect();
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CORE_CELL_MIN), x, y, w))
+    sheet_card(ui, &head, &cells, CORE_CELL_MIN, 0.0, x, y, w)
 }
 
 /// A core under this share reads as nothing.

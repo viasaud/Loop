@@ -111,6 +111,12 @@ pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
     write_width(ui, narrow, words) <= room
 }
 
+/// A rate exactly, in the unit the figures aren't shown in, so a tip adds to its figure rather
+/// than repeat it: "147,657 bits/s" beside "18 KB/s".
+pub fn other_unit(bytes_per_second: f64) -> String {
+    if loop_core::format::network_bits() { format!("{} B/s", loop_core::format::count(loop_core::format::whole(bytes_per_second))) } else { format!("{} bits/s", loop_core::format::count(loop_core::format::whole(bytes_per_second * 8.0))) }
+}
+
 /// A round figure without its empty decimals, for a chart's scale: "10.0 MB/s" is "10 MB/s",
 /// while "1.50 GB" stays as it is.
 pub fn round_scale(text: &str) -> String {

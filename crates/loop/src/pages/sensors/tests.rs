@@ -12,9 +12,9 @@ fn fan(rpm: f64, max: f64) -> FanReading {
 #[test]
 fn a_group_spreads_from_its_coolest_to_its_hottest() {
     let (a, b, c) = (reading("a", 40.0), reading("b", 50.0), reading("c", 45.0));
-    assert_eq!(Spread::of(&[&a, &b, &c]), Spread { coolest: 40.0, mean: 45.0, hottest: 50.0 });
-    assert_eq!(Spread::of(&[&b]), Spread { coolest: 50.0, mean: 50.0, hottest: 50.0 });
-    assert!(Spread::of(&[]).hottest.is_nan());
+    assert_eq!(Heat::of(&[&a, &b, &c]), Heat { coolest: 40.0, mean: 45.0, hottest: 50.0 });
+    assert_eq!(Heat::of(&[&b]), Heat { coolest: 50.0, mean: 50.0, hottest: 50.0 });
+    assert!(Heat::of(&[]).hottest.is_nan());
 }
 
 /// Every group with readings, in the page's order, each sensor once.
@@ -55,9 +55,11 @@ fn a_groups_own_reading_is_its_figure() {
 #[test]
 fn a_groups_row_carries_every_reading() {
     let (a, b) = (reading("CPU die 1", 48.0), reading("CPU die 2", 61.5));
-    let row = SpreadRow { open: Some(true), ..group_row(SensorGroup::Cpu, &[&a, &b], false) };
-    assert_eq!((row.name, row.aside.as_str(), row.value.as_str()), ("CPU", "2 sensors", "61.5°C"));
-    assert_eq!((row.values, row.needle, row.open), (vec![48.0, 61.5], Some(61.5), Some(true)));
+    let scale = Scale { range: (20.0, 100.0), ink: &heat_color, tip: &|_, _| String::new() };
+    let row = group_row(SensorGroup::Cpu, &[&a, &b], false, scale);
+    assert_eq!((row.name, row.aside.as_deref()), ("CPU", Some("2 sensors")));
+    let [Trail::Spread(s), Trail::Text(value, ..)] = &row.cells[..] else { panic!("a spread and a figure") };
+    assert_eq!((value.as_str(), &s.values, s.needle), ("61.5°C", &vec![48.0, 61.5], Some(61.5)));
 }
 
 /// A tick names the sensors on it, hottest first, and counts the rest.

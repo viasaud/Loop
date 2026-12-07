@@ -12,7 +12,7 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, TICK_H, TRACK};
+use crate::kit::{breakdown, buckets, card, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Foot, Plot, Pointed, CELL_MIN, Row, SheetCell, Space, GUTTER, TICK_H, TRACK, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -60,23 +60,20 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Usage
 
-/// The narrowest a figure's cell gets before a sheet takes another row.
-const CELL_MIN: f64 = 128.0;
-
 /// The usage card: its figures, a chart of the share used against the whole of memory, and the
 /// foot. Returns its height and the moment pointed at on the chart.
 fn use_card(app: &App, ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Memory);
     let ink = pressure_color(m.pressure);
-    let load = Load { key: "memory", symbol: "memorychip", name: "Usage", page: PageId::Memory, metric: MetricKey::Memory, cell_min: CELL_MIN };
+    let load = Load { key: "memory", symbol: "memorychip", name: "Usage", page: PageId::Memory, range, events: &[], foot: Foot::Share(MetricKey::Memory) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::Memory, range, n * 4);
         let used = buckets(&readings, start, end, n);
         // Against the whole of memory: use barely moves, and a scale fitted to it would make a
         // still line look like a wall.
         let columns = used.iter().map(|u| u.map(|u| vec![(u, ink)])).collect();
-        LoadChart { columns, top: "100%".into(), readings, values: vec![used] }
+        LoadChart { plot: Plot::Ticks { columns, top: "100%".into() }, readings, values: vec![used] }
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| {
         let shown = match at {
@@ -152,8 +149,8 @@ fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> f6
             .iter()
             .enumerate()
             .map(|(i, k)| {
-                let mut row = Row::new(format!("memory.kind.{}", k.name), &k.name, k.amount.clone()).tip(format!("{} of RAM. {}", k.figure.text, k.tip));
-                row.mark = Lead::Swatch(parts.get(i).map_or(TRACK, |p| p.1));
+                let mut row = Row::valued(format!("memory.kind.{}", k.name), Lead::Swatch(parts.get(i).map_or(TRACK, |p| p.1)), &k.name, k.amount.clone());
+                row.tip = Some(format!("{} of RAM. {}", k.figure.text, k.tip));
                 row
             })
             .collect();
@@ -197,19 +194,12 @@ fn lists_card(ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
             c
         })
         .collect();
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w))
+    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, x, y, w)
 }
 
 /// A card of figures under its name, in two columns, at least `min_h` tall to match its pair.
 fn facts_card(ui: &mut Ui, name: &str, facts: &[Fact], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
-    let cells: Vec<SheetCell> = facts
-        .iter()
-        .map(|f| {
-            let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
-            c.tip = Some(f.tip.clone());
-            c
-        })
-        .collect();
+    let cells: Vec<SheetCell> = facts.iter().map(SheetCell::from).collect();
     card(ui, &Card::plain(name), x, y, w, min_h, |ui, x, y, w| sheet(ui, &cells, 2, x, y, w))
 }
 

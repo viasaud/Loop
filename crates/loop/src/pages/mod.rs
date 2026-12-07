@@ -72,7 +72,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         ui.p.fill_rect(bounds, palette::GRAY_1);
     }
     if !app.store.has_data {
-        crate::kit::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
+        crate::ui::widgets::write(ui, crate::ui::theme::text::MUTED, "Waiting for the first reading", Rect::new(bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0, crate::kit::CARD_ROW), crate::ui::paint::Align::Left);
         return bounds.h;
     }
     let m = metrics::PAGE_MARGIN;

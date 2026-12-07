@@ -13,7 +13,7 @@
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open:
 //! until its second sample they show a dash, never a gap.
 
-use crate::kit::{card, even_columns, load_card, page_title, past, share_reading, share_text, share_top, sheet, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL};
+use crate::kit::{card, load_card, page_title, past, share_reading, share_text, share_top, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Foot, Load, LoadChart, Plot, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL, CELL_MIN, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -63,22 +63,19 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Load
 
-/// The narrowest a figure's cell gets before a sheet takes another row.
-const CELL_MIN: f64 = 128.0;
-
 /// The load card: the figures, a chart of how busy the GPU was, its top the first step over the
 /// highest column, and the foot. Returns its height and the moment pointed at on the chart.
 fn gpu_load_card(app: &App, ui: &mut Ui, r: &Reading, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Gpu);
     let fahrenheit = st.settings.fahrenheit;
-    let load = Load { key: "gpu", symbol: "cube", name: "Load", page: PageId::Gpu, metric: MetricKey::Gpu, cell_min: CELL_MIN };
+    let load = Load { key: "gpu", symbol: "cube", name: "Load", page: PageId::Gpu, range, events: &[], foot: Foot::Share(MetricKey::Gpu) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::Gpu, range, n * 4);
         let busy = buckets(&readings, start, end, n);
         let top = share_top(busy.iter().flatten().copied().fold(0.0, f64::max));
         let columns = busy.iter().map(|b| b.map(|b| vec![(b / top, load_color(HEALTHY_HUE.main, b))])).collect();
-        LoadChart { columns, top: format!("{:.0}%", top * 100.0), readings, values: vec![busy] }
+        LoadChart { plot: Plot::Ticks { columns, top: format!("{:.0}%", top * 100.0) }, readings, values: vec![busy] }
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| {
         let moment = at.and_then(|p| p.date.map(|d| Moment { when: time_label(d, range.seconds()), busy: c.values[0][p.column] }));
@@ -215,7 +212,7 @@ fn memory_card(ui: &mut Ui, g: &GpuSnapshot, mac_total: u64, x: f64, y: f64, w: 
     let total = if mac_total > 0 { fmt::capacity(mac_total) } else { String::new() };
     let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &total, right, mid);
     let head = Card::plain("Memory").control(&control);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w))
+    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, x, y, w)
 }
 
 fn memory_cells(g: &GpuSnapshot, mac_total: u64) -> Vec<SheetCell> {

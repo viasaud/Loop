@@ -16,7 +16,7 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, split_reading, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
+use crate::kit::{self, buckets, rate_top, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, capitalized, plural, Figure, page_title};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::kit::{time_label, time_weighted};
@@ -222,23 +222,15 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += GUTTER;
 
     let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Power) };
-    let ranges = st.page_ranges(PageId::Power);
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
-    cy += charge_card(app, ui, &b, range, &ranges, session.as_ref(), x, cy, w) + GUTTER;
+    cy += charge_card(app, ui, &b, range, session.as_ref(), x, cy, w) + GUTTER;
 
     // Where the charge went (or the power flowing now), sleep, then the apps.
     let stretch = session.as_ref().map(|s| stretch_view(app, s));
     if let Some((u, _)) = &stretch {
         cy += cards::since_unplugged(ui, u, x, cy, w) + GUTTER;
     } else {
-        let flow: Vec<SheetCell> = power_facts(&b)
-            .into_iter()
-            .map(|f| {
-                let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
-                c.tip = Some(f.tip);
-                c
-            })
-            .collect();
+        let flow: Vec<SheetCell> = power_facts(&b).iter().map(SheetCell::from).collect();
         if !flow.is_empty() {
             cy += cards::cells_card(ui, "Power now", &flow, None, x, cy, w) + GUTTER;
         }
@@ -262,34 +254,19 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - y
 }
 
-/// The chart's ticks are this tall, their top's label included.
-const CHART_H: f64 = 96.0;
-/// The narrowest a figure's cell gets before a sheet takes another row.
-const CELL_MIN: f64 = 128.0;
-
 /// The charge (or the draw) over the range as the page's leading card: the cells in a sheet, a
 /// chart of ticks as every page draws its history with the stretch on battery in a lane under it,
 /// and the draw's average and peak in the foot. Pointed at, the chart's moment fills the first
 /// cell. Returns the card's height.
-#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
-fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ranges: &[ChartRange], session: Option<&DischargeSession>, x: f64, y: f64, w: f64) -> f64 {
+fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, session: Option<&DischargeSession>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
-    let end = st.snapshot.date;
     let has_battery = b.present;
-    let window = range.seconds();
-    let start = end - window;
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
     let totals = (!has_battery).then(|| power_totals(st, range));
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        crate::kit::range_tabs(ui, PageId::Power, ranges, right, mid - 16.0, range);
-    };
     // The foot: what the Mac drew over the range, on average and at most, named as a draw under
     // a chart of the charge.
     let (avg_name, peak_name) = if has_battery { ("Average draw", "Peak draw") } else { ("Average", "Peak") };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        let ends = [("power.average", avg_name, average.value.as_str(), average.tip.as_deref()), ("power.peak", peak_name, peak.value.as_str(), peak.tip.as_deref())];
-        kit::foot_ends(ui, ends, x, y, w);
-    };
+    let ends = [("power.average", avg_name, average.value.as_str(), average.tip.as_deref()), ("power.peak", peak_name, peak.value.as_str(), peak.tip.as_deref())];
     // The stretch on battery in view, from unplugging to plugging in again.
     let marks: Vec<EventMark> = session
         .map(|s| {
@@ -299,12 +276,8 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
         })
         .into_iter()
         .collect();
-    let mut head = kit::Card::new("bolt", if has_battery { "Charge" } else { "Power" }).badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
-    kit::card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let n = tick_count(w);
+    let load = kit::Load { key: "power", symbol: "bolt", name: if has_battery { "Charge" } else { "Power" }, page: PageId::Power, range, events: &marks, foot: kit::Foot::Ends(ends) };
+    let chart = |n: usize, start: f64, end: f64| {
         let key = if has_battery { MetricKey::Battery } else { MetricKey::Power };
         let points = st.series_steps(key, range, n * 4);
         let values = buckets(&points, start, end, n);
@@ -317,35 +290,21 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
         };
         let ink = |v: f64| if has_battery { charge_ink(v) } else { HEALTHY_HUE.main };
         let columns: Vec<TickColumn> = values.iter().map(|v| v.map(|v| vec![((v / top).clamp(0.0, 1.0), ink(v))])).collect();
-        let cells = |at: Option<&Moment>| match &totals {
-            None => charge_cells(app, b, at),
-            Some(t) => power_cells(app, b, range, t, at),
+        let plot = if !has_battery && st.has_data && b.system_power.is_none() && columns.iter().all(Option::is_none) {
+            kit::Plot::Note("This Mac doesn't report how much power it uses".into())
+        } else {
+            kit::Plot::Ticks { columns, top: label }
         };
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let now = cells(None);
-        let cols = even_columns(now.len(), w, CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        if !has_battery && st.has_data && b.system_power.is_none() && columns.iter().all(Option::is_none) {
-            sheet(ui, &now, cols, x, y, w);
-            let empty = "This Mac doesn't report how much power it uses";
-            crate::kit::note(ui, empty, x, chart_y, w);
-            return chart_y + CHART_H - y;
+        kit::LoadChart { plot, readings: points, values: vec![values] }
+    };
+    let cells = |c: &kit::LoadChart, at: Option<kit::Pointed>| {
+        let moment = at.and_then(|p| Some(Moment { when: tile_time(p.date?, range.seconds()), value: c.values[0][p.column]? }));
+        match &totals {
+            None => charge_cells(app, b, moment.as_ref()),
+            Some(t) => power_cells(app, b, range, t, moment.as_ref()),
         }
-        let pointed = tick_chart(ui, if has_battery { "battery.chart" } else { "power.chart" }, &columns, &label, Rect::new(x, chart_y, w, CHART_H));
-        let lane = event_lane(ui, "power.events", &marks, (start, end), Rect::new(x, chart_y, w, CHART_H));
-        past::axis(ui, window, end, x, chart_y + CHART_H + lane, w);
-        let moment = pointed.and_then(|i| {
-            let column_end = start + (i + 1) as f64 * window / n as f64;
-            let date = points.iter().rev().find(|p| p.date < column_end)?.date;
-            Some(Moment { when: tile_time(date, window), value: values[i]? })
-        });
-        match &moment {
-            Some(m) => sheet(ui, &cells(Some(m)), cols, x, y, w),
-            None => sheet(ui, &now, cols, x, y, w),
-        };
-        chart_y + CHART_H + lane + 26.0 - y
-    })
+    };
+    kit::load_card(app, ui, &load, chart, cells, x, y, w).0
 }
 
 /// The stretch on battery as its card and the apps card show it.

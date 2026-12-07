@@ -3,7 +3,8 @@
 //! pointer.
 
 use crate::ui::num::{fl, whole};
-use super::{aside, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
+use super::{aside, capitalized, other_unit, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
+use loop_core::models::AppGroup;
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
 use crate::kit::{time_label, AXIS};
@@ -107,6 +108,8 @@ struct Listed {
     bundle: Option<String>,
     name: String,
     value: String,
+    /// What the row says on hover.
+    tip: Option<String>,
 }
 
 /// A card of the apps that used the most of `metric`: now, over the range, or in the minute at
@@ -119,7 +122,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
         // The saved minutes keep no app's graphics or traffic: those cards stay on the apps now.
         (Some(m), _) if !matches!(metric, AppMetric::Gpu | AppMetric::Network) => card_minute_apps(app, metric, range, m),
         (None, Some(usage)) if !range.is_live() => card_range_apps(app, metric, range, usage),
-        _ => card_live_apps(app, ui, key, metric, x, y, w),
+        _ => card_live_apps(app, ui, key, metric, range, x, y, w),
     };
     let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, crate::ui::theme::text::MUTED, &aside_words, right, mid);
     let head = Card::new("square.grid.2x2", "Apps").control(&control);
@@ -130,8 +133,8 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
         let rows = listed
             .iter()
             .map(|a| {
-                let mut row = Row::new(format!("{key}.app.{}", a.id), &a.name, a.value.clone());
-                row.mark = Lead::App(a.bundle.as_deref());
+                let mut row = Row::valued(format!("{key}.app.{}", a.id), Lead::App(a.bundle.as_deref()), &a.name, a.value.clone());
+                row.tip.clone_from(&a.tip);
                 row.click = st.app(&a.id).is_some().then(|| a.id.clone()).map(|i| crate::ui::ctx::action(move |app: &mut App| app.store.reveal_app(&i)));
                 row
             })
@@ -141,12 +144,15 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
 }
 
 /// The apps now, by their share of the Mac, in an order held while the pointer is over them.
-fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
+fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
     let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * fl(1 + CARD_APPS.div_ceil(2)));
     let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area, true);
-    let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text }).collect();
-    (listed, String::new(), empty_text(app, metric))
+    let tip = |a: &AppGroup| (metric == AppMetric::Network).then(|| format!("{} in, {} out", capitalized(&other_unit(a.net_in_rate)), other_unit(a.net_out_rate)));
+    let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text, tip: tip(a) }).collect();
+    // Traffic is measured only now, never saved: over a longer range the head says so.
+    let when = if metric == AppMetric::Network && !range.is_live() { "Now" } else { "" };
+    (listed, when.into(), empty_text(app, metric))
 }
 
 /// The apps by what the saved minutes add up over the range: CPU time, or memory on average.
@@ -154,7 +160,7 @@ fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (value, text
     let all = app.store.app_usage(range);
     let mut ranked: Vec<&AppUsage> = all.iter().flat_map(|u| u.iter()).filter(|a| value(a) > 0.0).collect();
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
-    let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: is_bundle(&a.id).then(|| a.id.clone()), name: a.name.clone(), value: text(a) }).collect();
+    let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: is_bundle(&a.id).then(|| a.id.clone()), name: a.name.clone(), value: text(a), tip: None }).collect();
     let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
     let words = match metric {
         AppMetric::Cpu => "CPU time",
@@ -190,6 +196,6 @@ fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64
         .collect();
     apps.sort_by(|a, b| b.1.total_cmp(&a.1));
     let when = time_label(moment, range.seconds());
-    let listed = apps.into_iter().take(CARD_APPS).map(|(a, _, value)| Listed { bundle: is_bundle(&a.id).then(|| a.id.clone()), id: a.id, name: a.name, value }).collect();
+    let listed = apps.into_iter().take(CARD_APPS).map(|(a, _, value)| Listed { bundle: is_bundle(&a.id).then(|| a.id.clone()), id: a.id, name: a.name, value, tip: None }).collect();
     (listed, when, format!("No app usage recorded at {}", time::format(moment, "%H:%M")))
 }

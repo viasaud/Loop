@@ -4,12 +4,11 @@
 //! beside the lid's angle and the light around the Mac.
 
 use crate::app::App;
-use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER};
+use crate::kit::{dials, Chevron, Foot, Lead, Load, LoadChart, Plot, Pointed, Row, Scale, Spread, Trail, VALUE_W, load_card, page_title, pair, sheet, spread_scale, spread_span, buckets, card, detail_columns, even_columns, flip, note, opening_row, Card, Dial, Figure, Half, SheetCell, Stat, TickColumn, CARD_PAD, CARD_ROW, CELL_MIN, GUTTER};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
 use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, Color};
 use std::collections::HashSet;
 use loop_core::format as fmt;
@@ -60,11 +59,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Temperature
 
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 96.0;
-/// The narrowest a figure's cell gets before the sheet takes another row.
-const CELL_MIN: f64 = 128.0;
-
 /// How far along a temperature is, from room temperature to as hot as a Mac's chip runs.
 fn heat_fraction(celsius: f64) -> f64 {
     ((celsius - 20.0) / (105.0 - 20.0)).clamp(0.0, 1.0)
@@ -75,50 +69,25 @@ fn heat_fraction(celsius: f64) -> f64 {
 fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let f = st.settings.fahrenheit;
-    let tenths = |c: f64| fmt::temperature_tenths(c, f);
     let range = st.chart_range(PageId::Sensors);
-    let ranges = st.page_ranges(PageId::Sensors);
-    let (window, end) = (range.seconds(), st.snapshot.date);
-    let [peak, average] = if fake::no_history() { [Stat::new("—".into(), ""), Stat::new("—".into(), "")] } else { Stat::peak_average(st, MetricKey::Temperature, range, tenths) };
+    let [peak, average] = if fake::no_history() { [Stat::new("—".into(), ""), Stat::new("—".into(), "")] } else { Stat::peak_average(st, MetricKey::Temperature, range, |c| fmt::temperature_tenths(c, f)) };
     let average_tip = format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"));
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, PageId::Sensors, &ranges, right, mid - 16.0, range);
-    };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("sensors.average", "Average", &average.value, Some(&average_tip)), ("sensors.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
-    };
-    let mut head = Card::new(PAGE.symbol, "Heat").badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
+    let ends = [("sensors.average", "Average", average.value.as_str(), Some(average_tip.as_str())), ("sensors.peak", "Peak", peak.value.as_str(), peak.tip.as_deref())];
+    let load = Load { key: "sensors", symbol: PAGE.symbol, name: "Heat", page: PageId::Sensors, range, events: &[], foot: Foot::Ends(ends) };
     let hottest = s.hottest().map(|h| h.celsius);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let n = tick_count(w);
-        let start = end - window;
+    let chart = |n: usize, start: f64, end: f64| {
         let points = if fake::no_history() { Vec::new() } else { st.series_steps(MetricKey::Temperature, range, n * 4) };
         let heat = buckets(&points, start, end, n);
         let highest = heat.iter().flatten().copied().chain(hottest).reduce(f64::max);
         let (lo, top) = temperature_bounds(f, highest);
         let columns: Vec<TickColumn> = heat.iter().map(|v| v.map(|v| vec![(((v - lo) / (top - lo)).clamp(0.0, 1.0), heat_color(v))])).collect();
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let now = temperature_cells(s, f, hottest, None);
-        let cols = even_columns(now.len(), w, CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let pointed = tick_chart(ui, "sensors.chart", &columns, &fmt::temperature(top, f), Rect::new(x, chart_y, w, CHART_H));
-        past::axis(ui, window, end, x, chart_y + CHART_H, w);
-        let shown = pointed.and_then(|i| {
-            let column_end = start + (i + 1) as f64 * window / n as f64;
-            let date = points.iter().rev().find(|p| p.date < column_end)?.date;
-            Some((heat[i]?, time_label(date, window)))
-        });
-        let cells = match shown {
-            Some((v, when)) => temperature_cells(s, f, Some(v), Some(&when)),
-            None => now,
-        };
-        sheet(ui, &cells, cols, x, y, w);
-        chart_y + CHART_H + 26.0 - y
-    })
+        LoadChart { plot: Plot::Ticks { columns, top: fmt::temperature(top, f) }, readings: points, values: vec![heat] }
+    };
+    let cells = |c: &LoadChart, at: Option<Pointed>| match at.and_then(|p| Some((c.values[0][p.column]?, time_label(p.date?, range.seconds())))) {
+        Some((v, when)) => temperature_cells(s, f, Some(v), Some(&when)),
+        None => temperature_cells(s, f, hottest, None),
+    };
+    load_card(app, ui, &load, chart, cells, x, y, w).0
 }
 
 /// The heat card's figures: the chip's hottest reading (or, pointed at, the chart's moment
@@ -211,24 +180,16 @@ fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, opened: &HashSet<Sensor
     }
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if groups.is_empty() {
-            return quiet_row(ui, "No temperature readings", x, y, w);
+            return note(ui, "No temperature readings", x, y, w);
         }
         let mut cy = y;
         for (i, (group, readings)) in groups.iter().enumerate() {
             let g = *group;
             let open = fake::all_open() || opened.contains(&g);
-            let row = SpreadRow { open: Some(open), ..group_row(g, readings, f) };
-            let top = cy;
-            let key = format!("sensors.group.{}", g.label());
-            let (h, _) = unfold(ui, &key, open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
-                let tip = |from: f64, to: f64| tick_tip(readings, from, to, f);
-                let mut hy = top + spread_row(ui, &row, &Scale { range: scale, ink: &heat_color, tip: &tip }, i == 0, x, top, w);
-                if full {
-                    hy += detail_columns(ui, &sensor_lines(readings, f), 2, x, hy, w) + 10.0;
-                }
-                hy - top
-            });
-            cy += h;
+            let tip = |from: f64, to: f64| tick_tip(readings, from, to, f);
+            let make = || Row { chevron: if open { Chevron::Open } else { Chevron::Shut }, rule: (i > 0).into(), ..group_row(g, readings, f, Scale { range: scale, ink: &heat_color, tip: &tip }) };
+            let detail = |ui: &mut Ui, x, y, w| detail_columns(ui, &sensor_lines(readings, f), 2, x, y, w) + 10.0;
+            cy += opening_row(ui, &format!("sensors.group.{}", g.label()), open, make, detail, x, cy, w);
         }
         cy - y
     })
@@ -241,29 +202,23 @@ fn scale_marks(scale: (f64, f64), f: bool) -> Vec<(f64, String)> {
 }
 
 /// A group's row: its name, its count, its readings and its temperature, and what opens it.
-fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool) -> SpreadRow<'a> {
+fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool, scale: Scale<'a>) -> Row<'a> {
     let name = g.label();
     let (amount, tip, celsius) = group_summary(name, readings, &|c| fmt::temperature_tenths(c, f));
-    let click = action(move |app: &mut App| flip(&mut app.page_state.sensors_open, g));
-    SpreadRow {
-        key: format!("sensors.row.{name}"),
-        name,
-        aside: amount,
-        values: readings.iter().map(|r| r.celsius).collect(),
-        needle: Some(celsius),
-        value: fmt::temperature_tenths(celsius, f),
-        open: None,
-        click: Some(click),
-        tip: (!tip.is_empty()).then_some(tip),
-    }
+    let mut row = Row::new(format!("sensors.row.{name}"), Lead::Bare, name);
+    row.aside = Some(amount);
+    row.cells = vec![Trail::Spread(Spread { values: readings.iter().map(|r| r.celsius).collect(), needle: Some(celsius), scale }), Trail::Text(fmt::temperature_tenths(celsius, f), palette::GRAY_10, VALUE_W)];
+    row.click = Some(action(move |app: &mut App| flip(&mut app.page_state.sensors_open, g)));
+    row.tip = Some(tip);
+    row
 }
 
 /// A group's row: how many sensors it has, the tip describing the ones besides its own reading,
 /// and the temperature it shows: the part's own reading when it has one, else its hottest sensor.
 fn group_summary(name: &str, readings: &[&TemperatureReading], t: &dyn Fn(f64) -> String) -> (String, String, f64) {
     let rest: Vec<&TemperatureReading> = readings.iter().copied().filter(|r| !r.own).collect();
-    let g = Spread::of(&rest);
-    let hottest = readings.iter().find(|r| r.own).map_or_else(|| Spread::of(readings).hottest, |r| r.celsius);
+    let g = Heat::of(&rest);
+    let hottest = readings.iter().find(|r| r.own).map_or_else(|| Heat::of(readings).hottest, |r| r.celsius);
     let amount = crate::kit::plural(readings.len(), "sensor");
     let tip = match rest.as_slice() {
         [] => String::new(),
@@ -302,20 +257,20 @@ fn sensor_lines(readings: &[&TemperatureReading], f: bool) -> Vec<(String, Color
 
 /// How a group's sensors read now: its coolest, its mean and its hottest.
 #[derive(Debug, PartialEq)]
-struct Spread {
+struct Heat {
     coolest: f64,
     mean: f64,
     hottest: f64,
 }
 
-impl Spread {
+impl Heat {
     /// Of a group's readings; all not-a-number for none.
-    fn of(readings: &[&TemperatureReading]) -> Spread {
+    fn of(readings: &[&TemperatureReading]) -> Heat {
         if readings.is_empty() {
-            return Spread { coolest: f64::NAN, mean: f64::NAN, hottest: f64::NAN };
+            return Heat { coolest: f64::NAN, mean: f64::NAN, hottest: f64::NAN };
         }
         let now = readings.iter().map(|r| r.celsius);
-        Spread {
+        Heat {
             coolest: now.clone().fold(f64::INFINITY, f64::min),
             mean: now.clone().sum::<f64>() / readings.len() as f64,
             hottest: now.fold(f64::NEG_INFINITY, f64::max),

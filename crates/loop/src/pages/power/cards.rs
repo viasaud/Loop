@@ -3,9 +3,10 @@
 //! the USB-C ports (sheets of cells), and what keeps the Mac awake (rows). Each draws at x, y
 //! across w and returns its height.
 
-use super::{points_text, ChargePart, Holder, CELL_MIN};
+use super::{points_text, ChargePart, Holder};
+use crate::kit::CELL_MIN;
 use crate::app::App;
-use crate::kit::{aside, card, even_columns, foot_ends, note, past, rich, row, sheet, stack, tick_strip, Card, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK};
+use crate::kit::{aside, card, foot_ends, note, past, rich, row, sheet, stack, tick_strip, Card, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK, sheet_card};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::theme::{palette, text, Color};
 use loop_core::format as fmt;
@@ -33,11 +34,10 @@ pub fn since_unplugged(ui: &mut Ui, v: &Unplugged, x: f64, y: f64, w: f64) -> f6
         let rows_y = y + 16.0 + TICK_H + 10.0;
         let mut cy = rows_y;
         for (i, p) in v.parts.iter().enumerate() {
-            let mut r = Row::new(format!("power.part.{i}"), p.name, points_text(p.points)).tip(p.tip);
-            r.mark = Lead::Swatch(p.color);
+            let mut r = Row::valued(format!("power.part.{i}"), Lead::Swatch(p.color), p.name, points_text(p.points));
+            r.tip = Some(p.tip.into());
             r.aside = Some(p.sub.clone());
-            r.cut_tip = Some(format!("{}. {}", p.tip, p.sub));
-            r.rule = i > 0;
+            r.rule = (i > 0).into();
             cy += row(ui, r, x, cy, w);
         }
         cy - y
@@ -106,11 +106,9 @@ pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64)
             let held = h.since.map_or_else(|| "\u{2014}".into(), |s| fmt::duration(now - s));
             // An identifier (a bundle id, a UUID) is left to the tip.
             let reason = h.reasons.first().filter(|r| super::reads_as_words(r)).cloned();
-            let mut r = Row::new(format!("power.blocker.{}", b.id()), &b.name, held);
-            r.mark = Lead::App(b.bundle_path.as_deref());
-            r.rule = i > 0;
+            let mut r = Row::valued(format!("power.blocker.{}", b.id()), Lead::App(b.bundle_path.as_deref()), &b.name, held);
+            r.rule = (i > 0).into();
             r.tip = Some(h.tip(now, None));
-            r.cut_tip = Some(h.tip(now, reason.as_deref()));
             // Left out when it doesn't fit: the row then says it on hover.
             r.aside = reason;
             r.click = app.store.snapshot.processes.process(pid).is_some().then(|| action(move |app: &mut App| app.store.reveal_process(pid)));
@@ -134,5 +132,5 @@ pub fn cells_card(ui: &mut Ui, title: &str, cells: &[SheetCell], foot: Option<&(
     if foot.is_some() {
         head = head.foot(&line);
     }
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, cells, even_columns(cells.len(), w, CELL_MIN), x, y, w))
+    sheet_card(ui, &head, cells, CELL_MIN, 0.0, x, y, w)
 }

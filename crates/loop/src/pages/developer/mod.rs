@@ -15,7 +15,7 @@
 
 pub mod fake;
 
-use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, GUTTER};
+use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Fact, Lead, MeterFigure, Row, Trail, RowAction, SheetCell, GUTTER};
 use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
@@ -112,7 +112,7 @@ fn agents_card(app: &App, ui: &mut Ui, d: &DeveloperSnapshot, x: f64, y: f64, w:
             let open = is_open(app, &key);
             let line = || {
                 let mut l = agent_line(s, a, place, figure_columns(w), &key, open);
-                l.rule = i > 0 || summary.is_some();
+                l.rule = (i > 0 || summary.is_some()).into();
                 l
             };
             cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| agent_detail(s, ui, a, place, x, y, w), x, cy, w);
@@ -155,18 +155,18 @@ fn agent_cells(agents: &[AgentSession], capacity: f64, ram: u64) -> Vec<SheetCel
 
 /// An agent's row: its dot lit while it works, where it works and what it is, and its CPU and
 /// memory. A click opens it; a right-click offers Quit and the rest.
-fn agent_line<'a>(s: &Snapshot, a: &AgentSession, place: &'a str, columns: usize, key: &str, open: bool) -> Line<'a> {
-    let mut l = Line::new(key, Lead::Dot(if a.is_working { role::HEALTHY } else { palette::GRAY_6 }), place);
+fn agent_line<'a>(s: &Snapshot, a: &AgentSession, place: &'a str, columns: usize, key: &str, open: bool) -> Row<'a> {
+    let mut l = Row::new(key, Lead::Dot(if a.is_working { role::HEALTHY } else { palette::GRAY_6 }), place);
     l.aside = Some(a.agent.clone());
     let cpu = a.cpu / kit::cpu_capacity(s).max(1.0);
     let ram = a.memory as f64 / s.memory.total.max(1) as f64;
-    l.cells = vec![Column::Figure(MeterFigure::load(percent_text(cpu * 100.0), cpu, HEALTHY_HUE.main)), Column::Figure(MeterFigure::load(fmt::bytes(a.memory), ram, HEALTHY_HUE.main))];
+    l.cells = vec![Trail::Figure(MeterFigure::load(percent_text(cpu * 100.0), cpu, HEALTHY_HUE.main)), Trail::Figure(MeterFigure::load(fmt::bytes(a.memory), ram, HEALTHY_HUE.main))];
     l.cells.truncate(columns);
     let (state, why) = state_words(a);
     l.tip = Some(format!("{state}: {}", kit::decapitalized(why)));
     l.click = Some(toggle(key));
     l.menu = process_menu(s, a.pid);
-    l.chosen = open;
+    l.tint = open.into();
     l
 }
 
@@ -232,8 +232,8 @@ impl Server<'_> {
     }
 
     /// Its address in a row: the host quiet, then the port.
-    fn address(&self) -> Column {
-        Column::Split(format!("{}:", self.port.address), self.port.port.to_string(), palette::GRAY_10, ADDRESS_W)
+    fn address(&self) -> Trail<'static> {
+        Trail::Split(format!("{}:", self.port.address), self.port.port.to_string(), palette::GRAY_10, ADDRESS_W)
     }
 }
 
@@ -294,7 +294,7 @@ fn servers_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64)
             let open = is_open(app, &key);
             let line = || {
                 let mut l = server_line(s, v, &key, open);
-                l.rule = i > 0;
+                l.rule = (i > 0).into();
                 l
             };
             cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| server_detail(s, ui, v, x, y, w), x, cy, w);
@@ -305,16 +305,16 @@ fn servers_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64)
 
 /// A server's row: what runs it and from which project (or app), a badge when other devices can
 /// connect, and its address. A click opens it; a right-click offers Quit and the rest.
-fn server_line<'a>(s: &Snapshot, v: &Server<'a>, key: &str, open: bool) -> Line<'a> {
+fn server_line<'a>(s: &Snapshot, v: &Server<'a>, key: &str, open: bool) -> Row<'a> {
     let p = v.port;
-    let mut l = Line::new(key, reach_dot(v), &p.process_name);
+    let mut l = Row::new(key, reach_dot(v), &p.process_name);
     l.aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name));
     l.badge = v.exposed.then_some(OPEN_BADGE);
     l.cells = vec![v.address()];
     l.tip = v.exposed.then(|| OPEN_TIP.into());
     l.click = Some(toggle(key));
     l.menu = process_menu(s, p.pid);
-    l.chosen = open;
+    l.tint = open.into();
     l
 }
 
@@ -387,11 +387,11 @@ fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -
         for (i, v) in list.iter().enumerate() {
             let (name, process) = macos_name(v.port);
             let airplay = name == "AirPlay Receiver";
-            let mut l = Line::new(format!("developer.macos.{}.{}", v.port.pid, v.port.port), reach_dot(v), name);
+            let mut l = Row::new(format!("developer.macos.{}.{}", v.port.pid, v.port.port), reach_dot(v), name);
             l.aside = (!process.is_empty()).then(|| process.to_string());
             l.badge = v.exposed.then_some(OPEN_BADGE);
             l.cells = vec![v.address()];
-            l.rule = i > 0;
+            l.rule = (i > 0).into();
             let pid = v.port.pid;
             l.click = Some(if airplay {
                 action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension"))
@@ -399,7 +399,7 @@ fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -
                 action(move |app: &mut App| app.store.reveal_process(pid))
             });
             l.tip = Some(if airplay { "Turn it off in AirDrop & Handoff settings".into() } else { format!("Part of macOS, PID {pid}") });
-            cy += kit::line(ui, l, x, cy, w);
+            cy += kit::row(ui, l, x, cy, w);
         }
         cy - y
     })

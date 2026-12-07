@@ -359,8 +359,6 @@ pub mod size {
     pub const TINY: f64 = 24.0;
     /// `--ds-size-small`: a small button, field or switch.
     pub const SMALL: f64 = 32.0;
-    /// `--ds-size-medium`: the default button, field and switch.
-    pub const MEDIUM: f64 = 36.0;
     /// `--geist-gap-quarter`.
     pub const GAP_QUARTER: f64 = 8.0;
     /// `--geist-gap-half`.
@@ -376,6 +374,4 @@ pub mod metrics {
     pub const PAGE_MARGIN: f64 = size::GAP;
     /// From the top of a page to its first block: the title row and the space under it.
     pub const HEADER_H: f64 = size::SMALL + size::GAP_HALF * 2.0;
-    /// A row of a page's table (`--geist-space-medium`), and the step from one row to the next.
-    pub const LIST_ROW: f64 = size::MEDIUM;
 }

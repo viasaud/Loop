@@ -5,9 +5,8 @@
 //! indented under it, in muted text. Switches can also stand in two columns, each an icon, mint
 //! while on, a name and its switch.
 
-use crate::ui::num::fl;
-use super::{CARD_PAD, CARD_ROW, card_frame, card_head, tint_rect, TINT_RADIUS, hairline};
-use crate::ui::widgets::{TOGGLE_W, row_button, write, toggle_at_right, write_width, segments_at_right, select_at_right, sunken};
+use super::{row, row_columns, Lead, Row, Trail, CARD_PAD, CARD_ROW, card_frame, card_head, hairline};
+use crate::ui::widgets::{TOGGLE_W, write, toggle_at_right, write_width, segments_at_right, select_at_right, sunken};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::ui::ctx::{action, id, lit, Action, Ui};
@@ -17,8 +16,6 @@ use crate::ui::num::{fli, whole};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, icon, role, size, text};
 
-/// How far a row that depends on the one above sits in.
-const INDENT: f64 = size::UNIT * 4.0;
 
 /// The room a row's name leaves for its control.
 pub const CONTROL_ROOM: f64 = TOGGLE_W + size::GAP_HALF;
@@ -72,33 +69,24 @@ pub struct SwitchCell<'a> {
 /// Switches in two columns, a hairline over each line and one down between the columns, from the
 /// inner x, y and width of a card. Each is a row in its column: its icon, mint while it is on, its
 /// name, and its switch; a click anywhere on it flips it, and one that can't be changed now is
-/// drawn in gray 8. Returns the height.
+/// drawn in gray 8. Read across, set down. Returns the height.
 pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
-    let lines = items.len().div_ceil(2);
-    let col_w = (w - CARD_PAD * 2.0) / 2.0;
-    for (at, switch) in items.iter().enumerate() {
-        let (col, line) = (at % 2, at / 2);
-        let row_y = y + fl(line) * CARD_ROW;
-        if col == 0 {
-            hairline(ui, x, row_y, w);
-        }
-        let cx = x + fl(col) * (col_w + CARD_PAD * 2.0);
-        row_button(ui, &format!("{}.row", switch.key), tint_rect(cx, row_y, col_w), TINT_RADIUS, switch.enabled.then(|| switch.click.clone()));
-        if let Some(tip) = switch.tip {
-            ui.tip(tip);
-        }
-        let mid = row_y + CARD_ROW / 2.0;
-        let icon_ink = if !switch.enabled { palette::GRAY_7 } else if switch.on { role::ACCENT } else { palette::GRAY_9 };
-        ui.p.symbol(switch.symbol, icon::SIZE, icon_ink, Point::new(cx + icon::SIZE / 2.0, mid));
-        let nx = cx + icon::SIZE + size::UNIT * 2.0;
-        let style = if switch.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
-        write(ui, style, switch.name, Rect::new(nx, row_y, cx + col_w - CONTROL_ROOM - nx, CARD_ROW), Align::Left);
-        toggle_at_right(ui, &switch.key, cx + col_w, mid, switch.on, switch.enabled.then(|| switch.click.clone()));
+    let across = items.iter().step_by(2).chain(items.iter().skip(1).step_by(2));
+    hairline(ui, x, y, w);
+    row_columns(ui, across.map(SwitchCell::row).collect(), x, y, w)
+}
+
+impl<'a> SwitchCell<'a> {
+    fn row(&self) -> Row<'a> {
+        let ink = if !self.enabled { palette::GRAY_7 } else if self.on { role::ACCENT } else { palette::GRAY_9 };
+        let click = self.enabled.then(|| self.click.clone());
+        let mut r = Row::new(format!("{}.row", self.key), Lead::Symbol(self.symbol, ink), self.name);
+        r.name_style = if self.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
+        r.cells = vec![Trail::Switch(self.key.clone(), self.on, click.clone())];
+        r.click = click;
+        r.tip = self.tip.map(str::to_string);
+        r
     }
-    if lines > 0 {
-        ui.p.vline(x + col_w + CARD_PAD, y, fl(lines) * CARD_ROW, palette::GRAY_4);
-    }
-    fl(lines) * CARD_ROW
 }
 
 /// The rows of a settings card, each added under the last: `y` is where the next one goes.
@@ -126,21 +114,13 @@ impl Rows<'_, '_> {
     /// `row` with its name in `style`.
     fn styled_row(&mut self, key: &str, name: &str, style: text::Style, tip: Option<&str>, sub: bool, click: Option<Action>, control: impl FnOnce(&mut Ui, f64, f64)) {
         let (x, y, w) = (self.x, self.y, self.w);
-        let ui = &mut *self.ui;
-        hairline(ui, x, y, w);
-        let nx = if sub { x + INDENT } else { x };
-        let nw = write_width(ui, style, name).min(x + w - CONTROL_ROOM - nx).max(0.0);
-        if let Some(click) = click {
-            row_button(ui, &format!("{key}.row"), tint_rect(x, y, w), TINT_RADIUS, Some(click));
-        } else if tip.is_some() {
-            ui.hit(id(&format!("{key}.name")), Rect::new(nx, y, nw, CARD_ROW), None);
-        }
-        if let Some(t) = tip {
-            ui.tip(t);
-        }
-        write(ui, style, name, Rect::new(nx, y, nw, CARD_ROW), Align::Left);
-        control(ui, x + w, y + CARD_ROW / 2.0);
-        self.y += CARD_ROW;
+        let mut r = Row::new(format!("{key}.row"), if sub { Lead::Indent } else { Lead::Bare }, name);
+        r.name_style = style;
+        r.trail = CONTROL_ROOM;
+        r.click = click;
+        r.tip = tip.map(str::to_string);
+        self.y += row(self.ui, r, x, y, w);
+        control(self.ui, x + w, y + CARD_ROW / 2.0);
     }
 
     /// A setting that is on or off; a click on its row or its switch sets it the other way.

@@ -106,8 +106,8 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
             .iter()
             .enumerate()
             .map(|(i, l)| {
-                let mut line = Row::new(l.key.clone(), &l.name, l.value.clone()).tip(l.tip.clone());
-                line.mark = Lead::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i));
+                let mut line = Row::valued(l.key.clone(), Lead::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i)), &l.name, l.value.clone());
+                line.tip = Some(l.tip.clone());
                 line.click = l.id.as_ref().filter(|i| app.store.app(i).is_some()).cloned().map(|i| action(move |app: &mut App| app.store.reveal_app(&i)));
                 line
             })

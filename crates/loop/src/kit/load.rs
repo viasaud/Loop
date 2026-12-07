@@ -1,62 +1,89 @@
-//! A load card: the card a hardware page leads with. A sheet of figures, a chart of ticks over the
-//! range under them, the axis, and the range's average and peak in the foot. Pointed at, the
-//! chart's moment fills the figures, and the card hands that moment back for the page's apps.
+//! A history card: the card a hardware page leads with. A sheet of figures, a chart of ticks over
+//! the range under them, the axis, and the range's average and peak (or what the page says) in the
+//! foot. Pointed at, the chart's moment fills the figures, and the card hands that moment back for
+//! the page's apps.
 
 use crate::ui::num::fl;
-use super::{TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, card, tick_count, even_columns, sheet, tick_chart, past};
+use super::{mirror_chart, note, TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, EventMark, FootEnd, card, tick_count, event_lane, even_columns, sheet, tick_chart, past, CELL_MIN};
 use crate::app::App;
+use crate::store::ChartRange;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use std::cell::Cell as Slot;
 use loop_core::history::{MetricKey, TimedValue};
 use loop_core::link::PageId;
 
-/// The chart's height, the row for its top's figure included.
-pub const LOAD_CHART_H: f64 = 96.0;
+/// A tick chart's height, the row for its top's figure included, and a mirrored chart's.
+pub const CHART_H: f64 = 96.0;
+pub const MIRROR_H: f64 = 112.0;
 
-/// What a load card is: its key, head and page, and the metric its foot's average and peak are
-/// taken from.
+/// What a history card is: its key, head and page, and what its foot says.
 pub struct Load<'a> {
     pub key: &'a str,
     pub symbol: &'a str,
     pub name: &'a str,
     pub page: PageId,
-    pub metric: MetricKey,
-    /// The narrowest a figure's cell gets before the sheet takes another row.
-    pub cell_min: f64,
+    pub range: ChartRange,
+    /// Stretches marked along a lane under a tick chart.
+    pub events: &'a [EventMark],
+    pub foot: Foot<'a>,
 }
 
-/// What a load card's chart shows: its columns, what its top stands for, the readings that date
-/// its columns, and the values each column was made from, one list per figure the page keeps.
+/// A history card's foot: one metric's average and peak as shares of the whole, or the two
+/// readings the page words itself.
+pub enum Foot<'a> {
+    Share(MetricKey),
+    Ends([FootEnd<'a>; 2]),
+}
+
+/// What a history card's chart draws.
+pub enum Plot {
+    /// Columns of ticks rising from the baseline, and what the top stands for.
+    Ticks { columns: Vec<TickColumn>, top: String },
+    /// Two halves of ticks about a midline, the name and top and the empty words of the upper
+    /// half, and the name of the lower one under the chart.
+    Mirror { up: Vec<TickColumn>, down: Vec<TickColumn>, words: [String; 3], lower: &'static str },
+    /// Nothing to plot: these words stand in its place.
+    Note(String),
+}
+/// What a history card's chart shows: its plot, the readings that date its columns, and the
+/// values each column was made from, one list per figure the page keeps.
 pub struct LoadChart {
-    pub columns: Vec<TickColumn>,
-    pub top: String,
+    pub plot: Plot,
     pub readings: Vec<TimedValue>,
     pub values: Vec<Vec<Option<f64>>>,
 }
 
-/// A column pointed at on a load card's chart, and the moment it stands for: its last reading.
+/// A column pointed at on a history card's chart, and the moment it stands for: its last reading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointed {
     pub column: usize,
     pub date: Option<f64>,
 }
 
-/// A load card at x, y across w. `chart` makes the chart's columns given how many fit, the range's
-/// start and its end; `cells` makes the figures, now or at the column pointed at. Returns the
-/// card's height and the moment pointed at on the chart.
+/// A history card at x, y across w. `chart` makes the chart given how many columns fit, the
+/// range's start and its end; `cells` makes the figures, now or at the column pointed at. Returns
+/// the card's height and the moment pointed at on the chart.
 pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64, f64) -> LoadChart, cells: impl Fn(&LoadChart, Option<Pointed>) -> Vec<SheetCell>, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
-    let range = st.chart_range(load.page);
+    let range = load.range;
     let ranges = st.page_ranges(load.page);
     let (window, end) = (range.seconds(), st.snapshot.date);
-    let [peak, average] = Stat::peak_average(st, load.metric, range, share_text);
+    let share = match &load.foot {
+        Foot::Share(metric) => Some(Stat::peak_average(st, *metric, range, share_text)),
+        Foot::Ends(_) => None,
+    };
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         range_tabs(ui, load.page, &ranges, right, mid - 16.0, range);
     };
     let (average_key, peak_key) = (format!("{}.average", load.key), format!("{}.peak", load.key));
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [(&average_key, "Average", &average.value, average.tip.as_deref()), (&peak_key, "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
+        let ends = match (&load.foot, &share) {
+            (Foot::Ends(ends), _) => *ends,
+            (Foot::Share(_), Some([peak, average])) => [(average_key.as_str(), "Average", average.value.as_str(), average.tip.as_deref()), (peak_key.as_str(), "Peak", peak.value.as_str(), peak.tip.as_deref())],
+            (Foot::Share(_), None) => return,
+        };
+        foot_ends(ui, ends, x, y, w);
     };
     let mut head = Card::new(load.symbol, load.name).badge().foot(&foot);
     if ranges.len() > 1 {
@@ -70,16 +97,37 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
         // The figures' height is the same at any moment, so the chart under them is drawn first
         // and they can show the moment it is pointed at.
         let now = cells(&made, None);
-        let cols = even_columns(now.len(), w, load.cell_min);
+        let cols = even_columns(now.len(), w, CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let column = tick_chart(ui, &format!("{}.chart", load.key), &made.columns, &made.top, Rect::new(x, chart_y, w, LOAD_CHART_H));
+        let key = format!("{}.chart", load.key);
+        let (column, below) = match &made.plot {
+            Plot::Ticks { columns, top } => {
+                let area = Rect::new(x, chart_y, w, CHART_H);
+                let column = tick_chart(ui, &key, columns, top, area);
+                let lane = event_lane(ui, &format!("{}.events", load.key), load.events, (start, end), area);
+                (column, CHART_H + lane)
+            }
+            Plot::Mirror { up, down, words, .. } => {
+                let [upper, top, empty] = words;
+                let column = mirror_chart(ui, &key, up, down, [upper, top, empty], Rect::new(x, chart_y, w, MIRROR_H));
+                (column, MIRROR_H)
+            }
+            Plot::Note(words) => {
+                sheet(ui, &now, cols, x, y, w);
+                note(ui, words, x, chart_y, w);
+                return chart_y + CHART_H - y;
+            }
+        };
         let pointed = column.map(|i| Pointed { column: i, date: column_date(&made.readings, start, window, n, i) });
         if !ui.dry() {
             moment.set(pointed.and_then(|p| p.date));
         }
-        past::axis(ui, window, end, x, chart_y + LOAD_CHART_H, w);
+        match &made.plot {
+            Plot::Mirror { lower, .. } => past::axis_named(ui, lower, window, end, x, chart_y + below, w),
+            Plot::Ticks { .. } | Plot::Note(_) => past::axis(ui, window, end, x, chart_y + below, w),
+        };
         sheet(ui, &cells(&made, pointed), cols, x, y, w);
-        chart_y + LOAD_CHART_H + 26.0 - y
+        chart_y + below + 26.0 - y
     });
     (h, moment.get())
 }

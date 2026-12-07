@@ -18,11 +18,11 @@
 
 pub mod fake;
 
-use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER};
+use crate::kit::{aside, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CARD_ROW, CELL_MIN, GUTTER, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
-use crate::ui::ctx::{action, id, Ui};
+use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
 use loop_core::format as fmt;
@@ -56,7 +56,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if !trouble.is_empty() {
         cy += trouble_card(ui, &trouble, x, cy, w) + GUTTER;
     }
-    cy += apps_card(app, ui, x, cy, w) + GUTTER;
+    cy += past::apps_card(app, ui, "network", AppMetric::Network, app.store.chart_range(PageId::Network), None, x, cy, w) + GUTTER;
     cy += connection_card(ui, n, now, x, cy, w);
     if let Some(wifi) = n.wifi().filter(|w| !on_radio(n, w)) {
         cy += GUTTER;
@@ -66,17 +66,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if links.len() > 1 {
         cy += GUTTER;
         let head = Card::new("point.3.connected.trianglepath.dotted", "Interfaces");
-        cy += card(ui, &head, x, cy, w, 0.0, |ui, x, y, w| sheet(ui, &links, even_columns(links.len(), w, LINK_CELL_MIN), x, y, w));
+        cy += sheet_card(ui, &head, &links, LINK_CELL_MIN, 0.0, x, cy, w);
     }
     cy - y
 }
 
 // MARK: Traffic
 
-/// The chart's height, the row for its top's figure included.
-const CHART_H: f64 = 120.0;
-/// The narrowest a figure's cell gets before the sheet takes another row.
-const FIGURE_CELL_MIN: f64 = 128.0;
 /// The least a chart's top stands for, so a quiet link's few bytes don't fill it.
 const CHART_FLOOR: f64 = 16.0 * 1024.0;
 
@@ -84,7 +80,6 @@ const CHART_FLOOR: f64 = 16.0 * 1024.0;
 fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let range = st.chart_range(PageId::Network);
-    let ranges = st.page_ranges(PageId::Network);
     let (window, end) = (range.seconds(), st.snapshot.date);
     let start = end - window;
     // The peak and the average are of both directions together, as drawn step by step.
@@ -95,23 +90,17 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
     let peak_tip = peak.map_or(format!("Highest combined download and upload rate {span}"), |p| format!("Highest combined download and upload rate {span}: {} at {}", exact_rate(p.value), fmt::when(p.date, end)));
     let average_value = average.map_or("—".into(), fmt::net_rate);
     let average_tip = format!("Download and upload combined {}, weighted by time", crate::kit::span(st, range, "over"));
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, PageId::Network, &ranges, right, mid - 16.0, range);
-    };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("network.average", "Average", &average_value, Some(&average_tip)), ("network.peak", "Peak", &peak_value, Some(&peak_tip))], x, y, w);
-    };
-    let mut head = Card::new("arrow.up.arrow.down", "Traffic").badge().foot(&foot);
-    if ranges.len() > 1 {
-        head = head.control(&control);
-    }
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let cols = tick_count(w);
-        let downs = buckets(&st.series_steps(MetricKey::NetDown, range, cols * 4), start, end, cols);
-        let ups = buckets(&st.series_steps(MetricKey::NetUp, range, cols * 4), start, end, cols);
-        let highest = downs.iter().chain(&ups).flatten().copied().fold(0.0, f64::max);
+    let ends = [("network.average", "Average", average_value.as_str(), Some(average_tip.as_str())), ("network.peak", "Peak", peak_value.as_str(), Some(peak_tip.as_str()))];
+    let load = Load { key: "network", symbol: "arrow.up.arrow.down", name: "Traffic", page: PageId::Network, range, events: &[], foot: Foot::Ends(ends) };
+    let top_of = |values: &[Vec<Option<f64>>]| {
         let (factor, base) = if fmt::network_bits() { (8.0, 1000.0) } else { (1.0, 1024.0) };
-        let top = rate_top(highest, CHART_FLOOR, factor, base);
+        rate_top(values.iter().flatten().flatten().copied().fold(0.0, f64::max), CHART_FLOOR, factor, base)
+    };
+    let chart = |cols: usize, start: f64, end: f64| {
+        let downs_read = st.series_steps(MetricKey::NetDown, range, cols * 4);
+        let downs = buckets(&downs_read, start, end, cols);
+        let ups = buckets(&st.series_steps(MetricKey::NetUp, range, cols * 4), start, end, cols);
+        let top = top_of(&[downs.clone(), ups.clone()]);
         // Each column read in either direction shows both, the other at nothing.
         let half = |share: &dyn Fn(&(Option<f64>, Option<f64>)) -> Option<f64>, ink| -> Vec<_> {
             downs.iter().copied().zip(ups.iter().copied()).map(|c| match c {
@@ -120,26 +109,18 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
                 _ => Some(vec![(share(&c).unwrap_or(0.0) / top, ink)]),
             }).collect()
         };
-        let (down_ticks, up_ticks) = (half(&|c| c.0, DOWN), half(&|c| c.1, UP));
-
-        // The figures' height is the same at any moment, so the chart under them is drawn first
-        // and they can show the moment it is pointed at.
-        let live = Moment { down: n.down_rate, up: n.up_rate, when: None };
-        let figure_cols = even_columns(4, w, FIGURE_CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &traffic_cells(n, &live, top), figure_cols, x, y, w)) + 16.0;
         let empty = if n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
-        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, ["Download", &words::round_scale(&fmt::net_rate(top)), empty], Rect::new(x, chart_y, w, CHART_H));
-        crate::kit::past::axis_named(ui, "Upload", window, end, x, chart_y + CHART_H, w);
-        let shown = match pointed {
-            Some(i) => {
-                let column_end = start + (i + 1) as f64 * window / cols as f64;
-                Moment { down: downs[i].unwrap_or(0.0), up: ups[i].unwrap_or(0.0), when: Some(time_label(column_end.min(end), window)) }
-            }
-            None => live,
+        let words = ["Download".to_string(), words::round_scale(&fmt::net_rate(top)), empty.to_string()];
+        LoadChart { plot: Plot::Mirror { up: half(&|c| c.0, DOWN), down: half(&|c| c.1, UP), words, lower: "Upload" }, readings: downs_read, values: vec![downs, ups] }
+    };
+    let cells = |c: &LoadChart, at: Option<Pointed>| {
+        let shown = match at {
+            Some(p) => Moment { down: c.values[0][p.column].unwrap_or(0.0), up: c.values[1][p.column].unwrap_or(0.0), when: p.date.map(|d| time_label(d, window)) },
+            None => Moment { down: n.down_rate, up: n.up_rate, when: None },
         };
-        sheet(ui, &traffic_cells(n, &shown, top), figure_cols, x, y, w);
-        chart_y + CHART_H + 26.0 - y
-    })
+        traffic_cells(n, &shown, top_of(&c.values))
+    };
+    load_card(app, ui, &load, chart, cells, x, y, w).0
 }
 
 /// The rates the traffic card's figures show: now, or at a moment pointed at on the chart.
@@ -189,47 +170,10 @@ fn trouble_card(ui: &mut Ui, cells: &[SheetCell], x: f64, y: f64, w: f64) -> f64
     card(ui, &Card::new("exclamationmark.triangle", "Errors"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, cells, cells.len(), x, y, w))
 }
 
-// MARK: Apps
-
-/// How many apps the card lists, in two columns.
-const APP_ROWS: usize = 6;
-
-/// The apps moving the most traffic now, in an order held while the pointer is over them. Each
-/// app's traffic is measured only now, never saved, so over a longer range the head says "Now".
-fn apps_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let st = &app.store;
-    let range = st.chart_range(PageId::Network);
-    let when = if range.is_live() { "" } else { "Now" };
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, when, right, mid);
-    let head = Card::new("square.grid.2x2", "Apps").control(&control);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let area = Rect::new(x, y, w, CARD_ROW * APP_ROWS.div_ceil(2) as f64);
-        let shown = pick_top(app, ui, "network.apps", AppMetric::Network, APP_ROWS, area, true);
-        if shown.is_empty() {
-            return note(ui, &empty_text(app, AppMetric::Network), x, y, w);
-        }
-        let rows = shown
-            .iter()
-            .map(|a| {
-                let mut row = Row::new(format!("network.app.{}", a.id), &a.name, figure(a, AppMetric::Network, &st.snapshot).text);
-                row.mark = Lead::App(a.bundle_path.as_deref());
-                row.tip = Some(format!("{} in, {} out", words::capitalized(&other_unit(a.net_in_rate)), other_unit(a.net_out_rate)));
-                let id = a.id.clone();
-                row.click = Some(action(move |app: &mut App| app.store.reveal_app(&id)));
-                row
-            })
-            .collect();
-        row_columns(ui, rows, x, y, w)
-    })
-}
-
 // MARK: Connection
 
 /// The narrowest an interface's cell gets before the sheet takes another row.
 const LINK_CELL_MIN: f64 = 200.0;
-/// The narrowest a radio reading's cell gets.
-const RADIO_CELL_MIN: f64 = 128.0;
-
 /// Whether `w` is the radio the Mac's traffic goes through, joined to a network: its readings
 /// are then part of the connection's card.
 fn on_radio(n: &NetworkSnapshot, w: &WifiInfo) -> bool {
@@ -276,7 +220,7 @@ fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, x: f64, y: f64, 
         let mut h = 0.0;
         if let Some(r) = radio {
             let cells = radio_cells(r);
-            h += sheet(ui, &cells, even_columns(cells.len(), w, RADIO_CELL_MIN), x, y, w);
+            h += sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w);
         }
         h + fact_columns(ui, "network.connection", &facts, x, y + h, w)
     })
@@ -294,7 +238,7 @@ fn radio_card(ui: &mut Ui, w: &WifiInfo, now: Date, x: f64, y: f64, width: f64) 
             return 0.0;
         }
         let cells = radio_cells(w);
-        let h = sheet(ui, &cells, even_columns(cells.len(), cw, RADIO_CELL_MIN), x, y, cw);
+        let h = sheet(ui, &cells, even_columns(cells.len(), cw, CELL_MIN), x, y, cw);
         h + fact_columns(ui, "network.radio", &radio_facts(w, now), x, y + h, cw)
     })
 }
@@ -390,12 +334,6 @@ const SINCE_ATTACHED: &str = "since the Mac started or each interface was connec
 /// A rate in bytes a second to the byte, and in bits.
 fn exact_rate(bytes_per_second: f64) -> String {
     format!("{} B/s ({} bits/s)", fmt::count(fmt::whole(bytes_per_second)), fmt::count(fmt::whole(bytes_per_second * 8.0)))
-}
-
-/// A rate exactly, in the unit the figures aren't shown in, so a tip adds to its figure rather
-/// than repeat it: "147,657 bits/s" beside "18 KB/s".
-fn other_unit(bytes_per_second: f64) -> String {
-    if fmt::network_bits() { format!("{} B/s", fmt::count(fmt::whole(bytes_per_second))) } else { format!("{} bits/s", fmt::count(fmt::whole(bytes_per_second * 8.0))) }
 }
 
 /// "Wi-Fi (en0)". A name System Settings already ends with the BSD name ("Ethernet Adapter

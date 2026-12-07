@@ -17,7 +17,7 @@ pub use changes::{with_turned_off, Change};
 pub use model::{BackgroundModel, Section};
 
 use crate::app::App;
-use crate::kit::{self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, usage_cells, Card, Column, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, GUTTER, USAGE_MEMORY_W, USAGE_W};
+use crate::kit::{self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, usage_cells, Card, Trail, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, GUTTER, USAGE_MEMORY_W, USAGE_W};
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
@@ -204,7 +204,7 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
             }
             let top = cy;
             let (h, _) = kit::unfold(ui, &format!("bg.row.{}", e.item.id), is_open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
-                let mut hy = top + kit::line(ui, kit::Line { chosen: is_open, rule: i > 0, ..entry_line(e, cap) }, x, top, w);
+                let mut hy = top + kit::row(ui, kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..entry_line(e, cap) }, x, top, w);
                 switch(ui, e, x + w, top + ROW / 2.0);
                 if full {
                     hy += detail(ui, e, now, x, hy, w);
@@ -220,15 +220,15 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
 /// An item's row: its icon, its name (in the warning's colour when nobody vouches for it) and the
 /// part of its app it is, and what it costs while it runs or else its state. A click opens it in
 /// place, its maker first.
-fn entry_line<'a>(e: &'a Entry, cap: f64) -> kit::Line<'a> {
-    let mut l = kit::Line::new(format!("bg.row.{}", e.item.id), Lead::App(e.icon.as_deref()), &e.title);
+fn entry_line<'a>(e: &'a Entry, cap: f64) -> kit::Row<'a> {
+    let mut l = kit::Row::new(format!("bg.row.{}", e.item.id), Lead::App(e.icon.as_deref()), &e.title);
     l.name_style = match (e.doubtful, e.on()) {
         (true, _) => text::BODY.ink(role::WARNING),
         (false, true) => text::BODY,
         (false, false) => text::MUTED,
     };
     l.aside = e.helper.clone();
-    l.cells = if e.running() { usage_cells(e.cpu() / cap, e.memory(), palette::GRAY_10) } else { vec![Column::Text(e.state_words().into(), palette::GRAY_9, USAGE_W + COLUMN_GAP)] };
+    l.cells = if e.running() { usage_cells(e.cpu() / cap, e.memory(), palette::GRAY_10) } else { vec![Trail::Text(e.state_words().into(), palette::GRAY_9, USAGE_W + COLUMN_GAP)] };
     l.trail = TRAIL;
     l.h = ROW;
     let id = e.item.id.clone();
