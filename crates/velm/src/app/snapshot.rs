@@ -1,6 +1,6 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 920x780]
 //! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300]
-//! [--gallery] [--<page>-case <name>, one of the made-up states that page offers] [--guides]`
+//! [--<page>-case <name>, one of the made-up states that page offers] [--guides]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
 //! for that many seconds; with the pages' charts over that range, and the pointer resting at that point of the page. The menu bar item and the whole
 //! window (also under a sample menu and tooltip) are saved too, then Velm quits. With `--guides`,
@@ -63,9 +63,6 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     app.store.set_window_visible(true);
     if args.iter().any(|a| a == "--guides") {
         crate::ui::guides::enable();
-    }
-    if args.iter().any(|a| a == "--gallery") {
-        crate::kit::gallery::enable();
     }
     // A page's made-up states, for what a Mac doesn't show on demand.
     for page in crate::pages::ALL {

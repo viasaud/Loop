@@ -1,36 +1,33 @@
-//! The top of a hardware page: its name and range tabs, one big figure over its chart with
-//! supporting figures beside it, and the busiest apps under it.
+//! The figures a hardware card's foot carries: a reading's peak and average over the range, the
+//! words for the stretch they cover, and the range tabs.
 
 use super::*;
-use crate::ui::widgets::*;
 use crate::app::App;
 use crate::store::{ChartRange, Store};
-use crate::ui::chart::{TimeChart, time_weighted};
-use crate::ui::ctx::{Ui, action, id};
-use crate::ui::geom::Rect;
-use crate::ui::paint::{Align, baseline, cap_height, line_height, Truncate, self};
-use crate::ui::theme::{palette, role, size, Color, Typo};
+use crate::ui::chart::time_weighted;
+use crate::ui::ctx::{Ui, action};
+use crate::ui::theme::size;
+use crate::ui::widgets::segments_at_right;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
 
-/// A supporting figure beside the headline: its name, the figure, and what it means on hover.
+/// A supporting figure: the figure and what it means on hover.
 pub struct Stat {
-    pub label: &'static str,
     pub value: String,
     pub tip: Option<String>,
 }
 
 impl Stat {
-    pub fn new(label: &'static str, value: String, tip: impl Into<String>) -> Stat {
-        Stat { label, value, tip: Some(tip.into()) }
+    pub fn new(value: String, tip: impl Into<String>) -> Stat {
+        Stat { value, tip: Some(tip.into()) }
     }
 
     /// A reading's highest over the range, and when it was reached.
     pub fn peak(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
         let peak = st.peak(key, range);
         let when = peak.as_ref().map(|p| format!(", reached at {}", fmt::when(p.date, st.snapshot.date))).unwrap_or_default();
-        Stat::new("Peak", peak.map_or("—".into(), |p| f(p.value)), format!("Highest reading {}{when}", span(st, range, "in")))
+        Stat::new(peak.map_or("—".into(), |p| f(p.value)), format!("Highest reading {}{when}", span(st, range, "in")))
     }
 
     /// A reading's highest and its average over the range, side by side.
@@ -43,7 +40,7 @@ impl Stat {
         let value = time_weighted(&st.series(key, range, usize::MAX)).map_or("—".into(), |t| f(t.0));
         let mut over = span(st, range, "over");
         over[..1].make_ascii_uppercase();
-        Stat::new("Average", value, format!("{over}, weighted by time"))
+        Stat::new(value, format!("{over}, weighted by time"))
     }
 }
 
@@ -61,104 +58,6 @@ pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
         None => label,
     }
 }
-
-/// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
-pub fn lead_over(
-    ui: &mut Ui,
-    page: Page,
-    ranges: &[ChartRange],
-    range: ChartRange,
-    mut chart: TimeChart,
-    stats: &[Stat],
-    read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String),
-    x: f64,
-    y: f64,
-    w: f64,
-) -> (f64, Option<f64>) {
-    let mut cy = y + page_header(ui, crate::store::page_title(page), x, y, w, |ui, right, ty| {
-        if ranges.len() > 1 {
-            range_tabs(ui, page, ranges, right, ty, range);
-        }
-    });
-
-    // The headline's height is fixed, so the chart under it is drawn first and the headline can
-    // then show the reading under the pointer.
-    let dh = line_height(FIGURE);
-    let caption_h = line_height(CAPTION);
-    // The caption is a line of its own under the figure's.
-    let head_y = cy;
-    let head_h = dh + caption_h;
-    cy += head_h + size::GAP;
-
-    chart.height = 200.0;
-    let (window, end) = (chart.window, chart.end);
-    let (chart_h, reading) = chart.render(ui, x, cy, w);
-    cy += chart_h;
-    // A line over hours or days has its moments named under it.
-    if window > 3600.0 {
-        cy += past::axis(ui, window, end, x, cy, w);
-    }
-
-    let (value, color, caption) = read(reading.as_ref().map(|(date, values)| (*date, values.as_slice())));
-    headline(ui, head_y, &value, color, &caption, stats, x, w);
-    (cy - y, reading.map(|r| r.0))
-}
-
-/// The headline over a hardware page's line: the big figure in its reading's colour, the caption
-/// under it, and the supporting figures at the far right, their figures on the caption's
-/// baseline. `head_y` is its top; its height is `line_height(FIGURE) + line_height(CAPTION)`.
-pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &str, stats: &[Stat], x: f64, w: f64) {
-    let dh = line_height(FIGURE);
-    // The figure is drawn in its reading's colour, the line's, so it reads as the line's key: its
-    // state's colour, yellow or red past a threshold. Idle, the quiet gray would be too faint for
-    // a figure, so it takes secondary text's.
-    let ink = if color == role::QUIET { palette::GRAY_9 } else { color };
-    let mid = ((head_y + baseline(FIGURE) - cap_height(FIGURE) / 2.0) * 2.0).round() / 2.0;
-    // Its ink starts where the caption's does: at 48 points the first digit's side bearing
-    // would otherwise set the figure two and a half points in from the line under it.
-    let caption_ink = x + crate::ui::paint::ink_inset(caption, CAPTION);
-    ui.p.text_in_inked(value, FIGURE, ink, Rect::new(x, mid - dh / 2.0, w, dh), caption_ink, Truncate::Tail);
-    ui.p.text(caption, CAPTION, palette::GRAY_9, x, head_y + dh);
-
-    // The supporting figures, on the right, their figures on the caption's baseline; the last
-    // listed at the far right.
-    let caption_baseline = head_y + dh + baseline(CAPTION);
-    let mut sx = x + w;
-    for s in stats.iter().rev() {
-        sx -= side_stat(ui, s.label, &s.value, s.tip.as_deref(), sx, caption_baseline) + size::GAP_DOUBLE;
-    }
-}
-
-/// A hardware page's headline figure (`heading-48`) and the line under it
-/// (`label-14`).
-const FIGURE: Typo = Typo::HEADING_48;
-
-const CAPTION: Typo = Typo::LABEL_14;
-
-/// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure
-/// (`heading-24`), right-aligned to `x_right`, the figure standing on `baseline` and the name on
-/// its own baseline the two lines' pitch above. Returns its width.
-pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_right: f64, baseline: f64) -> f64 {
-    let w = ui.p.text_width(label, STAT_LABEL).max(ui.p.text_width(value, STAT_VALUE));
-    // As two lines stack: the name's line, a unit's gap, the figure's line.
-    let pitch = line_height(STAT_LABEL) + size::UNIT + paint::baseline(STAT_VALUE) - paint::baseline(STAT_LABEL);
-    let label_baseline = baseline - pitch;
-    let column = Rect::new(x_right - w, label_baseline, w, 0.0);
-    ui.p.text_at_baseline(label, STAT_LABEL, palette::GRAY_9, column, label_baseline, Align::Right, Truncate::Tail);
-    ui.p.text_at_baseline(value, STAT_VALUE, palette::GRAY_10, column, baseline, Align::Right, Truncate::Tail);
-    if let Some(t) = tip {
-        let top = label_baseline - paint::baseline(STAT_LABEL);
-        let bottom = baseline - paint::baseline(STAT_VALUE) + line_height(STAT_VALUE);
-        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, top, w, bottom - top), None);
-        ui.tip(t);
-    }
-    w
-}
-
-/// A supporting figure's name and value.
-const STAT_LABEL: Typo = Typo::LABEL_14;
-
-const STAT_VALUE: Typo = Typo::HEADING_24;
 
 /// The range choices, as the same Geist switch Settings uses for a choice, ending at `x_right`.
 /// Returns its width.

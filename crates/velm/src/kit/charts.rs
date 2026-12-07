@@ -3,12 +3,11 @@
 
 use super::*;
 use crate::ui::widgets::*;
-use crate::store::ChartRange;
-use crate::ui::chart::{step_chart, Scale, Series, TimeChart};
+use crate::ui::chart::step_chart;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, text, Color, Hue};
+use crate::ui::theme::{palette, text, Color};
 use velm_core::history::TimedValue;
 
 /// How many of Velm's ticks, 2 points wide on a 4 point pitch, fit across w.
@@ -316,20 +315,6 @@ pub fn trends(ui: &mut Ui, key: &str, items: &[Trend], cols_x: f64, y: f64, h: f
         let r = Rect::new(cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), y + 12.0, COLUMN_W, h - 24.0);
         step_chart(ui, &format!("{key}.{}", t.label), &t.values, "", t.hue, t.full, t.min_span, 60, r);
     }
-}
-
-/// The line of the Disk and Network pages: everything moving in the hue's first colour, with
-/// `over` (what was read, or downloaded) drawn over it in the second, so the band of the first
-/// left showing above is `rest` (written, or uploaded). `names` are the two series' names, the
-/// total's first. The caller sets the text said over an empty or resting line.
-pub fn flow_chart<'a>(key: &'a str, hue: Hue, names: (&str, &str), over: Vec<TimedValue>, rest: &[TimedValue], floor: f64, format: &'a dyn Fn(f64) -> String, range: ChartRange, now: f64) -> TimeChart<'a> {
-    let total = sum_series(&over, rest);
-    let mut chart = TimeChart::new(key, vec![Series::new(names.0, hue.main, total), Series::new(names.1, hue.over, over)], range.seconds(), now);
-    chart.layered = true;
-    chart.scale = Scale::Auto { floor, cap: f64::INFINITY };
-    chart.binary = true;
-    chart.format = format;
-    chart
 }
 
 /// The steps of a stepped line that show after `start`: each point holds until the next, so one

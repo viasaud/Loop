@@ -100,7 +100,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
     let (window, end) = (range.seconds(), st.snapshot.date);
     let [peak, average] = Stat::peak_average(st, MetricKey::Temperature, range, tenths);
     let (peak, average) = match fake::no_history() {
-        true => (Stat::new("Peak", "—".into(), ""), Stat::new("Average", "—".into(), "")),
+        true => (Stat::new("—".into(), ""), Stat::new("—".into(), "")),
         false => (peak, average),
     };
     let average_tip = format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"));

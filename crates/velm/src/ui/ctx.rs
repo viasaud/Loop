@@ -37,7 +37,6 @@ pub struct Hit {
 #[derive(Default)]
 pub struct ViewState {
     pub bounds: HashMap<u64, (f64, f64)>,
-    pub charts: HashMap<u64, super::chart::Hold>,
     pub held_order: HashMap<u64, Vec<String>>,
     /// What is on its way somewhere (`ui::motion`).
     pub tweens: super::motion::Tweens,

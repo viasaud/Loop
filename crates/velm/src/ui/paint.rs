@@ -69,41 +69,6 @@ impl Path {
         self.0.setWindingRule(objc2_app_kit::NSWindingRule::EvenOdd);
     }
 
-    /// A polyline through the points with each corner rounded off, as one path.
-    pub fn rounded(points: &[Point], radius: f64) -> Path {
-        let path = Path::new();
-        let Some(first) = points.first() else { return path };
-        path.move_to(*first);
-        for i in 1..points.len().saturating_sub(1) {
-            let (a, b, c) = (points[i - 1], points[i], points[i + 1]);
-            let (d1, d2) = ((a.x - b.x).hypot(a.y - b.y), (b.x - c.x).hypot(b.y - c.y));
-            let k = radius.min(d1 / 2.0).min(d2 / 2.0);
-            if k <= 0.0 {
-                path.line_to(b);
-                continue;
-            }
-            let p1 = Point::new(b.x + (a.x - b.x) / d1 * k, b.y + (a.y - b.y) / d1 * k);
-            let p2 = Point::new(b.x + (c.x - b.x) / d2 * k, b.y + (c.y - b.y) / d2 * k);
-            path.line_to(p1);
-            path.curve_to(p2, b, b);
-        }
-        if points.len() > 1 {
-            path.line_to(points[points.len() - 1]);
-        }
-        path
-    }
-
-    /// The corners of a stepped line: each reading holds level until the next one.
-    pub fn step_corners(points: &[Point]) -> Vec<Point> {
-        let mut corners = Vec::with_capacity(points.len() * 2);
-        for (i, p) in points.iter().enumerate() {
-            if i > 0 && (points[i - 1].y - p.y).abs() > 0.01 {
-                corners.push(Point::new(p.x, points[i - 1].y));
-            }
-            corners.push(*p);
-        }
-        corners
-    }
 }
 
 thread_local! {
@@ -149,8 +114,6 @@ struct TextCache {
     attributes: std::collections::HashMap<(TypoKey, [u64; 4], Option<Truncate>, Align, bool), Retained<NSDictionary<NSString, AnyObject>>>,
     sizes: std::collections::HashMap<(String, TypoKey), (f64, f64)>,
     paragraphs: std::collections::HashMap<(String, TypoKey, u64), f64>,
-    /// Each first glyph's left side bearing in a style (`ink_inset`).
-    insets: std::collections::HashMap<(char, TypoKey), f64>,
 }
 
 thread_local! {
@@ -225,25 +188,6 @@ fn text_size(text: &str, typo: Typo) -> (f64, f64) {
     let s = (size.width, size.height);
     with_text_cache(|c| c.sizes.insert(key, s));
     s
-}
-
-/// How far right of where its line starts a text's ink begins: its first glyph's left side
-/// bearing, from the glyph's own bounds (`UsesDeviceMetrics`). It grows with the size: in
-/// OpenMono a 48-point figure's is 3.5 points against 1 for the 14-point caption under it, which
-/// shows as an indent.
-pub fn ink_inset(text: &str, typo: Typo) -> f64 {
-    use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
-    let Some(first) = text.chars().next() else { return 0.0 };
-    let key = (first, typo.key());
-    if let Some(i) = with_text_cache(|c| c.insets.get(&key).copied()) {
-        return i;
-    }
-    let glyph = attributed(&first.to_string(), typo, Color::WHITE, None, Align::Left);
-    let bounds = glyph.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(10_000.0, 10_000.0), NSStringDrawingOptions::UsesDeviceMetrics | NSStringDrawingOptions::UsesLineFragmentOrigin, None);
-    // A space has no ink: nothing to line up.
-    let inset = if bounds.size.width > 0.0 { bounds.origin.x } else { 0.0 };
-    with_text_cache(|c| c.insets.insert(key, inset));
-    inset
 }
 
 /// What one line of text in a style occupies: its Geist line height.
@@ -547,19 +491,6 @@ impl Painter {
         if !self.dry {
             guides::note_text(&shown(text, w, r.w), align_edge(r, align), r.mid_y(), "middle");
             self.draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
-        }
-        w.min(r.w)
-    }
-
-    /// `text_in`, left-aligned, moved so its first glyph's ink starts at `ink_x` rather than its
-    /// line at `r.x`: for large type over smaller text, whose bearings differ (`ink_inset`), so
-    /// the two read as starting at one edge. The guide stays at `r.x`, the column's edge.
-    pub fn text_in_inked(&self, text: &str, typo: Typo, color: Color, r: Rect, ink_x: f64, truncate: Truncate) -> f64 {
-        let w = text_size(text, typo).0;
-        if !self.dry {
-            guides::note_text(&shown(text, w, r.w), r.x, r.mid_y(), "middle");
-            let dx = ink_x - ink_inset(text, typo) - r.x;
-            self.draw_line(text, typo, color, Rect::new(r.x + dx, r.y, r.w - dx, r.h), centred_baseline(r, typo), Align::Left, truncate);
         }
         w.min(r.w)
     }

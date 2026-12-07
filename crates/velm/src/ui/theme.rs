@@ -421,8 +421,6 @@ pub mod size {
     pub const GAP_HALF: f64 = 12.0;
     /// `--geist-gap`.
     pub const GAP: f64 = 24.0;
-    /// `--geist-gap-double`.
-    pub const GAP_DOUBLE: f64 = 40.0;
 }
 
 /// How Velm lays out a page, in Geist's units.
