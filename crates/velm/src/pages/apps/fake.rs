@@ -33,6 +33,7 @@ pub fn apply(app: &mut App) {
         "open" | "long" if app.store.apps.selection.is_none() => {
             let busiest = apps.iter().filter(|a| super::section_of(a) == AppSection::Apps).max_by(|l, r| l.process_count().cmp(&r.process_count()));
             if let Some(a) = busiest.map(|a| a.id.clone()) {
+                app.store.apps.collapsed.remove(&AppSection::Apps);
                 app.store.apps.expanded.insert(a.clone());
                 app.store.apps.selection = Some(Selection::App(a));
             }

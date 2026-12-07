@@ -203,6 +203,8 @@ pub struct Line<'a> {
     pub name_style: text::Style,
     /// Quiet words on the name's line, after it: a number, a kind.
     pub aside: Option<String>,
+    /// What the aside is, said on hover when it gives way to the name: "Process 812".
+    pub aside_tip: Option<String>,
     pub badge: Option<(&'a str, Tone)>,
     /// A line under the name, and its ink: secondary text, or a state's colour.
     pub note: Option<String>,
@@ -232,6 +234,7 @@ impl<'a> Line<'a> {
             name,
             name_style: text::BODY,
             aside: None,
+            aside_tip: None,
             badge: None,
             note: None,
             note_ink: palette::GRAY_9,
@@ -268,10 +271,10 @@ pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
     cols
 }
 
-/// The right edge of each of `n` figure columns, in a card's inner x and width.
+/// The right edge of each of `n` figure columns' numbers, where its head ends, in a card's inner x and width.
 pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
     let cols_x = columns_x(x, w, n);
-    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + COLUMN_W).collect()
+    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
 }
 
 /// Words set where figure columns set their figures, one column each: under a list's figures, in
@@ -345,7 +348,7 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
         tip.push(l.name);
     }
     if let Some(a) = l.aside.as_deref().filter(|_| aside.is_none()) {
-        tip.push(a);
+        tip.push(l.aside_tip.as_deref().unwrap_or(a));
     }
     if note_cut && !badge_below {
         tip.push(l.note.as_deref().unwrap_or_default());
@@ -396,6 +399,38 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
         }
     }
     (h, opened)
+}
+
+/// A fact's row in `fact_grid`.
+const FACT_ROW: f64 = 20.0;
+/// The least width of a column of facts.
+const FACT_W: f64 = 120.0;
+
+/// Facts in two columns, read across, or one when `w` is too narrow for two: each its name, and
+/// its value where the column's values line up. Centred in `h` from `y`, or as tall as they
+/// need. Returns the height.
+pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64, h: f64) -> f64 {
+    let per_row = if w >= FACT_W * 2.0 + GUTTER { 2 } else { 1 };
+    let rows = items.len().div_ceil(per_row);
+    let need = rows as f64 * FACT_ROW;
+    let full = h.max(need + 24.0);
+    let top = y + ((full - need) / 2.0).round();
+    // Kept near each other in a wide space, to be read as one group.
+    let cw = ((w - GUTTER * (per_row - 1) as f64) / per_row as f64).min(FACT_W * 1.75);
+    let label_w = |col: usize| items.iter().skip(col).step_by(per_row).map(|f| write_width(ui, text::META, &f.name)).fold(0.0, f64::max);
+    let value_at: Vec<f64> = (0..per_row).map(|c| label_w(c) + 8.0).collect();
+    for (i, f) in items.iter().enumerate() {
+        let (cx, cy) = (x + (i % per_row) as f64 * (cw + GUTTER), top + (i / per_row) as f64 * FACT_ROW);
+        let vx = value_at[i % per_row];
+        write(ui, text::META, &f.name, Rect::new(cx, cy, vx, FACT_ROW), Align::Left);
+        let value = bold(palette::GRAY_10);
+        let vw = write(ui, fitted(ui, value, &f.value, cw - vx), &f.value, Rect::new(cx + vx, cy, cw - vx, FACT_ROW), Align::Left);
+        if !f.tip.is_empty() {
+            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(cx, cy, (vx + vw).min(cw), FACT_ROW), None);
+            ui.tip(&f.tip);
+        }
+    }
+    full
 }
 
 /// Facts side by side in one row `CARD_ROW` tall, edge to edge across a card, each its name and

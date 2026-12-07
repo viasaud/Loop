@@ -296,10 +296,9 @@ pub fn buckets(points: &[velm_core::history::TimedValue], start: f64, end: f64, 
     out
 }
 
-/// One trend of a strip: its name, its figure now, and the readings it has moved through.
+/// One trend: the readings it has moved through. Named for its key.
 pub struct Trend {
     pub label: String,
-    pub value: String,
     pub values: Vec<f64>,
     pub hue: Color,
     /// What fills the chart's height, and the least span it shows.
@@ -307,26 +306,16 @@ pub struct Trend {
     pub min_span: f64,
 }
 
+/// The height of a band of trends.
 pub const TRENDS_H: f64 = 84.0;
 
-/// Trends side by side, edge to edge across a card (inner x and width given) between hairlines,
-/// each its name and a step chart that sets its figure at its marker. Returns the height.
-pub fn trends(ui: &mut Ui, key: &str, items: &[Trend], x: f64, y: f64, w: f64) -> f64 {
-    if items.is_empty() {
-        return 0.0;
-    }
-    let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
-    let cw = full / items.len() as f64;
+/// Trends as step charts, each under the figure column it charts (the columns of a list that
+/// start at `cols_x`), `h` tall from `y`. The row above carries their figures, so they don't.
+pub fn trends(ui: &mut Ui, key: &str, items: &[Trend], cols_x: f64, y: f64, h: f64) {
     for (i, t) in items.iter().enumerate() {
-        let cx = left + i as f64 * cw;
-        if i > 0 {
-            ui.p.vline(cx, y, TRENDS_H, palette::GRAY_4);
-        }
-        let r = Rect::new(cx + CARD_PAD, y + 10.0, cw - CARD_PAD * 2.0, TRENDS_H - 20.0);
-        step_chart(ui, &format!("{key}.{}", t.label), &t.values, &t.value, t.hue, t.full, t.min_span, 60, r);
-        write(ui, text::META, &t.label, Rect::new(r.x, r.y, r.w * 0.6, 20.0), Align::Left);
+        let r = Rect::new(cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), y + 12.0, COLUMN_W, h - 24.0);
+        step_chart(ui, &format!("{key}.{}", t.label), &t.values, "", t.hue, t.full, t.min_span, 60, r);
     }
-    TRENDS_H
 }
 
 /// The line of the Disk and Network pages: everything moving in the hue's first colour, with

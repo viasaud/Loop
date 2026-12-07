@@ -7,7 +7,7 @@ mod model;
 
 pub use model::{AppSection, AppsModel, Selection};
 
-use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
+use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
@@ -422,34 +422,50 @@ fn matches_note(matches: &[(&str, Pid)]) -> Option<String> {
     })
 }
 
-/// What an open row adds: how CPU, GPU and memory have moved, the app's other figures, its
-/// actions, and its processes on request.
+/// What an open row adds: under its name, the app's other figures; under each of its figures,
+/// how that figure has moved; then its actions, and its processes on request. All that is the
+/// app's sits in from its icon, where its name does.
 fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &HashMap<Pid, &ProcessSample>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let s = &st.snapshot;
     let trail = st.trail(&a.id);
+    let (nx, nw) = indented(x, w);
+    let cols_x = kit::columns_x(x, w, cols.len());
     let mut cy = y;
     hairline(ui, x, cy, w);
-    let trend = |label: &str, value: String, values: Vec<f64>, m: AppMetric, min_span: f64, full: f64| kit::Trend { label: label.into(), value, values, hue: hue(m).main, full, min_span };
-    let items = [
-        trend("CPU", percent_text(s.cpu.share(a.cpu)), trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), AppMetric::Cpu, 2.0, 100.0),
-        trend("GPU", percent_text(a.gpu), trail.iter().map(|t| t.gpu).collect(), AppMetric::Gpu, 2.0, 100.0),
-        trend("Memory", fmt::bytes(a.memory), trail.iter().map(|t| t.memory).collect(), AppMetric::Memory, 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
-    ];
-    cy += kit::trends(ui, &format!("apps.trend.{}", a.id), &items, x, cy, w);
-    cy += kit::facts(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), x, cy, w);
+    let items: Vec<kit::Trend> = cols
+        .iter()
+        .map(|&m| {
+            let (values, min_span, full): (Vec<f64>, f64, f64) = match m {
+                AppMetric::Cpu => (trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), 2.0, 100.0),
+                AppMetric::Gpu => (trail.iter().map(|t| t.gpu).collect(), 2.0, 100.0),
+                _ => (trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
+            };
+            kit::Trend { label: column_title(m).into(), values, hue: hue(m).main, full, min_span }
+        })
+        .collect();
+    let band = kit::fact_grid(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), nx, cy, cols_x - COLUMN_GAP - nx, kit::TRENDS_H);
+    kit::trends(ui, &format!("apps.trend.{}", a.id), &items, cols_x, cy, band);
+    cy += band;
     cy += actions(app, ui, a, x, cy, w);
     if a.process_count() > 1 && st.apps.expanded.contains(&a.id) {
-        cy += process_list(app, ui, a, cols, by_pid, x, cy, w);
+        cy += process_list(app, ui, a, cols, by_pid, nx, cy, nw);
     }
     cy - y
 }
 
-/// An app's power, disk and network figures, and how long it has run.
+/// Where what belongs to a row starts and how wide it runs: in from the row's icon, to its edge.
+fn indented(x: f64, w: f64) -> (f64, f64) {
+    let inset = Lead::App(None).name_inset();
+    (x + inset, w - inset)
+}
+
+/// An app's memory, power, disk and network figures, and how long it has run.
 fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::Fact> {
     let unread = "Not shown for processes Velm isn't allowed to read.";
     let guarded = |v: String| if a.is_restricted() { "—".to_string() } else { v };
     vec![
+        crate::kit::Fact::new("Memory", fmt::bytes(a.memory), ""),
         crate::kit::Fact::new("Power", guarded(fmt::power(a.power)), format!("As macOS measures it. {unread}")),
         crate::kit::Fact::new("Disk", guarded(fmt::rate(a.disk_rate)), format!("Read from and written to disk per second. {unread}")),
         crate::kit::Fact::new("Network", fmt::net_rate(a.net_rate()), "Received and sent over the network per second"),
@@ -461,19 +477,20 @@ fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::Fact> {
 /// the left; Quit, then the menu of everything else, on the right.
 fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 {
     hairline(ui, x, y, w);
+    let (nx, _) = indented(x, w);
     let sh = size::TINY;
     let top = y + (CARD_ROW - sh) / 2.0;
     if a.process_count() > 1 {
         let open = app.store.apps.expanded.contains(&a.id);
         let aid = a.id.clone();
         let label = plural(a.process_count(), "process");
-        disclosure(ui, &format!("apps.procs.{}", a.id), &label, None, open, x, y, CARD_ROW, Some(action(move |app: &mut App| toggle_processes(app, &aid))));
+        disclosure(ui, &format!("apps.procs.{}", a.id), &label, None, open, nx, y, CARD_ROW, Some(action(move |app: &mut App| toggle_processes(app, &aid))));
     } else {
         let mut l = kit::Line::new(format!("apps.pid.{}", a.id), Lead::Bare, "Process");
         l.name_style = text::MUTED;
         l.aside = Some(a.leader_pid.to_string());
         l.rule = false;
-        kit::line(ui, l, x, y, w * 0.5);
+        kit::line(ui, l, nx, y, w * 0.5);
     }
     let more = Rect::new(x + w - sh, top, sh, sh);
     let ma = a.clone();
@@ -534,6 +551,7 @@ fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric,
     l.rule = false;
     l.chosen = selected;
     l.aside = Some(p.pid.to_string());
+    l.aside_tip = Some(format!("Process {}", p.pid));
     l.badge = p.is_suspended.then_some(("Suspended", Tone::Warning));
     let (pid, aid) = (p.pid, a.id.clone());
     l.click = Some(action(move |app: &mut App| {
@@ -542,7 +560,9 @@ fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric,
     let mp = p.clone();
     l.menu = Some(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
     let cpu = s.cpu.share(p.cpu);
-    let words = [(AppMetric::Cpu, percent_text(cpu), is_idle(cpu)), (AppMetric::Gpu, percent_text(p.gpu), is_idle(p.gpu)), (AppMetric::Memory, fmt::bytes(p.memory), false)];
+    let words = [(AppMetric::Cpu, percent_text(cpu), is_idle(cpu)), (AppMetric::Gpu, percent_text(p.gpu), is_idle(p.gpu)), (AppMetric::Memory, percent_text(p.memory as f64 / s.memory.total.max(1) as f64 * 100.0), false)];
+    // Its share of memory sits under the app's share; its size is said on hover.
+    l.tip = Some(format!("Using {} of memory", fmt::bytes(p.memory)));
     l.cells = kit::under_figures(words.into_iter().filter(|(c, ..)| cols.contains(c)).map(|(c, words, idle)| (words, if idle { palette::GRAY_8 } else if c == m { palette::GRAY_10 } else { palette::GRAY_9 })).collect());
     l.cell_typo = Typo::LABEL_13;
     l

@@ -520,7 +520,7 @@ pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascend
     let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
     if sorted {
-        ui.p.symbol(if ascending { "chevron.up" } else { "chevron.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+        ui.p.symbol(if ascending { "arrow.up" } else { "arrow.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
     }
 }
 
