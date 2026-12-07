@@ -1,7 +1,7 @@
 //! What the Toggles page keeps: the order of the toggles, and which of them Loop's menu shows.
 
 use super::Toggle;
-use crate::settings::{get_strings, set_strings};
+use crate::settings::{get, Pref};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToggleSettings {
@@ -19,12 +19,12 @@ impl Default for ToggleSettings {
 
 impl ToggleSettings {
     pub fn load() -> ToggleSettings {
-        Self::from_names(&get_strings("toggleOrder"), &get_strings("toggleMenu"))
+        Self::from_names(&get("toggleOrder", Vec::new()), &get("toggleMenu", Vec::new()))
     }
 
     pub fn save(&self) {
-        set_strings("toggleOrder", &self.order.iter().map(|t| t.raw()).collect::<Vec<_>>());
-        set_strings("toggleMenu", &self.in_menu.iter().map(|t| t.raw()).collect::<Vec<_>>());
+        self.order.iter().map(|t| t.raw().to_string()).collect::<Vec<_>>().write("toggleOrder");
+        self.in_menu.iter().map(|t| t.raw().to_string()).collect::<Vec<_>>().write("toggleMenu");
     }
 
     /// From the saved names: unknown ones and repeats are dropped, and a toggle the list

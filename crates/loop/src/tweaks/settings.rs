@@ -1,6 +1,6 @@
 //! What the Tweaks page chooses, kept in the user defaults beside the other preferences.
 
-use crate::settings::{choices, get_bool, get_i64, get_string, set_bool, set_i64, set_string};
+use crate::settings::{choices, get, get_string, set_string, Pref};
 
 choices! {
     /// The key that becomes the super key.
@@ -92,45 +92,45 @@ impl Tweaks {
         Tweaks {
             // Stored as a string; only "minimize" turns it on.
             dock_minimize: get_string("tweakDockClick").as_deref() == Some("minimize"),
-            focus_follows_mouse: get_bool("tweakFocusFollowsMouse", d.focus_follows_mouse),
-            focus_delay_ms: Some(get_i64("tweakFocusDelay", d.focus_delay_ms)).filter(|ms| FOCUS_DELAYS.contains(ms)).unwrap_or(d.focus_delay_ms),
-            focus_wait_for_stop: get_bool("tweakFocusWaitForStop", d.focus_wait_for_stop),
-            middle_click: get_bool("tweakMiddleClick", d.middle_click),
-            super_key: get_bool("tweakSuperKey", d.super_key),
-            super_source: get_string("tweakSuperSource").and_then(|v| SuperSource::parse(&v)).unwrap_or(d.super_source),
-            super_modifiers: get_string("tweakSuperModifiers").and_then(|v| SuperModifiers::parse(&v)).unwrap_or(d.super_modifiers),
-            super_tap: get_string("tweakSuperTap").and_then(|v| SuperTap::parse(&v)).unwrap_or(d.super_tap),
-            paste_plain: get_bool("tweakPastePlain", d.paste_plain),
-            url_cleaner: get_bool("tweakURLCleaner", d.url_cleaner),
-            dmg_installer: get_bool("tweakDiskImageInstaller", d.dmg_installer),
-            dmg_trash_download: get_bool("tweakDiskImageTrash", d.dmg_trash_download),
-            volume_limit: get_bool("tweakVolumeLimit", d.volume_limit),
-            volume_max: get_i64("tweakVolumeMax", d.volume_max).clamp(VOLUME_MIN, 100) / VOLUME_STEP * VOLUME_STEP,
-            finder_delete_trashes: get_bool("tweakFinderDelete", d.finder_delete_trashes),
-            finder_return_opens: get_bool("tweakFinderReturn", d.finder_return_opens),
-            finder_column_widths: get_bool("tweakFinderColumns", d.finder_column_widths),
+            focus_follows_mouse: get("tweakFocusFollowsMouse", d.focus_follows_mouse),
+            focus_delay_ms: Some(get("tweakFocusDelay", d.focus_delay_ms)).filter(|ms| FOCUS_DELAYS.contains(ms)).unwrap_or(d.focus_delay_ms),
+            focus_wait_for_stop: get("tweakFocusWaitForStop", d.focus_wait_for_stop),
+            middle_click: get("tweakMiddleClick", d.middle_click),
+            super_key: get("tweakSuperKey", d.super_key),
+            super_source: get("tweakSuperSource", d.super_source),
+            super_modifiers: get("tweakSuperModifiers", d.super_modifiers),
+            super_tap: get("tweakSuperTap", d.super_tap),
+            paste_plain: get("tweakPastePlain", d.paste_plain),
+            url_cleaner: get("tweakURLCleaner", d.url_cleaner),
+            dmg_installer: get("tweakDiskImageInstaller", d.dmg_installer),
+            dmg_trash_download: get("tweakDiskImageTrash", d.dmg_trash_download),
+            volume_limit: get("tweakVolumeLimit", d.volume_limit),
+            volume_max: get("tweakVolumeMax", d.volume_max).clamp(VOLUME_MIN, 100) / VOLUME_STEP * VOLUME_STEP,
+            finder_delete_trashes: get("tweakFinderDelete", d.finder_delete_trashes),
+            finder_return_opens: get("tweakFinderReturn", d.finder_return_opens),
+            finder_column_widths: get("tweakFinderColumns", d.finder_column_widths),
         }
     }
 
     pub fn save(&self) {
         set_string("tweakDockClick", if self.dock_minimize { "minimize" } else { "off" });
-        set_bool("tweakFocusFollowsMouse", self.focus_follows_mouse);
-        set_i64("tweakFocusDelay", self.focus_delay_ms);
-        set_bool("tweakFocusWaitForStop", self.focus_wait_for_stop);
-        set_bool("tweakMiddleClick", self.middle_click);
-        set_bool("tweakSuperKey", self.super_key);
-        set_string("tweakSuperSource", self.super_source.raw());
-        set_string("tweakSuperModifiers", self.super_modifiers.raw());
-        set_string("tweakSuperTap", self.super_tap.raw());
-        set_bool("tweakPastePlain", self.paste_plain);
-        set_bool("tweakURLCleaner", self.url_cleaner);
-        set_bool("tweakDiskImageInstaller", self.dmg_installer);
-        set_bool("tweakDiskImageTrash", self.dmg_trash_download);
-        set_bool("tweakVolumeLimit", self.volume_limit);
-        set_i64("tweakVolumeMax", self.volume_max);
-        set_bool("tweakFinderDelete", self.finder_delete_trashes);
-        set_bool("tweakFinderReturn", self.finder_return_opens);
-        set_bool("tweakFinderColumns", self.finder_column_widths);
+        self.focus_follows_mouse.write("tweakFocusFollowsMouse");
+        self.focus_delay_ms.write("tweakFocusDelay");
+        self.focus_wait_for_stop.write("tweakFocusWaitForStop");
+        self.middle_click.write("tweakMiddleClick");
+        self.super_key.write("tweakSuperKey");
+        self.super_source.write("tweakSuperSource");
+        self.super_modifiers.write("tweakSuperModifiers");
+        self.super_tap.write("tweakSuperTap");
+        self.paste_plain.write("tweakPastePlain");
+        self.url_cleaner.write("tweakURLCleaner");
+        self.dmg_installer.write("tweakDiskImageInstaller");
+        self.dmg_trash_download.write("tweakDiskImageTrash");
+        self.volume_limit.write("tweakVolumeLimit");
+        self.volume_max.write("tweakVolumeMax");
+        self.finder_delete_trashes.write("tweakFinderDelete");
+        self.finder_return_opens.write("tweakFinderReturn");
+        self.finder_column_widths.write("tweakFinderColumns");
     }
 
     /// Whether any tweak that watches or changes input needs the Accessibility permission.

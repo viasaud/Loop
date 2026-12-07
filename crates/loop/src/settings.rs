@@ -31,6 +31,11 @@ macro_rules! choices {
                 }
             }
         }
+
+        impl Pref for $name {
+            fn read(k: &str) -> Option<Self> { get_string(k).and_then(|v| Self::parse(&v)) }
+            fn write(&self, k: &str) { set_string(k, self.raw()) }
+        }
     };
 }
 pub(crate) use choices;
@@ -81,20 +86,40 @@ fn key(k: &str) -> Retained<NSString> {
     NSString::from_str(k)
 }
 
-fn has(k: &str) -> bool {
-    defaults().objectForKey(&key(k)).is_some()
+/// A value the defaults hold under a key: `read` is `None` when nothing (usable) is saved.
+pub trait Pref: Sized {
+    fn read(k: &str) -> Option<Self>;
+    fn write(&self, k: &str);
 }
 
-fn get_f64(k: &str, default: f64) -> f64 {
-    if has(k) { defaults().doubleForKey(&key(k)) } else { default }
+pub fn get<T: Pref>(k: &str, default: T) -> T {
+    T::read(k).unwrap_or(default)
 }
 
-pub fn get_bool(k: &str, default: bool) -> bool {
-    if has(k) { defaults().boolForKey(&key(k)) } else { default }
+fn saved(k: &str) -> bool { defaults().objectForKey(&key(k)).is_some() }
+
+impl Pref for bool {
+    fn read(k: &str) -> Option<bool> { saved(k).then(|| defaults().boolForKey(&key(k))) }
+    fn write(&self, k: &str) { defaults().setBool_forKey(*self, &key(k)) }
 }
 
-pub fn get_i64(k: &str, default: i64) -> i64 {
-    if has(k) { defaults().integerForKey(&key(k)) as i64 } else { default }
+impl Pref for i64 {
+    fn read(k: &str) -> Option<i64> { saved(k).then(|| defaults().integerForKey(&key(k)) as i64) }
+    fn write(&self, k: &str) { defaults().setInteger_forKey(*self as isize, &key(k)) }
+}
+
+impl Pref for f64 {
+    fn read(k: &str) -> Option<f64> { saved(k).then(|| defaults().doubleForKey(&key(k))) }
+    fn write(&self, k: &str) { defaults().setDouble_forKey(*self, &key(k)) }
+}
+
+/// A list of strings; `None` if there is none.
+impl Pref for Vec<String> {
+    fn read(k: &str) -> Option<Vec<String>> { defaults().stringArrayForKey(&key(k)).map(|a| a.iter().map(|s| s.to_string()).collect()) }
+    fn write(&self, k: &str) {
+        let names: Vec<Retained<NSString>> = self.iter().map(|s| NSString::from_str(s)).collect();
+        unsafe { defaults().setObject_forKey(Some(&NSArray::from_retained_slice(&names)), &key(k)) };
+    }
 }
 
 /// A string from the app's defaults, or failing that the global domain (the system's
@@ -103,31 +128,8 @@ pub fn get_string(k: &str) -> Option<String> {
     defaults().stringForKey(&key(k)).map(|s| s.to_string())
 }
 
-pub fn set_f64(k: &str, v: f64) {
-    defaults().setDouble_forKey(v, &key(k));
-}
-
-pub fn set_bool(k: &str, v: bool) {
-    defaults().setBool_forKey(v, &key(k));
-}
-
-pub fn set_i64(k: &str, v: i64) {
-    defaults().setInteger_forKey(v as isize, &key(k));
-}
-
 pub fn set_string(k: &str, v: &str) {
     unsafe { defaults().setObject_forKey(Some(&NSString::from_str(v)), &key(k)) };
-}
-
-/// A list of strings from the defaults; empty if there is none.
-pub fn get_strings(k: &str) -> Vec<String> {
-    defaults().stringArrayForKey(&key(k)).map(|a| a.iter().map(|s| s.to_string()).collect()).unwrap_or_default()
-}
-
-pub fn set_strings<S: AsRef<str>>(k: &str, v: &[S]) {
-    let names: Vec<Retained<NSString>> = v.iter().map(|s| NSString::from_str(s.as_ref())).collect();
-    let refs: Vec<&NSString> = names.iter().map(|n| &**n).collect();
-    unsafe { defaults().setObject_forKey(Some(&NSArray::from_slice(&refs)), &key(k)) };
 }
 
 pub fn get_data(k: &str) -> Option<Vec<u8>> {
@@ -191,27 +193,22 @@ pub const WINDOW_FRAME: f64 = 8.0;
 
 impl Settings {
     pub fn load() -> Settings {
-        let readings = if has("menuBarReadings") {
-            get_strings("menuBarReadings").iter().filter_map(|s| MenuBarReading::parse(s)).collect()
-        } else {
-            vec![MenuBarReading::Cpu, MenuBarReading::Memory]
-        };
         let s = Settings {
-            update_interval: get_f64("updateInterval", 2.0),
-            fahrenheit: get_bool("fahrenheit", system_fahrenheit()),
-            menu_bar_readings: readings,
-            notifications: get_bool("notifications", false),
-            open_window_at_launch: get_bool("openWindowAtLaunch", true),
-            history_days: get_i64("historyDays", 30),
-            cpu_alert_percent: get_f64("appCpuAlertShare", 10.0),
-            hot_alert_celsius: get_f64("hotAlertCelsius", 95.0),
-            growth_alert_mb: get_f64("growthAlertMB", 1024.0),
-            low_disk_percent: get_f64("lowDiskPercent", 10.0),
-            muted_alerts: get_strings("mutedAlerts"),
-            slow_on_battery: get_bool("slowOnBattery", true),
-            network_bits: get_bool("networkBits", false),
-            cpu_alert_seconds: get_f64("cpuAlertSeconds", 120.0),
-            charge_alert: get_i64("chargeAlert", 0),
+            update_interval: get("updateInterval", 2.0),
+            fahrenheit: get("fahrenheit", system_fahrenheit()),
+            menu_bar_readings: Vec::<String>::read("menuBarReadings").map(|v| v.iter().filter_map(|s| MenuBarReading::parse(s)).collect()).unwrap_or_else(|| vec![MenuBarReading::Cpu, MenuBarReading::Memory]),
+            notifications: get("notifications", false),
+            open_window_at_launch: get("openWindowAtLaunch", true),
+            history_days: get("historyDays", 30),
+            cpu_alert_percent: get("appCpuAlertShare", 10.0),
+            hot_alert_celsius: get("hotAlertCelsius", 95.0),
+            growth_alert_mb: get("growthAlertMB", 1024.0),
+            low_disk_percent: get("lowDiskPercent", 10.0),
+            muted_alerts: get("mutedAlerts", Vec::new()),
+            slow_on_battery: get("slowOnBattery", true),
+            network_bits: get("networkBits", false),
+            cpu_alert_seconds: get("cpuAlertSeconds", 120.0),
+            charge_alert: get("chargeAlert", 0),
             tweaks: Tweaks::load(),
             toggles: ToggleSettings::load(),
         };
@@ -221,21 +218,21 @@ impl Settings {
 
     /// Writes every preference back.
     pub fn save(&self) {
-        set_f64("updateInterval", self.update_interval);
-        set_bool("fahrenheit", self.fahrenheit);
-        set_strings("menuBarReadings", &self.menu_bar_readings.iter().map(|r| r.raw()).collect::<Vec<_>>());
-        set_bool("notifications", self.notifications);
-        set_bool("openWindowAtLaunch", self.open_window_at_launch);
-        set_i64("historyDays", self.history_days);
-        set_f64("appCpuAlertShare", self.cpu_alert_percent);
-        set_f64("hotAlertCelsius", self.hot_alert_celsius);
-        set_f64("growthAlertMB", self.growth_alert_mb);
-        set_f64("lowDiskPercent", self.low_disk_percent);
-        set_strings("mutedAlerts", &self.muted_alerts);
-        set_bool("slowOnBattery", self.slow_on_battery);
-        set_bool("networkBits", self.network_bits);
-        set_f64("cpuAlertSeconds", self.cpu_alert_seconds);
-        set_i64("chargeAlert", self.charge_alert);
+        self.update_interval.write("updateInterval");
+        self.fahrenheit.write("fahrenheit");
+        self.menu_bar_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("menuBarReadings");
+        self.notifications.write("notifications");
+        self.open_window_at_launch.write("openWindowAtLaunch");
+        self.history_days.write("historyDays");
+        self.cpu_alert_percent.write("appCpuAlertShare");
+        self.hot_alert_celsius.write("hotAlertCelsius");
+        self.growth_alert_mb.write("growthAlertMB");
+        self.low_disk_percent.write("lowDiskPercent");
+        self.muted_alerts.write("mutedAlerts");
+        self.slow_on_battery.write("slowOnBattery");
+        self.network_bits.write("networkBits");
+        self.cpu_alert_seconds.write("cpuAlertSeconds");
+        self.charge_alert.write("chargeAlert");
         loop_core::format::set_network_bits(self.network_bits);
         self.tweaks.save();
         self.toggles.save();
