@@ -113,7 +113,7 @@ struct Listed {
 /// `moment` (pointed at on the page's chart), the head saying which. Live and in a minute, each
 /// figure is the app's share of the Mac; over a range, what the saved minutes add up. A row opens
 /// the app on the Apps page. `key` names the card's rows. Returns the height.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "every page passes its own metric, range and place")]
 pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let (listed, aside_words, empty) = match (moment, usage_of(metric)) {

@@ -3,7 +3,7 @@
 
 use super::{fitted, rich};
 use crate::ui::widgets::{write, write_width, chevron, button_width, button};
-use crate::ui::ctx::{Ui, id, Action};
+use crate::ui::ctx::{Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, depth, icon, size, text};
@@ -193,7 +193,7 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
             let chevron_w = if fold.is_some() { 20.0 } else { 0.0 };
             let lit = fold.as_ref().map_or(0.0, |fold| {
                 let (hover, _) = ui.hit(id(fold.key), Rect::new(x, y, CARD_PAD + nw + cw + chevron_w + 8.0, CARD_ROW), Some(fold.click.clone()));
-                ui.lit(hover)
+                lit(hover)
             });
             write(ui, text::TITLE, spec.name, Rect::new(ix, y, nw + 1.0, CARD_ROW), Align::Left);
             if let Some(words) = count {

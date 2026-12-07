@@ -143,7 +143,8 @@ fn styled(base: &NSFont, system: &NSFont, size: f64, features: &[(&str, i32)]) -
         .iter()
         .map(|(tag, value)| {
             let (tag, value) = (NSString::from_str(tag), NSNumber::new_i32(*value));
-            NSDictionary::from_slices(&[&*tag_key, &*value_key], &[tag.as_ref() as &AnyObject, value.as_ref() as &AnyObject])
+            let values: [&AnyObject; 2] = [&tag, &value];
+            NSDictionary::from_slices(&[&*tag_key, &*value_key], &values)
         })
         .collect();
     let refs: Vec<&NSDictionary<NSString, AnyObject>> = settings.iter().map(|f| &**f).collect();
@@ -151,7 +152,8 @@ fn styled(base: &NSFont, system: &NSFont, size: f64, features: &[(&str, i32)]) -
     let cascade = NSArray::from_slice(&[&*system.fontDescriptor()]);
     let settings_key = NSString::from_str("NSCTFontFeatureSettingsAttribute");
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
-        NSDictionary::from_slices(&[&*settings_key, NSFontCascadeListAttribute], &[features.as_ref() as &AnyObject, cascade.as_ref() as &AnyObject])
+        let values: [&AnyObject; 2] = [&features, &cascade];
+        NSDictionary::from_slices(&[&*settings_key, NSFontCascadeListAttribute], &values)
     };
     let descriptor: Retained<NSFontDescriptor> = unsafe { base.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
     NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or_else(|| base.retain())

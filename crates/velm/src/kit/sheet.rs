@@ -1,7 +1,7 @@
 //! A sheet of readings: cells in even columns, each a name over a figure, and words set beside a
 //! figure.
 
-use crate::ui::num::fl;
+use crate::ui::num::{fl, index};
 use super::{fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
@@ -114,7 +114,7 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
 /// never 3, 3 and 2) as long as that keeps at least half the columns that fit; failing that, as
 /// few rows as fit, each as full as the others.
 pub fn even_columns(n: usize, w: f64, min_w: f64) -> usize {
-    let fit = ((w / min_w).floor() as usize).max(1);
+    let fit = index(w / min_w).max(1);
     if n <= fit {
         return n.max(1);
     }

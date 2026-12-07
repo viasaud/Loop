@@ -3,7 +3,7 @@
 
 use crate::ui::num::fl;
 use crate::kit::{hairline, GUTTER};
-use crate::ui::ctx::{id, Action, Ui};
+use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, role, size, text, Color, Width};
@@ -40,7 +40,7 @@ pub fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, outlined: bool,
     if let Some(tip) = tip {
         ui.tip(tip);
     }
-    let lit = ui.lit(hover && live);
+    let lit = lit(hover && live);
     plate(ui, r, radius, outlined, lit, pressed && live);
     lit
 }

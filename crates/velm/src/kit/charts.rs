@@ -3,7 +3,7 @@
 
 use super::{fitted, COLUMN_GAP, COLUMN_W, TICK_H, TRACK};
 use crate::ui::chart::step_chart;
-use crate::ui::ctx::{id, Action, Ui};
+use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::Rect;
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
@@ -212,7 +212,7 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f6
         if !m.tip.is_empty() {
             ui.tip(&m.tip);
         }
-        let lit = ui.lit(hover);
+        let lit = lit(hover);
         let rest = if m.to.is_none() { 1.0 } else { 0.5 };
         let ink = m.ink.alpha(rest + (1.0 - rest) * lit);
         if ui.dry() {
@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn a_column_is_the_mean_of_its_readings_or_the_one_held_over_it() {
         // Readings every 10 s; columns of 20 s from 0 to 100.
-        let points: Vec<TimedValue> = (0..10).map(|i| at(i as f64 * 10.0, i as f64)).collect();
+        let points: Vec<TimedValue> = (0..10).map(|i| at(f64::from(i) * 10.0, f64::from(i))).collect();
         let b = buckets(&points, 0.0, 100.0, 5);
         assert_eq!(b, vec![Some(0.5), Some(2.5), Some(4.5), Some(6.5), Some(8.5)]);
         // Finer columns than readings: one with none in it holds the reading before.
@@ -399,12 +399,10 @@ mod tests {
     #[test]
     fn a_long_silence_is_a_gap_not_a_held_reading() {
         // Minutes, then an hour with nothing, then minutes again.
-        let mut points: Vec<TimedValue> = (0..5).map(|i| at(i as f64 * 60.0, 0.5)).collect();
-        points.extend((0..5).map(|i| at(4000.0 + i as f64 * 60.0, 0.2)));
+        let mut points: Vec<TimedValue> = (0..5).map(|i| at(f64::from(i) * 60.0, 0.5)).collect();
+        points.extend((0..5).map(|i| at(4000.0 + f64::from(i) * 60.0, 0.2)));
         let b = buckets(&points, 0.0, 4300.0, 43);
-        assert_eq!(b[1], Some(0.5));
-        assert_eq!(b[20], None);
-        assert_eq!(b[41], Some(0.2));
+        assert_eq!([b.get(1), b.get(20), b.get(41)], [Some(&Some(0.5)), Some(&None), Some(&Some(0.2))]);
         // Before the first reading there is nothing to hold.
         assert_eq!(buckets(&points, -1000.0, 0.0, 2), vec![None, None]);
     }

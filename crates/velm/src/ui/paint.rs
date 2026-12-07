@@ -144,10 +144,8 @@ fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align
     // A fixed line puts what it adds above the glyphs; raising them by half of it centres them.
     let raise = NSNumber::new_f64(if wrapped { half_leading(typo) } else { 0.0 });
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
-        NSDictionary::from_slices(
-            &[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSBaselineOffsetAttributeName],
-            &[f.as_ref() as &AnyObject, c.as_ref() as &AnyObject, style.as_ref() as &AnyObject, raise.as_ref() as &AnyObject],
-        )
+        let values: [&AnyObject; 4] = [&f, &c, &style, &raise];
+        NSDictionary::from_slices(&[NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSBaselineOffsetAttributeName], &values)
     };
     with_text_cache(|c| c.attributes.insert(key, attrs.clone()));
     attrs
@@ -491,7 +489,7 @@ impl Painter {
         let w = text_size(text, typo).0;
         if !self.dry {
             guides::note_text(&shown(text, w, r.w), align_edge(r, align), r.mid_y(), "middle");
-            self.draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
+            draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
         }
         w.min(r.w)
     }
@@ -503,32 +501,27 @@ impl Painter {
         let w = text_size(text, typo).0;
         if !self.dry {
             guides::note_text(&shown(text, w, r.w), align_edge(r, align), baseline, "baseline");
-            self.draw_line(text, typo, color, r, baseline, align, truncate);
+            draw_line(text, typo, color, r, baseline, align, truncate);
         }
         w.min(r.w)
     }
 
-    fn draw_line(&self, text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) {
-        let h = text_size(text, typo).1;
-        let y = baseline - ascender(typo);
-        attributed(text, typo, color, Some(truncate), align).drawInRect(Rect::new(r.x, y, r.w, h).ns());
-    }
 
     /// Wrapped text within a width. Returns the height used. `max_lines` of 0 means no limit.
     pub fn paragraph(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64, w: f64, max_lines: usize) -> f64 {
         use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
         let opts = NSStringDrawingOptions::UsesLineFragmentOrigin;
         let key = (text.to_string(), typo.key(), w.to_bits());
-        let full = if let Some(h) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { h } else {
-            let s = attributed_as(text, typo, color, None, Align::Left, true);
-            let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100_000.0), opts, None).size.height.ceil();
-            with_text_cache(|c| c.paragraphs.insert(key, h));
-            h
+        let full = if let Some(cached) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { cached } else {
+            let measured = attributed_as(text, typo, color, None, Align::Left, true);
+            let height = measured.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100_000.0), opts, None).size.height.ceil();
+            with_text_cache(|c| c.paragraphs.insert(key, height));
+            height
         };
         let lh = line_height(typo);
-        let mut h = full;
+        let mut height = full;
         if max_lines > 0 {
-            h = h.min(lh * fl(max_lines));
+            height = height.min(lh * fl(max_lines));
         }
         if !self.dry {
             let opts = if max_lines > 0 {
@@ -537,10 +530,10 @@ impl Painter {
                 opts
             };
             guides::note_text(text, x, y + baseline(typo), "baseline");
-            let t = attributed_as(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left, true);
-            t.drawWithRect_options_context(Rect::new(x, y, w, h).ns(), opts, None);
+            let styled = attributed_as(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left, true);
+            styled.drawWithRect_options_context(Rect::new(x, y, w, height).ns(), opts, None);
         }
-        h
+        height
     }
 
     /// Draws an image into a rectangle, upright in the flipped canvas.
@@ -583,6 +576,12 @@ pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSi
     draw(&ctx);
     NSGraphicsContext::restoreGraphicsState_class();
     Some(rep)
+}
+
+fn draw_line(text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) {
+    let h = text_size(text, typo).1;
+    let y = baseline - ascender(typo);
+    attributed(text, typo, color, Some(truncate), align).drawInRect(Rect::new(r.x, y, r.w, h).ns());
 }
 
 /// What the guides record of a line `w` wide drawn in `room`: the line, or, cut short, the line

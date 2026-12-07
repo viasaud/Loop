@@ -3,7 +3,7 @@
 
 use crate::ui::num::{fl, index};
 use crate::kit::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, CARD_TINT_OUT, TINT_RADIUS};
-use crate::ui::ctx::{id, Action, Ui};
+use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::motion;
 use crate::ui::paint::Align;
@@ -71,7 +71,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     let kind = from.and_then(|row| {
         let group = rows.get(row)?.group;
         let same = || rows.iter().enumerate().filter(move |(_, other)| other.group == group).map(|(at, _)| at);
-        Some((same().next()?, same().last()?))
+        Some((same().next()?, same().next_back()?))
     });
     let to = kind.zip(ui.mouse).map(|((lo, hi), m)| slot_at(m.y, top, count).clamp(lo, hi));
 
@@ -98,7 +98,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
         let slot_y = top + fl(slot) * CARD_ROW;
         let row_y = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), slot_y, motion::CONTROL);
         let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= left - CARD_TINT_OUT && m.x <= left + width + CARD_TINT_OUT);
-        let lit = ui.lit(hovered);
+        let lit = lit(hovered);
         if lit > 0.0 {
             ui.p.fill_round(tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4.alpha(lit));
         }

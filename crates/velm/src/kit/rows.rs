@@ -8,7 +8,7 @@ use crate::ui::num::{fl, index};
 use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
-use crate::ui::ctx::{Ui, id, Action};
+use crate::ui::ctx::{Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, metrics, role, size, text, Color, Typo};
@@ -713,7 +713,7 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64
     let nw = write(ui, nstyle, r.name, Rect::new(x, y, name_room, CARD_ROW), Align::Left);
     let mut ax = x + nw + 8.0;
     if let Some(open) = r.open {
-        chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, ui.lit(hover)));
+        chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, lit(hover)));
         ax += chevron_w;
     }
     let aroom = x + lead - 16.0 - ax;

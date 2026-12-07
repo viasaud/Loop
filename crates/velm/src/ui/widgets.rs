@@ -2,8 +2,8 @@
 //! component (see `theme`): raised and sunken surfaces, the state mark, the badge, buttons, the
 //! switch, the select, the input, checkboxes, the toggle, links and sortable heads.
 
-use super::num::fl;
-use super::ctx::{id, Action, Ui};
+use super::num::{fl, index};
+use super::ctx::{id, Action, Ui, lit};
 
 use super::geom::{Point, Rect};
 
@@ -163,7 +163,7 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click
 /// for a password.
 pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
@@ -199,7 +199,7 @@ fn button_frame(ui: &Ui, r: Rect, enabled: bool, lit: f64, pressed: bool) {
 pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y()));
     hover
@@ -219,7 +219,7 @@ pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, cli
     }
     let (hover, pressed) = ui.hit(id(key), r, click);
     ui.tip(tip);
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     if pressed {
         ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
     } else if lit > 0.0 {
@@ -256,38 +256,36 @@ const SEGMENTS_RADIUS: f64 = 8.0;
 /// the chosen one on a raised gray 4 key in the accent, the rest in secondary text that lights
 /// under the pointer. Returns its width. Ends at `right`, centred on `mid`. `pick(i)` is the action for option `i`.
 pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
-    let widths: Vec<f64> = labels.iter().map(|l| ui.p.text_width(l, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
-    let w = widths.iter().sum::<f64>() + SWITCH_INSET * 2.0;
-    let (x, y, h) = (right - w, mid - size::SMALL / 2.0, size::SMALL);
-    let outer = Rect::new(x, y, w, h);
+    let widths: Vec<f64> = labels.iter().map(|label| ui.p.text_width(label, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
+    let total = widths.iter().sum::<f64>() + SWITCH_INSET * 2.0;
+    let outer = Rect::new(right - total, mid - size::SMALL / 2.0, total, size::SMALL);
     let _whole = super::guides::note_whole(outer, "switch");
     sunken(ui, outer, SEGMENTS_RADIUS, palette::GRAY_1);
     let mut options = Vec::with_capacity(labels.len());
-    let mut cx = x + SWITCH_INSET;
+    let mut left = outer.x + SWITCH_INSET;
     for width in &widths {
-        let r = Rect::new(cx, y + SWITCH_INSET, *width, h - SWITCH_INSET * 2.0);
-        options.push(r);
-        cx += r.w;
+        options.push(Rect::new(left, outer.y + SWITCH_INSET, *width, outer.h - SWITCH_INSET * 2.0));
+        left += width;
     }
     // The chosen option's ground slides to an option clicked: where it is, as a fraction of the
     // way through the options, between two of them.
     let at = ui.glide(super::motion::key(id(key), "choice"), fl(selected), super::motion::CONTROL);
-    let (lo, hi) = (at.floor() as usize, at.ceil() as usize);
-    if let (Some(a), Some(b)) = (options.get(lo.min(options.len().saturating_sub(1))), options.get(hi.min(options.len().saturating_sub(1)))) {
-        let t = at - at.floor();
-        let ground = Rect::new(a.x + (b.x - a.x) * t, a.y, a.w + (b.w - a.w) * t, a.h);
+    let last = options.len().saturating_sub(1);
+    if let (Some(from), Some(to)) = (options.get(index(at.floor()).min(last)), options.get(index(at.ceil()).min(last))) {
+        let along = at - at.floor();
+        let ground = Rect::new(from.x + (to.x - from.x) * along, from.y, from.w + (to.w - from.w) * along, from.h);
         raised(ui, ground, SEGMENTS_RADIUS - SWITCH_INSET, palette::GRAY_4);
     }
-    for (i, (label, r)) in labels.iter().zip(options).enumerate() {
-        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), r, Some(pick(i)));
-        let lit = ui.lit(hover);
+    for (i, (label, slot)) in labels.iter().zip(options).enumerate() {
+        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), slot, Some(pick(i)));
+        let lit = lit(hover);
         // Primary as the ground arrives, and under the pointer.
         let chosen = (1.0 - (at - fl(i)).abs()).max(0.0);
         // The chosen one in the accent; another lights to primary under the pointer.
         let ink = palette::GRAY_9.mix(palette::GRAY_10, lit).mix(role::ACCENT, chosen);
-        ui.p.text_in(label, SWITCH_TYPO, ink, r, Align::Center, Truncate::Tail);
+        ui.p.text_in(label, SWITCH_TYPO, ink, slot, Align::Center, Truncate::Tail);
     }
-    w
+    total
 }
 
 // MARK: Select
@@ -310,7 +308,7 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let entries: Vec<(String, bool, Action)> = labels.iter().enumerate().map(|(i, l)| (l.clone(), i == selected, pick(i))).collect();
     let open: Action = std::rc::Rc::new(move |_: &mut crate::app::App| crate::app::choice_menu_under(entries.clone(), r));
     let (hover, pressed) = ui.hit(id(key), r, Some(open));
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     let _whole = super::guides::note_whole(r, "select");
     if pressed {
         sunken(ui, r, SELECT_RADIUS, palette::GRAY_3);
@@ -333,7 +331,7 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
     let radius = material::BASE_RADIUS;
     // A region of its own, so the ring is drawn again as the pointer comes and goes.
     let (hover, _) = ui.hit(id(key), r, None);
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     if !ui.dry() {
         // Gray 2 with a gray 5 edge, so it stands apart from a card head band (gray 3) as well as the page.
         sunken(ui, r, radius, palette::GRAY_2);
@@ -372,7 +370,7 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
     let line = size::TINY;
     let iw = checkbox_width(ui, label);
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), enabled.then_some(click));
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
@@ -449,7 +447,7 @@ pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, e
 pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     if pressed && enabled {
         ui.p.fill_round(r, radius, palette::GRAY_5);
     } else if lit > 0.0 {
@@ -484,7 +482,7 @@ fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, c
     if let Some(t) = tip {
         ui.tip(t);
     }
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     if enabled { ink.mix(palette::GRAY_10, lit) } else { palette::GRAY_8 }
 }
 
@@ -517,7 +515,7 @@ pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascend
     let tw = ui.p.text_width(title, typo);
     let x = right - tw;
     let (hover, _) = ui.hit(id(key), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
     if sorted {
@@ -535,7 +533,7 @@ pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open
     let foldable = click.is_some();
     let w = lw + cw + if foldable { 20.0 } else { 0.0 };
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), click);
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     // The label, its count (the same size) and the chevron all centre on the row's middle.
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
     if let Some(c) = count {

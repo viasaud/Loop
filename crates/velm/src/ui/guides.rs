@@ -18,6 +18,7 @@ use super::paint::Painter;
 use super::theme::Color;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 /// What one pass recorded: each edge, in half points, with what left it there.
 #[derive(Default)]
@@ -142,10 +143,10 @@ fn tips(g: &Guides, hits: &[Hit]) -> String {
         let r = h.rect;
         let inside: Vec<&str> = g.texts.iter().filter(|(_, x, y)| *x >= r.x - 1.0 && *x <= r.max_x() + 1.0 && *y >= r.y - 1.0 && *y <= r.max_y() + 1.0).map(|(t, _, _)| t.as_str()).collect();
         let repeats: Vec<&str> = inside.iter().copied().filter(|t| t.chars().any(char::is_alphanumeric) && t.chars().count() >= 2 && tip.contains(t)).collect();
-        out.push_str(&format!("{} {:?}\n", if repeats.is_empty() { " " } else { "!" }, tip));
-        out.push_str(&format!("    shows {inside:?}\n"));
+        writeln!(out, "{} {tip:?}", if repeats.is_empty() { " " } else { "!" }).ok();
+        writeln!(out, "    shows {inside:?}").ok();
         if !repeats.is_empty() {
-            out.push_str(&format!("    repeats {repeats:?}\n"));
+            writeln!(out, "    repeats {repeats:?}").ok();
         }
     }
     out
@@ -173,11 +174,11 @@ pub fn report(surface: &str) -> Option<String> {
         let g = l.get(surface)?;
         let mut out = format!("vertical {}\nhorizontal {}\ntotal {}\n", g.xs.len(), g.ys.len(), g.xs.len() + g.ys.len());
         for (name, map) in [("x", &g.xs), ("y", &g.ys)] {
-            out.push_str(&format!("\n# {name}\n"));
+            writeln!(out, "\n# {name}").ok();
             for (k, labels) in map {
                 let shown: Vec<&str> = labels.iter().take(6).map(String::as_str).collect();
                 let more = if labels.len() > 6 { format!(" (+{})", labels.len() - 6) } else { String::new() };
-                out.push_str(&format!("{name}={:<7} {}{more}\n", fl(*k) / 2.0, shown.join(" | ")));
+                writeln!(out, "{name}={:<7} {}{more}", fl(*k) / 2.0, shown.join(" | ")).ok();
             }
         }
         Some(out)

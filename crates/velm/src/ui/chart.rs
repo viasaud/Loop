@@ -66,13 +66,13 @@ pub fn time_weighted(points: &[TimedValue]) -> Option<(f64, f64)> {
     }
     let gap = (median_spacing(points)? * 3.5).max(150.0);
     let (mut area, mut covered) = (0.0, 0.0);
-    for w in points.windows(2) {
-        let s = w[1].date - w[0].date;
-        if s <= 0.0 || s > gap {
+    for (from, to) in points.iter().zip(points.iter().skip(1)) {
+        let span = to.date - from.date;
+        if span <= 0.0 || span > gap {
             continue;
         }
-        area += f64::midpoint(w[0].value, w[1].value) * s;
-        covered += s;
+        area += f64::midpoint(from.value, to.value) * span;
+        covered += span;
     }
     if covered > 0.0 { Some((area / covered, area)) } else { None }
 }
@@ -89,7 +89,7 @@ pub fn temperature_bounds(fahrenheit: bool, peak: Option<f64>) -> (f64, f64) {
 
 /// The middle spacing between readings, or None for fewer than two.
 fn median_spacing(points: &[TimedValue]) -> Option<f64> {
-    let mut spacings: Vec<f64> = points.windows(2).map(|w| w[1].date - w[0].date).collect();
+    let mut spacings: Vec<f64> = points.iter().zip(points.iter().skip(1)).map(|(from, to)| to.date - from.date).collect();
     spacings.sort_by(f64::total_cmp);
     spacings.get(spacings.len() / 2).copied()
 }
@@ -165,7 +165,7 @@ pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
         ThermalLevel::Fair => 1,
         ThermalLevel::Serious | ThermalLevel::Critical => 2,
     };
-    zones[by_heat.max(by_state).min(zones.len() - 1)].1
+    zones.get(by_heat.max(by_state)).or(zones.last()).map_or(role::HEALTHY, |zone| zone.1)
 }
 
 /// The charge's zones from empty up: a condition, so an error under 10%, a warning under 20%,
@@ -182,7 +182,7 @@ pub fn charge_color(percent: f64) -> Color {
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a
 /// dashed guide running on from it.
 pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Color, full: f64, min_span: f64, slots: usize, r: Rect) {
-    let values: Vec<f64> = values[values.len().saturating_sub(slots)..].to_vec();
+    let values: Vec<f64> = values.iter().rev().take(slots).rev().copied().collect();
     let bounds = settled_bounds(ui, id(key), &values, min_span);
     if ui.dry() {
         return;
@@ -201,13 +201,13 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Colo
     let last_y = values.last().map_or(plot_top + plot_h, |v| fy(*v));
     if values.len() > 1 {
         let origin = marker_x - fl(values.len() - 1) * step;
-        for i in 1..values.len() {
-            let (x0, x1) = (origin + fl(i - 1) * step, origin + fl(i) * step);
-            let (held, next) = (fy(values[i - 1]), fy(values[i]));
-            let ink = load_color(hue, values[i - 1] / full);
+        for (at, (&before, &after)) in values.iter().zip(values.iter().skip(1)).enumerate() {
+            let (x0, x1) = (origin + fl(at) * step, origin + fl(at + 1) * step);
+            let (held, next) = (fy(before), fy(after));
+            let ink = load_color(hue, before / full);
             ui.p.fill_gradient(&Path::rect(Rect::new(x0, held, x1 - x0, r.max_y() - held)), ink.alpha(WASH), ink.alpha(0.0), plot_top, r.max_y());
             ui.p.line(Point::new(x0, held), Point::new(x1, held), ink, 1.5);
-            ui.p.line(Point::new(x1, held), Point::new(x1, next), load_color(hue, values[i - 1].max(values[i]) / full), 1.5);
+            ui.p.line(Point::new(x1, held), Point::new(x1, next), load_color(hue, before.max(after) / full), 1.5);
         }
     }
     let guide = Path::new();

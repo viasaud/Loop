@@ -94,10 +94,8 @@ fn tables(file: &Path) -> Option<Vec<(u32, Vec<u8>)>> {
         (0..CFArrayGetCount(tags.0))
             .map(|i| {
                 let tag = u32::try_from(CFArrayGetValueAtIndex(tags.0, i).addr()).unwrap_or(0);
-                match Owned::new(CTFontCopyTable(font.0, tag, 0))?.value() {
-                    Value::Data(bytes) => Some((tag, bytes)),
-                    _ => None,
-                }
+                let Value::Data(bytes) = Owned::new(CTFontCopyTable(font.0, tag, 0))?.value() else { return None };
+                Some((tag, bytes))
             })
             .collect()
     }

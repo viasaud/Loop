@@ -133,12 +133,13 @@ pub fn key(of: u64, which: &str) -> u64 {
     h
 }
 
+static SLOW: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
 /// How many times slower animations play: `VELM_SLOW_MOTION` in a debug build, else 1.
 fn slow() -> f64 {
     if !cfg!(debug_assertions) {
         return 1.0;
     }
-    static SLOW: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *SLOW.get_or_init(|| std::env::var("VELM_SLOW_MOTION").ok().and_then(|v| v.parse().ok()).filter(|v: &f64| *v >= 1.0).unwrap_or(1.0))
 }
 

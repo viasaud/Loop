@@ -27,7 +27,7 @@ use crate::app::App;
 use crate::fetch::Fetch;
 use crate::kit::{nothing, page_header, GUTTER, MAX_W};
 use crate::pages::page::{Group, Page};
-use crate::ui::ctx::{action, id, Ui};
+use crate::ui::ctx::{action, id, Ui, lit};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, role, size, text};
@@ -195,7 +195,7 @@ fn mole_control(app: &App, ui: &mut Ui, right: f64, y: f64) {
     if let Some(t) = &tip {
         ui.tip(t);
     }
-    let style = if click.is_some() { style.ink(palette::GRAY_9.mix(palette::GRAY_10, ui.lit(hover))) } else { style };
+    let style = if click.is_some() { style.ink(palette::GRAY_9.mix(palette::GRAY_10, lit(hover))) } else { style };
     write(ui, crate::kit::fitted(ui, style, &words, room), &words, r, Align::Right);
 }
 

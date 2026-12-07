@@ -271,7 +271,7 @@ impl CanvasView {
         // not one the window server still holds from a frame before. Painting into either is
         // seen, half drawn, as a flicker.
         let shown = self.ivars().shown.get();
-        let free = (0..buffers.len()).find(|&i| Some(i) != shown && !buffers[i].in_use());
+        let free = buffers.iter().enumerate().find(|(at, buffer)| Some(*at) != shown && !buffer.in_use()).map(|(at, _)| at);
         let index = match free {
             Some(i) => i,
             None if buffers.len() < 3 => match bitmap::Buffer::new(w, h) {
@@ -289,7 +289,7 @@ impl CanvasView {
                 return;
             }
         };
-        let buffer = &buffers[index];
+        let Some(buffer) = buffers.get(index) else { return };
         // The sidebar and page paint every pixel with their opaque background, so they are
         // neither cleared first nor blended over what is behind them; an overlay is mostly
         // shadow, so it starts clear and is blended.
@@ -441,6 +441,9 @@ mod bitmap {
 
     pub type Ref = *mut c_void;
 
+    const PREMULTIPLIED_FIRST: u32 = 2;
+    const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
+
     /// Core Graphics' context, opaque, typed only so the Objective-C runtime accepts it.
     #[repr(C)]
     pub struct CGContext {
@@ -496,7 +499,7 @@ mod bitmap {
             let keys = ["IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement", "IOSurfaceBytesPerRow", "IOSurfacePixelFormat"].map(NSString::from_str);
             // Rows on 64-byte boundaries, as the GPU reads them.
             let row = (width * 4).div_ceil(64) * 64;
-            let values = [n(width), n(height), n(4), n(row), n(u32::from_be_bytes(*b"BGRA") as usize)];
+            let values = [n(width), n(height), n(4), n(row), n(usize::try_from(u32::from_be_bytes(*b"BGRA")).unwrap_or(0))];
             let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
             let properties = NSDictionary::from_retained_objects(&keys, &values);
             let surface = unsafe { IOSurfaceCreate((&raw const *properties).cast::<c_void>()) };
@@ -523,8 +526,6 @@ mod bitmap {
                 if IOSurfaceLock(self.surface, 0, std::ptr::null_mut()) != 0 {
                     return;
                 }
-                const PREMULTIPLIED_FIRST: u32 = 2;
-                const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
                 let ctx = P3.with(|space| {
                     CGBitmapContextCreate(
                         IOSurfaceGetBaseAddress(self.surface),

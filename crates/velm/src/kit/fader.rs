@@ -1,7 +1,7 @@
 //! A fader: a bar as wide as its card, filled in mint up to a value.
 
 use crate::kit::{hairline, CARD_PAD};
-use crate::ui::ctx::{id, Action, Ui};
+use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::motion;
 use crate::ui::num::{fli, whole};
@@ -52,7 +52,7 @@ pub fn fader(ui: &mut Ui, set: &Fader, pick: impl Fn(i64) -> Action, x: f64, y: 
         return FADER_ROW;
     }
     sunken(ui, bar, FADER_RADIUS, palette::GRAY_3);
-    let lit = ui.lit(hover || dragging);
+    let lit = lit(hover || dragging);
     ui.p.save();
     ui.p.clip_path(&Path::round(bar, FADER_RADIUS));
     ui.p.fill_rect(Rect::new(bar.x, bar.y, fill_end - bar.x, bar.h), role::ACCENT.mix(palette::GRAY_10, lit * 0.12));

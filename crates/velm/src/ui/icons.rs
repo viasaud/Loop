@@ -50,21 +50,20 @@ fn system_symbol(name: &str, side: f64) -> Option<Retained<NSImage>> {
 
 /// The icon in one colour.
 pub fn tinted(name: &str, side: f64, color: Color) -> Option<Retained<NSImage>> {
-    let [r, g, b, a] = color.components();
-    let packed = [r, g, b, a].iter().fold(0_u32, |acc, v| acc << 8 | u32::try_from(whole(v * 255.0)).unwrap_or(0));
+    let packed = color.components().iter().fold(0_u32, |acc, v| acc << 8 | u32::try_from(whole(v * 255.0)).unwrap_or(0));
     let key = (name.to_string(), side.to_bits(), packed);
     if let Some(found) = TINTED.with(|t| t.borrow().get(&key).cloned()) {
         return found;
     }
-    let made = template(name, side).map(|t| {
-        let s = t.size();
-        let out = NSImage::initWithSize(NSImage::alloc(), s);
-        #[allow(deprecated)]
+    let made = template(name, side).map(|glyph| {
+        let extent = glyph.size();
+        let out = NSImage::initWithSize(NSImage::alloc(), extent);
+        #[allow(deprecated, reason = "lockFocus is the one way to tint an image in place")]
         {
             out.lockFocus();
-            t.drawInRect(NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), s));
+            glyph.drawInRect(NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), extent));
             color.ns().set();
-            NSRectFillUsingOperation(NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), s), NSCompositingOperation::SourceAtop);
+            NSRectFillUsingOperation(NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), extent), NSCompositingOperation::SourceAtop);
             out.unlockFocus();
         }
         out

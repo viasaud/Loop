@@ -45,7 +45,7 @@ pub struct Pointed {
 /// A load card at x, y across w. `chart` makes the chart's columns given how many fit, the range's
 /// start and its end; `cells` makes the figures, now or at the column pointed at. Returns the
 /// card's height and the moment pointed at on the chart.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "the card's own page-facing call, every page passes its own chart and cells")]
 pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64, f64) -> LoadChart, cells: impl Fn(&LoadChart, Option<Pointed>) -> Vec<SheetCell>, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(load.page);
