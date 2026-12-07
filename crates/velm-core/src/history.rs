@@ -15,7 +15,6 @@ pub struct RingBuffer<T> {
 }
 
 impl<T: Clone> RingBuffer<T> {
-    #[must_use]
     pub fn new(capacity: usize) -> RingBuffer<T> {
         let capacity = capacity.max(1);
         RingBuffer { items: VecDeque::with_capacity(capacity), capacity }
@@ -29,12 +28,10 @@ impl<T: Clone> RingBuffer<T> {
     }
 
     /// Elements from oldest to newest.
-    #[must_use]
     pub fn elements(&self) -> Vec<T> {
         self.items.iter().cloned().collect()
     }
 
-    #[must_use]
     pub fn last(&self) -> Option<&T> {
         self.items.back()
     }
@@ -90,7 +87,6 @@ impl MetricKey {
         MetricKey::AppsPower,
     ];
 
-    #[must_use]
     pub fn index(self) -> usize {
         self as usize
     }
@@ -115,13 +111,11 @@ impl MinuteRecord {
     pub const FIELD_COUNT: usize = MetricKey::ALL.len();
     pub const BYTE_SIZE: usize = Self::byte_size(Self::FIELD_COUNT);
 
-    #[must_use]
     pub const fn byte_size(field_count: usize) -> usize {
         8 + field_count * 4
     }
 
     /// Readings beyond `values.len()` are recorded as missing.
-    #[must_use]
     pub fn new(timestamp: f64, values: &[f32]) -> MinuteRecord {
         let mut slots = [f32::NAN; Self::FIELD_COUNT];
         for (slot, v) in slots.iter_mut().zip(values) {
@@ -131,12 +125,10 @@ impl MinuteRecord {
     }
 
     /// The minute's average, or NaN when that reading was not available during the minute.
-    #[must_use]
     pub fn value(&self, key: MetricKey) -> f64 {
         self.slots.get(key.index()).copied().map_or(f64::NAN, f64::from)
     }
 
-    #[must_use]
     pub fn encoded(&self) -> Vec<u8> {
         let mut data = self.timestamp.to_bits().to_le_bytes().to_vec();
         data.extend(self.slots.iter().flat_map(|v| v.to_bits().to_le_bytes()));
@@ -145,7 +137,6 @@ impl MinuteRecord {
 
     /// Decodes records written with `stored_fields` readings each. A file from a build that
     /// tracked fewer metrics reads back with the newer ones missing; extra ones are ignored.
-    #[must_use]
     pub fn decode(data: &[u8], stored_fields: usize) -> Vec<MinuteRecord> {
         if stored_fields == 0 {
             return Vec::new();
@@ -172,7 +163,6 @@ impl PartialEq for MinuteRecord {
 pub const MAGIC: &[u8] = b"VELM_H2\n";
 pub const HEADER_SIZE: usize = 16;
 
-#[must_use]
 pub fn header(field_count: usize) -> Vec<u8> {
     let mut d = MAGIC.to_vec();
     d.extend_from_slice(&u32::try_from(field_count).unwrap_or_default().to_le_bytes());
@@ -182,7 +172,6 @@ pub fn header(field_count: usize) -> Vec<u8> {
 
 /// Reads a history file: the records, and whether the file is current (whole, and with as many
 /// readings a record as this build keeps). None when it is not one.
-#[must_use]
 pub fn parse(data: &[u8]) -> Option<(Vec<MinuteRecord>, bool)> {
     let body = data.strip_prefix(MAGIC)?;
     let stored = usize::try_from(u32::from_le_bytes(body.get(..4)?.try_into().ok()?)).ok().filter(|n| (1..=4096).contains(n))?;
@@ -235,7 +224,6 @@ pub struct HistoryStore {
 
 impl HistoryStore {
     /// `read_only` opens the history without ever writing to it, whoever else has it open.
-    #[must_use]
     pub fn new(file: Option<PathBuf>, retention_days: i64, read_only: bool) -> HistoryStore {
         let lock = file.as_ref().filter(|_| !read_only).and_then(|f| sys::FileLock::take(f));
         let store = HistoryStore {
@@ -247,7 +235,6 @@ impl HistoryStore {
         store
     }
 
-    #[must_use]
     pub fn default_path() -> PathBuf {
         let dir = PathBuf::from(sys::home_dir()).join("Library/Application Support/Velm");
         std::fs::create_dir_all(&dir).ok();
@@ -255,7 +242,6 @@ impl HistoryStore {
     }
 
     /// False when another copy of Velm already owns the file, or there is no file.
-    #[must_use]
     pub fn is_writable(&self) -> bool {
         self.lock.is_some()
     }
@@ -358,7 +344,6 @@ impl HistoryStore {
 
 /// The index of the first record at or after `timestamp`, by binary search: records are in
 /// time order, so a window never needs a pass over the whole history.
-#[must_use]
 pub fn first_index(records: &[MinuteRecord], timestamp: f64) -> usize {
     records.partition_point(|r| r.timestamp < timestamp)
 }
@@ -373,7 +358,6 @@ pub enum Keep {
 /// One metric over a time window, thinned to about `max_points`. Each point is the `keep`
 /// minute in its stretch of time, at the moment it happened, so a spike is never averaged away
 /// and the tallest point is always the window's peak.
-#[must_use]
 pub fn series(records: &[MinuteRecord], key: MetricKey, since: Date, max_points: usize, keep: Keep) -> Vec<TimedValue> {
     let Some(newest) = records.last() else { return Vec::new() };
     let span = (newest.timestamp - since).max(60.0);

@@ -34,7 +34,6 @@ pub struct DriveHealth {
 impl DriveHealth {
     /// Parses the 512-byte log page. Data units are thousands of 512-byte blocks; the
     /// temperature is in kelvins, 0 when the drive reports none.
-    #[must_use]
     pub fn parse(log: &[u8]) -> Option<DriveHealth> {
         if log.len() < 200 {
             return None;
@@ -60,7 +59,6 @@ impl DriveHealth {
     }
 
     /// What is wrong, in words, from the critical warning bits; empty when nothing is.
-    #[must_use]
     pub fn warnings(&self) -> Vec<&'static str> {
         [(0, "running out of spare space"), (1, "too hot"), (2, "reliability degraded"), (3, "read-only"), (4, "cache backup failed")]
             .into_iter()
@@ -121,7 +119,6 @@ const PLUGIN_INTERFACE: [u8; 16] = [0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0x
 const SMART_INTERFACE: [u8; 16] = [0xCC, 0xD1, 0xDB, 0x19, 0xFD, 0x9A, 0x4D, 0xAF, 0xBF, 0x95, 0x12, 0x45, 0x4B, 0x23, 0x0A, 0xB6];
 
 /// The health log of the first internal `NVMe` drive that offers one.
-#[must_use]
 pub fn read_health() -> Option<DriveHealth> {
     let mut found = None;
     ioreg::for_each("IOBlockStorageDevice", |entry| {
@@ -134,7 +131,6 @@ pub fn read_health() -> Option<DriveHealth> {
 }
 
 /// The health log of one drive, by its device's registry entry ID; None when it keeps none.
-#[must_use]
 pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
     let entry = ioreg::first_match(unsafe { IORegistryEntryIDMatching(registry_id) })?;
     let capable = matches!(ioreg::property(entry, "NVMe SMART Capable"), Some(Value::Bool(true)));

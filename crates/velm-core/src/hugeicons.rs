@@ -71,7 +71,6 @@ static DRAWINGS: &[(&str, &str, &str)] = &[
 ];
 
 /// A complete SVG document for the icon, in black, its strokes this wide on the 24-point grid.
-#[must_use]
 pub fn svg(symbol: &str, stroke_width: f64) -> Option<String> {
     let body = DRAWINGS.iter().find(|d| d.0 == symbol)?.2;
     let width = format!("{stroke_width:.2}");

@@ -71,7 +71,6 @@ impl CpuTopology {
 /// the top tier), each with its name and count: slower tiers come first in the kernel's CPU
 /// order. Tiers that don't add up to `count` CPUs say nothing sure, and every CPU is taken as a
 /// performance core.
-#[must_use]
 pub fn kinds_from_levels(levels: &[(String, usize)], count: usize) -> Vec<CoreKind> {
     if levels.iter().map(|l| l.1).sum::<usize>() != count {
         return vec![CoreKind::Performance; count];
@@ -80,7 +79,6 @@ pub fn kinds_from_levels(levels: &[(String, usize)], count: usize) -> Vec<CoreKi
 }
 
 /// Without the device tree's cluster numbers, one cluster per kind of core, numbered in order.
-#[must_use]
 pub fn clusters_by_kind(kinds: &[CoreKind]) -> Vec<u32> {
     let mut seen: Vec<CoreKind> = Vec::new();
     kinds
@@ -106,7 +104,6 @@ impl Default for CpuSampler {
 }
 
 impl CpuSampler {
-    #[must_use]
     pub fn new() -> CpuSampler {
         CpuSampler { topology: CpuTopology::detect(), previous: Vec::new() }
     }
@@ -148,7 +145,6 @@ impl CpuSampler {
 pub type Ticks = [u32; sys::CPU_STATE_MAX];
 
 /// Every logical CPU's tick counters now, in the kernel's CPU order.
-#[must_use]
 pub fn read_ticks() -> Option<Vec<Ticks>> {
     let mut cpu_count: u32 = 0;
     let mut info: *mut i32 = std::ptr::null_mut();
@@ -190,7 +186,6 @@ pub struct TickShares {
 /// counts. A counter that wrapped between them counts on past the wrap. A core counted no ticks
 /// for has no share; the whole Mac's shares are of all the ticks, so a core counted more often
 /// weighs more, and with none at all the Mac is idle.
-#[must_use]
 pub fn tick_shares(previous: &[Ticks], current: &[Ticks]) -> Option<TickShares> {
     if previous.len() != current.len() || current.is_empty() {
         return None;

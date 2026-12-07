@@ -21,7 +21,6 @@ pub enum Reply {
 }
 
 impl Reply {
-    #[must_use]
     pub fn key(k: &str) -> Reply {
         Reply::Keys(vec![k.to_string()])
     }
@@ -34,7 +33,6 @@ pub struct Rule {
 }
 
 impl Rule {
-    #[must_use]
     pub fn new(prompt: &str, reply: Reply) -> Rule {
         Rule { prompt: prompt.to_string(), reply }
     }
@@ -82,7 +80,6 @@ impl Job {
     }
 
     /// A job run for real. `found` is how many things its dry run listed, for the pickers.
-    #[must_use]
     pub fn task(task: Task, path: &str, found: usize) -> Job {
         match task {
             // System caches need an administrator; Velm cleans what is yours and skips them.
@@ -99,14 +96,12 @@ impl Job {
     }
 
     /// Mole updating itself. It asks for an administrator when its folder belongs to one.
-    #[must_use]
     pub fn update(path: &str) -> Job {
         Job::new(path, &["update"], 15)
     }
 
     /// Removing apps after they were reviewed in Velm: Enter only once Mole's own prompt names
     /// the number of apps that was approved.
-    #[must_use]
     pub fn uninstall(apps: &[App], path: &str) -> Job {
         let mut j = Job::new(path, &["uninstall"], 10);
         j.args.extend(apps.iter().map(|a| a.uninstall_name.clone()));
@@ -115,7 +110,6 @@ impl Job {
     }
 
     /// Installing Mole: with Homebrew when it is there, with Mole's own installer otherwise.
-    #[must_use]
     pub fn install() -> Job {
         homebrew().map_or_else(|| Job::new("/bin/bash", &["-c", INSTALL_SCRIPT], 15), |brew| Job::new(&brew, &["install", "mole"], 15))
     }
@@ -146,17 +140,14 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    #[must_use]
     pub fn ok(&self) -> bool {
         self.ended == Ended::Finished(0)
     }
     /// The last `n` lines Mole printed that say something, without the rules it draws.
-    #[must_use]
     pub fn last_lines(&self, n: usize) -> String {
         last_lines(&self.text, n)
     }
     /// One sentence on how it went, for the page.
-    #[must_use]
     pub fn summary(&self) -> String {
         match &self.ended {
             Ended::Finished(0) => self.last_lines(2),
@@ -174,7 +165,6 @@ impl Outcome {
     }
 }
 
-#[must_use]
 pub fn last_lines(text: &str, n: usize) -> String {
     // Without spinner frames (Braille dots) or the dots that trail a step still under way.
     let lines: Vec<&str> = text
@@ -194,7 +184,6 @@ impl StopFlag {
     pub fn stop(&self) {
         self.0.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    #[must_use]
     pub fn stopped(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Relaxed)
     }

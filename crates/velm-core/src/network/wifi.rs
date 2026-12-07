@@ -100,7 +100,6 @@ unsafe fn read_signal_of(i: Id, w: &mut WifiInfo) {
 }
 
 /// `CWChannelBand`.
-#[must_use]
 pub fn band(raw: isize) -> Option<&'static str> {
     match raw {
         1 => Some("2.4 GHz"),
@@ -111,7 +110,6 @@ pub fn band(raw: isize) -> Option<&'static str> {
 }
 
 /// `CWChannelWidth`, in MHz.
-#[must_use]
 pub fn width(raw: isize) -> Option<u32> {
     match raw {
         1 => Some(20),
@@ -124,7 +122,6 @@ pub fn width(raw: isize) -> Option<u32> {
 }
 
 /// `CWPHYMode`, with the Wi-Fi Alliance's generation; 802.11ax on the 6 GHz band is Wi-Fi 6E.
-#[must_use]
 pub fn standard(raw: isize, band: Option<&str>) -> Option<&'static str> {
     Some(match raw {
         1 => "802.11a",
@@ -140,7 +137,6 @@ pub fn standard(raw: isize, band: Option<&str>) -> Option<&'static str> {
 }
 
 /// `CWSecurity`.
-#[must_use]
 pub fn security(raw: isize) -> Option<&'static str> {
     Some(match raw {
         0 => "None",

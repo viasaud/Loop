@@ -47,14 +47,12 @@ pub struct Panel {
 
 impl Panel {
     /// The diagonal in inches, when the size is known.
-    #[must_use]
     pub fn inches(&self) -> Option<f64> {
         let (w, h) = self.size_mm;
         (w > 0.0 && h > 0.0).then(|| (w * w + h * h).sqrt() / 25.4)
     }
 }
 
-#[must_use]
 pub fn panel(display: u32) -> Option<Panel> {
     unsafe {
         let (keys, values) = (&raw const cf::kCFTypeDictionaryKeyCallBacks, &raw const cf::kCFTypeDictionaryValueCallBacks);

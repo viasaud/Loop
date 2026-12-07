@@ -12,7 +12,6 @@ use crate::fasthash::FastMap;
 
 /// Nanoseconds of GPU time per process, summed over all its connections. A process missing
 /// from the result has not used the GPU.
-#[must_use]
 pub fn per_process() -> FastMap<Pid, u64> {
     let mut totals: FastMap<Pid, u64> = FastMap::default();
     ioreg::for_each("IOAccelerator", |accelerator| {
@@ -59,7 +58,6 @@ impl<'a> Interval<'a> {
     /// reading, or either one empty, tells nothing: `WindowServer` always has GPU time, so an empty
     /// reading is a failed one, and counting from it would put every process's whole lifetime
     /// into one interval.
-    #[must_use]
     pub fn new(before: &'a FastMap<Pid, (Date, u64)>, now_read: bool, seconds: f64) -> Interval<'a> {
         Interval { before, seconds, known: seconds > 0.0 && !before.is_empty() && now_read, total: 0 }
     }
@@ -79,13 +77,11 @@ impl<'a> Interval<'a> {
 
     /// `used` nanoseconds as a percent of the interval. Several queues can run at once, so the
     /// raw figure can pass 100; the GPU itself can't.
-    #[must_use]
     pub fn percent(&self, used: u64) -> f64 {
         (used as f64 / (self.seconds * 1e9) * 100.0).min(100.0)
     }
 
     /// Share of the interval (0 to 1) every process together kept the GPU busy.
-    #[must_use]
     pub fn busy(&self) -> Option<f64> {
         self.known.then(|| (self.total as f64 / (self.seconds * 1e9)).min(1.0))
     }

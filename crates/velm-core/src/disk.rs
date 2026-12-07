@@ -215,7 +215,6 @@ pub fn add_purgeable(volumes: &mut [(String, VolumeInfo)], purgeable: &[(String,
 }
 
 /// A driver's "Statistics" as counts.
-#[must_use]
 pub fn counters(stats: &Value) -> IoCounters {
     let n = |key: &str| stats.get(key).and_then(Value::as_u64).unwrap_or(0);
     IoCounters {
@@ -233,7 +232,6 @@ pub fn counters(stats: &Value) -> IoCounters {
 }
 
 /// Where a device is, from its protocol's characteristics.
-#[must_use]
 pub fn device_kind(interconnect: &str, location: &str) -> DeviceKind {
     if location == "File" || interconnect == "Virtual Interface" {
         DeviceKind::Image
@@ -352,7 +350,6 @@ fn startup_ids() -> (Option<u64>, Option<u64>) {
 }
 
 /// When the Mac started, from `kern.boottime`.
-#[must_use]
 pub fn boot_time() -> Date {
     let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of::<libc::timeval>();
@@ -386,7 +383,6 @@ fn resource(url: CFTypeRef, key: CFTypeRef) -> Option<Value> {
 }
 
 /// Every mounted volume a person would see in Finder, the startup disk first.
-#[must_use]
 pub fn read_volumes() -> Vec<VolumeInfo> {
     volumes(true).into_iter().map(|(_, v)| v).collect()
 }
@@ -445,7 +441,6 @@ fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
 
 /// The space one volume takes, by itself, within the container it shares (`ATTR_VOL_SPACEUSED`,
 /// what `df` reports per APFS volume). `path` is anywhere on the volume.
-#[must_use]
 pub fn space_used(path: &str) -> Option<u64> {
     #[repr(C, packed(4))]
     struct Reply {
@@ -476,7 +471,6 @@ fn bsd_name(path: &str) -> Option<String> {
 
 /// The startup disk's APFS volumes, each measured by itself: macOS's sealed volume at /, the
 /// Data volume and the VM volume. None before Catalina's split, or off APFS.
-#[must_use]
 pub fn read_startup_layout() -> Option<StartupLayout> {
     const DATA: &str = "/System/Volumes/Data";
     let data_device = bsd_name(DATA)?;
@@ -501,7 +495,6 @@ pub fn read_startup_layout() -> Option<StartupLayout> {
 /// The drive the Mac starts from: its model, how it connects and its size. Found by
 /// following the startup volume down to its block device; failing that, the first internal one
 /// that holds media, so a card reader is never taken for it.
-#[must_use]
 pub fn read_drive() -> Option<DriveInfo> {
     if let Some((driver, device)) = startup_chain() {
         let drive = drive_info(device, driver);
@@ -523,7 +516,6 @@ pub fn read_drive() -> Option<DriveInfo> {
 /// Of every drive, the one to call the Mac's own when the startup volume can't be followed down:
 /// the first internal one that holds media, else the first that does. One with no media (a card
 /// reader with no card in) is never it, nor is a disk image.
-#[must_use]
 pub fn pick_drive(candidates: Vec<DriveInfo>) -> Option<DriveInfo> {
     let usable = |d: &DriveInfo| d.size > 0 && d.interconnect != "Virtual Interface";
     let first_internal = candidates.iter().position(|d| usable(d) && d.internal);

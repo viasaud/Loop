@@ -25,13 +25,11 @@ impl App {
     }
 }
 
-#[must_use]
 pub fn apps(path: &str) -> Option<Vec<App>> {
     let (_, out) = run(path, &["uninstall", "--list"], Duration::from_secs(120))?;
     parse_apps(&out)
 }
 
-#[must_use]
 pub fn parse_apps(text: &str) -> Option<Vec<App>> {
     let start = text.find('[')?;
     serde_json::from_str(&text[start..]).ok()
@@ -59,7 +57,6 @@ pub struct Plan {
 }
 
 impl Plan {
-    #[must_use]
     pub fn removed(&self) -> Vec<PlanItem> {
         self.files.iter().chain(&self.personal_data).filter(|i| i.selected).cloned().collect()
     }
@@ -68,7 +65,6 @@ impl Plan {
     }
 }
 
-#[must_use]
 pub fn plan(app: &App, path: &str) -> Option<Plan> {
     let (_, out) = run(path, &["uninstall", "--dry-run", &app.uninstall_name], Duration::from_secs(180))?;
     parse_plan(&out)
@@ -76,7 +72,6 @@ pub fn plan(app: &App, path: &str) -> Option<Plan> {
 
 /// Reads the lists under "Files to be removed:" and "Personal data to remove":
 /// `  ✓ ~/Library/Caches/com.example · 8.4MB`, ticked or not.
-#[must_use]
 pub fn parse_plan(text: &str) -> Option<Plan> {
     #[derive(PartialEq)]
     enum Section {

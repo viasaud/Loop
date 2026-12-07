@@ -104,7 +104,6 @@ fn nettop_fields(line: &str) -> Option<(&str, f64, f64)> {
 }
 
 /// Parses one process row, `name.pid,bytes_in,bytes_out,`: its process and bytes.
-#[must_use]
 pub fn parse_nettop_line(line: &str) -> Option<(Pid, f64, f64)> {
     let (name, bytes_in, bytes_out) = nettop_fields(line)?;
     if name.contains("<->") {
@@ -117,7 +116,6 @@ pub fn parse_nettop_line(line: &str) -> Option<(Pid, f64, f64)> {
 /// Each connection in a run of `nettop` without `-P`: a row for each process, its totals, then a
 /// row for each of its connections. A process listed with no connections stands as one of its
 /// own.
-#[must_use]
 pub fn parse_nettop(text: &str) -> Vec<NettopFlow> {
     let mut out = Vec::new();
     // The process being read, its totals, and whether a connection followed it.

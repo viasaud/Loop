@@ -155,7 +155,6 @@ unsafe fn text(s: CFStringRef) -> String {
 }
 
 impl ChipSampler {
-    #[must_use]
     pub fn new() -> ChipSampler {
         ChipSampler {
             subscription: None,
@@ -386,7 +385,6 @@ pub const COVERAGE_SLACK: f64 = 0.1;
 /// (megahertz, slowest first) its clock while running. With `expected`, the counts the time that
 /// passed comes to, a channel whose states sum to more than `COVERAGE_SLACK` away from it gives
 /// None: shares of a stretch that is not this reading's would be precise and wrong.
-#[must_use]
 pub fn core_residency(states: &[(String, f64)], table: Option<&[f64]>, expected: Option<f64>) -> Option<CoreResidency> {
     // Each core's channel counts every moment in one state or another, so the shares are of
     // the states' sum, not of the seconds asked.
@@ -447,7 +445,6 @@ impl CarriedCounts {
 }
 
 /// A state channel's counts a second, from its unit: "24Mticks" is the 24 MHz timebase.
-#[must_use]
 pub fn counts_per_second(unit: &str) -> Option<f64> {
     let number = unit.trim().strip_suffix("ticks")?;
     let (digits, scale) = match number.chars().last()? {
@@ -472,7 +469,6 @@ fn joules_per(unit: &str) -> f64 {
 /// speeds as the cluster has states, in kilohertz (the `-sram` tables); for the GPU, table 9,
 /// in hertz. Where several fit, the one the cluster has used on every Apple chip so far comes
 /// first (1 for efficiency cores, 5 for the top tier).
-#[must_use]
 pub fn choose_table(tables: &HashMap<String, Vec<f64>>, prefix: &str, count: usize, cpu: bool) -> Option<Vec<f64>> {
     if !cpu {
         return tables.get("voltage-states9").filter(|t| t.len() >= 2).cloned();
@@ -494,7 +490,6 @@ pub fn choose_table(tables: &HashMap<String, Vec<f64>>, prefix: &str, count: usi
 /// Decodes one of the power manager's tables: pairs of little-endian 32-bit words, a speed and
 /// a voltage. CPU tables count in kilohertz, the GPU's in hertz; both come back in megahertz,
 /// with the GPU's "off" entry (0 Hz) dropped.
-#[must_use]
 pub fn decode_table(name: &str, bytes: &[u8]) -> Vec<f64> {
     let per_mhz = if name.ends_with("-sram") { 1e3 } else { 1e6 };
     bytes

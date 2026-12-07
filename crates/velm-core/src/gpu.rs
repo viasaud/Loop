@@ -15,7 +15,6 @@ use crate::sys::ioreg;
 pub struct GpuSampler;
 
 impl GpuSampler {
-    #[must_use]
     pub fn sample(&self) -> GpuSnapshot {
         let mut snapshot = GpuSnapshot::default();
         // Apple silicon has one accelerator (P4).
@@ -45,7 +44,6 @@ impl GpuSampler {
 /// - `thermal`: the clock cap the thermal controller set (`GPU_CLTM`), "`NO_CLTM`" when none.
 ///
 /// Speeds that share a megahertz figure are counted as one.
-#[must_use]
 pub fn states(seconds: f64, ticks_per_second: Option<f64>, performance: &[(String, f64)], speeds: &[f64], controller: &[(String, f64)], thermal: &[(String, f64)]) -> Option<GpuStates> {
     let total: f64 = performance.iter().map(|s| s.1).sum();
     if total <= 0.0 || speeds.is_empty() {

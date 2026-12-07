@@ -64,7 +64,6 @@ impl Default for MemorySampler {
 }
 
 impl MemorySampler {
-    #[must_use]
     pub fn new() -> MemorySampler {
         let host = unsafe { sys::mach_host_self() };
         let mut size = 0usize;
@@ -109,7 +108,6 @@ impl MemorySampler {
 
 /// The kernel's counts as Velm keeps them, those a `revision` older than 6 doesn't fill left
 /// at zero.
-#[must_use]
 pub fn vm_pages(s: &sys::vm_statistics64, revision: u8) -> VmPages {
     let n = |v: u32| u64::from(v);
     let speculative = n(s.speculative_count);
@@ -149,7 +147,6 @@ pub fn vm_pages(s: &sys::vm_statistics64, revision: u8) -> VmPages {
 
 /// The memory page's facts from `sysctl`. The swap's peak is macOS 27's; an older macOS leaves
 /// it out.
-#[must_use]
 pub fn memory_detail() -> MemoryDetail {
     let u = |name: &str| sysctl::int(name).and_then(|v| u64::try_from(v).ok());
     MemoryDetail { swap_peak: u("vm.compressor.swapper.used_bytes_hwm") }

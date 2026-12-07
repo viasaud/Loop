@@ -12,12 +12,10 @@ fn fixed(value: f64, decimals: usize) -> String {
 /// Memory-style sizes (binary, 1024-based), with Activity Monitor's precision: whole kilobytes,
 /// one decimal for megabytes, two for gigabytes. Each unit always shows the same number of
 /// decimals, so a live figure never changes width or jumps between formats.
-#[must_use]
 pub fn bytes(value: u64) -> String {
     bytes_f(value as f64)
 }
 
-#[must_use]
 pub fn bytes_f(value: f64) -> String {
     scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"])
 }
@@ -36,14 +34,12 @@ fn shrink(value: u64, base: f64) -> (f64, usize, &'static str) {
 }
 
 /// A fixed capacity such as installed memory: a round number is shown round ("24 GB").
-#[must_use]
 pub fn capacity(value: u64) -> String {
     let (v, _, unit) = shrink(value, 1024.0);
     format!("{} {unit}", trimmed(v))
 }
 
 /// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
-#[must_use]
 pub fn storage(value: u64) -> String {
     let (v, i, unit) = shrink(value, 1000.0);
     if i >= 4 { format!("{v:.2} {unit}") } else { format!("{} {unit}", v.round()) }
@@ -116,12 +112,10 @@ impl RateUnit {
 }
 
 /// Transfer rate in bytes per second.
-#[must_use]
 pub fn rate(bytes_per_second: f64) -> String {
     RateUnit::Bytes.text(bytes_per_second)
 }
 
-#[must_use]
 pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
     RateUnit::Bytes.parts(first, second)
 }
@@ -142,13 +136,11 @@ fn network_unit() -> RateUnit {
 }
 
 /// A network rate, given in bytes a second, in the unit chosen for the network.
-#[must_use]
 pub fn net_rate(bytes_per_second: f64) -> String {
     network_unit().text(bytes_per_second)
 }
 
 /// `rate_parts` for the network, in the unit chosen for it.
-#[must_use]
 pub fn net_rate_parts(first: f64, second: f64) -> (String, String, String) {
     network_unit().parts(first, second)
 }
@@ -176,7 +168,6 @@ fn scaled(value: f64, base: f64, units: &[&str]) -> String {
 }
 
 /// Up to three significant figures with no trailing zeros: 24, 9.5, 1.37.
-#[must_use]
 pub fn trimmed(value: f64) -> String {
     let mut text = if value >= 100.0 {
         format!("{value:.0}")
@@ -197,7 +188,6 @@ pub fn trimmed(value: f64) -> String {
 }
 
 /// A 0...1 fraction as a whole percentage.
-#[must_use]
 pub fn percent(fraction: f64) -> String {
     if !fraction.is_finite() {
         return "—".into();
@@ -206,7 +196,6 @@ pub fn percent(fraction: f64) -> String {
 }
 
 /// CPU usage where 100 means one full core.
-#[must_use]
 pub fn cpu(percent_of_core: f64) -> String {
     if !percent_of_core.is_finite() {
         return "—".into();
@@ -222,13 +211,11 @@ pub fn cpu(percent_of_core: f64) -> String {
 
 /// When something happened, the same way everywhere: the clock time to the second today, and
 /// the full date before it (2026-11-29 20:31:05). Never "yesterday" or a weekday.
-#[must_use]
 pub fn when(date: Date, now: Date) -> String {
     stamp(date, now, "%H:%M:%S")
 }
 
 /// The same, to the minute, for times that are only known to the minute.
-#[must_use]
 pub fn when_minute(date: Date, now: Date) -> String {
     stamp(date, now, "%H:%M")
 }
@@ -241,7 +228,6 @@ fn stamp(date: Date, now: Date, clock: &str) -> String {
     }
 }
 
-#[must_use]
 pub fn duration(seconds: f64) -> String {
     if !seconds.is_finite() {
         return "—".into();
@@ -261,7 +247,6 @@ pub fn duration(seconds: f64) -> String {
 }
 
 /// CPU time the way `ps` shows it: 1:02:03 or 2:03.45.
-#[must_use]
 pub fn cpu_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 || seconds >= 1e12 {
         return "—".into();
@@ -275,7 +260,6 @@ pub fn cpu_time(seconds: f64) -> String {
     format!("{m}:{s:05.2}")
 }
 
-#[must_use]
 pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
     if !celsius.is_finite() {
         return "—".into();
@@ -288,7 +272,6 @@ pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
 
 /// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
 /// steps of about 0.08 °C and the SMC's in finer ones, so a tenth is what they truly resolve.
-#[must_use]
 pub fn temperature_tenths(celsius: f64, fahrenheit: bool) -> String {
     if !celsius.is_finite() {
         return "—".into();
@@ -301,7 +284,6 @@ pub fn temperature_tenths(celsius: f64, fahrenheit: bool) -> String {
 
 /// Power in watts: two decimals below ten, one above. People compare these with the charger's
 /// wattage, so milliwatts are never used.
-#[must_use]
 pub fn power(watts: f64) -> String {
     if !watts.is_finite() {
         return "—".into();
@@ -312,7 +294,6 @@ pub fn power(watts: f64) -> String {
 }
 
 /// A clock speed: gigahertz to two decimals from 1 GHz up, whole megahertz below.
-#[must_use]
 pub fn clock(mhz: f64) -> String {
     if !mhz.is_finite() || mhz <= 0.0 {
         return "—".into();
@@ -322,7 +303,6 @@ pub fn clock(mhz: f64) -> String {
 
 /// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
 /// one above.
-#[must_use]
 pub fn energy(joules: f64) -> String {
     if !joules.is_finite() {
         return "—".into();
@@ -333,7 +313,6 @@ pub fn energy(joules: f64) -> String {
 
 /// Energy in watt-hours from whole nanojoules, to the precision a week of one app's use has:
 /// three decimals below 1 Wh, two below 100, one above, and "<1 mWh" for less than that.
-#[must_use]
 pub fn energy_nj(nanojoules: u64) -> String {
     const NJ_PER_WH: f64 = 3.6e12;
     let wh = nanojoules as f64 / NJ_PER_WH;
@@ -347,13 +326,11 @@ pub fn energy_nj(nanojoules: u64) -> String {
 }
 
 /// A whole number of revolutions per minute, or of anything else that arrives as a float.
-#[must_use]
 pub fn whole(value: f64) -> i64 {
     if value.is_finite() { value.clamp(-1e15, 1e15).round() as i64 } else { 0 }
 }
 
 /// A count with thousands grouped: 12,345.
-#[must_use]
 pub fn count(value: i64) -> String {
     let digits = value.unsigned_abs().to_string();
     let mut out = String::new();
@@ -367,7 +344,6 @@ pub fn count(value: i64) -> String {
 }
 
 /// A path with the home folder written as `~`.
-#[must_use]
 pub fn abbreviate_home(path: &str) -> String {
     let home = crate::sys::home_dir();
     if path == home {

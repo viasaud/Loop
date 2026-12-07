@@ -83,7 +83,6 @@ impl Info {
 }
 
 /// The proxies switched on, from `State:/Network/Global/Proxies`.
-#[must_use]
 pub fn proxies(p: &Dict) -> Vec<String> {
     let on = |key: &str| p.i64(key).unwrap_or(0) != 0;
     let mut out = Vec::new();

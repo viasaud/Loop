@@ -12,13 +12,11 @@ pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 pub type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
 /// An empty `FastMap` with room for `n` entries.
-#[must_use]
 pub fn map_with_capacity<K, V>(n: usize) -> FastMap<K, V> {
     FastMap::with_capacity_and_hasher(n, Default::default())
 }
 
 /// An empty `FastSet` with room for `n` entries.
-#[must_use]
 pub fn set_with_capacity<K>(n: usize) -> FastSet<K> {
     FastSet::with_capacity_and_hasher(n, Default::default())
 }

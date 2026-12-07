@@ -51,7 +51,6 @@ pub struct LinkCounters {
 
 impl LinkCounters {
     /// Whether the link has carried any bytes since it attached.
-    #[must_use]
     pub fn moved(&self) -> bool {
         self.bytes_in > 0 || self.bytes_out > 0
     }
@@ -75,7 +74,6 @@ impl LinkCounters {
     }
 
     /// Both added, counter by counter.
-    #[must_use]
     pub fn plus(&self, other: &LinkCounters) -> LinkCounters {
         let (a, b) = (self.each(), other.each());
         LinkCounters::from_each(std::array::from_fn(|i| a[i].wrapping_add(b[i])))
@@ -83,7 +81,6 @@ impl LinkCounters {
 
     /// What each counter gained since `before`. A counter that went backwards started again
     /// (the link was taken down and back up) and has gained nothing that can be known.
-    #[must_use]
     pub fn since(&self, before: &LinkCounters) -> LinkCounters {
         let (now, then) = (self.each(), before.each());
         LinkCounters::from_each(std::array::from_fn(|i| now[i].saturating_sub(then[i])))
@@ -196,7 +193,6 @@ pub struct WifiInfo {
 
 impl WifiInfo {
     /// Joined to a network: a signal and a rate to send at.
-    #[must_use]
     pub fn associated(&self) -> bool {
         self.rssi.is_some() && self.tx_rate.is_some_and(|r| r > 0.0)
     }
@@ -236,13 +232,11 @@ pub struct NetworkSnapshot {
 }
 
 impl NetworkSnapshot {
-    #[must_use]
     pub fn primary(&self) -> Option<&NetworkInterface> {
         let name = self.primary_interface.as_ref()?;
         self.interfaces.iter().find(|i| &i.name == name)
     }
 
-    #[must_use]
     pub fn wifi(&self) -> Option<&WifiInfo> {
         self.detail.as_ref()?.wifi.as_ref()
     }
@@ -254,7 +248,6 @@ impl NetworkSnapshot {
 /// the Wi-Fi radio's direct links to other Apple devices (`awdl`, for `AirDrop` and `AirPlay`; `llw`,
 /// for Sidecar and Universal Control), and USB-C peripherals' links (`anpi`). Tunnels, bridges
 /// and the hotspot (`ap`) carry traffic a hardware link also counts.
-#[must_use]
 pub fn is_counted(name: &str) -> bool {
     ["en", "pdp_ip", "awdl", "llw", "anpi"].iter().any(|p| name.starts_with(p))
 }
@@ -262,13 +255,11 @@ pub fn is_counted(name: &str) -> bool {
 /// The Wi-Fi radio's direct links to other Apple devices: `awdl` for `AirDrop` and `AirPlay`, `llw`
 /// for Sidecar and Universal Control. Up whenever Wi-Fi is, they are links to a device nearby,
 /// not to a network.
-#[must_use]
 pub fn is_peer_link(name: &str) -> bool {
     name.starts_with("awdl") || name.starts_with("llw")
 }
 
 /// A tunnel a VPN or other software makes.
-#[must_use]
 pub fn is_tunnel(name: &str) -> bool {
     ["utun", "ipsec", "ppp", "tun", "tap", "wg"].iter().any(|p| name.starts_with(p))
 }
@@ -592,7 +583,6 @@ pub struct LinkMib {
 /// One interface's MIB entry (`net.link.generic.ifdata.<index>.general`): a `struct ifmibdata`,
 /// a 16-byte name and nine 32-bit fields, the send queue's drops the fifth, then the
 /// `if_data64` that holds the counters, 52 bytes in.
-#[must_use]
 pub fn link_mib(index: u32) -> Option<LinkMib> {
     const PF_LINK: i32 = 18;
     const NETLINK_GENERIC: i32 = 0;
@@ -609,7 +599,6 @@ pub fn link_mib(index: u32) -> Option<LinkMib> {
 }
 
 /// Reads a `struct ifmibdata` (180 bytes on macOS 27).
-#[must_use]
 pub fn parse_link_mib(b: &[u8]) -> Option<LinkMib> {
     const DATA: usize = 52;
     if b.len() < DATA + 128 {
@@ -632,7 +621,6 @@ pub fn parse_link_mib(b: &[u8]) -> Option<LinkMib> {
 }
 
 /// One interface's byte counters (received, sent) since it attached.
-#[must_use]
 pub fn link_counters(index: u32) -> Option<(u64, u64)> {
     link_mib(index).map(|m| (m.counters.bytes_in, m.counters.bytes_out))
 }
