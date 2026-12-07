@@ -624,25 +624,6 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
 /// The row a table's column names are centred in, at the top of a `table_head`.
 pub const HEAD_ROW: f64 = 20.0;
 
-/// `table_head` with a figure quietly after the table's name, as the CPU page heads each kind
-/// of core with its average. Returns the height, and the width of the name and figure.
-pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> (f64, f64) {
-    let typo = Typo::LABEL_13;
-    let nw = ui.p.text_width(name, typo);
-    let full = ui.p.text_width(after, typo);
-    let right = right.filter(|_| column_name_fits(nw, full, w));
-    // The same size as the name, so centred in the head's row it shares the name's baseline.
-    let aw = ui.p.text_in(after, typo, palette::GRAY_10, Rect::new(x + nw + 8.0, y, full.min((w - nw - 8.0).max(0.0)), HEAD_ROW), Align::Left, Truncate::Tail);
-    (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
-}
-
-/// Whether a figure column's name fits in a head beside the table's name (`name_w` wide) and the
-/// figure after it (`after_w`). The name and its figure come first: a column name they would run
-/// into is left out, as the rows' meters say what the column is.
-pub fn column_name_fits(name_w: f64, after_w: f64, w: f64) -> bool {
-    name_w + 8.0 + after_w <= w - COLUMN_W - COLUMN_GAP
-}
-
 /// A table's rows, one per item, `LIST_ROW` tall and `LIST_PITCH` apart; `row` draws one at
 /// its y. Returns their height: none for no items.
 pub fn rows<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: impl FnMut(&mut Ui, T, f64)) -> f64 {

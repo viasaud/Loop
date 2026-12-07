@@ -1,132 +1,14 @@
-//! What only the Power page is drawn with: a 40 pt row under a hairline, a day of ticks, a battery,
-//! tiles that read one figure, and the USB-C ports. The card, ladder and figures it shares with
-//! Specs are in `pages::kit`.
+//! What only the Power page is drawn with: a day of ticks, a battery, tiles that read one figure,
+//! and the USB-C ports. The card, its rows, the ladder and the figures it shares with other pages
+//! are in `pages::kit`.
 
-use crate::pages::common::{app_icon, Lead};
-use crate::pages::form::{hairline, tint_rect, CARD_ROW, GUTTER, TINT_RADIUS};
-use crate::pages::kit::{card, draw_figure, fitted, fits, rich, stack, Card, Figure};
-use crate::ui::ctx::{id, Action, Ui};
+use crate::pages::form::{CARD_ROW, GUTTER};
+use crate::pages::kit::{card, draw_figure, fitted, rich, stack, Card, Figure};
+use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{Align, Truncate};
+use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, text, Color};
-use crate::ui::widgets::{raised, row_button, write, write_width};
-// MARK: Rows
-
-/// What leads a row.
-pub enum Mark<'a> {
-    None,
-    /// An app's icon, from its bundle.
-    App(Option<&'a str>),
-    /// An app's icon after a small square in a colour.
-    Share(Option<&'a str>, Color),
-}
-
-impl Mark<'_> {
-    /// How far in from the row's edge its name starts.
-    fn inset(&self) -> f64 {
-        match self {
-            Mark::None => 0.0,
-            Mark::App(_) => Lead::BOX + 10.0,
-            Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
-        }
-    }
-}
-
-/// A row of a card: a name, perhaps something quieter after it, and a value at the right.
-pub struct Row<'a> {
-    pub key: String,
-    pub mark: Mark<'a>,
-    pub name: &'a str,
-    /// Quiet words after the name; left out, with the row's `cut_tip` saying them, if they don't fit.
-    pub aside: Option<String>,
-    pub value: String,
-    /// A shorter value for when `value` can't fit even in the narrowest width.
-    pub fallback: Option<String>,
-    pub value_style: text::Style,
-    /// What the row says on hover when all of it is drawn, and when something was left out.
-    pub tip: Option<String>,
-    pub cut_tip: Option<String>,
-    pub click: Option<Action>,
-    /// Whether the row draws the hairline over it.
-    pub rule: bool,
-}
-
-impl<'a> Row<'a> {
-    pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
-        Row { key: key.into(), mark: Mark::None, name, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
-    }
-    pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
-        self.tip = Some(tip.into());
-        self
-    }
-}
-
-/// Draws `r` in a row `CARD_ROW` tall at x, y across w. Returns its height.
-pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
-    if r.rule {
-        hairline(ui, x, y, w);
-    }
-    let area = tint_rect(x, y, w);
-    if !ui.visible(area) {
-        return CARD_ROW;
-    }
-    // The hover tint first, so the row's own content is drawn over it.
-    if r.click.is_some() {
-        row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
-    } else {
-        ui.hit(id(&r.key), area, None);
-    }
-    // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
-    let name_w = write_width(ui, text::BODY, r.name);
-    let lead = r.mark.inset();
-    let room = w - lead - name_w - 16.0;
-    let mut forms = vec![r.value.clone()];
-    forms.extend(r.fallback.clone());
-    let pick = forms.iter().position(|f| fits(ui, r.value_style, f, room)).unwrap_or(forms.len() - 1);
-    let value = &forms[pick];
-    let vstyle = fitted(ui, r.value_style, value, room.max(0.0));
-    let vw = write_width(ui, vstyle, value);
-    let mut cut = pick > 0;
-
-    let mid = y + CARD_ROW / 2.0;
-    match r.mark {
-        Mark::None => {}
-        Mark::App(bundle) => app_icon(ui, bundle, x, mid, Lead::BOX),
-        Mark::Share(bundle, color) => {
-            ui.p.fill_round(Rect::new(x, mid - crate::pages::common::TICK_H / 2.0, 2.0, crate::pages::common::TICK_H), 1.0, color);
-            app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
-        }
-    }
-    let nx = x + lead;
-    let name_room = (w - lead - vw - 12.0).max(0.0);
-    let nstyle = fitted(ui, text::BODY, r.name, name_room);
-    let nw = ui.p.text_in(r.name, nstyle.typo, nstyle.ink, Rect::new(nx, y, name_room, CARD_ROW), Align::Left, Truncate::Tail);
-    if let Some(aside) = &r.aside {
-        let ax = nx + nw + 10.0;
-        let aroom = x + w - vw - 12.0 - ax;
-        if fits(ui, text::MUTED, aside, aroom) {
-            let astyle = fitted(ui, text::MUTED, aside, aroom);
-            write(ui, astyle, aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
-        } else {
-            cut = true;
-        }
-    }
-    write(ui, vstyle, value, Rect::new(nx, y, x + w - nx, CARD_ROW), Align::Right);
-
-    if let Some(tip) = if cut { r.cut_tip.or(r.tip) } else { r.tip } {
-        ui.tip(&tip);
-    }
-    CARD_ROW
-}
-
-/// A row with only quiet words in it, under a hairline.
-pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
-    write(ui, text::MUTED, words, Rect::new(x, y, w, CARD_ROW), Align::Left);
-    CARD_ROW
-}
-
-
+use crate::ui::widgets::{raised, write};
 // MARK: Ticks
 
 /// A day as one row of Velm's ticks, oldest at the left and now at the right: each tick a slice

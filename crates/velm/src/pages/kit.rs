@@ -1,13 +1,14 @@
 //! What the pages that read like Power and Specs are drawn with, all of it Velm's own language: a
 //! card (with a head or without, a foot and a minimum height, so two beside each other stand
-//! equally high), a sheet of readings, tick meters, ladders and figures.
+//! equally high), its rows, a sheet of readings, tick meters, a chart of ticks, ladders and figures.
 
-use crate::pages::form::{card_frame, card_head, hairline, CARD_PAD, CARD_ROW, GUTTER};
-use crate::ui::ctx::{id, Ui};
+use crate::pages::common::{app_icon, Lead};
+use crate::pages::form::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, GUTTER, TINT_RADIUS};
+use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{baseline, Align};
+use crate::ui::paint::{baseline, Align, Truncate};
 use crate::ui::theme::{palette, size, text, Color, Width};
-use crate::ui::widgets::{write, write_width};
+use crate::ui::widgets::{row_button, write, write_width};
 
 /// What a card is made of: the icon and name of its head, what the head says at its right, and
 /// what stands at the foot, a row of its own pinned to the card's bottom.
@@ -119,6 +120,24 @@ pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f6
     total(narrow)
 }
 
+/// One end of a card's foot: its key, its name, its figure, and what it says on hover.
+pub type FootEnd<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+
+/// A foot's row of two readings, one at each end: each its name in quiet words and its figure
+/// in white, saying more on hover. At the row's inner x, y and width.
+pub fn foot_ends(ui: &mut Ui, ends: [FootEnd; 2], x: f64, y: f64, w: f64) {
+    let half = w / 2.0;
+    for (i, (key, name, value, tip)) in ends.into_iter().enumerate() {
+        let right = i == 1;
+        let words = [(format!("{name} "), false), (value.to_string(), true)];
+        rich(ui, &words, if right { x + w } else { x }, y, CARD_ROW, half, right);
+        if let Some(tip) = tip {
+            ui.hit(id(key), Rect::new(if right { x + half } else { x }, y, half, CARD_ROW), None);
+            ui.tip(tip);
+        }
+    }
+}
+
 /// META at weight 500 in `ink`: a figure in a line of quiet words.
 pub fn bold(ink: Color) -> text::Style {
     let mut s = text::META.ink(ink);
@@ -152,6 +171,141 @@ pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
     write_width(ui, narrow, words) <= room
 }
 
+// MARK: Rows
+
+/// What leads a row.
+pub enum Mark<'a> {
+    None,
+    /// An app's icon, from its bundle.
+    App(Option<&'a str>),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+}
+
+impl Mark<'_> {
+    /// How far in from the row's edge its name starts.
+    fn inset(&self) -> f64 {
+        match self {
+            Mark::None => 0.0,
+            Mark::App(_) => Lead::BOX + 10.0,
+            Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
+        }
+    }
+}
+
+/// A row of a card: a name, perhaps something quieter after it, and a value at the right.
+pub struct Row<'a> {
+    pub key: String,
+    pub mark: Mark<'a>,
+    pub name: &'a str,
+    /// Quiet words after the name; left out, with the row's `cut_tip` saying them, if they don't fit.
+    pub aside: Option<String>,
+    pub value: String,
+    /// A shorter value for when `value` can't fit even in the narrowest width.
+    pub fallback: Option<String>,
+    pub value_style: text::Style,
+    /// What the row says on hover when all of it is drawn, and when something was left out.
+    pub tip: Option<String>,
+    pub cut_tip: Option<String>,
+    pub click: Option<Action>,
+    /// Whether the row draws the hairline over it.
+    pub rule: bool,
+}
+
+impl<'a> Row<'a> {
+    pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
+        Row { key: key.into(), mark: Mark::None, name, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
+    }
+    pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
+        self.tip = Some(tip.into());
+        self
+    }
+}
+
+/// Draws `r` in a row `CARD_ROW` tall at x, y across w. Returns its height.
+pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
+    if r.rule {
+        hairline(ui, x, y, w);
+    }
+    let area = tint_rect(x, y, w);
+    if !ui.visible(area) {
+        return CARD_ROW;
+    }
+    // The hover tint first, so the row's own content is drawn over it.
+    if r.click.is_some() {
+        row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
+    } else {
+        ui.hit(id(&r.key), area, None);
+    }
+    // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
+    let name_w = write_width(ui, text::BODY, r.name);
+    let lead = r.mark.inset();
+    let room = w - lead - name_w - 16.0;
+    let mut forms = vec![r.value.clone()];
+    forms.extend(r.fallback.clone());
+    let pick = forms.iter().position(|f| fits(ui, r.value_style, f, room)).unwrap_or(forms.len() - 1);
+    let value = &forms[pick];
+    let vstyle = fitted(ui, r.value_style, value, room.max(0.0));
+    let vw = write_width(ui, vstyle, value);
+    let mut cut = pick > 0;
+
+    let mid = y + CARD_ROW / 2.0;
+    match r.mark {
+        Mark::None => {}
+        Mark::App(bundle) => app_icon(ui, bundle, x, mid, Lead::BOX),
+        Mark::Share(bundle, color) => {
+            ui.p.fill_round(Rect::new(x, mid - crate::pages::common::TICK_H / 2.0, 2.0, crate::pages::common::TICK_H), 1.0, color);
+            app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
+        }
+    }
+    let nx = x + lead;
+    let name_room = (w - lead - vw - 12.0).max(0.0);
+    let nstyle = fitted(ui, text::BODY, r.name, name_room);
+    let nw = ui.p.text_in(r.name, nstyle.typo, nstyle.ink, Rect::new(nx, y, name_room, CARD_ROW), Align::Left, Truncate::Tail);
+    if let Some(aside) = &r.aside {
+        let ax = nx + nw + 10.0;
+        let aroom = x + w - vw - 12.0 - ax;
+        if fits(ui, text::MUTED, aside, aroom) {
+            let astyle = fitted(ui, text::MUTED, aside, aroom);
+            write(ui, astyle, aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
+        } else {
+            cut = true;
+        }
+    }
+    write(ui, vstyle, value, Rect::new(nx, y, x + w - nx, CARD_ROW), Align::Right);
+
+    if let Some(tip) = if cut { r.cut_tip.or(r.tip) } else { r.tip } {
+        ui.tip(&tip);
+    }
+    CARD_ROW
+}
+
+/// A row with only quiet words in it, under a hairline.
+pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    write(ui, text::MUTED, words, Rect::new(x, y, w, CARD_ROW), Align::Left);
+    CARD_ROW
+}
+
+/// `rows` in two columns of `CARD_ROW` rows, down the left column and then the right, with
+/// hairlines between the rows and a line between the columns, at x, y across w. Returns the height.
+pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
+    let per_column = rows.len().div_ceil(2);
+    let cw = w / 2.0 - 14.0;
+    for r in 1..per_column {
+        hairline(ui, x, y + r as f64 * CARD_ROW, w);
+    }
+    for (i, mut line) in rows.into_iter().enumerate() {
+        let (col, r) = (i / per_column, i % per_column);
+        line.rule = false;
+        row(ui, line, x + col as f64 * (w / 2.0 + 14.0), y + r as f64 * CARD_ROW, cw);
+    }
+    if per_column > 0 {
+        ui.p.vline(x + w / 2.0, y, per_column as f64 * CARD_ROW, palette::GRAY_4);
+    }
+    per_column as f64 * CARD_ROW
+}
+
 // MARK: Bars, ladders and figures
 
 /// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
@@ -163,6 +317,7 @@ pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
     let n = ((w + 2.0) / 4.0).floor().max(1.0) as usize;
     let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
     let top = y + h / 2.0 - TICK_H / 2.0;
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, top, n as f64 * 4.0 - 2.0, TICK_H), "meter");
     let tick = |i: usize| Rect::new(left + i as f64 * 4.0, top, 2.0, TICK_H);
     let mut at = 0usize;
     let mut sum = 0.0;
@@ -255,17 +410,21 @@ pub struct Cell {
     pub ink: Color,
     /// Steps lit on a ladder, and its colour.
     pub ladder: Option<(usize, Color)>,
+    /// A tick meter under the figure, of parts as `stack` takes them.
+    pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
 }
 
 impl Cell {
     pub fn new(label: impl Into<String>, figure: Figure) -> Cell {
-        Cell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, tip: None }
+        Cell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None }
     }
 }
 
 /// A cell's height.
 pub const CELL_H: f64 = 72.0;
+/// A cell's height in a sheet where a cell has a meter under its figure.
+pub const METERED_CELL_H: f64 = 84.0;
 const CELL_PAD: f64 = CARD_PAD;
 
 /// `cells` in rows of `cols` between hairlines, edge to edge across a card whose inner x and
@@ -275,11 +434,12 @@ pub fn sheet(ui: &mut Ui, cells: &[Cell], cols: usize, x: f64, y: f64, w: f64) -
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
     let cw = full / cols as f64;
     let rows = cells.len().div_ceil(cols);
+    let cell_h = if cells.iter().any(|c| c.meter.is_some()) { METERED_CELL_H } else { CELL_H };
     for (i, c) in cells.iter().enumerate() {
         let (col, row) = (i % cols, i / cols);
-        let (cx, cy) = (left + col as f64 * cw, y + row as f64 * CELL_H);
+        let (cx, cy) = (left + col as f64 * cw, y + row as f64 * cell_h);
         if col > 0 {
-            ui.p.vline(cx, cy, CELL_H, palette::GRAY_4);
+            ui.p.vline(cx, cy, cell_h, palette::GRAY_4);
         }
         let room = cw - CELL_PAD * 2.0;
         let label_room = if c.ladder.is_some() { room - 14.0 } else { room };
@@ -301,15 +461,157 @@ pub fn sheet(ui: &mut Ui, cells: &[Cell], cols: usize, x: f64, y: f64, w: f64) -
         if let Some((steps, ink)) = c.ladder {
             ladder(ui, cx + cw - CELL_PAD - 8.0, cy + CELL_H - 12.0, steps, ink);
         }
+        if let Some(parts) = &c.meter {
+            stack(ui, cx + CELL_PAD, cy + 62.0, room, crate::pages::common::TICK_H, parts);
+        }
         if let Some(tip) = &c.tip {
-            ui.hit(id(&format!("kit.cell.{}", c.label)), Rect::new(cx, cy, cw, CELL_H), None);
+            ui.hit(id(&format!("kit.cell.{}", c.label)), Rect::new(cx, cy, cw, cell_h), None);
             ui.tip(tip);
         }
     }
     for row in 0..rows {
         if row > 0 {
-            ui.p.hline(left, y + row as f64 * CELL_H, full, palette::GRAY_4);
+            ui.p.hline(left, y + row as f64 * cell_h, full, palette::GRAY_4);
         }
     }
-    rows as f64 * CELL_H
+    rows as f64 * cell_h
+}
+
+/// How many columns an even grid of `n` cells takes across w, none narrower than `min_w`: all
+/// in one row when they fit, else as few rows as fit, each as full as the others.
+pub fn even_columns(n: usize, w: f64, min_w: f64) -> usize {
+    let fit = ((w / min_w).floor() as usize).max(1);
+    if n <= fit {
+        return n.max(1);
+    }
+    n.div_ceil(n.div_ceil(fit))
+}
+
+// MARK: Chart of ticks
+
+/// How many of Velm's ticks, 2 points wide on a 4 point pitch, fit across w.
+pub fn tick_count(w: f64) -> usize {
+    ((w + 2.0) / 4.0).floor().max(1.0) as usize
+}
+
+/// One column of a tick chart: its parts from the bottom up, each a share of the chart's top
+/// (0 to 1) and a colour; None where nothing was read.
+pub type Column = Option<Vec<(f64, Color)>>;
+
+/// The room over a tick chart's ticks for the figure its top stands for.
+pub const TICK_CHART_LABEL: f64 = 18.0;
+
+/// A chart of ticks: a column of Velm's ticks for each of `columns` (as many as `tick_count`
+/// gives for w), each a track as tall as the chart, lit from the bottom by its parts. `top` says
+/// what the full height stands for, at the right over the ticks. Pointed at, the column under the
+/// pointer stays lit and the others step back; returns that column, when it was read. At x, y,
+/// w across and h tall, the label's row included.
+#[allow(clippy::too_many_arguments)]
+pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[Column], top: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    // Fainter than a meter's track: a chart is mostly track, and the readings must stand out of it.
+    const TRACK: Color = palette::GRAY_3;
+    let n = columns.len().max(1);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
+    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
+    let area = Rect::new(x, ty, w, th);
+    let (hovered, _) = ui.hit(id(key), area, None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "chart");
+    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
+    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
+    let tick = |i: usize, from: f64, to: f64| Rect::new(left + i as f64 * 4.0, ty + th - to, 2.0, to - from);
+    ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, TRACK);
+    if let Some(i) = pointed {
+        ui.p.fill_round(tick(i, 0.0, th), 1.0, palette::GRAY_6);
+    }
+    for (i, parts) in columns.iter().enumerate() {
+        let Some(parts) = parts else { continue };
+        let dim = pointed.is_some_and(|p| p != i);
+        let mut at = 0.0;
+        for (share, color) in parts {
+            if *share <= 0.0 {
+                continue;
+            }
+            let to = (at + (share * th).max(2.0)).min(th);
+            if to > at {
+                ui.p.fill_round(tick(i, at, to), 1.0, if dim { color.alpha(0.4) } else { *color });
+            }
+            at = to;
+        }
+    }
+    pointed
+}
+
+/// A stepped series (each point holding until the next, the last until `end`) as `n` equal
+/// columns from `start` to `end`: each the mean of the readings that fall in it, or the reading
+/// held over it, and None where nothing was read for longer than the readings' usual gap.
+pub fn buckets(points: &[velm_core::history::TimedValue], start: f64, end: f64, n: usize) -> Vec<Option<f64>> {
+    let gap = crate::ui::chart::gap_after(points);
+    let span = (end - start) / n.max(1) as f64;
+    let mut out = Vec::with_capacity(n);
+    let mut next = points.partition_point(|p| p.date < start);
+    for i in 0..n {
+        let (a, b) = (start + i as f64 * span, start + (i + 1) as f64 * span);
+        let from = next;
+        while next < points.len() && points[next].date < b {
+            next += 1;
+        }
+        let inside = &points[from..next];
+        out.push(if !inside.is_empty() {
+            Some(inside.iter().map(|p| p.value).sum::<f64>() / inside.len() as f64)
+        } else {
+            from.checked_sub(1).map(|j| &points[j]).filter(|p| a - p.date <= gap).map(|p| p.value)
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velm_core::history::TimedValue;
+
+    fn at(date: f64, value: f64) -> TimedValue {
+        TimedValue { date, value }
+    }
+
+    #[test]
+    fn a_column_is_the_mean_of_its_readings_or_the_one_held_over_it() {
+        // Readings every 10 s; columns of 20 s from 0 to 100.
+        let points: Vec<TimedValue> = (0..10).map(|i| at(i as f64 * 10.0, i as f64)).collect();
+        let b = buckets(&points, 0.0, 100.0, 5);
+        assert_eq!(b, vec![Some(0.5), Some(2.5), Some(4.5), Some(6.5), Some(8.5)]);
+        // Finer columns than readings: one with none in it holds the reading before.
+        let fine = buckets(&points, 0.0, 20.0, 4);
+        assert_eq!(fine, vec![Some(0.0), Some(0.0), Some(1.0), Some(1.0)]);
+    }
+
+    #[test]
+    fn a_long_silence_is_a_gap_not_a_held_reading() {
+        // Minutes, then an hour with nothing, then minutes again.
+        let mut points: Vec<TimedValue> = (0..5).map(|i| at(i as f64 * 60.0, 0.5)).collect();
+        points.extend((0..5).map(|i| at(4000.0 + i as f64 * 60.0, 0.2)));
+        let b = buckets(&points, 0.0, 4300.0, 43);
+        assert_eq!(b[1], Some(0.5));
+        assert_eq!(b[20], None);
+        assert_eq!(b[41], Some(0.2));
+        // Before the first reading there is nothing to hold.
+        assert_eq!(buckets(&points, -1000.0, 0.0, 2), vec![None, None]);
+    }
+
+    #[test]
+    fn an_even_grid_fills_its_rows_alike() {
+        assert_eq!(even_columns(5, 612.0, 96.0), 5);
+        assert_eq!(even_columns(8, 612.0, 96.0), 4);
+        assert_eq!(even_columns(12, 612.0, 96.0), 6);
+        assert_eq!(even_columns(5, 300.0, 96.0), 3);
+        assert_eq!(even_columns(0, 300.0, 96.0), 1);
+    }
+
+    #[test]
+    fn ticks_fit_on_their_pitch() {
+        assert_eq!(tick_count(2.0), 1);
+        assert_eq!(tick_count(6.0), 2);
+        assert_eq!(tick_count(612.0), 153);
+    }
 }

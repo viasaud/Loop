@@ -180,6 +180,12 @@ pub fn time_label(date: f64, window: f64) -> String {
     format!("{} {time}", velm_core::time::format(date, "%Y-%m-%d"))
 }
 
+/// How long a line can go without a reading before the time between is a gap rather than one
+/// reading holding: three and a half of its usual steps, and never under 150 seconds.
+pub fn gap_after(points: &[TimedValue]) -> f64 {
+    (median_spacing(points).unwrap_or(0.0) * 3.5).max(150.0)
+}
+
 /// The average of a line over time, and the area under it. A stretch with no readings counts
 /// for nothing rather than being bridged.
 pub fn time_weighted(points: &[TimedValue]) -> Option<(f64, f64)> {
