@@ -20,7 +20,6 @@ use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::theme::{palette, role, HEALTHY_HUE};
-use crate::ui::widgets::Tone;
 use loop_core::format as fmt;
 use loop_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid, Snapshot};
 use crate::pages::page::{Group, Page, Reads};
@@ -310,7 +309,7 @@ fn server_line<'a>(s: &Snapshot, v: &Server<'a>, key: &str, open: bool) -> Line<
     let p = v.port;
     let mut l = Line::new(key, reach_dot(v), &p.process_name);
     l.aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name));
-    l.badge = v.exposed.then_some((OPEN_BADGE, Tone::Warning));
+    l.badge = v.exposed.then_some(OPEN_BADGE);
     l.cells = vec![v.address()];
     l.tip = v.exposed.then(|| OPEN_TIP.into());
     l.click = Some(toggle(key));
@@ -390,7 +389,7 @@ fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -
             let airplay = name == "AirPlay Receiver";
             let mut l = Line::new(format!("developer.macos.{}.{}", v.port.pid, v.port.port), reach_dot(v), name);
             l.aside = (!process.is_empty()).then(|| process.to_string());
-            l.badge = v.exposed.then_some((OPEN_BADGE, Tone::Warning));
+            l.badge = v.exposed.then_some(OPEN_BADGE);
             l.cells = vec![v.address()];
             l.rule = i > 0;
             let pid = v.port.pid;

@@ -15,42 +15,36 @@ pub const TILE_PAD: f64 = 12.0;
 
 /// How a plate's surface reads: gray 3 under a hairline ring, or plain gray 4.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Plate {
+enum Plate {
     Outlined,
     Flat,
 }
 
-/// The surface of a tile at `r`, with the pointer's light on it (0 to 1) and whether it is held.
-/// `outlined` plates are gray 3 under a hairline ring; the others are gray 4, as the keys of a
-/// list of actions are.
-pub fn plate(ui: &Ui, r: Rect, radius: f64, style: Plate, lit: f64, pressed: bool) {
-    if ui.dry() {
-        return;
-    }
-    let outlined = style == Plate::Outlined;
-    let (base, up) = if outlined { (palette::GRAY_3, palette::GRAY_4) } else { (palette::GRAY_4, palette::GRAY_5) };
-    if pressed {
-        sunken(ui, r, radius, palette::GRAY_3);
-    } else {
-        raised(ui, r, radius, base.mix(up, lit));
-    }
-    if outlined {
-        ui.p.stroke_round(r.inset(0.5, 0.5), radius - 0.5, palette::GRAY_4.mix(palette::GRAY_5, lit), 1.0);
-    }
-}
-
-/// A plate that answers the pointer: its region, its tooltip, and its surface lit while the
-/// pointer is on it and a click can run (`click` is None for one that can't). Returns the plate's
-/// region's light, for what is drawn on it.
-pub fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, style: Plate, tip: Option<&str>, click: Option<Action>) -> f64 {
+/// A tile that answers the pointer: its region, its tooltip, and its surface lit while the pointer
+/// is on it and a click can run (`click` is None for one that can't), sunk while held. A flat plate is gray 4, as
+/// the keys of a list of actions are.
+fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, style: Plate, tip: Option<&str>, click: Option<Action>) {
     let live = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     if let Some(tip) = tip {
         ui.tip(tip);
     }
+    if ui.dry() {
+        return;
+    }
     let lit = lit(hover && live);
-    plate(ui, r, radius, style, lit, pressed && live);
-    lit
+    let (base, up) = match style {
+        Plate::Outlined => (palette::GRAY_3, palette::GRAY_4),
+        Plate::Flat => (palette::GRAY_4, palette::GRAY_5),
+    };
+    if pressed && live {
+        sunken(ui, r, radius, palette::GRAY_3);
+    } else {
+        raised(ui, r, radius, base.mix(up, lit));
+    }
+    if style == Plate::Outlined {
+        ui.p.stroke_round(r.inset(0.5, 0.5), radius - 0.5, palette::GRAY_4.mix(palette::GRAY_5, lit), 1.0);
+    }
 }
 
 // MARK: Keys

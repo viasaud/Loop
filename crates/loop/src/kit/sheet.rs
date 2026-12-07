@@ -1,13 +1,13 @@
 //! A sheet of readings: cells in even columns, each a name over a figure, and words set beside a
-//! figure.
+//! figure; and a whole split into kinds, each a row with its share.
 
 use crate::ui::num::{fl, index};
-use super::{fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
+use super::{Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, text, Color};
+use crate::ui::theme::{kind, palette, text, Color};
 
 /// Words at a card head's right in `style`, ending at `right`, centred on `mid`.
 pub fn aside(ui: &Ui, style: text::Style, words: &str, right: f64, mid: f64) {
@@ -71,7 +71,7 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         let lead = if c.swatch.is_some() { 8.0 } else { 0.0 };
         let label_room = if c.ladder.is_some() { room - 14.0 } else { room } - lead;
         if let Some(color) = c.swatch {
-            ui.p.fill_round(Rect::new(cx + CELL_PAD, cy + 20.0 - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+            Lead::Swatch(color).draw(ui, cx + CELL_PAD, cy + 20.0);
         }
         write(ui, fitted(ui, text::META, &c.label, label_room), &c.label, Rect::new(cx + CELL_PAD + lead, cy + 12.0, label_room, 16.0), Align::Left);
         // A figure too wide for its cell gives up its units, then steps its size down; it never
@@ -119,4 +119,61 @@ pub fn even_columns(n: usize, w: f64, min_w: f64) -> usize {
         return n.max(1);
     }
     (fit.div_ceil(2).max(2)..=fit).rev().find(|c| n.is_multiple_of(*c)).unwrap_or_else(|| n.div_ceil(n.div_ceil(fit)))
+}
+
+/// One row of a breakdown: what it is, how much, what that means on hover, and its share as a
+/// figure column shows it, the meter lit in the part's colour as the row's key.
+pub struct Kind {
+    pub name: String,
+    pub amount: String,
+    pub tip: String,
+    pub figure: MeterFigure,
+}
+
+impl Kind {
+    pub fn new(name: impl Into<String>, amount: impl Into<String>, tip: impl Into<String>, figure: MeterFigure) -> Kind {
+        Kind { name: name.into(), amount: amount.into(), tip: tip.into(), figure }
+    }
+
+    /// A kind that is a share of a whole: its figure the share, lit in the kind's colour.
+    pub fn share(name: &str, amount: String, tip: impl Into<String>, color: Color, part: f64, whole: f64) -> Kind {
+        let fraction = (part / whole).min(1.0);
+        Kind::new(name, amount, tip, MeterFigure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
+    }
+}
+
+/// One kind of a breakdown: its name, its bytes, its colour and what it means on hover.
+pub struct Space {
+    pub name: &'static str,
+    pub bytes: u64,
+    color: Color,
+    tip: String,
+    /// Space nothing holds: it has a row but no tick in the whole's meter.
+    free: bool,
+}
+
+impl Space {
+    pub fn used(name: &'static str, bytes: u64, color: Color, tip: impl Into<String>) -> Space {
+        Space { name, bytes, color, tip: tip.into(), free: false }
+    }
+
+    /// The "Free" kind: what is left.
+    pub fn free(bytes: u64, tip: impl Into<String>) -> Space {
+        Space { name: "Free", bytes, color: kind::FREE, tip: tip.into(), free: true }
+    }
+}
+
+/// A breakdown's rows, each kind with its share of `total` and a dot in its colour, and under
+/// them, the whole as one long tick meter: each tick in the colour of the kind it falls in, the
+/// free space left unlit.
+pub fn breakdown(kinds: impl IntoIterator<Item = Space>, total: f64, amount: fn(u64) -> String) -> (Vec<Kind>, Vec<(f64, Color)>) {
+    let mut rows = Vec::new();
+    let mut parts = Vec::new();
+    for Space { name, bytes, color, tip, free } in kinds {
+        if !free {
+            parts.push((fl(bytes) / total, color));
+        }
+        rows.push(Kind::share(name, amount(bytes), tip, color, fl(bytes), total));
+    }
+    (rows, parts)
 }
