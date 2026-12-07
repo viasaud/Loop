@@ -104,6 +104,39 @@ pub fn update_available(install: &Install) -> Option<String> {
     offered_update(&std::fs::read_to_string(&cache).ok()?, install.version.as_deref())
 }
 
+/// Has Mole run its own update check, which it otherwise runs only for a command typed in
+/// Terminal. Mole throttles it to one lookup a day (an hour after one that failed) and writes the
+/// notice `update_available` reads; Velm itself connects to nothing. Velm loads Mole's entry
+/// script without running a command (`MOLE_SKIP_MAIN`) and calls the check. Returns once the
+/// lookup has answered, at once when Mole had no need to look, or after 15 seconds.
+pub fn check_for_update(install: &Install) {
+    // `mo` only hands over to the `mole` beside it, and loading it would run a command.
+    let entry = match install.path.strip_suffix("/mo") {
+        Some(dir) => format!("{dir}/mole"),
+        None => install.path.clone(),
+    };
+    if !entry.ends_with("/mole") || !is_executable(&entry) {
+        return;
+    }
+    let stamp = format!("{}/.cache/mole/version_check", sys::home_dir());
+    let read = || std::fs::read_to_string(&stamp).unwrap_or_default();
+    let before = read();
+    // Mole's lookup runs in the background with its output closed, so this returns at once.
+    let script = r#"source "$1" && declare -F check_for_updates >/dev/null && check_for_updates"#; // network: Mole's own daily update lookup
+    let path = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    let args = ["MOLE_TEST_MODE=1", "MOLE_SKIP_MAIN=1", "NO_COLOR=1", "TERM=dumb", path, "/bin/bash", "-c", script, "velm", &entry];
+    sys::run_tool("/usr/bin/env", &args, Duration::from_secs(10));
+    // Mole stamps a lookup it starts with an hour's wait, and a day's once it has answered.
+    let started = read();
+    if started == before {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline && read() == started {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// The version an update notice offers, when it is newer than `installed`.
 pub fn offered_update(notice: &str, installed: Option<&str>) -> Option<String> {
     let words: Vec<&str> = notice.split_whitespace().collect();

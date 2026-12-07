@@ -334,12 +334,13 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
     let (hover, _) = ui.hit(id(key), r, None);
     let lit = ui.lit(hover);
     if !ui.dry() {
-        sunken(ui, r, radius, palette::GRAY_3);
+        // Gray 2 with a gray 5 edge, so it stands apart from a card head band (gray 3) as well as the page.
+        sunken(ui, r, radius, palette::GRAY_2);
         if focused {
             let halo = Color::WHITE.alpha(0.24);
             ui.p.stroke_round(r.inset(-3.0, -3.0), radius + 3.0, halo, 4.0);
         }
-        let edge = if focused { palette::GRAY_7 } else { palette::GRAY_4.mix(palette::GRAY_6, lit) };
+        let edge = if focused { palette::GRAY_7 } else { palette::GRAY_5.mix(palette::GRAY_6, lit) };
         ring(ui, r, radius, edge);
         ui.p.symbol("magnifyingglass", icon::SIZE, palette::GRAY_8, Point::new(r.x + 12.0 + icon::SIZE / 2.0, r.mid_y()));
     }
