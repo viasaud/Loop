@@ -142,3 +142,92 @@ fn minute_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Char
     let empty = format!("No app usage recorded at {}", time::format(moment, "%H:%M"));
     table(ui, &head, Some(title), &empty, apps, x, y, w, |ui, (a, v, t), cy| usage_row(app, ui, key, metric, &a.id, &a.name, t, v / top, x, cy, w))
 }
+
+/// How many apps an apps card lists, in two columns.
+const CARD_APPS: usize = 6;
+
+/// One app as an apps card lists it.
+struct Listed {
+    id: String,
+    bundle: Option<String>,
+    name: String,
+    value: String,
+}
+
+/// A card of the apps that used the most of `metric`: now, over the range, or in the minute at
+/// `moment` (pointed at on the page's chart), the head saying which. Live and in a minute, each
+/// figure is the app's share of the Mac; over a range, what the saved minutes add up. A row opens
+/// the app on the Apps page. `key` names the card's rows. Returns the height.
+#[allow(clippy::too_many_arguments)]
+pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
+    let st = &app.store;
+    let (listed, aside_words, empty) = match (moment, usage_of(metric)) {
+        (Some(m), _) => card_minute_apps(app, metric, range, m),
+        (None, Some(usage)) if !range.is_live() => card_range_apps(app, metric, range, usage),
+        _ => card_live_apps(app, ui, key, metric, x, y, w),
+    };
+    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, crate::ui::theme::text::MUTED, &aside_words, right, mid);
+    let head = Card::new("square.grid.2x2", "Apps").control(&control);
+    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+        if listed.is_empty() {
+            return note(ui, &empty, x, y, w);
+        }
+        let rows = listed
+            .iter()
+            .map(|a| {
+                let mut row = Row::new(format!("{key}.app.{}", a.id), &a.name, a.value.clone());
+                row.mark = Mark::App(a.bundle.as_deref());
+                row.click = st.app(&a.id).is_some().then(|| a.id.clone()).map(|i| crate::ui::ctx::action(move |app: &mut App| app.store.reveal_app(&i)));
+                row
+            })
+            .collect();
+        row_columns(ui, rows, x, y, w)
+    })
+}
+
+/// The apps now, by their share of the Mac, in an order held while the pointer is over them.
+fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
+    let s = &app.store.snapshot;
+    let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * (1 + CARD_APPS.div_ceil(2)) as f64);
+    let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area, true);
+    let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text }).collect();
+    (listed, String::new(), empty_text(app, metric))
+}
+
+/// The apps by what the saved minutes add up over the range: CPU time, or memory on average.
+fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, text): (&str, fn(&AppUsage) -> f64, fn(&AppUsage) -> String)) -> (Vec<Listed>, String, String) {
+    let all = app.store.app_usage(range);
+    let mut ranked: Vec<&AppUsage> = all.iter().flatten().filter(|a| value(a) > 0.0).collect();
+    ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
+    let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: a.id.ends_with(".app").then(|| a.id.clone()), name: a.name.clone(), value: text(a) }).collect();
+    let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
+    let words = match metric {
+        AppMetric::Cpu => "CPU time",
+        _ => "Average",
+    };
+    (listed, words.into(), empty)
+}
+
+/// The apps busiest in the minute at `moment`, by their share of the Mac.
+fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64) -> (Vec<Listed>, String, String) {
+    let s = &app.store.snapshot;
+    let whole = match metric {
+        AppMetric::Memory => s.memory.total.max(1) as f64,
+        _ => cpu_capacity(s),
+    };
+    let mut apps: Vec<_> = app
+        .store
+        .apps_at(moment)
+        .into_iter()
+        .map(|a| {
+            let v = if metric == AppMetric::Memory { a.memory } else { a.cpu };
+            let share = if v.is_finite() { (v.max(0.0) / whole).min(1.0) } else { 0.0 };
+            (a, share)
+        })
+        .filter(|(_, s)| *s >= 0.00005)
+        .collect();
+    apps.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let when = time_label(moment, range.seconds());
+    let listed = apps.into_iter().take(CARD_APPS).map(|(a, s)| Listed { bundle: a.id.ends_with(".app").then(|| a.id.clone()), id: a.id, name: a.name, value: percent_text(s * 100.0) }).collect();
+    (listed, when, format!("No app usage recorded at {}", time::format(moment, "%H:%M")))
+}
