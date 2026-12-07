@@ -187,7 +187,7 @@ pub struct Head<'a> {
 /// Column names in a card's head, centred on the head's middle `mid`.
 pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
     for (i, h) in heads.into_iter().enumerate() {
-        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, false, h.right, mid - 10.0, h.click);
+        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, h.right, mid - 10.0, h.click);
         if let Some(t) = &h.tip {
             ui.tip(t);
         }
@@ -622,7 +622,7 @@ pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit
         }
         cx += match bit {
             Bit::Text(t) => piece(ui, t, cx),
-            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, Some(click)),
+            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, click),
         };
     }
 }

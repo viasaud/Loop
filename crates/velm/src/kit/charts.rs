@@ -115,9 +115,9 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, are
 /// and the others step back; returns that column, when it was read. In `area`, the label row
 /// included. While no column was read, `empty` stands in the middle instead.
 pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColumn], words: [&str; 3], area: Rect) -> Option<usize> {
-    let [upper, top, empty] = words;
     /// Between the halves, so a column's two ticks read as two.
     const SPLIT: f64 = 2.0;
+    let [upper, top, empty] = words;
     let ticks = Ticks::centred(up.len().max(down.len()).max(1), area.x, area.w);
     let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL);
     let half = ((th - SPLIT) / 2.0).floor();

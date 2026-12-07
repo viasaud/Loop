@@ -30,16 +30,6 @@ pub fn flow_parts(a: f64, b: f64) -> (String, String) {
     parts_in(a, b, fmt::rate, fmt::rate_parts)
 }
 
-/// `flow_total` for the network, in bytes or bits as chosen in Settings.
-pub fn net_flow_total(a: f64, b: f64) -> String {
-    total_in(a, b, fmt::net_rate, fmt::net_rate_parts)
-}
-
-/// `flow_parts` for the network, in bytes or bits as chosen in Settings.
-pub fn net_flow_parts(a: f64, b: f64) -> (String, String) {
-    parts_in(a, b, fmt::net_rate, fmt::net_rate_parts)
-}
-
 fn total_in(a: f64, b: f64, rate: Rate, parts: Parts) -> String {
     if flow_idle(a, b) { rate(a + b) } else { parts(a, b).0 }
 }
@@ -52,10 +42,10 @@ fn parts_in(a: f64, b: f64, rate: Rate, parts: Parts) -> (String, String) {
     (x, y)
 }
 
-/// (total, note) for the network.
+/// (total, note) for the network, in bytes or bits as chosen in Settings.
 pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
-    let (down, up) = net_flow_parts(n.down_rate, n.up_rate);
-    (net_flow_total(n.down_rate, n.up_rate), format!("↓ {down} · ↑ {up}"))
+    let (down, up) = parts_in(n.down_rate, n.up_rate, fmt::net_rate, fmt::net_rate_parts);
+    (total_in(n.down_rate, n.up_rate, fmt::net_rate, fmt::net_rate_parts), format!("↓ {down} · ↑ {up}"))
 }
 
 /// The text with its first letter a capital.

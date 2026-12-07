@@ -109,37 +109,26 @@ pub fn spark_target(values: &[f64], min_span: f64) -> Option<(f64, f64)> {
 
 /// The next range to draw over, given the one drawn last: snaps out when a reading would leave
 /// the frame, otherwise eases a fifth of the way per reading.
-pub fn spark_settle(current: Option<(f64, f64)>, target: (f64, f64), low: f64, high: f64) -> (f64, f64) {
-    let Some((bottom, top)) = current else { return target };
-    let margin = (top - bottom) * 0.08;
-    if high > top - margin || low < bottom + margin {
-        return target;
-    }
-    (bottom + (target.0 - bottom) * 0.2, top + (target.1 - top) * 0.2)
-}
-
 pub fn settled_bounds(ui: &mut Ui, key: u64, values: &[f64], min_span: f64) -> Option<(f64, f64)> {
     let target = spark_target(values, min_span)?;
     let low = values.iter().copied().fold(f64::INFINITY, f64::min);
     let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let current = ui.state.bounds.get(&key).copied();
-    let next = if ui.dry() { current.unwrap_or(target) } else { spark_settle(current, target, low, high) };
+    let next = match current {
+        Some((bottom, top)) if !ui.dry() && high <= top - (top - bottom) * 0.08 && low >= bottom + (top - bottom) * 0.08 => (bottom + (target.0 - bottom) * 0.2, top + (target.1 - top) * 0.2),
+        Some(held) if ui.dry() => held,
+        _ => target,
+    };
     if !ui.dry() {
         ui.state.bounds.insert(key, next);
     }
     Some(next)
 }
 
-/// A load's zones from the bottom up as shares of `full`: the healthy colour (`normal`), a warning
-/// from 60% and an error from 90%.
-pub fn load_zones(normal: Color, full: f64) -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, normal), (0.6 * full, role::WARNING), (0.9 * full, role::ERROR)]
-}
-
-/// A load's colour at a share, in the healthy colour until a threshold: its line, its meter's lit
-/// ticks and its dot.
+/// A load's colour at a share, in the healthy colour (`normal`) until a warning from 60% and an
+/// error from 90%: its line, its meter's lit ticks and its dot.
 pub fn load_color(normal: Color, fraction: f64) -> Color {
-    zone_color(&load_zones(normal, 1.0), fraction)
+    zone_color(&[(f64::NEG_INFINITY, normal), (0.6, role::WARNING), (0.9, role::ERROR)], fraction)
 }
 
 /// A temperature's zones from the bottom up, in °C: a condition, so healthy mint while the chip
@@ -168,15 +157,10 @@ pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
     zones.get(by_heat.max(by_state)).or(zones.last()).map_or(role::HEALTHY, |zone| zone.1)
 }
 
-/// The charge's zones from empty up: a condition, so an error under 10%, a warning under 20%,
-/// healthy mint above.
-pub fn charge_zones() -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, role::HEALTHY)]
-}
-
-/// The charge's colour: its line, its dot and the menu bar's gauge.
+/// The charge's colour: its line, its dot and the menu bar's gauge. A condition, so an error under
+/// 10%, a warning under 20%, healthy mint above.
 pub fn charge_color(percent: f64) -> Color {
-    zone_color(&charge_zones(), percent / 100.0)
+    zone_color(&[(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, role::HEALTHY)], percent / 100.0)
 }
 
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a

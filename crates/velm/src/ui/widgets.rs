@@ -19,14 +19,6 @@ fn ring(ui: &Ui, r: Rect, radius: f64, color: Color) {
     ui.p.stroke_round(r.inset(-0.5, -0.5), radius + 0.5, color, 1.0);
 }
 
-/// The border every Geist material is drawn with: a one-point ring just outside the surface,
-/// then one in the page's darkest shade just outside that (`--ds-shadow-border`).
-pub fn material_border(ui: &Ui, r: Rect, radius: f64) {
-    let _mute = super::guides::mute();
-    ring(ui, r, radius, material::BORDER);
-    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
-}
-
 /// Words in one of the type system's roles (`theme::text`), in `r`: centred on its middle, cut at
 /// the tail if they run past it. Returns their width.
 pub fn write(ui: &Ui, style: text::Style, words: &str, r: Rect, align: Align) -> f64 {
@@ -73,22 +65,18 @@ fn edged(ui: &Ui, r: Rect, radius: f64, fill: Color, edge: Color) {
 
 // MARK: Marks
 
-/// The icon that says a state, by its colour (`role`): a warning sign for a warning or an error,
-/// a clock while waiting or idle, and a check while all is well or there is only something worth
-/// knowing. Velm marks a state with this, in the state's colour, never a dot.
-pub fn state_symbol(color: Color) -> &'static str {
-    if color == role::WARNING || color == role::ERROR {
+/// A state's icon, `side` points across, in its colour (`role`): a warning sign for a warning or an
+/// error, a clock while waiting or idle, and a check while all is well or there is only something
+/// worth knowing. Velm marks a state with this, never a dot.
+pub fn state_mark(ui: &Ui, center: Point, color: Color, side: f64) {
+    let symbol = if color == role::WARNING || color == role::ERROR {
         "exclamationmark.triangle"
     } else if color == role::QUIET {
         "clock"
     } else {
         "checkmark.circle"
-    }
-}
-
-/// A state's icon, `side` points across, in its colour.
-pub fn state_mark(ui: &Ui, center: Point, color: Color, side: f64) {
-    ui.p.symbol(state_symbol(color), side, color, center);
+    };
+    ui.p.symbol(symbol, side, color, center);
 }
 
 /// The chevron of something that opens in place: down while open, right while closed.
@@ -358,17 +346,12 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
 /// A checkbox's box, 16 across.
 const CHECKBOX: f64 = 16.0;
 
-/// The width of a `checkbox`: its box, the gap after it, and its label.
-pub fn checkbox_width(ui: &Ui, label: &str) -> f64 {
-    CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13)
-}
-
 /// Geist's checkbox, for choosing any number of options, in a line `size::TINY` tall at (x, y):
 /// a box 16 across, rounded 4, edged in gray 7 (gray 4 inside under the pointer), filled in the accent
 /// with a check when on, and its label (13 points) 8 after it.
 pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, enabled: bool, click: Action) {
     let line = size::TINY;
-    let iw = checkbox_width(ui, label);
+    let iw = CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13);
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), enabled.then_some(click));
     let lit = lit(hover && enabled);
     // How far it has filled, as it is ticked or cleared.
@@ -456,18 +439,9 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     hover
 }
 
-/// A quiet link resting in `ink`: primary under the pointer, gray 8 when it does nothing.
-/// Returns its width.
-pub fn link_in(ui: &mut Ui, key: &str, label: &str, typo: Typo, ink: Color, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
-    let lw = ui.p.text_width(label, typo);
-    let ink = link_ink(ui, key, Rect::new(x, y, lw, line_height(typo)), ink, tip, click);
-    ui.p.text(label, typo, ink, x, y);
-    lw
-}
-
 /// A quiet `link` as a piece of a row: starting at `r`'s leading edge and centred on its middle,
 /// as the row's icons, controls and other text centre. Returns its width.
-pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Option<Action>) -> f64 {
+pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Action) -> f64 {
     let lw = ui.p.text_width(label, typo);
     let lh = line_height(typo);
     let ink = link_ink(ui, key, Rect::new(r.x, r.mid_y() - lh / 2.0, lw, lh), palette::GRAY_9, tip, click);
@@ -476,20 +450,22 @@ pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Op
 
 /// A link's region (its line, a little taller to be easy to hit) and tip; returns its ink:
 /// `ink` at rest, primary under the pointer, gray 8 when it does nothing.
-fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Option<Action>) -> Color {
-    let enabled = click.is_some();
-    let (hover, _) = ui.hit(id(key), line.inset(0.0, -3.0), click);
+fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Action) -> Color {
+    let (hover, _) = ui.hit(id(key), line.inset(0.0, -3.0), Some(click));
     if let Some(t) = tip {
         ui.tip(t);
     }
-    let lit = lit(hover && enabled);
-    if enabled { ink.mix(palette::GRAY_10, lit) } else { palette::GRAY_8 }
+    ink.mix(palette::GRAY_10, lit(hover))
 }
 
 /// The one step only System Settings can take, as a link in the warning's text colour. Returns
 /// its width.
 pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Option<&str>, click: Action) -> f64 {
-    link_in(ui, key, label, Typo::LABEL_14.strong(), role::WARNING, x, y, tip, Some(click))
+    let typo = Typo::LABEL_14.strong();
+    let width = ui.p.text_width(label, typo);
+    let ink = link_ink(ui, key, Rect::new(x, y, width, line_height(typo)), role::WARNING, tip, click);
+    ui.p.text(label, typo, ink, x, y);
+    width
 }
 
 /// The way to the rest of a long list, or back to fewer, on a line of its own at (x, y). Returns
@@ -503,14 +479,14 @@ pub fn show_more(ui: &mut Ui, key: &str, total: usize, all_shown: bool, x: f64, 
 /// `show_more` as a piece of a row `r`, centred on its middle (`link_at`).
 pub fn show_more_in(ui: &mut Ui, key: &str, total: usize, all_shown: bool, r: Rect, click: Action) {
     let label = if all_shown { "Show fewer".to_string() } else { format!("Show all {total}") };
-    link_at(ui, key, &label, Typo::LABEL_14, r, None, Some(click));
+    link_at(ui, key, &label, Typo::LABEL_14, r, None, click);
 }
 
 /// A table's column head that sorts it, over figures that are right-aligned: `label-13` in
 /// secondary text, primary while the table is sorted by it or under the pointer. The name ends at
 /// `right` and the arrow for the direction goes before it, so the name stays put whichever way
 /// the table is sorted. Sits in a row 20 tall at `y`.
-pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, right: f64, y: f64, click: Action) {
+pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, right: f64, y: f64, click: Action) {
     let typo = Typo::LABEL_13;
     let tw = ui.p.text_width(title, typo);
     let x = right - tw;
@@ -519,29 +495,20 @@ pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascend
     let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
     if sorted {
-        ui.p.symbol(if ascending { "arrow.up" } else { "arrow.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+        ui.p.symbol("arrow.down", icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
     }
 }
 
-/// A heading that opens and closes what is under it: `label-14` Strong, a count after it in
-/// secondary text, and a chevron that lights under the pointer. Without `click` it only names what
-/// is under it. Centred in a row `h` tall. Returns its width.
-pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open: bool, x: f64, y: f64, h: f64, click: Option<Action>) -> f64 {
+/// A heading that opens and closes what is under it: `label-14` Strong and a chevron that lights
+/// under the pointer. Centred in a row `h` tall. Returns its width.
+pub fn disclosure(ui: &mut Ui, key: &str, label: &str, open: bool, x: f64, y: f64, h: f64, click: Action) -> f64 {
     let typo = Typo::LABEL_14.strong();
     let lw = ui.p.text_width(label, typo);
-    let cw = count.map_or(0.0, |c| 6.0 + ui.p.text_width(c, Typo::LABEL_14));
-    let foldable = click.is_some();
-    let w = lw + cw + if foldable { 20.0 } else { 0.0 };
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), click);
-    let lit = lit(hover);
-    // The label, its count (the same size) and the chevron all centre on the row's middle.
+    let w = lw + 20.0;
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), Some(click));
+    // The label and the chevron centre on the row's middle.
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
-    if let Some(c) = count {
-        ui.p.text_in(c, Typo::LABEL_14, palette::GRAY_9, Rect::new(x + lw + 6.0, y, cw - 6.0, h), Align::Left, Truncate::Tail);
-    }
-    if foldable {
-        chevron(ui, open, x + lw + cw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit));
-    }
+    chevron(ui, open, x + lw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit(hover)));
     w
 }
 
@@ -553,5 +520,9 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
     let radius = material::MEDIUM_RADIUS;
     ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
     ui.p.fill_round(r, radius, palette::GRAY_3);
-    material_border(ui, r, radius);
+    // The material border: a one-point ring just outside the surface, then one in the page's
+    // darkest shade just outside that (`--ds-shadow-border`).
+    let _mute = super::guides::mute();
+    ring(ui, r, radius, material::BORDER);
+    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }

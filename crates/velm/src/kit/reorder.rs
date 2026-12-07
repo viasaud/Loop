@@ -98,9 +98,9 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
         let slot_y = top + fl(slot) * CARD_ROW;
         let row_y = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), slot_y, motion::CONTROL);
         let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= left - CARD_TINT_OUT && m.x <= left + width + CARD_TINT_OUT);
-        let lit = lit(hovered);
-        if lit > 0.0 {
-            ui.p.fill_round(tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4.alpha(lit));
+        let light = lit(hovered);
+        if light > 0.0 {
+            ui.p.fill_round(tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4.alpha(light));
         }
         reorder_row(ui, list.key, row, taken.is_none(), left, row_y, width);
     }

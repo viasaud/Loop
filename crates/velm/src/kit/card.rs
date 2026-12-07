@@ -37,7 +37,7 @@ pub fn card_frame(ui: &Ui, r: Rect, headed: bool) {
     if ui.dry() {
         return;
     }
-    card_shadow(ui, r, RADIUS);
+    ui.p.shadow_round(r, RADIUS, &depth::CARD_SHADOW);
     ui.p.fill_round(r, RADIUS, palette::GRAY_2);
     if headed {
         // The head row is its own band, a step lighter, under the card's rounded top.
@@ -247,36 +247,31 @@ pub type Half<'a> = Box<dyn Fn(&mut Ui, f64, f64, f64, f64) -> f64 + 'a>;
 /// One or two cards in a row, equally high; one alone takes the whole row. Returns the height.
 pub fn pair(ui: &mut Ui, halves: &[Half], x: f64, y: f64, w: f64) -> f64 {
     match halves {
-        [a, b] => {
+        [left, right] => {
             let half = (w - GUTTER) / 2.0;
-            let h = ui.measure(|ui| a(ui, x, y, half, 0.0)).max(ui.measure(|ui| b(ui, x + half + GUTTER, y, half, 0.0)));
-            a(ui, x, y, half, h);
-            b(ui, x + half + GUTTER, y, half, h);
-            h
+            let height = ui.measure(|ui| left(ui, x, y, half, 0.0)).max(ui.measure(|ui| right(ui, x + half + GUTTER, y, half, 0.0)));
+            left(ui, x, y, half, height);
+            right(ui, x + half + GUTTER, y, half, height);
+            height
         }
-        [a] => a(ui, x, y, w, 0.0),
+        [only] => only(ui, x, y, w, 0.0),
         _ => 0.0,
     }
 }
 
 /// A card that says there is nothing to list: its words in the middle, and a button under them.
 pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    card(ui, &Card::headless(), x, y, w, 0.0, move |ui, x, y, w| {
-        let mut cy = y + 28.0;
-        write(ui, fitted(ui, text::MUTED, words, w), words, Rect::new(x, cy, w, 20.0), Align::Center);
-        cy += 20.0;
+    card(ui, &Card::headless(), x, y, w, 0.0, move |ui, left, top, width| {
+        let mut at = top + 28.0;
+        write(ui, fitted(ui, text::MUTED, words, width), words, Rect::new(left, at, width, 20.0), Align::Center);
+        at += 20.0;
         if let Some((label, click)) = &button_label {
-            cy += 14.0;
-            let bw = button_width(ui, label);
-            button(ui, key, Rect::new(x + (w - bw) / 2.0, cy, bw, size::SMALL), label, true, Some(click.clone()));
-            cy += size::SMALL;
+            at += 14.0;
+            let button_w = button_width(ui, label);
+            button(ui, key, Rect::new(left + (width - button_w) / 2.0, at, button_w, size::SMALL), label, true, Some(click.clone()));
+            at += size::SMALL;
         }
-        cy + 28.0 - y
+        at + 28.0 - top
     })
-}
-
-/// A card's shadow on the page, drawn before its face.
-pub fn card_shadow(ui: &Ui, r: Rect, radius: f64) {
-    ui.p.shadow_round(r, radius, &depth::CARD_SHADOW);
 }
 

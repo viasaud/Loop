@@ -484,7 +484,7 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
         let open = app.store.apps.expanded.contains(&a.id);
         let aid = a.id.clone();
         let label = plural(a.process_count(), "process");
-        disclosure(ui, &format!("apps.procs.{}", a.id), &label, None, open, nx, y, CARD_ROW, Some(action(move |app: &mut App| toggle_processes(app, &aid))));
+        disclosure(ui, &format!("apps.procs.{}", a.id), &label, open, nx, y, CARD_ROW, action(move |app: &mut App| toggle_processes(app, &aid)));
     } else {
         let mut l = kit::Line::new(format!("apps.pid.{}", a.id), Lead::Bare, "Process");
         l.name_style = text::MUTED;

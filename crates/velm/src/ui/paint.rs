@@ -194,16 +194,11 @@ pub fn line_height(typo: Typo) -> f64 {
     typo.line
 }
 
-/// The height of the face's own glyph box, which Geist's line height is centred around.
-fn glyph_height(typo: Typo) -> f64 {
-    let f = font(typo);
-    f.ascender() - f.descender() + f.leading()
-}
-
-/// Half of what the line height adds over the glyph box: the space above the glyphs when a line
-/// is centred, as CSS centres it.
+/// Half of what the line height adds over the face's own glyph box, which Geist's line height is
+/// centred around: the space above the glyphs when a line is centred, as CSS centres it.
 fn half_leading(typo: Typo) -> f64 {
-    ((typo.line - glyph_height(typo)) / 2.0).round()
+    let face = font(typo);
+    ((typo.line - (face.ascender() - face.descender() + face.leading())) / 2.0).round()
 }
 
 /// How far a face's baseline sits below the top of its glyph box, as `text_in` places it.
@@ -216,17 +211,12 @@ pub fn baseline(typo: Typo) -> f64 {
     half_leading(typo) + ascender(typo)
 }
 
-/// The height of a face's capitals: the part of a line the eye takes as its middle.
-pub fn cap_height(typo: Typo) -> f64 {
-    font(typo).capHeight()
-}
-
 /// Where `text_in` puts the baseline of a line in `r`: its capitals' middle on the box's middle
 /// (to the half point), so text of any size centres on the same line as an icon or a control
 /// beside it. Centring the face's whole glyph box instead sets the capitals a point low, and
 /// text of two sizes a point apart.
 pub fn centred_baseline(r: Rect, typo: Typo) -> f64 {
-    ((r.mid_y() + cap_height(typo) / 2.0) * 2.0).round() / 2.0
+    ((r.mid_y() + font(typo).capHeight() / 2.0) * 2.0).round() / 2.0
 }
 
 fn align_edge(r: Rect, align: Align) -> f64 {
