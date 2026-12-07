@@ -13,14 +13,13 @@
 //! person can act on: how hot each part runs, and how hard the fans work.
 
 use crate::app::App;
-use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
-use crate::ui::chart::{heat_color, load_color, temperature_bounds, time_label};
+use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, Color};
-use std::cell::RefCell;
 use std::collections::HashSet;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
@@ -40,13 +39,8 @@ pub const PAGE: Page = Page {
     ..Page::new(PageId::Sensors, "Sensors", "thermometer.medium", Group::Hardware, render)
 };
 
-thread_local! {
-    /// The groups opened to list their sensors.
-    static OPEN: RefCell<HashSet<SensorGroup>> = RefCell::new(HashSet::new());
-}
-
-fn is_open(g: SensorGroup) -> bool {
-    fake::all_open() || OPEN.with(|o| o.borrow().contains(&g))
+fn is_open(open: &HashSet<SensorGroup>, g: SensorGroup) -> bool {
+    fake::all_open() || open.contains(&g)
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
@@ -58,7 +52,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     cy += temperature_card(app, ui, s, x, cy, w) + GUTTER;
-    cy += groups_card(ui, s, f, x, cy, w);
+    cy += groups_card(ui, s, f, &app.page_state.sensors_open, x, cy, w);
     let mut halves: Vec<Half> = Vec::new();
     if !s.fans.is_empty() {
         halves.push(Box::new(|ui: &mut Ui, x, y, w, h| fans_card(ui, s, x, y, w, h)));
@@ -149,7 +143,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
 /// with its label saying when), macOS's thermal pressure, and the fastest fan.
 fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Option<String>) -> Vec<SheetCell> {
     let live = when.is_none();
-    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| split_unit(&fmt::temperature_tenths(c, f)))]);
+    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| fmt::temperature_tenths_reading(c, f))]);
     if let Some(c) = celsius {
         hot.ink = heat_color(c);
         hot.meter = Some(vec![(heat_fraction(c) * 100.0, heat_color(c))]);
@@ -225,7 +219,7 @@ fn ruler_scale(s: &SensorSnapshot, f: bool) -> (f64, f64) {
 /// Every group of sensors as a row: its name, how many sensors it has, all of them on one ruler
 /// of heat, and its temperature; a row opens to list its sensors, hottest first. The scale's
 /// names are in the foot.
-fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64) -> f64 {
+fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, opened: &HashSet<SensorGroup>, x: f64, y: f64, w: f64) -> f64 {
     let groups = sensor_groups(s);
     let count = s.temperatures.len().to_string();
     let scale = ruler_scale(s, f);
@@ -245,7 +239,7 @@ fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64)
         let mut cy = y;
         for (i, (group, readings)) in groups.iter().enumerate() {
             let g = *group;
-            let open = is_open(g);
+            let open = is_open(opened, g);
             let row = group_row(g, readings, f, open);
             let top = cy;
             let key = format!("sensors.group.{}", g.label());
@@ -273,7 +267,7 @@ fn scale_marks(scale: (f64, f64), f: bool) -> Vec<(f64, String)> {
 fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool, open: bool) -> SpreadRow<'a> {
     let name = g.label();
     let (amount, tip, celsius) = group_summary(name, readings, &|c| fmt::temperature_tenths(c, f));
-    let click = action(move |_| OPEN.with(|o| flip(&mut o.borrow_mut(), g)));
+    let click = action(move |app: &mut App| flip(&mut app.page_state.sensors_open, g));
     SpreadRow {
         key: format!("sensors.row.{name}"),
         name,

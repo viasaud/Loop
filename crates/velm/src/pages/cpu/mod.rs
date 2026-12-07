@@ -14,10 +14,10 @@
 //! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
 //! and whether an idle core was awake or asleep with its cluster.
 
-use crate::kit::{CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, page_title, past, share_text, share_top, sheet, split_unit, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
+use crate::kit::{CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, page_title, past, share_reading, share_text, share_top, sheet, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::chart::{load_color, time_label};
+use crate::kit::{load_color, time_label};
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, text, HEALTHY_HUE};
@@ -94,7 +94,7 @@ fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Ve
     let cpu = &app.store.snapshot.cpu;
     let total = (user + system).clamp(0.0, 1.0);
     let share = |label: &str, v: f64, ink| {
-        let mut c = SheetCell::new(label, vec![split_unit(&share_text(v))]);
+        let mut c = SheetCell::new(label, vec![share_reading(v)]);
         c.meter = Some(vec![(v * 100.0, ink)]);
         c
     };
@@ -114,7 +114,7 @@ fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Ve
     ));
     cells.push(load);
     if let Some(p) = cpu.power {
-        let mut power = SheetCell::new("Power", vec![split_unit(&fmt::power(p))]);
+        let mut power = SheetCell::new("Power", vec![fmt::power_reading(p)]);
         power.tip = Some("The CPU's average power draw since the previous reading".into());
         cells.push(power);
     }
@@ -158,7 +158,7 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
 fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
     let share = core.total().clamp(0.0, 1.0);
     let ink = if share < 0.005 { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
-    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![split_unit(&core_share_text(share))]);
+    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![core_share(share)]);
     c.ink = if share < 0.005 { palette::GRAY_9 } else { palette::GRAY_10 };
     c.ladder = Some(((share * 10.0).round() as usize, ink));
     c.tip = core_tip(core);
@@ -182,8 +182,8 @@ fn core_tip(core: &CoreLoad) -> Option<String> {
 
 /// How busy a core was, to the whole percent: the kernel's ticks are 10 ms each, about a hundred
 /// a core in a second, so a core's share is good to about 1% and no finer.
-fn core_share_text(share: f64) -> String {
-    format!("{:.0}%", share.clamp(0.0, 1.0) * 100.0)
+fn core_share(share: f64) -> fmt::Reading {
+    fmt::percent_reading(share.clamp(0.0, 1.0) * 100.0, 0)
 }
 
 /// Each cluster once, with its kind, in the order its first core comes.
@@ -241,10 +241,10 @@ mod tests {
     #[test]
     fn a_cores_figure_keeps_the_precision_its_ticks_have() {
         // A core's hundred ticks a second: whole percents.
-        assert_eq!(core_share_text(0.123_456), "12%");
-        assert_eq!(core_share_text(0.004), "0%");
-        assert_eq!(core_share_text(1.2), "100%");
-        assert_eq!(core_share_text(-0.1), "0%");
+        assert_eq!(fmt::joined(&core_share(0.123_456)), "12%");
+        assert_eq!(fmt::joined(&core_share(0.004)), "0%");
+        assert_eq!(fmt::joined(&core_share(1.2)), "100%");
+        assert_eq!(fmt::joined(&core_share(-0.1)), "0%");
     }
 
     #[test]

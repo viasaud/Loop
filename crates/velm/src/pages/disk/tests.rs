@@ -1,7 +1,7 @@
 use super::drive::{device, drives, life, trouble};
 use super::*;
 use crate::kit::{flow_total, Fact};
-use crate::ui::chart::load_color;
+use crate::kit::load_color;
 use velm_core::models::{BlockDevice, DeviceKind, IoCounters};
 use velm_core::nvme::DriveHealth;
 

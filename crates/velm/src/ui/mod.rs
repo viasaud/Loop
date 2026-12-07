@@ -1,5 +1,4 @@
 pub mod canvas;
-pub mod chart;
 pub mod edge;
 pub mod ctx;
 pub mod font;

@@ -90,9 +90,9 @@ impl App {
             for t in &group {
                 let item = menu_item(t.title(), Some(Rc::new({
                     let t = *t;
-                    move |_: &mut App| t.run()
+                    move |app: &mut App| t.run(&app.store.toggles_seen)
                 })));
-                if t.state() == Some(true) {
+                if t.state(&self.store.toggles_seen) == Some(true) {
                     item.setState(NSControlStateValueOn);
                 }
                 menu.addItem(&item);

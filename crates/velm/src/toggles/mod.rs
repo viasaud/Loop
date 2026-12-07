@@ -41,10 +41,9 @@ pub enum Toggle {
     TrueTone,
 }
 
-thread_local! {
-    /// Each switch's state and when it was read (`Toggle::state`).
-    static STATES: std::cell::RefCell<std::collections::HashMap<Toggle, (std::time::Instant, bool)>> = std::cell::RefCell::new(std::collections::HashMap::new());
-}
+/// Each switch's state and when it was read (`Toggle::state`).
+#[derive(Default)]
+pub struct Seen(std::cell::RefCell<std::collections::HashMap<Toggle, (std::time::Instant, bool)>>);
 
 /// What running a toggle does.
 #[derive(Clone, Copy)]
@@ -148,24 +147,22 @@ impl Toggle {
     /// menu opens, so it is read from the Mac at most once a second (asking `WindowServer` for
     /// Dark Mode or Core Audio for the microphone takes milliseconds), and again at once after
     /// Velm runs a toggle. A change made elsewhere shows within the second. Main thread.
-    pub fn state(self) -> Option<bool> {
+    pub fn state(self, seen: &Seen) -> Option<bool> {
         const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
         let Kind::Switch { get, .. } = self.spec().kind else { return None };
-        Some(STATES.with(|c| {
-            let mut c = c.borrow_mut();
-            match c.get(&self) {
-                Some(&(at, on)) if at.elapsed() < FRESH => on,
-                _ => {
-                    let on = get();
-                    c.insert(self, (std::time::Instant::now(), on));
-                    on
-                }
+        let mut seen = seen.0.borrow_mut();
+        Some(match seen.get(&self) {
+            Some(&(at, on)) if at.elapsed() < FRESH => on,
+            _ => {
+                let on = get();
+                seen.insert(self, (std::time::Instant::now(), on));
+                on
             }
-        }))
+        })
     }
 
     /// Runs it: a switch goes to the other state. Main thread.
-    pub fn run(self) {
+    pub fn run(self, seen: &Seen) {
         match self.spec().kind {
             Kind::Action(act) => act(),
             Kind::Switch { get, set, slow, .. } => {
@@ -173,7 +170,7 @@ impl Toggle {
                 set(!was);
                 let now = get();
                 let shown = if now == was && slow { !was } else { now };
-                STATES.with(|c| c.borrow_mut().insert(self, (std::time::Instant::now(), shown)));
+                seen.0.borrow_mut().insert(self, (std::time::Instant::now(), shown));
             }
         }
     }

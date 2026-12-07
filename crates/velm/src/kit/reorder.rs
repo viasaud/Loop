@@ -9,7 +9,6 @@ use crate::ui::motion;
 use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, size, text};
 use crate::ui::widgets::{checkbox, raised, write, write_width};
-use std::cell::Cell;
 
 /// One row of the list: what it is called, whether it is ticked, what ticking does, and the
 /// group it stays among when dragged.
@@ -31,11 +30,6 @@ pub struct Reorder<'a> {
     pub title: &'a str,
     pub note: &'a str,
     pub rows: Vec<ReorderRow<'a>>,
-}
-
-thread_local! {
-    /// While a row is dragged: its place, and how far down it the pointer took it.
-    static DRAG: Cell<Option<(usize, f64)>> = const { Cell::new(None) };
 }
 
 /// The width of a row's grip.
@@ -121,14 +115,14 @@ fn slot_at(py: f64, top: f64, count: usize) -> usize {
 }
 
 /// The row taken and where on it, while a press that began on a row is held.
-fn taken_row(ui: &Ui, drag_id: u64, top: f64, count: usize) -> Option<(usize, f64)> {
+fn taken_row(ui: &mut Ui, drag_id: u64, top: f64, count: usize) -> Option<(usize, f64)> {
     let held = ui.pressed == Some(drag_id);
     let taken = if held {
-        DRAG.with(Cell::get).or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, count), m.y - top - fl(slot_at(m.y, top, count)) * CARD_ROW)))
+        ui.state.drag.or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, count), m.y - top - fl(slot_at(m.y, top, count)) * CARD_ROW)))
     } else {
         None
     };
-    DRAG.with(|drag| drag.set(taken));
+    ui.state.drag = taken;
     taken
 }
 

@@ -16,10 +16,10 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, split_unit, Figure, page_title};
+use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
 use crate::app::App;
 use crate::store::ChartRange;
-use crate::ui::chart::{time_label, time_weighted};
+use crate::kit::{time_label, time_weighted};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -94,11 +94,6 @@ fn minutes_figure(minutes: i64) -> Figure {
     if h > 0 { vec![(h.to_string(), "h".into()), (m.to_string(), "m".into())] } else { vec![(m.to_string(), "m".into())] }
 }
 
-/// A formatted reading such as "12.0 W" as a figure.
-fn reading_figure(reading: &str) -> Figure {
-    vec![split_unit(reading)]
-}
-
 /// How many of a ladder's ten steps a fraction lights, at least one.
 fn ladder_steps(fraction: f64) -> usize {
     ((fraction * 10.0).ceil().max(1.0) as usize).min(10)
@@ -159,13 +154,13 @@ fn charge_cells(app: &App, b: &BatterySnapshot, at: Option<&Moment>) -> Vec<Shee
     let mut third = if b.on_ac {
         let flow = battery_flow(b);
         let adapter = b.detail.as_deref().and_then(|d| d.adapter.as_ref()).and_then(|a| a.watts).or(b.adapter_watts);
-        let mut c = SheetCell::new(if b.is_charging { "Charging" } else { "Into the battery" }, reading_figure(&signed_watts_short(flow)));
+        let mut c = SheetCell::new(if b.is_charging { "Charging" } else { "Into the battery" }, vec![signed_watts_short(flow)]);
         c.meter = quiet_meter(adapter.map_or(0.0, |w| flow.abs() / w as f64));
         c.tip = Some("The share of incoming power that goes into the battery. Negative when the battery is helping the adapter keep up".into());
         c
     } else {
         let draw = mac_draw(b);
-        let mut c = SheetCell::new("Using", draw.map_or_else(none, |w| reading_figure(&fmt::power(w))));
+        let mut c = SheetCell::new("Using", draw.map_or_else(none, |w| vec![fmt::power_reading(w)]));
         c.meter = quiet_meter(draw.map_or(0.0, |w| w / 30.0));
         c.tip = Some("What the Mac is using right now".into());
         c
@@ -173,15 +168,16 @@ fn charge_cells(app: &App, b: &BatterySnapshot, at: Option<&Moment>) -> Vec<Shee
     third.ink = palette::GRAY_10;
 
     let t = b.temperature;
-    let mut fourth = SheetCell::new("Temperature", t.map_or_else(none, |t| reading_figure(&fmt::temperature(t, st.settings.fahrenheit))));
+    let mut fourth = SheetCell::new("Temperature", t.map_or_else(none, |t| vec![fmt::temperature_reading(t, st.settings.fahrenheit)]));
     fourth.meter = quiet_meter(t.map_or(0.0, |t| t / 90.0));
     fourth.tip = Some(temperature_tip(b, st.settings.fahrenheit));
     vec![charge, second, third, fourth]
 }
 
 /// Watts into (+) or out of (\u{2212}) the battery, to a tenth, for a cell.
-fn signed_watts_short(w: f64) -> String {
-    format!("{}{}", if w < 0.0 { "\u{2212}" } else if w > 0.0 { "+" } else { "" }, fmt::power(w.abs()))
+fn signed_watts_short(w: f64) -> fmt::Reading {
+    let (number, unit) = fmt::power_reading(w.abs());
+    (format!("{}{number}", if w < 0.0 { "\u{2212}" } else if w > 0.0 { "+" } else { "" }), unit)
 }
 
 /// What a Mac without a battery drew over the range: its highest, its average, and the energy.
@@ -202,10 +198,10 @@ fn power_cells(app: &App, b: &BatterySnapshot, range: ChartRange, totals: &Total
     let none = || vec![("\u{2014}".to_string(), String::new())];
     let share = |w: f64| if totals.peak > 0.0 { w / totals.peak } else { 0.0 };
     let (watts, label) = at.map_or((b.system_power, "Using".to_string()), |m| (Some(m.value), m.when.clone()));
-    let mut using = SheetCell::new(label, watts.map_or_else(none, |w| reading_figure(&fmt::power(w))));
+    let mut using = SheetCell::new(label, watts.map_or_else(none, |w| vec![fmt::power_reading(w)]));
     using.meter = quiet_meter(share(watts.unwrap_or(0.0)));
     using.tip = at.is_none().then(|| "What the Mac is using right now".to_string());
-    let mut energy = SheetCell::new("Energy", totals.joules.map_or_else(none, |j| reading_figure(&fmt::energy(j))));
+    let mut energy = SheetCell::new("Energy", totals.joules.map_or_else(none, |j| vec![fmt::energy_reading(j)]));
     energy.tip = Some(format!("Total energy the Mac used {}", app.store.span_label(range)));
     vec![using, energy]
 }
@@ -427,7 +423,7 @@ fn battery_view(b: &BatterySnapshot, fahrenheit: bool) -> cards::Battery {
             readings.push(cards::Reading { name: "Cell balance", figure: vec![(format!("{mv:.0}"), "mV apart".into())], steps: ladder(1.0 - mv / 50.0), tip: tip.into() });
         }
         if let (Some(lo), Some(hi)) = (d.coldest, d.hottest) {
-            let t = |c: f64| split_unit(&fmt::temperature(c, fahrenheit));
+            let t = |c: f64| fmt::temperature_reading(c, fahrenheit);
             let ((lo_n, unit), (hi_n, hi_unit)) = (t(lo), t(hi));
             let tip = "The coldest and hottest the battery has been since it was made. Heat wears batteries out faster than anything else";
             readings.push(cards::Reading { name: "Lifetime range", figure: vec![(lo_n, format!("{unit} to")), (hi_n, hi_unit)], steps: ladder((hi - lo) / 60.0), tip: tip.into() });
@@ -444,7 +440,7 @@ fn port_cells(ports: &[PortReading]) -> Vec<SheetCell> {
             let live = p.is_live();
             let mut c = SheetCell::new(format!("Port {}", p.id), vec![("\u{2014}".to_string(), String::new())]);
             if live {
-                let (n, unit) = split_unit(&fmt::power(p.watts()));
+                let (n, unit) = fmt::power_reading(p.watts());
                 let way = if p.partner.as_deref().is_none_or(|n| n.contains("charger")) { "in" } else { "out" };
                 c.figure = vec![(n, format!("{unit} {way}"))];
                 c.ink = palette::MINT;

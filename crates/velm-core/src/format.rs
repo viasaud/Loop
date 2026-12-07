@@ -1,9 +1,29 @@
 //! Human-readable formatting for every reading Velm shows.
 
+use crate::models::NetworkSnapshot;
 use crate::sys::Date;
 
 /// Decimals shown in each unit, smallest first; the last holds for any unit past the table.
 const DECIMALS: [usize; 5] = [0, 0, 1, 2, 2];
+
+/// A figure and its unit, apart, for a page that sets them in two styles. Never split back out of
+/// text: each reading below is built in these two pieces and `joined` writes them as one.
+pub type Reading = (String, String);
+
+/// The reading as one text: the unit after a space, but `%` and `°` against the figure.
+pub fn joined((number, unit): &Reading) -> String {
+    if unit.is_empty() || unit.starts_with(['%', '°']) { format!("{number}{unit}") } else { format!("{number} {unit}") }
+}
+
+/// Words with no unit, set as the figure alone ("—", "Off").
+pub fn bare(words: impl Into<String>) -> Reading {
+    (words.into(), String::new())
+}
+
+/// The reading `Some` gives, or "—".
+pub fn or_dash(reading: Option<Reading>) -> Reading {
+    reading.unwrap_or_else(|| bare("—"))
+}
 
 fn fixed(value: f64, decimals: usize) -> String {
     format!("{value:.decimals$}")
@@ -17,7 +37,15 @@ pub fn bytes(value: u64) -> String {
 }
 
 pub fn bytes_f(value: f64) -> String {
-    scaled(value, 1024.0, &["B", "KB", "MB", "GB", "TB", "PB"])
+    joined(&bytes_reading_f(value))
+}
+
+pub fn bytes_reading(value: u64) -> Reading {
+    bytes_reading_f(value as f64)
+}
+
+pub fn bytes_reading_f(value: f64) -> Reading {
+    scaled(value, 1024.0, &SIZE_UNITS)
 }
 
 const SIZE_UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -41,8 +69,12 @@ pub fn capacity(value: u64) -> String {
 
 /// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
 pub fn storage(value: u64) -> String {
+    joined(&storage_reading(value))
+}
+
+pub fn storage_reading(value: u64) -> Reading {
     let (v, i, unit) = shrink(value, 1000.0);
-    if i >= 4 { format!("{v:.2} {unit}") } else { format!("{} {unit}", v.round()) }
+    (if i >= 4 { format!("{v:.2}") } else { format!("{}", v.round()) }, unit.to_string())
 }
 
 /// How a rate is counted: bytes a second in steps of 1024, or bits a second (Mbps), the way
@@ -71,15 +103,15 @@ impl RateUnit {
 
     /// A rate given in bytes a second, in this unit. Never bytes: under a kilobyte a second is
     /// said as "<1 KB/s", so one row never mixes units; nothing at all is "0 KB/s".
-    fn text(self, bytes_per_second: f64) -> String {
+    fn reading(self, bytes_per_second: f64) -> Reading {
         let (factor, base) = self.factor_base();
-        let first = self.units().get(1).copied().unwrap_or_default();
+        let first = self.units().get(1).copied().unwrap_or_default().to_string();
         if !(bytes_per_second.is_finite() && bytes_per_second > 0.0) {
-            return format!("0 {first}");
+            return ("0".into(), first);
         }
         let value = bytes_per_second * factor;
         if value < base {
-            return format!("<1 {first}");
+            return ("<1".into(), first);
         }
         scaled(value, base, &self.units())
     }
@@ -113,7 +145,11 @@ impl RateUnit {
 
 /// Transfer rate in bytes per second.
 pub fn rate(bytes_per_second: f64) -> String {
-    RateUnit::Bytes.text(bytes_per_second)
+    joined(&rate_reading(bytes_per_second))
+}
+
+pub fn rate_reading(bytes_per_second: f64) -> Reading {
+    RateUnit::Bytes.reading(bytes_per_second)
 }
 
 pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
@@ -137,7 +173,11 @@ fn network_unit() -> RateUnit {
 
 /// A network rate, given in bytes a second, in the unit chosen for the network.
 pub fn net_rate(bytes_per_second: f64) -> String {
-    network_unit().text(bytes_per_second)
+    joined(&net_rate_reading(bytes_per_second))
+}
+
+pub fn net_rate_reading(bytes_per_second: f64) -> Reading {
+    network_unit().reading(bytes_per_second)
 }
 
 /// `rate_parts` for the network, in the unit chosen for it.
@@ -161,10 +201,10 @@ fn unit_step(value: f64, base: f64, units: usize) -> (usize, f64) {
     (i, divisor)
 }
 
-fn scaled(value: f64, base: f64, units: &[&str]) -> String {
+fn scaled(value: f64, base: f64, units: &[&str]) -> Reading {
     let v = if value.is_finite() { value.max(0.0) } else { 0.0 };
     let (i, divisor) = unit_step(v, base, units.len());
-    format!("{} {}", fixed(v / divisor, DECIMALS[i.min(DECIMALS.len() - 1)]), units[i])
+    (fixed(v / divisor, DECIMALS[i.min(DECIMALS.len() - 1)]), units[i].to_string())
 }
 
 /// Up to three significant figures with no trailing zeros: 24, 9.5, 1.37.
@@ -261,36 +301,52 @@ pub fn cpu_time(seconds: f64) -> String {
 }
 
 pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
+    joined(&temperature_reading(celsius, fahrenheit))
+}
+
+pub fn temperature_reading(celsius: f64, fahrenheit: bool) -> Reading {
     if !celsius.is_finite() {
-        return "—".into();
+        return bare("—");
     }
     if fahrenheit {
-        return format!("{}°F", whole(celsius * 9.0 / 5.0 + 32.0));
+        return (whole(celsius * 9.0 / 5.0 + 32.0).to_string(), "°F".into());
     }
-    format!("{}°C", whole(celsius))
+    (whole(celsius).to_string(), "°C".into())
 }
 
 /// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
 /// steps of about 0.08 °C and the SMC's in finer ones, so a tenth is what they truly resolve.
 pub fn temperature_tenths(celsius: f64, fahrenheit: bool) -> String {
+    joined(&temperature_tenths_reading(celsius, fahrenheit))
+}
+
+pub fn temperature_tenths_reading(celsius: f64, fahrenheit: bool) -> Reading {
     if !celsius.is_finite() {
-        return "—".into();
+        return bare("—");
     }
-    let (value, unit) = if fahrenheit { (celsius * 9.0 / 5.0 + 32.0, 'F') } else { (celsius, 'C') };
+    let (value, unit) = if fahrenheit { (celsius * 9.0 / 5.0 + 32.0, "°F") } else { (celsius, "°C") };
     // Rounded first, so a reading a hair under zero is "0.0", never "-0.0".
     let tenths = (value * 10.0).round() / 10.0 + 0.0;
-    format!("{tenths:.1}°{unit}")
+    (format!("{tenths:.1}"), unit.into())
 }
 
 /// Power in watts: two decimals below ten, one above. People compare these with the charger's
 /// wattage, so milliwatts are never used.
 pub fn power(watts: f64) -> String {
-    if !watts.is_finite() {
-        return "—".into();
+    joined(&power_reading(watts))
+}
+
+pub fn power_reading(watts: f64) -> Reading {
+    watt_reading(watts, "W")
+}
+
+/// Two decimals below ten, one above, judged after rounding: 9.996 is "10.0", never "10.00".
+fn watt_reading(value: f64, unit: &str) -> Reading {
+    if !value.is_finite() {
+        return bare("—");
     }
-    let w = watts.max(0.0);
-    // 9.996 W prints as "10.0 W", never as "10.00 W".
-    if (w * 100.0).round() / 100.0 < 10.0 { format!("{w:.2} W") } else { format!("{w:.1} W") }
+    let v = value.max(0.0);
+    ((if (v * 100.0).round() / 100.0 < 10.0 { format!("{v:.2}") } else { format!("{v:.1}") }), unit.into())
 }
 
 /// A clock speed: gigahertz to two decimals from 1 GHz up, whole megahertz below.
@@ -304,11 +360,11 @@ pub fn clock(mhz: f64) -> String {
 /// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
 /// one above.
 pub fn energy(joules: f64) -> String {
-    if !joules.is_finite() {
-        return "—".into();
-    }
-    let wh = joules.max(0.0) / 3600.0;
-    if (wh * 100.0).round() / 100.0 < 10.0 { format!("{wh:.2} Wh") } else { format!("{wh:.1} Wh") }
+    joined(&energy_reading(joules))
+}
+
+pub fn energy_reading(joules: f64) -> Reading {
+    watt_reading(joules / 3600.0, "Wh")
 }
 
 /// Energy in watt-hours from whole nanojoules, to the precision a week of one app's use has:
@@ -331,7 +387,8 @@ pub fn whole(value: f64) -> i64 {
 }
 
 /// A count with thousands grouped: 12,345.
-pub fn count(value: i64) -> String {
+pub fn count(value: impl TryInto<i64>) -> String {
+    let value = value.try_into().unwrap_or(i64::MAX);
     let digits = value.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -353,4 +410,78 @@ pub fn abbreviate_home(path: &str) -> String {
     } else {
         path.into()
     }
+}
+
+/// A share of the Mac, always with two decimals.
+pub fn percent_text(share: f64) -> String {
+    joined(&percent_reading(share, 2))
+}
+
+/// A share in percent (100 is all of it) to `decimals`; not known, or below nothing, is nothing.
+pub fn percent_reading(share: f64, decimals: usize) -> Reading {
+    (fixed(if share.is_finite() { share.max(0.0) } else { 0.0 }, decimals), "%".into())
+}
+
+/// Too small to show, or not known.
+pub fn is_idle(share: f64) -> bool {
+    share.is_nan() || share < 0.005
+}
+
+/// Bytes to the byte.
+pub fn exact_bytes(n: u64) -> String {
+    format!("{} bytes", count(n))
+}
+
+/// A size the drive keeps in 128 bits, in the unit a person reads.
+pub fn big(b: u128) -> String {
+    storage(u64::try_from(b).unwrap_or(u64::MAX))
+}
+
+/// Events a second: a tenth under ten, whole numbers above. Judged after rounding, so 9.96 is
+/// "10", never "10.0".
+pub fn per_second(v: f64) -> String {
+    if !v.is_finite() || v <= 0.0 {
+        return "0".into();
+    }
+    let tenths = (v * 10.0).round() / 10.0;
+    if tenths < 10.0 { format!("{tenths:.1}") } else { count(whole(v)) }
+}
+
+/// Below this, a pair of rates is noise rather than activity.
+pub const IDLE_BELOW: f64 = 1024.0;
+
+pub fn flow_idle(a: f64, b: f64) -> bool {
+    a + b < IDLE_BELOW
+}
+
+type Rate = fn(f64) -> String;
+
+type Parts = fn(f64, f64) -> (String, String, String);
+
+/// The headline: the combined rate. Under a kilobyte a second it reads "<1 KB/s", never a word.
+pub fn flow_total(a: f64, b: f64) -> String {
+    total_in(a, b, rate, rate_parts)
+}
+
+/// Both directions, in the total's unit.
+pub fn flow_parts(a: f64, b: f64) -> (String, String) {
+    parts_in(a, b, rate, rate_parts)
+}
+
+fn total_in(a: f64, b: f64, one: Rate, parts: Parts) -> String {
+    if flow_idle(a, b) { one(a + b) } else { parts(a, b).0 }
+}
+
+fn parts_in(a: f64, b: f64, one: Rate, parts: Parts) -> (String, String) {
+    if flow_idle(a, b) {
+        return (one(a), one(b));
+    }
+    let (_, x, y) = parts(a, b);
+    (x, y)
+}
+
+/// (total, note) for the network, in bytes or bits as chosen in Settings.
+pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
+    let (down, up) = parts_in(n.down_rate, n.up_rate, net_rate, net_rate_parts);
+    (total_in(n.down_rate, n.up_rate, net_rate, net_rate_parts), format!("↓ {down} · ↑ {up}"))
 }

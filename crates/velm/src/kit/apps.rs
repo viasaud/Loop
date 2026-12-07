@@ -1,19 +1,14 @@
 //! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
 //! of them.
 
-use crate::ui::num::{fl, to_px};
+use crate::ui::num::fl;
 use super::{MeterFigure, percent_text};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id};
-use crate::ui::geom::{Rect, Point};
-use crate::ui::theme::{palette, Hue, HEALTHY_HUE};
-use objc2::AnyThread;
-use objc2::rc::Retained;
-use objc2_app_kit::{NSImage, NSWorkspace};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::ui::icons;
+use crate::ui::geom::Rect;
+use crate::ui::theme::{Hue, HEALTHY_HUE};
 use velm_core::models::{AppGroup, Snapshot};
 
 pub fn cpu_capacity(s: &Snapshot) -> f64 {
@@ -88,89 +83,12 @@ pub fn column_title(c: AppMetric) -> &'static str {
     if c == AppMetric::Memory { "Memory" } else { c.label() }
 }
 
-thread_local! {
-    /// Each app's icon at each size it is drawn, as one small bitmap.
-    static ICONS: RefCell<HashMap<(String, u64), Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
-}
-
-/// The bundle's own icon, or None when it has none and Finder would show a blank placeholder.
-pub fn bundle_icon(path: &str, points: f64) -> Option<Retained<NSImage>> {
-    let key = (path.to_string(), points.to_bits());
-    if let Some(i) = ICONS.with(|c| c.borrow().get(&key).cloned()) {
-        return i;
-    }
-    let info = velm_core::cf::read_plist_dict(&format!("{path}/Contents/Info.plist"));
-    let has = info.is_some_and(|i| i.contains_key("CFBundleIconFile") || i.contains_key("CFBundleIconName") || i.contains_key("CFBundleIcons"));
-    // The workspace's icon, which is what Finder shows (an asset catalog's, a custom one), kept
-    // as one bitmap at the size it is drawn rather than every size it holds, up to 1024 pixels.
-    let image = has.then(|| {
-        let full = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
-        small_icon(&full, points).unwrap_or(full)
-    });
-    ICONS.with(|c| c.borrow_mut().insert(key, image.clone()));
-    image
-}
-
-/// An icon as one bitmap of `points` at Retina resolution: the rendition the icon itself would
-/// pick at that size, which for a small size is often simpler artwork than the large one.
-fn small_icon(full: &NSImage, points: f64) -> Option<Retained<NSImage>> {
-    use objc2_app_kit::NSAffineTransformNSAppKitAdditions;
-    let pixels = to_px((points * 2.0).round().max(1.0));
-    let rep = crate::ui::paint::bitmap(pixels, pixels, None, |ctx| {
-        ctx.setImageInterpolation(objc2_app_kit::NSImageInterpolation::High);
-        // Drawn as a Retina screen would: points scaled to pixels, so the icon picks its 2x rendition.
-        let transform = objc2_foundation::NSAffineTransform::transform();
-        transform.scaleBy(2.0);
-        transform.concat();
-        let r = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(points, points));
-        full.drawInRect_fromRect_operation_fraction(r, NSRect::ZERO, objc2_app_kit::NSCompositingOperation::Copy, 1.0);
-    })?;
-    rep.setSize(NSSize::new(points, points));
-    let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(points, points));
-    image.addRepresentation(&rep);
-    Some(image)
-}
-
 /// An app's icon; background services and icon-less helpers get a quiet glyph instead, drawn as
 /// an icon of the same size so its box is a bundle icon's box (`placeholder_icon`).
 pub fn app_icon(ui: &Ui, bundle: Option<&str>, x: f64, cy: f64, size: f64) {
-    if let Some(img) = bundle.and_then(|b| bundle_icon(b, size)).or_else(|| placeholder_icon(size)) {
+    if let Some(img) = bundle.and_then(|b| icons::bundle(b, size)).or_else(|| icons::placeholder(size)) {
         ui.p.image(&img, Rect::new(x, cy - size / 2.0, size, size), 1.0);
     }
-}
-
-thread_local! {
-    /// The glyph for an app without an icon, at each size and in each theme it is drawn in.
-    static PLACEHOLDERS: RefCell<HashMap<u64, Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
-}
-
-/// The quiet glyph standing in for an app's icon, as one bitmap `points` across at Retina
-/// resolution: a tile as big as the one inside a bundle's icon (824 of its 1,024 points, rounded
-/// as the tile is) with the glyph as tall as the meters beside it, and the same clear margin
-/// around it, so it lines up with real icons as one of them would.
-fn placeholder_icon(points: f64) -> Option<Retained<NSImage>> {
-    let key = points.to_bits();
-    if let Some(i) = PLACEHOLDERS.with(|c| c.borrow().get(&key).cloned()) {
-        return i;
-    }
-    let size = NSSize::new(points, points);
-    let pixels = to_px((points * 2.0).round().max(1.0));
-    let image = crate::ui::paint::bitmap(pixels, pixels, Some(size), |_| {
-        let p = crate::ui::paint::Painter::new(false);
-        let s = (points * 0.8).round();
-        let r = Rect::new((points - s) / 2.0, (points - s) / 2.0, s, s);
-        let radius = (s * 0.225).round();
-        p.fill_round(r, radius, palette::GRAY_2);
-        p.stroke_round(r, radius, palette::GRAY_5, 1.0);
-        p.symbol("gearshape.fill", points / 2.0, palette::GRAY_9, Point::new(r.mid_x(), r.mid_y()));
-    })
-    .map(|rep| {
-        let image = NSImage::initWithSize(NSImage::alloc(), size);
-        image.addRepresentation(&rep);
-        image
-    });
-    PLACEHOLDERS.with(|c| c.borrow_mut().insert(key, image.clone()));
-    image
 }
 
 /// The apps using the most of one thing, busiest first. While the pointer is over the list

@@ -59,13 +59,16 @@ pub struct PageState {
     /// Small on/off view choices, by name: a group of sensors listed in full, and the like.
     pub flags: std::collections::HashSet<String>,
     pub power: power::PowerState,
+    /// The sensor groups opened to list their sensors.
+    pub sensors_open: std::collections::HashSet<velm_core::models::SensorGroup>,
     pub specs: specs::SpecsState,
+    pub tweaks: tweaks::TweaksState,
 }
 
 /// The page's content, its title block on top, within the page margin.
 pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if ui.dry() {
-        FIELDS.with(|f| f.borrow_mut().clear());
+        ui.state.fields.clear();
     } else {
         let _mute = crate::ui::guides::mute();
         ui.p.fill_rect(bounds, palette::GRAY_1);
@@ -87,23 +90,13 @@ pub fn page_changed(app: &mut App) {
     (page(app.store.page).opened)(app);
 }
 
-thread_local! {
-    /// The native text fields the page asked for this pass, by name, where it wants them.
-    static FIELDS: std::cell::RefCell<std::collections::HashMap<&'static str, Rect>> = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
 /// A search field at a rectangle of the page: Geist's input drawn there, its text a native field
 /// placed inside it.
 pub fn request_field(ui: &mut Ui, name: &'static str, r: Rect) {
-    let text = crate::ui::widgets::input(ui, name, r, FOCUSED.with(|f| f.get()) == Some(name));
+    let text = crate::ui::widgets::input(ui, name, r, ui.state.focused_field == Some(name));
     if ui.dry() {
-        FIELDS.with(|f| f.borrow_mut().insert(name, text));
+        ui.state.fields.insert(name, text);
     }
-}
-
-thread_local! {
-    /// The field holding the keyboard, as last placed, so its input draws its focus ring.
-    static FOCUSED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
 
 /// The fields the pages can have: (name, placeholder, which field it is to the delegate).
@@ -113,7 +106,7 @@ fn field_kinds() -> impl Iterator<Item = &'static page::Field> {
 
 /// Positions the native views a page uses, creating them the first time.
 pub fn place_native(app: &mut App) {
-    let wanted = FIELDS.with(|f| std::mem::take(&mut *f.borrow_mut()));
+    let wanted = std::mem::take(&mut app.views.fields);
     for &(name, placeholder, kind) in field_kinds() {
         let rect = wanted.get(name).copied();
         let field = app.fields.entry(name).or_insert_with(|| crate::app::make_search_field(placeholder, kind)).clone();
@@ -137,7 +130,7 @@ pub fn place_native(app: &mut App) {
         let delegate = delegate?;
         field_kinds().map(|k| k.0).find(|n| app.fields.get(n).is_some_and(|f| std::ptr::eq(&**f as *const _ as *const objc2::runtime::AnyObject, &*delegate)))
     });
-    FOCUSED.with(|f| f.set(focused));
+    app.views.focused_field = focused;
 }
 
 pub fn key(app: &mut App, surface: Surface, code: u16) -> bool {

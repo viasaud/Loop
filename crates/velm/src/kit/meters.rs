@@ -1,46 +1,15 @@
 //! Meters: a row of ticks lit to a share, a strip of ticks split into parts, a stack of shares, a
 //! ladder, and a figure with its meter.
 
-use super::{draw_figure, figure_width, is_idle, Figure, Ticks};
-use crate::ui::chart::load_color;
+use super::{draw_figure, figure_width, is_idle, tick_meter, Figure, Ticks, METER_GAP, TRACK, VALUE_W};
+use crate::kit::load_color;
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::guides::{mute, note_whole};
 use crate::ui::num::{fl, index};
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{palette, size, text, Color, Typo};
+use crate::ui::theme::{palette, text, Color, Typo};
 use crate::ui::widgets::write;
-
-pub const TICKS: usize = 16;
-
-/// A tick's height: the capitals of the `label-14` figure beside it, so a row's meter and figure
-/// share one top and one baseline.
-pub const TICK_H: f64 = 10.0;
-
-/// `TICKS` ticks 2 points wide on a 4 point pitch.
-pub const METER_W: f64 = 62.0;
-
-/// Room for a figure: a share ("100.00%") or a rate ("816 KB/s") at `label-14`.
-pub const VALUE_W: f64 = 68.0;
-
-pub const METER_GAP: f64 = size::GAP_QUARTER;
-
-pub const COLUMN_W: f64 = METER_W + METER_GAP + VALUE_W;
-
-pub const COLUMN_GAP: f64 = size::GAP;
-
-/// The colour of a meter's unlit ticks: the line gray a meter's empty track is left in.
-pub const TRACK: Color = palette::GRAY_4;
-
-/// A meter of discrete ticks: as many lit as the share they stand for.
-pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
-    let lit = if fraction <= 0.0 { 0 } else { index((fraction.min(1.0) * fl(TICKS)).ceil()) }.min(TICKS);
-    let ticks = Ticks { n: TICKS, left: x };
-    let tick = |i: usize| ticks.rect(i, cy + TICK_H / 2.0, TICK_H);
-    let _whole = note_whole(Rect::new(x, cy - TICK_H / 2.0, METER_W, TICK_H), "meter");
-    ui.p.fill_rounds((0..lit).map(tick), 1.0, color.alpha(alpha));
-    ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, TRACK.alpha(alpha));
-}
 
 /// One of an app's figures as a list shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,39 +37,6 @@ pub fn figure_cell(ui: &Ui, f: &MeterFigure, x: f64, cy: f64, typo: Typo) {
     let h = line_height(typo);
     ui.p.text_in(&f.text, typo, if f.active { palette::GRAY_10 } else { palette::GRAY_8 }, Rect::new(x, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
     tick_meter(ui, f.fraction, f.color, x + VALUE_W + METER_GAP, cy, if f.active { 1.0 } else { 0.35 });
-}
-
-/// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
-/// 100 and a colour each). At x, y across w.
-pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
-    // Velm's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a
-    // bar of height h would sit. Each part lights its share of them, at least one if it has any.
-    let ticks = Ticks::across(x, w);
-    let top = y + h / 2.0 - TICK_H / 2.0;
-    let _whole = note_whole(Rect::new(ticks.left, top, ticks.span(), TICK_H), "meter");
-    let tick = |i: usize| ticks.rect(i, top + TICK_H, TICK_H);
-    let mut at = 0;
-    let mut sum = 0.0;
-    for &(share, color) in parts.iter().filter(|p| p.0 > 0.0) {
-        sum += share;
-        let end = index((sum / 100.0 * fl(ticks.n)).round()).max(at + 1).min(ticks.n);
-        ui.p.fill_rounds((at..end).map(tick), 1.0, color);
-        at = end;
-    }
-    ui.p.fill_rounds((at..ticks.n).map(tick), 1.0, TRACK);
-}
-
-/// A day, or any stretch, as one row of Velm's ticks, `h` tall: each tick a slice of `slots`
-/// (resampled to the ticks that fit across w), lit in `ink` where its slot is set and the track
-/// where it isn't. At x, y; returns where the ticks start and how wide they run, for an axis
-/// under them.
-pub fn tick_strip(ui: &Ui, slots: &[bool], ink: Color, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
-    let ticks = Ticks::across(x, w);
-    let lit = |i: usize| slots.get(index((fl(i) + 0.5) / fl(ticks.n) * fl(slots.len()))).copied().unwrap_or(false);
-    let tick = |i: usize| ticks.rect(i, y + h, h);
-    ui.p.fill_rounds((0..ticks.n).filter(|&i| lit(i)).map(tick), 1.0, ink);
-    ui.p.fill_rounds((0..ticks.n).filter(|&i| !lit(i)).map(tick), 1.0, TRACK);
-    (ticks.left, ticks.span())
 }
 
 /// One step of `segments`: a pill this wide.

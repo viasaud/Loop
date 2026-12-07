@@ -17,7 +17,7 @@ pub use changes::{with_turned_off, Change};
 pub use model::{BackgroundModel, Section};
 
 use crate::app::App;
-use crate::kit::{self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, split_unit, usage_cells, Card, Column, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, GUTTER, USAGE_MEMORY_W, USAGE_W};
+use crate::kit::{self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, usage_cells, Card, Column, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, GUTTER, USAGE_MEMORY_W, USAGE_W};
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
@@ -138,7 +138,7 @@ fn readings(entries: &[Entry], cap: f64) -> Vec<SheetCell> {
     let mut running = SheetCell::new("Running", vec![(live.len().to_string(), String::new())]);
     running.tip = (!live.is_empty()).then(|| format!("Using {} CPU between them", percent_text(cpu / cap * 100.0)));
 
-    let (number, unit) = if live.is_empty() { ("—".to_string(), String::new()) } else { split_unit(&fmt::bytes(memory)) };
+    let (number, unit) = if live.is_empty() { ("—".to_string(), String::new()) } else { fmt::bytes_reading(memory) };
     let mut held = SheetCell::new("Memory", vec![(number, unit)]);
     held.tip = (!live.is_empty()).then(|| "Held by the items that are running".to_string());
 

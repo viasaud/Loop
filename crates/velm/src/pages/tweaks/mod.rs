@@ -20,7 +20,6 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::line_height;
 use crate::ui::theme::{icon, palette, role, size, Typo};
 use crate::ui::widgets::{allow_link, segments_at_right};
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use crate::pages::page::{Group, Page};
@@ -33,25 +32,27 @@ pub const PAGE: Page = Page::new(PageId::Tweaks, "Tweaks", "slider.horizontal.3"
 const KEY: f64 = 32.0;
 /// How long a finished action shows a check on its key.
 const DONE_FOR: Duration = Duration::from_millis(1500);
-thread_local! {
+/// What the page keeps between passes.
+#[derive(Default)]
+pub struct TweaksState {
     /// Whether the last pass showed that the permission is missing.
-    static MISSING: Cell<bool> = const { Cell::new(false) };
+    missing: bool,
     /// Whether the quick actions show as the list that sets Velm's menu.
-    static EDITING: Cell<bool> = const { Cell::new(false) };
+    editing: bool,
     /// When each action last ran, for its key to show a check a moment.
-    static RAN: RefCell<HashMap<Toggle, Instant>> = RefCell::new(HashMap::new());
+    ran: HashMap<Toggle, Instant>,
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let missing = app.store.settings.tweaks.needs_accessibility() && !tweaks::trusted();
     // The permission was just given in System Settings: the tweaks that waited for it start.
-    if MISSING.with(|m| m.replace(missing)) && !missing {
+    if std::mem::replace(&mut app.page_state.tweaks.missing, missing) && !missing {
         tweaks::apply(&app.store.settings.tweaks);
     }
     let app = &*app;
     let w = w.min(MAX_W);
     let order = app.store.settings.toggles.grouped();
-    let mut cy = y + header(ui, &order, x, y, w);
+    let mut cy = y + header(ui, app, &order, x, y, w);
     if missing {
         cy += size::GAP_HALF;
         cy += permission_note(ui, x, cy, w);
@@ -82,15 +83,15 @@ fn permission_note(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// The page's name, a line saying how many switches are on, and at the right the key that edits
 /// Velm's menu. Returns the height.
-fn header(ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
+fn header(ui: &mut Ui, app: &App, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
     let switches: Vec<Toggle> = order.iter().copied().filter(|t| t.is_switch()).collect();
-    let on = switches.iter().filter(|t| t.state() == Some(true)).count();
+    let on = switches.iter().filter(|t| t.state(&app.store.toggles_seen) == Some(true)).count();
     let summary = format!("{on} of {} switch{} on", switches.len(), if switches.len() == 1 { "" } else { "es" });
     page_header(ui, PAGE.title, &summary, x, y, w, KEY + size::GAP_HALF);
 
-    let editing = EDITING.with(Cell::get);
+    let editing = app.page_state.tweaks.editing;
     let r = Rect::new(x + w - KEY, y + (TITLE_H - KEY) / 2.0, KEY, KEY);
-    let flip = action(|_| EDITING.with(|e| e.set(!e.get())));
+    let flip = action(|app: &mut App| app.page_state.tweaks.editing = !app.page_state.tweaks.editing);
     let (symbol, ink) = if editing { ("checkmark", role::ACCENT) } else { ("slider.horizontal.3", palette::GRAY_10) };
     icon_key(ui, "tweaks.edit", r, symbol, ink, if editing { "Done" } else { "Edit Velm's menu" }, flip);
     TITLE_H + SUMMARY_H
@@ -111,14 +112,14 @@ fn delay(r: &mut Rows, current: i64) {
 
 fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
     let settings = &app.store.settings.toggles;
-    if EDITING.with(Cell::get) {
+    if app.page_state.tweaks.editing {
         return menu_list(ui, order, |t| settings.shows_in_menu(t), x, y, w);
     }
     let (actions, switches): (Vec<Toggle>, Vec<Toggle>) = order.iter().partition(|t| !t.is_switch());
     let (ix, iw) = (x + CARD_PAD, w - CARD_PAD * 2.0);
     // The actions as keys in even columns; the switches as rows in two columns, each a name and
     // its switch, as the settings below are.
-    let keys: Vec<ActionKey> = actions.iter().map(|t| action_key(*t)).collect();
+    let keys: Vec<ActionKey> = actions.iter().map(|t| action_key(app, *t)).collect();
     let keys_h = action_keys_height(keys.len());
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
@@ -126,23 +127,23 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     card_head(ui, "bolt", "Quick actions", None, x, y, w);
     hairline(ui, ix, y + CARD_ROW, iw);
     action_keys(ui, &keys, ix, y + CARD_ROW, iw);
-    let items: Vec<Switch> = switches.iter().map(|t| switch_cell(*t)).collect();
+    let items: Vec<Switch> = switches.iter().map(|t| switch_cell(app, *t)).collect();
     cells(ui, &items, ix, y + CARD_ROW + keys_h, iw);
     h
 }
 
 /// Whether the action ran in the last moment.
-fn just_ran(t: Toggle) -> bool {
-    RAN.with(|r| r.borrow().get(&t).is_some_and(|at| at.elapsed() < DONE_FOR))
+fn just_ran(app: &App, t: Toggle) -> bool {
+    app.page_state.tweaks.ran.get(&t).is_some_and(|at| at.elapsed() < DONE_FOR)
 }
 
 /// What a quick action does on a click: a switch flips; an action runs, and its key shows a check
 /// a moment.
 fn run_action(t: Toggle) -> Action {
     action(move |app: &mut App| {
-        t.run();
+        t.run(&app.store.toggles_seen);
         if !t.is_switch() {
-            RAN.with(|r| r.borrow_mut().insert(t, Instant::now()));
+            app.page_state.tweaks.ran.insert(t, Instant::now());
             // The check is taken down by a redraw once its moment has passed.
             crate::app::dispatch_after(DONE_FOR.as_secs_f64() + 0.1, || crate::app::post(|app| app.redraw(Surface::Page)));
         }
@@ -151,13 +152,13 @@ fn run_action(t: Toggle) -> Action {
 }
 
 /// An action as a key: its icon, and a check in its place once it has run.
-fn action_key(t: Toggle) -> ActionKey<'static> {
-    ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), done: just_ran(t), name: t.title(), tip: t.description(), click: run_action(t) }
+fn action_key(app: &App, t: Toggle) -> ActionKey<'static> {
+    ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), done: just_ran(app, t), name: t.title(), tip: t.description(), click: run_action(t) }
 }
 
 /// A quick switch as a cell of its card's two columns; a click anywhere on it flips it.
-fn switch_cell(t: Toggle) -> Switch<'static> {
-    Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state().unwrap_or(false), enabled: true, click: run_action(t) }
+fn switch_cell(app: &App, t: Toggle) -> Switch<'static> {
+    Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), enabled: true, click: run_action(t) }
 }
 
 /// The quick actions as Velm's menu, in a card: a tick for each the menu shows, in the menu's
