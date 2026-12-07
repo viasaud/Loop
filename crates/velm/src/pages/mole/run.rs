@@ -27,10 +27,28 @@ fn refresh_then(app: &mut App, ran: bool) {
         Probe { install, update }
     };
     crate::app::job_then(work, move |app, probe| {
+        let install = probe.install.clone();
         app.store.mole.probe.finish(ticket, probe);
         load_history(app, ran);
         load_apps(app);
         check(app, false);
+        if let Some(install) = install {
+            check_for_update(install);
+        }
+    });
+}
+
+/// Has Mole check for a newer release of itself (at most once a day, as it counts), then reads
+/// the notice it leaves, so the update button appears without Mole being run in Terminal.
+fn check_for_update(install: mole::Install) {
+    let work = move || {
+        mole::check_for_update(&install);
+        mole::update_available(&install)
+    };
+    crate::app::job_then(work, |app, update| {
+        if app.store.mole.probe.get().is_some_and(|p| p.update != update) {
+            app.store.mole.probe.edit(|p| p.update = update);
+        }
     });
 }
 
