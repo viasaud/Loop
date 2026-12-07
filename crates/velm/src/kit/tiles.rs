@@ -1,7 +1,7 @@
 //! Tiles: raised plates that stand in a row, each a reading or a key. One surface serves them
 //! all: lighter under the pointer and sunk while held when a click does something.
 
-use crate::kit::{draw_figure, hairline, stack, Figure, GUTTER};
+use crate::kit::{hairline, GUTTER};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::Align;
@@ -92,47 +92,6 @@ fn key_tile(ui: &mut Ui, t: &KeyTile, r: Rect) {
     let room = r.w - TILE_PAD * 2.0;
     write(ui, text::BODY.ink(name_ink), t.name, Rect::new(ix, r.max_y() - KEY_LINES, room, 20.0), Align::Left);
     write(ui, text::META.ink(value_ink), &t.value, Rect::new(ix, r.max_y() - KEY_LINES + 18.0, room, 16.0), Align::Left);
-}
-
-// MARK: Readouts
-
-/// A reading: what it is and an icon, the figure, and a meter under it.
-pub struct Readout {
-    pub key: &'static str,
-    pub label: String,
-    pub symbol: &'static str,
-    pub icon_ink: Color,
-    pub figure: Figure,
-    pub figure_ink: Color,
-    /// How far the meter is filled, 0 to 1, and in what colour.
-    pub meter: f64,
-    pub meter_ink: Color,
-    pub tip: Option<String>,
-}
-
-/// A readout tile's height.
-pub const READOUT_H: f64 = 90.0;
-
-/// `items` as equal tiles in one row at x, y across w. Returns the row's height.
-pub fn readouts(ui: &mut Ui, items: &[Readout], x: f64, y: f64, w: f64) -> f64 {
-    let n = items.len().max(1) as f64;
-    let tw = (w - GUTTER * (n - 1.0)) / n;
-    for (i, t) in items.iter().enumerate() {
-        let r = Rect::new(x + i as f64 * (tw + GUTTER), y, tw, READOUT_H);
-        if t.tip.is_some() {
-            press_plate(ui, t.key, r, TILE_RADIUS, true, t.tip.as_deref(), None);
-        } else {
-            plate(ui, r, TILE_RADIUS, true, 0.0, false);
-        }
-        let (ix, room) = (r.x + TILE_PAD, r.w - TILE_PAD * 2.0);
-        let top = r.y + TILE_PAD;
-        write(ui, text::META, &t.label, Rect::new(ix, top, room - icon::SIZE - 6.0, 16.0), Align::Left);
-        ui.p.symbol(t.symbol, icon::SIZE, t.icon_ink, Point::new(ix + room - icon::SIZE / 2.0, top + 8.0));
-        draw_figure(ui, &t.figure, t.figure_ink, ix, top + 26.0);
-        let my = top + 26.0 + 28.0 + 10.0;
-        stack(ui, ix, my, room, 2.0, &[(t.meter.clamp(0.0, 1.0) * 100.0, t.meter_ink)]);
-    }
-    READOUT_H
 }
 
 // MARK: Actions

@@ -129,8 +129,6 @@ pub fn ladder(ui: &Ui, x: f64, y_bottom: f64, filled: usize, ink: Color) {
     }
 }
 
-pub const LADDER_H: f64 = 38.0;
-
 // MARK: Spread
 
 /// A spread's height: its tallest tick, the needle's.

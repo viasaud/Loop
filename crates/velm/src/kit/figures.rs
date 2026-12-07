@@ -2,9 +2,9 @@
 
 use crate::ui::widgets::*;
 use crate::ui::ctx::Ui;
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, baseline};
-use crate::ui::theme::{palette, text, Color};
+use crate::ui::theme::{text, Color};
 
 /// A figure: each number in FIGURE with its unit after it in META, as pairs of the two.
 pub type Figure = Vec<(String, String)>;
@@ -44,13 +44,6 @@ pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64) -> f64 
         }
     }
     cx - x
-}
-
-/// A battery drawn 52 by 26, its inside filled `fraction` of the way in gray 6. At x, y.
-pub fn battery_glyph(ui: &Ui, x: f64, y: f64, fraction: f64) {
-    ui.p.stroke_round(Rect::new(x + 1.6, y + 4.6, 42.8, 16.8), 3.4, palette::GRAY_8, 1.2);
-    ui.p.fill_round(Rect::new(x + 4.0, y + 7.0, 37.0 * fraction.clamp(0.0, 1.0), 12.0), 2.0, palette::GRAY_6);
-    ui.p.line(Point::new(x + 48.0, y + 10.0), Point::new(x + 48.0, y + 16.0), palette::GRAY_8, 2.0);
 }
 
 #[cfg(test)]
