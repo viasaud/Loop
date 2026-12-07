@@ -28,7 +28,7 @@ pub fn mark(stage: &'static str) {
     if !enabled() {
         return;
     }
-    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut seen = crate::sys::locked(&SEEN);
     if !seen.contains(&stage) {
         seen.push(stage);
         eprintln!("velm perf: {:>7.1} ms  {stage}", started().elapsed().as_secs_f64() * 1000.0);

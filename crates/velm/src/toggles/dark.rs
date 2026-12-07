@@ -2,7 +2,7 @@
 //! System Settings' own Appearance choice. Without its calls the state still reads from the
 //! user defaults and the toggle does nothing.
 
-use super::private_symbol;
+use crate::sys::private_symbol;
 use objc2_foundation::{ns_string, NSUserDefaults};
 use std::sync::OnceLock;
 

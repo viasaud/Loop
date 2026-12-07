@@ -1,6 +1,7 @@
 //! One event tap shared by every tweak that watches or changes input, on a thread of its own
 //! with its own run loop. With no tweak asking for events there is no tap and no thread.
 
+use crate::sys::CFRelease;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -63,7 +64,6 @@ unsafe extern "C" {
     fn CFRunLoopStop(run_loop: *mut c_void);
     fn CFRunLoopTimerCreate(allocator: *const c_void, fire: f64, interval: f64, flags: u64, order: isize, callback: TimerCallback, context: *mut c_void) -> *mut c_void;
     fn CFAbsoluteTimeGetCurrent() -> f64;
-    fn CFRelease(object: *const c_void);
 }
 
 /// A run loop the tap's thread owns, which `CFRunLoopStop` may be called on from any thread.
@@ -89,7 +89,7 @@ static READY: Mutex<Option<Sender<()>>> = Mutex::new(None);
 /// be made, and the next call tries again. Says whether the tap is as asked: running, or not
 /// wanted.
 pub fn configure(mask: u64) -> bool {
-    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut running = crate::sys::locked(&RUNNING);
     if running.as_ref().map_or(0, |r| r.mask) == mask {
         return true;
     }
@@ -118,7 +118,7 @@ fn interrupted() {
 fn start(mask: u64) -> Option<Running> {
     let (found, rx_found) = channel::<Option<RunLoop>>();
     let (ready, rx_ready) = channel::<()>();
-    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(ready);
+    *crate::sys::locked(&READY) = Some(ready);
     let thread = std::thread::Builder::new().name("velm-tweaks-tap".into()).spawn(move || run(mask, found)).ok()?;
     let Some(run_loop) = rx_found.recv().ok().flatten() else {
         let _ = thread.join();
@@ -161,7 +161,7 @@ fn run(mask: u64, found: Sender<Option<RunLoop>>) {
 }
 
 extern "C" fn ready(_timer: *mut c_void, _info: *mut c_void) {
-    if let Some(tx) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
+    if let Some(tx) = crate::sys::locked(&READY).take() {
         let _ = tx.send(());
     }
 }

@@ -33,7 +33,7 @@ pub fn set(on: bool) {
     if ON.swap(on, Ordering::Relaxed) != on {
         let run = RUN.fetch_add(1, Ordering::Relaxed) + 1;
         if on {
-            *ESCAPES.lock().unwrap_or_else(|e| e.into_inner()) = EscapeCounter::new();
+            *crate::sys::locked(&ESCAPES) = EscapeCounter::new();
             crate::app::dispatch_after(FAILSAFE_SECS, move || {
                 if RUN.load(Ordering::Relaxed) == run {
                     set(false);

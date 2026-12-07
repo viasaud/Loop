@@ -252,27 +252,6 @@ fn copy_and_chime(text: &str) {
     }
 }
 
-/// Looks up `name` in the system library at `path`, for the private calls the toggles use:
-/// they are stable, but not declared anywhere, so a Mac that lacks one gets None and the
-/// toggle does nothing. The library stays loaded for good, so the address stays valid.
-fn private_symbol(path: &std::ffi::CStr, name: &std::ffi::CStr) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
-    use std::ffi::{c_char, c_int, c_void};
-    unsafe extern "C" {
-        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-    const RTLD_LAZY: c_int = 1;
-    // SAFETY: both strings are NUL-terminated and outlive the calls; dlopen and dlsym take any
-    // path and name, and return null for one they don't know, which `NonNull::new` refuses.
-    unsafe {
-        let lib = dlopen(path.as_ptr(), RTLD_LAZY);
-        if lib.is_null() {
-            return None;
-        }
-        std::ptr::NonNull::new(dlsym(lib, name.as_ptr()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

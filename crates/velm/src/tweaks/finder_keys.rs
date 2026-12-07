@@ -9,6 +9,7 @@
 //! The release of a swallowed key is swallowed too, and a key held down repeats only when it was
 //! passed on, so nothing is left pressed and nothing opens twice.
 
+use crate::sys::CFRelease;
 use super::ax::{self, Element};
 use super::settings::Tweaks;
 use super::tap::{bit, KEY_DOWN, KEY_UP};
@@ -112,7 +113,7 @@ static SEEN_PID: AtomicI32 = AtomicI32::new(0);
 static SEEN_FINDER: AtomicBool = AtomicBool::new(false);
 
 fn pending() -> std::sync::MutexGuard<'static, Pending> {
-    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+    crate::sys::locked(&PENDING)
 }
 
 /// Main thread only.
@@ -283,11 +284,6 @@ unsafe extern "C" {
     fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
     fn CGEventPost(tap: u32, event: *mut c_void);
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRelease(object: *const c_void);
 }
 
 #[cfg(test)]

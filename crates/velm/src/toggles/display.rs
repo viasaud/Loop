@@ -6,7 +6,7 @@
 //! them: a method whose declared types differ from what objc2 would check can't trip its
 //! debug-build verification.
 
-use super::private_symbol;
+use crate::sys::private_symbol;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{msg_send, sel};

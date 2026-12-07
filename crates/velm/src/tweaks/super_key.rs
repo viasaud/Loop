@@ -6,6 +6,7 @@
 //! clicked while it is held. A crash can't leave the remap behind for good: the applied key is
 //! recorded in the defaults, and the next launch takes it away unless the tweak still wants it.
 
+use crate::sys::CFRelease;
 use super::keymap;
 use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweaks};
 use super::tap::{
@@ -260,7 +261,6 @@ unsafe extern "C" {
     fn CFArrayGetCount(array: *const c_void) -> isize;
     fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     fn CFEqual(a: *const c_void, b: *const c_void) -> bool;
-    fn CFRelease(object: *const c_void);
 }
 
 /// Posts one event of Velm's own, marked so the tap lets it by. `event` is released.
@@ -406,7 +406,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
     FLAGS.store(modifier_flags(t.super_modifiers), Ordering::Relaxed);
     TAP.store(tap_code(t.super_tap), Ordering::Relaxed);
     let wanted = active.then_some(t.super_source);
-    let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut applied = crate::sys::locked(&APPLIED);
     let current = *applied.get_or_insert_with(recorded);
     if current != wanted {
         let mut now = None;
@@ -442,7 +442,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
 pub fn shutdown() {
     ACTIVE.store(false, Ordering::Relaxed);
     MACHINE.reset();
-    let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut applied = crate::sys::locked(&APPLIED);
     if let Some(old) = *applied.get_or_insert_with(recorded)
         && keymap::remove(usage(old))
     {

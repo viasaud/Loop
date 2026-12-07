@@ -3,6 +3,7 @@
 //! The shortcut swaps the clipboard for its text alone, presses ⌘V (which needs Accessibility),
 //! and half a second later puts the original contents back, unless something was copied since.
 
+use crate::sys::CFRelease;
 use super::settings::Tweaks;
 use crate::{app::dispatch_after, hotkey};
 use objc2::rc::Retained;
@@ -28,11 +29,6 @@ unsafe extern "C" {
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventPost(tap: u32, event: *mut c_void);
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRelease(object: *const c_void);
 }
 
 #[link(name = "AppKit", kind = "framework")]

@@ -19,6 +19,7 @@ mod volume;
 
 pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweaks, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 
+use crate::sys::CFRelease;
 use std::cell::Cell;
 use std::ffi::c_void;
 
@@ -35,7 +36,6 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
     fn CFDictionaryCreate(allocator: *const c_void, keys: *const *const c_void, values: *const *const c_void, count: isize, key_callbacks: *const u8, value_callbacks: *const u8) -> *const c_void;
-    fn CFRelease(object: *const c_void);
 }
 
 /// Whether macOS lets Velm watch and change input (System Settings, Privacy, Accessibility).

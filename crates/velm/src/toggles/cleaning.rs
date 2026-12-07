@@ -89,7 +89,7 @@ pub fn start() {
         crate::tweaks::request_trust();
         return;
     }
-    *ESCAPES.lock().unwrap_or_else(|e| e.into_inner()) = EscapeCounter::new();
+    *crate::sys::locked(&ESCAPES) = EscapeCounter::new();
     let run = RUN.fetch_add(1, Ordering::Relaxed) + 1;
     ON.store(true, Ordering::Relaxed);
     overlay::show();
@@ -130,7 +130,7 @@ pub fn escape_ends(escapes: &Mutex<EscapeCounter>, event: *mut c_void) -> bool {
     if repeat {
         return false;
     }
-    let mut escapes = escapes.lock().unwrap_or_else(|e| e.into_inner());
+    let mut escapes = crate::sys::locked(escapes);
     if keycode != ESCAPE_KEYCODE {
         escapes.other_key();
         return false;

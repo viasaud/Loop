@@ -1,6 +1,7 @@
 //! The Accessibility API as the tweaks use it: owned elements that release themselves, a queue
 //! for every call that waits on another app, and a tracker of which app is in front.
 
+use crate::sys::CFRelease;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -61,7 +62,6 @@ unsafe extern "C" {
 unsafe extern "C" {
     static kCFBooleanTrue: *const c_void;
     static kCFBooleanFalse: *const c_void;
-    fn CFRelease(object: *const c_void);
     fn CFRetain(object: *const c_void) -> *const c_void;
     fn CFEqual(a: *const c_void, b: *const c_void) -> bool;
     fn CFGetTypeID(object: *const c_void) -> usize;

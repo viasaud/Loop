@@ -1,6 +1,6 @@
 //! Locks the screen at once, with the call the Lock Screen menu item of the login window uses.
 
-use super::private_symbol;
+use crate::sys::private_symbol;
 
 /// `int SACLockScreenImmediate(void)`.
 type Lock = unsafe extern "C" fn() -> std::ffi::c_int;

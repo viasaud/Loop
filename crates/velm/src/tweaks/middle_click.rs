@@ -11,6 +11,7 @@
 //! a Magic Trackpad connected later is picked up at the next wake (or by switching the tweak off
 //! and on), not the moment it connects.
 
+use crate::sys::{private_symbol, CFRelease};
 use super::settings::Tweaks;
 use super::tap::{bit, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
 use block2::RcBlock;
@@ -18,7 +19,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSWorkspace, NSWorkspaceDidWakeNotification};
 use objc2_foundation::{NSNotification, NSObjectProtocol};
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_void, CStr};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -129,17 +130,10 @@ fn post_middle_click() {
 unsafe extern "C" {
     fn CFArrayGetCount(array: *const c_void) -> isize;
     fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
-    fn CFRelease(object: *const c_void);
-}
-
-unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 /// kCGMouseEventButtonNumber.
 const BUTTON_NUMBER: u32 = 3;
-const RTLD_NOW: i32 = 2;
 
 type Contact = extern "C" fn(*mut c_void, *const c_void, i32, f64, i32) -> i32;
 
@@ -174,11 +168,7 @@ fn load() -> Option<Api> {
     // SAFETY: the path and names are NUL-terminated literals; each symbol is turned into the
     // function type MultitouchSupport declares for it, and null (missing) is checked first.
     unsafe {
-        let lib = dlopen(c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport".as_ptr(), RTLD_NOW);
-        if lib.is_null() {
-            return None;
-        }
-        let sym = |name: &CStr| NonNull::new(dlsym(lib, name.as_ptr())).map(NonNull::as_ptr);
+        let sym = |name: &CStr| private_symbol(c"/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", name).map(NonNull::as_ptr);
         Some(Api {
             create_list: std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *const c_void>(sym(c"MTDeviceCreateList")?),
             register: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut c_void, Contact)>(sym(c"MTRegisterContactFrameCallback")?),
@@ -254,7 +244,7 @@ extern "C" fn contact(_device: *mut c_void, touches: *const c_void, count: i32, 
         let sum = touches.iter().fold([0.0, 0.0], |s, t| [s[0] + t.position[0], s[1] + t.position[1]]);
         [sum[0] / 3.0, sum[1] / 3.0]
     });
-    let mut gesture = GESTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gesture = crate::sys::locked(&GESTURE);
     if gesture.is_none() && count > 0 {
         PRESSED.store(false, Ordering::Relaxed);
     }
@@ -319,7 +309,7 @@ fn stop_devices(api: Api, devices: *const c_void) {
 
 /// Looks for trackpads again, as the Mac wakes.
 fn rescan() {
-    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = crate::sys::locked(&STATE);
     if let Some(running) = state.as_mut() {
         stop_devices(running.api, running.devices);
         running.devices = start_devices(running.api);
@@ -339,7 +329,7 @@ fn observe_wake() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
 pub fn set(t: &Tweaks, trusted: bool) {
     let active = t.middle_click && trusted;
     ACTIVE.store(active, Ordering::Relaxed);
-    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = crate::sys::locked(&STATE);
     if active && state.is_none() {
         if let Some(api) = load() {
             *state = Some(Running { api, devices: start_devices(api), wake: Some(observe_wake()) });
@@ -351,7 +341,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
 }
 
 fn stop() {
-    let running = STATE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let running = crate::sys::locked(&STATE).take();
     if let Some(Running { api, devices, wake }) = running {
         if let Some(observer) = wake {
             // SAFETY: the observer is the one `observe_wake` returned, removed once.

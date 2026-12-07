@@ -5,7 +5,9 @@
 //! without them leaves the key alone. Only entries for our own key are ever added or removed:
 //! the rest of the user's mapping is read and written back as it was.
 
+use crate::sys::{private_symbol, CFRelease};
 use std::ffi::{c_char, c_void, CStr};
+use std::ptr::NonNull;
 
 /// The HID usage (page 7, keyboard) of F18, which the source key is turned into.
 pub const F18: u64 = 0x7_0000_006D;
@@ -51,15 +53,8 @@ unsafe extern "C" {
     fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     fn CFGetTypeID(object: *const c_void) -> usize;
     fn CFArrayGetTypeID() -> usize;
-    fn CFRelease(object: *const c_void);
 }
 
-unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-}
-
-const RTLD_NOW: i32 = 2;
 const UTF8: u32 = 0x0800_0100;
 /// kCFNumberSInt64Type.
 const SINT64: isize = 4;
@@ -107,16 +102,10 @@ fn edit(change: impl FnOnce(&[Pair]) -> Vec<Pair>) -> bool {
     // given the type IOKit declares for it, after a null (missing) check. Every object made or
     // copied below is owned by an `Owned` or released before returning.
     unsafe {
-        let lib = dlopen(c"/System/Library/Frameworks/IOKit.framework/IOKit".as_ptr(), RTLD_NOW);
-        if lib.is_null() {
+        let sym = |name: &CStr| private_symbol(c"/System/Library/Frameworks/IOKit.framework/IOKit", name).map(NonNull::as_ptr);
+        let (Some(create), Some(copy), Some(set)) = (sym(c"IOHIDEventSystemClientCreateSimpleClient"), sym(c"IOHIDEventSystemClientCopyProperty"), sym(c"IOHIDEventSystemClientSetProperty")) else {
             return false;
-        }
-        let create = dlsym(lib, c"IOHIDEventSystemClientCreateSimpleClient".as_ptr());
-        let copy = dlsym(lib, c"IOHIDEventSystemClientCopyProperty".as_ptr());
-        let set = dlsym(lib, c"IOHIDEventSystemClientSetProperty".as_ptr());
-        if create.is_null() || copy.is_null() || set.is_null() {
-            return false;
-        }
+        };
         let create = std::mem::transmute::<*mut c_void, CreateClient>(create);
         let copy = std::mem::transmute::<*mut c_void, CopyProperty>(copy);
         let set = std::mem::transmute::<*mut c_void, SetProperty>(set);
