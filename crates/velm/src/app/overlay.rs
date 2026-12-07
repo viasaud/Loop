@@ -267,7 +267,8 @@ impl App {
         let Some(content) = w.window.contentView() else { return };
         match frame {
             None => {
-                if let Some(v) = w.overlay.take() {
+                let (view, catcher) = std::mem::take(&mut w.overlay).into_parts();
+                if let Some(v) = view {
                     v.vanish();
                     let gone = Retained::as_ptr(&v) as usize;
                     if let Some(older) = w.leaving.replace(v) {
@@ -275,7 +276,7 @@ impl App {
                     }
                     dispatch_after(motion::VANISH, move || post(move |app| app.drop_leaving(gone)));
                 }
-                if let Some(c) = w.catcher.take() {
+                if let Some(c) = catcher {
                     c.removeFromSuperview();
                 }
                 if let Some(s) = self.surfaces.get_mut(&Surface::Overlay) {
@@ -286,28 +287,31 @@ impl App {
             }
             Some((r, is_tip, from_y)) => {
                 let mtm = w.window.mtm();
-                let view = w.overlay.get_or_insert_with(|| {
+                let (old_view, old_catcher) = std::mem::take(&mut w.overlay).into_parts();
+                let view = old_view.unwrap_or_else(|| {
                     let view = CanvasView::new(mtm, Surface::Overlay);
                     view.appear_from(from_y);
                     view
-                }).clone();
+                });
                 if unsafe { view.superview() }.is_none() {
                     content.addSubview(&view);
                 }
                 view.setFrame(NSRect::new(NSPoint::new(r.x, h - r.y - r.h), NSSize::new(r.w, r.h)));
                 view.set_passes_clicks(is_tip);
                 if is_tip {
-                    if let Some(c) = w.catcher.take() {
+                    if let Some(c) = old_catcher {
                         c.removeFromSuperview();
                     }
+                    w.overlay = Shown::Tip(view.clone());
                 } else {
-                    let catcher = w.catcher.get_or_insert_with(|| CatcherView::new(mtm)).clone();
+                    let catcher = old_catcher.unwrap_or_else(|| CatcherView::new(mtm));
                     if unsafe { catcher.superview() }.is_none() {
                         catcher.setFrame(content.bounds());
                         catcher.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable);
                         content.addSubview_positioned_relativeTo(&catcher, objc2_app_kit::NSWindowOrderingMode::Below, Some(&view));
                     }
                     w.window.makeFirstResponder(Some(&*view));
+                    w.overlay = Shown::Menu(view.clone(), catcher);
                 }
                 view.setNeedsDisplay(true);
             }
@@ -354,7 +358,7 @@ impl App {
         };
         if let Some(n) = next.and_then(|n| items.get(n)) {
             *keyed = Some(*n);
-            if let Some(v) = self.window.as_ref().and_then(|w| w.overlay.clone()) {
+            if let Some(v) = self.window.as_ref().and_then(|w| w.overlay.view().cloned()) {
                 v.setNeedsDisplay(true);
             }
         }
@@ -495,6 +499,33 @@ pub fn dismiss_overlay() {
 
 /// The overlay canvas, handed back to whoever owns the window when it is let go.
 pub type OverlayView = Retained<CanvasView>;
+
+/// The views of what is open, matching `Overlay`: only a menu has a catcher under it, and a view
+/// is never half-open.
+#[derive(Default)]
+pub enum Shown {
+    #[default]
+    None,
+    Tip(OverlayView),
+    Menu(OverlayView, Catcher),
+}
+
+impl Shown {
+    pub fn view(&self) -> Option<&OverlayView> {
+        match self {
+            Shown::None => None,
+            Shown::Tip(v) | Shown::Menu(v, _) => Some(v),
+        }
+    }
+
+    fn into_parts(self) -> (Option<OverlayView>, Option<Catcher>) {
+        match self {
+            Shown::None => (None, None),
+            Shown::Tip(v) => (Some(v), None),
+            Shown::Menu(v, c) => (Some(v), Some(c)),
+        }
+    }
+}
 pub type Catcher = Retained<CatcherView>;
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ mod dark;
 mod display;
 mod eject;
 pub mod finder;
+mod key_mode;
 mod lock;
 pub mod mic;
 mod notifications;

@@ -93,10 +93,9 @@ pub struct MainWindow {
     /// views, not the window's background and a layer's border, so a snapshot shows them too.
     backdrop: Retained<NSBox>,
     edge: Retained<crate::ui::edge::PanelEdge>,
-    /// A menu or tooltip's canvas while one is open (`overlay`), and under a menu, the view that
-    /// catches a click elsewhere.
-    overlay: Option<overlay::OverlayView>,
-    catcher: Option<overlay::Catcher>,
+    /// The canvas of the menu or tooltip that is open, and under a menu the view that catches a
+    /// click elsewhere.
+    overlay: overlay::Shown,
     /// The menu or tooltip last closed, while it fades out.
     leaving: Option<overlay::OverlayView>,
 }
@@ -275,7 +274,7 @@ impl App {
         Some(match surface {
             Surface::Sidebar => &w.sidebar,
             Surface::Page => &w.page,
-            Surface::Overlay => w.overlay.as_deref()?,
+            Surface::Overlay => w.overlay.view()?,
         })
     }
 
@@ -572,7 +571,7 @@ impl App {
             );
         });
 
-        let w = MainWindow { window, sidebar, doc, page, scroll, knob, backdrop, edge, overlay: None, catcher: None, leaving: None };
+        let w = MainWindow { window, sidebar, doc, page, scroll, knob, backdrop, edge, overlay: overlay::Shown::None, leaving: None };
         w.paint_frame();
         w.place_panel(crate::settings::WINDOW_FRAME);
         w
