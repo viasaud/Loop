@@ -61,20 +61,21 @@ pub enum ChipPart {
 }
 
 impl ChipPart {
-    /// Its slot in the energy channels' bookkeeping.
-    fn slot(self) -> usize {
-        match self {
-            ChipPart::Cpu => 0,
-            ChipPart::Gpu => 1,
-        }
-    }
-
     fn energy_channel(self) -> &'static str {
         match self {
             ChipPart::Cpu => "CPU Energy",
             ChipPart::Gpu => "GPU Energy",
         }
     }
+}
+
+/// What is known of a part's energy channel: how many readings in a row it has counted nothing
+/// before it ever counted, or that it has counted. One that never fills in without root is not
+/// shown as drawing nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Energy {
+    Silent(u32),
+    Counted,
 }
 
 /// The channels a subscription covers.
@@ -113,11 +114,7 @@ pub struct ChipSampler {
     /// Which table each kind of core and the GPU use, chosen once their state counts are known.
     chosen: HashMap<String, Option<Vec<f64>>>,
     top_is_super: bool,
-    /// Energy channels that have counted something, so a channel that never fills in without
-    /// root is not shown as drawing nothing.
-    counted: [bool; 2],
-    /// Readings in a row each energy channel has counted nothing, before it ever counted.
-    silent: [u32; 2],
+    energy: HashMap<ChipPart, Energy>,
     /// The last reading, handed back once when the channels change and the next delta is a
     /// reading away, so the page's figures don't blink.
     last: Option<ChipReading>,
@@ -166,8 +163,7 @@ impl ChipSampler {
             tables: speed_tables(),
             chosen: HashMap::new(),
             top_is_super: sysctl::string("hw.perflevel0.name").is_some_and(|n| n.eq_ignore_ascii_case("super")),
-            counted: [false; 2],
-            silent: [0; 2],
+            energy: HashMap::new(),
             last: None,
             carried: Vec::new(),
         }
@@ -176,8 +172,7 @@ impl ChipSampler {
     /// What a page showing `part` needs: its states, and its energy unless that channel has
     /// been found not to count.
     fn wanted(&self, part: ChipPart) -> Channels {
-        let slot = part.slot();
-        let given_up = part == ChipPart::Cpu && !self.counted[slot] && self.silent[slot] >= SILENT_LIMIT;
+        let given_up = part == ChipPart::Cpu && matches!(self.energy.get(&part), Some(Energy::Silent(n)) if *n >= SILENT_LIMIT);
         let energy = (!given_up).then_some(part);
         Channels { cpu_states: part == ChipPart::Cpu, gpu_states: part == ChipPart::Gpu, energy }
     }
@@ -279,15 +274,16 @@ impl ChipSampler {
                 let format = IOReportChannelGetFormat(channel);
                 if group == ENERGY && format == SIMPLE {
                     let joules = IOReportSimpleGetIntegerValue(channel, 0) as f64 * joules_per(&text(IOReportChannelGetUnitLabel(channel)));
-                    let slot = usize::from(name != "CPU Energy");
+                    let part = if name == ChipPart::Cpu.energy_channel() { ChipPart::Cpu } else { ChipPart::Gpu };
+                    let energy = self.energy.entry(part).or_insert(Energy::Silent(0));
                     if joules > 0.0 {
-                        self.counted[slot] = true;
-                    } else if !self.counted[slot] {
-                        self.silent[slot] += 1;
+                        *energy = Energy::Counted;
+                    } else if let Energy::Silent(n) = energy {
+                        *n += 1;
                     }
-                    if self.counted[slot] {
+                    if *energy == Energy::Counted {
                         let watts = Some((joules / seconds).max(0.0));
-                        if slot == 0 { reading.cpu_power = watts } else { reading.gpu_power = watts }
+                        if part == ChipPart::Cpu { reading.cpu_power = watts } else { reading.gpu_power = watts }
                     }
                     continue;
                 }
@@ -577,12 +573,12 @@ mod tests {
         assert_eq!(chip.wanted(ChipPart::Cpu), Channels { cpu_states: true, gpu_states: false, energy: Some(ChipPart::Cpu) });
         assert_eq!(chip.wanted(ChipPart::Gpu), Channels { cpu_states: false, gpu_states: true, energy: Some(ChipPart::Gpu) });
         // Five readings of nothing: the CPU's channel can't count here, and is no longer read.
-        chip.silent = [SILENT_LIMIT, SILENT_LIMIT];
+        chip.energy = HashMap::from([(ChipPart::Cpu, Energy::Silent(SILENT_LIMIT)), (ChipPart::Gpu, Energy::Silent(SILENT_LIMIT))]);
         assert_eq!(chip.wanted(ChipPart::Cpu).energy, None);
         // A GPU at rest counts nothing too, honestly: its channel is always read.
         assert_eq!(chip.wanted(ChipPart::Gpu).energy, Some(ChipPart::Gpu));
         // A channel that has counted once is never given up.
-        chip.counted[0] = true;
+        chip.energy.insert(ChipPart::Cpu, Energy::Counted);
         assert_eq!(chip.wanted(ChipPart::Cpu).energy, Some(ChipPart::Cpu));
     }
 }
