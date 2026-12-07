@@ -128,7 +128,7 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
     available.meter = Some(vec![(r.available.unwrap_or(0.0) * 100.0, crate::ui::theme::palette::GRAY_8)]);
     available.tip = (live && r.available.is_some()).then(|| format!("How much memory macOS says it can hand out without slowing down. Memory pressure is {}", m.pressure.label().to_lowercase()));
     let mut swap = SheetCell::new("Swap", vec![fmt::or_dash(r.swap.map(|s| fmt::bytes_reading(s as u64)))]);
-    swap.tip = (live && r.swap.is_some()).then(|| swap_use(m));
+    swap.tip = (live && r.swap.is_some()).then(|| format!("{} in use, out of {} allocated", exact_bytes(m.swap_used), exact_bytes(m.swap_total)));
     vec![used, available, swap]
 }
 
@@ -179,7 +179,8 @@ fn composition_kinds(m: &MemorySnapshot) -> (Vec<Kind>, Vec<(f64, Color)>) {
 /// The lists of pages the kernel can reclaim, each its size and its share of RAM in its kind's
 /// colour, and in the foot how fast pages are read in from files and written back to them.
 fn lists_card(ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let [read, written] = file_paging(m);
+    let read = page_rate(m, "Read from files", |e| e.pageins, |e| e.pageins, "read");
+    let written = page_rate(m, "Written to files", |e| e.pageouts, |e| e.pageouts, "written");
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         foot_ends(ui, [("memory.read", &read.name, &read.value, Some(&read.tip)), ("memory.written", &written.name, &written.value, Some(&written.tip))], x, y, w);
     };
@@ -240,7 +241,7 @@ fn compressor(m: &MemorySnapshot) -> Vec<Fact> {
     }
     f.push(Fact::new("RAM used", fmt::bytes(m.compressed), format!("Space the compressed memory takes up: {}", pages(m, p.compressor))));
     if p.revision >= 1 && p.compressor > 0 {
-        f.push(Fact::new("Compression ratio", ratio(p.in_compressor as f64, p.compressor as f64), format!("{} compressed into {}", words::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
+        f.push(Fact::new("Compression ratio", format!("{:.2}×", p.in_compressor as f64 / p.compressor as f64), format!("{} compressed into {}", words::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
         f.push(Fact::new("RAM saved", fmt::bytes(m.bytes(p.in_compressor.saturating_sub(p.compressor))), "How much RAM compression frees up"));
     }
     f.push(page_rate(m, "Compressing", |e| e.compressions, |e| e.compressions, "compressed"));
@@ -267,15 +268,6 @@ fn swap(m: &MemorySnapshot) -> Vec<Fact> {
     f
 }
 
-/// Pages read in from files and written back to them, a second: apps' files being loaded, and
-/// what macOS had to drop from the cache coming back.
-fn file_paging(m: &MemorySnapshot) -> [Fact; 2] {
-    [
-        page_rate(m, "Read from files", |e| e.pageins, |e| e.pageins, "read"),
-        page_rate(m, "Written to files", |e| e.pageouts, |e| e.pageouts, "written"),
-    ]
-}
-
 /// A count of pages a second as bytes a second, with the exact pages and the total since
 /// startup on hover, `done` saying what happened to them ("read in").
 fn page_rate(m: &MemorySnapshot, name: &str, rate: fn(&VmEvents<f64>) -> f64, count: fn(&VmEvents<u64>) -> u64, done: &str) -> Fact {
@@ -289,16 +281,6 @@ fn page_rate(m: &MemorySnapshot, name: &str, rate: fn(&VmEvents<f64>) -> f64, co
 /// A count of pages, then what it comes to in bytes, exactly.
 fn pages(m: &MemorySnapshot, n: u64) -> String {
     format!("{} of {} ({})", words::counted(n, "page"), fmt::bytes(m.page_size), exact_bytes(m.bytes(n)))
-}
-
-/// The swap in use out of what is allocated, to the byte.
-fn swap_use(m: &MemorySnapshot) -> String {
-    format!("{} in use, out of {} allocated", exact_bytes(m.swap_used), exact_bytes(m.swap_total))
-}
-
-/// How many times larger `a` is than `b`.
-fn ratio(a: f64, b: f64) -> String {
-    format!("{:.2}×", a / b)
 }
 
 #[cfg(test)]
@@ -358,8 +340,6 @@ mod tests {
         assert_eq!(pages(&m, 140_968), "140,968 pages of 16 KB (2,309,619,712 bytes)");
         assert_eq!(pages(&m, 0), "0 pages of 16 KB (0 bytes)");
         assert_eq!(pages(&m, 1), "1 page of 16 KB (16,384 bytes)");
-        assert_eq!(ratio(2_309_619_712.0, 874_119_168.0), "2.64×");
-        assert_eq!(ratio(1.0, 1.0), "1.00×");
     }
 
     #[test]
@@ -527,16 +507,5 @@ mod tests {
         assert!(!tip(&swap(&m), "App memory in swap").contains("compressed to"));
         m.pages.revision = 1;
         assert!(!names(&swap(&m)).contains(&"App memory in swap"));
-    }
-
-    #[test]
-    fn file_paging_is_pages_read_in_and_written_out_a_second() {
-        let mut m = read();
-        let f = file_paging(&m);
-        assert_eq!(names(&f), ["Read from files", "Written to files"]);
-        assert!(f.iter().all(|r| r.value == "—"), "no rates before a second reading");
-        m.rates = Some(VmEvents { pageins: 1.0, pageouts: 2.0, ..Default::default() });
-        let values: Vec<String> = file_paging(&m).into_iter().map(|r| r.value).collect();
-        assert_eq!(values, ["16 KB/s", "32 KB/s"]);
     }
 }

@@ -37,11 +37,6 @@ fn login_status(state: &SettingsState) -> SMAppServiceStatus {
     s
 }
 
-fn login_enabled(state: &SettingsState) -> bool {
-    let s = login_status(state);
-    s == SMAppServiceStatus::Enabled || s == SMAppServiceStatus::RequiresApproval
-}
-
 fn login_needs_approval(state: &SettingsState) -> bool {
     login_status(state) == SMAppServiceStatus::RequiresApproval
 }
@@ -130,7 +125,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let battery = app.store.snapshot.battery.present;
-    let (enabled, approval) = (login_enabled(&app.page_state.settings), login_needs_approval(&app.page_state.settings));
+    let approval = login_needs_approval(&app.page_state.settings);
+    let enabled = approval || login_status(&app.page_state.settings) == SMAppServiceStatus::Enabled;
     section(ui, "gearshape", "General", None, x, y, w, |r| {
         let flip = action(move |app: &mut App| {
             app.page_state.settings.login_note = set_login(&app.page_state.settings, !enabled);

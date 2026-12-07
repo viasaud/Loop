@@ -24,7 +24,7 @@ use crate::ui::theme::{text, HEALTHY_HUE};
 use std::cell::Cell as Slot;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::models::{GpuSnapshot, GpuStates, SensorGroup, Snapshot};
+use velm_core::models::{GpuSnapshot, GpuStates, SensorGroup};
 use crate::pages::page::{Group, Page, Reads};
 use velm_core::link::PageId;
 
@@ -45,17 +45,13 @@ pub struct Reading {
     pub hottest: Option<f64>,
 }
 
-impl Reading {
-    fn now(s: &Snapshot) -> Reading {
-        let hottest = s.sensors.temperatures.iter().filter(|t| t.group == SensorGroup::Gpu).map(|t| t.celsius).reduce(f64::max);
-        Reading { gpu: s.gpu.clone(), hottest }
-    }
-}
-
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let r = fake::gpu().unwrap_or_else(|| Reading::now(&st.snapshot));
+    let r = fake::gpu().unwrap_or_else(|| Reading {
+        gpu: st.snapshot.gpu.clone(),
+        hottest: st.snapshot.sensors.temperatures.iter().filter(|t| t.group == SensorGroup::Gpu).map(|t| t.celsius).reduce(f64::max),
+    });
     let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = gpu_load_card(app, ui, &r, x, cy, w);

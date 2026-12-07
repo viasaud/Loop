@@ -74,8 +74,9 @@ fn a_moment_on_the_chart_says_when_and_has_no_latency_kept() {
 #[test]
 fn a_direction_with_no_requests_is_idle_and_before_two_readings_unknown() {
     let quiet = IoRates { reads: 0.0, read_queue: 0.0, read_bytes: 0.0, ..rates() };
-    assert_eq!(takes(Some(quiet), Direction::Read), ("Idle".into(), Some("No reads since the previous reading".into())));
-    assert_eq!(takes(None, Direction::Write), ("—".into(), Some("Waiting for the next reading".into())));
+    let reads: fn(&IoRates) -> (f64, f64) = |r| (r.reads, r.read_queue);
+    assert_eq!(takes(Some(quiet), "reads", reads), ("Idle".into(), Some("No reads since the previous reading".into())));
+    assert_eq!(takes(None, "writes", reads), ("—".into(), Some("Waiting for the next reading".into())));
 }
 
 #[test]

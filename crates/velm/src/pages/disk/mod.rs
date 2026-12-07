@@ -182,29 +182,20 @@ fn activity_cells(m: &Moment, top: f64) -> Vec<SheetCell> {
         read.tip = m.rates.filter(|r| r.reads > 0.0).map(|r| format!("{} read requests per second averaging {}", crate::kit::per_second(r.reads), fmt::bytes_f(r.read_bytes / r.reads)));
         write.tip = m.rates.filter(|r| r.writes > 0.0).map(|r| format!("{} write requests per second averaging {}", crate::kit::per_second(r.writes), fmt::bytes_f(r.write_bytes / r.writes)));
     }
-    let took = |label: &str, dir: Direction| {
-        let (value, tip) = if m.live { takes(m.rates, dir) } else { ("—".to_string(), None) };
+    let took = |label: &str, what: &str, of: fn(&IoRates) -> (f64, f64)| {
+        let (value, tip) = if m.live { takes(m.rates, what, of) } else { ("—".to_string(), None) };
         let mut c = SheetCell::new(label, vec![reading(&value)]);
         c.tip = tip;
         c
     };
-    vec![read, write, took("Read latency", Direction::Read), took("Write latency", Direction::Write)]
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Direction {
-    Read,
-    Write,
+    vec![read, write, took("Read latency", "reads", |r| (r.reads, r.read_queue)), took("Write latency", "writes", |r| (r.writes, r.write_queue))]
 }
 
 /// How long one direction's requests took over the last reading, on average, and what that is
-/// made of on hover.
-fn takes(rates: Option<IoRates>, dir: Direction) -> (String, Option<String>) {
+/// made of on hover. `of` picks the direction's requests a second and time queued.
+fn takes(rates: Option<IoRates>, what: &str, of: fn(&IoRates) -> (f64, f64)) -> (String, Option<String>) {
     let Some(r) = rates else { return ("—".into(), Some("Waiting for the next reading".into())) };
-    let (ops, queue, what) = match dir {
-        Direction::Read => (r.reads, r.read_queue, "reads"),
-        Direction::Write => (r.writes, r.write_queue, "writes"),
-    };
+    let (ops, queue) = of(&r);
     if ops <= 0.0 {
         return ("Idle".into(), Some(format!("No {what} since the previous reading")));
     }
@@ -212,7 +203,7 @@ fn takes(rates: Option<IoRates>, dir: Direction) -> (String, Option<String>) {
 }
 
 /// A reading as a cell's figure: its number and its unit, or words alone, set as a number.
-fn reading(text: &str) -> (String, String) {
+pub(super) fn reading(text: &str) -> (String, String) {
     match split_unit(text) {
         (n, _) if n.is_empty() => (text.to_string(), String::new()),
         split => split,
