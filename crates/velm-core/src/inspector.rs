@@ -3,12 +3,11 @@
 use crate::cf::{self, CFTypeRef, DictExt, Value};
 use crate::models::Pid;
 use crate::processes as proc_kit;
-use crate::sys::Date;
-use std::ffi::{c_int, c_void};
+use crate::sys::{self, Date};
+use std::ffi::c_int;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SigningInfo {
-    pub identifier: Option<String>,
     pub team_id: Option<String>,
     pub authority: Option<String>,
     pub is_apple: bool,
@@ -47,12 +46,7 @@ unsafe fn signing_static(code: CFTypeRef) -> Option<SigningInfo> {
         }
         let raw = cf::Owned::new(raw)?;
         let Value::Dict(info) = raw.value() else { return None };
-        let mut r = SigningInfo {
-            identifier: info.str("identifier").map(str::to_owned),
-            team_id: info.str("teamid").map(str::to_owned),
-            ..Default::default()
-        };
-        r.is_signed = r.identifier.is_some();
+        let mut r = SigningInfo { team_id: info.str("teamid").map(str::to_owned), is_signed: info.str("identifier").is_some(), ..Default::default() };
         let key = cf::string("certificates");
         let certs = cf::CFDictionaryGetValue(raw.0, key.0);
         if !certs.is_null() && cf::CFArrayGetCount(certs) > 0 {
@@ -90,14 +84,13 @@ impl ProcessAction {
     /// handed to a new process once the old one exits.
     pub fn is_still_running(pid: Pid, start_time: Date) -> bool {
         let mut b = [0u8; 136];
-        let n = unsafe { proc_kit::proc_pidinfo(pid, 3, 0, b.as_mut_ptr() as *mut c_void, 136) };
+        let n = unsafe { proc_kit::proc_pidinfo(pid, 3, 0, b.as_mut_ptr().cast(), 136) };
         if n != 136 {
             // Not ours to look at: it exists if a null signal reaches it or is refused.
             return unsafe { libc::kill(pid, 0) } == 0 || crate::sys::errno() == libc::EPERM;
         }
-        let sec = u64::from_ne_bytes(b[120..128].try_into().unwrap());
-        let usec = u64::from_ne_bytes(b[128..136].try_into().unwrap());
-        let start = sec as f64 + usec as f64 / 1_000_000.0;
+        let (sec, usec) = (sys::rd::<8>(&b, 120), sys::rd::<8>(&b, 128));
+        let start = u64::from_ne_bytes(sec) as f64 + u64::from_ne_bytes(usec) as f64 / 1_000_000.0;
         (start - start_time).abs() < 0.01
     }
 

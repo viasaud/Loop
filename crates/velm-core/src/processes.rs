@@ -54,10 +54,8 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_ne_bytes(sys::rd(b, at))
 }
 fn cstr_at(b: &[u8], at: usize, max: usize) -> String {
-    let end = (at + max).min(b.len());
-    let s = &b[at..end];
-    let len = s.iter().position(|&c| c == 0).unwrap_or(s.len());
-    String::from_utf8_lossy(&s[..len]).into_owned()
+    let field = b.get(at..(at + max).min(b.len())).unwrap_or_default();
+    String::from_utf8_lossy(field.split(|&c| c == 0).next().unwrap_or_default()).into_owned()
 }
 
 /// One row of the kernel's process table.
@@ -100,17 +98,21 @@ pub fn timebase() -> f64 {
     })
 }
 
+/// What a `proc_*` call writes for a process into a buffer of `size` bytes, as text; empty when it
+/// has gone.
+fn proc_text(pid: Pid, size: u32, query: unsafe extern "C" fn(c_int, *mut c_void, u32) -> c_int) -> String {
+    let mut buf = vec![0u8; usize::try_from(size).unwrap_or(0)];
+    let n = unsafe { query(pid, buf.as_mut_ptr().cast(), size) };
+    String::from_utf8_lossy(buf.get(..usize::try_from(n).unwrap_or(0)).unwrap_or_default()).into_owned()
+}
+
 pub fn path(pid: Pid) -> String {
-    let mut buf = vec![0u8; 1024 * 4];
-    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
-    if n > 0 { String::from_utf8_lossy(&buf[..n as usize]).into_owned() } else { String::new() }
+    proc_text(pid, 4096, proc_pidpath)
 }
 
 /// A process's short name, from the kernel. Empty when it has gone.
 pub fn name(pid: Pid) -> String {
-    let mut buf = vec![0u8; 16 * 2 + 1];
-    let n = unsafe { proc_name(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
-    if n > 0 { String::from_utf8_lossy(&buf[..n as usize]).into_owned() } else { String::new() }
+    proc_text(pid, 33, proc_name)
 }
 
 /// The parts of `rusage_info_v6` Velm reads.
@@ -126,7 +128,7 @@ pub struct Rusage {
 
 pub fn rusage(pid: Pid) -> Option<Rusage> {
     let mut b = [0u8; RUSAGE_V6_SIZE];
-    if unsafe { proc_pid_rusage(pid, 6, b.as_mut_ptr() as *mut c_void) } != 0 {
+    if unsafe { proc_pid_rusage(pid, 6, b.as_mut_ptr().cast()) } != 0 {
         return None;
     }
     Some(Rusage {
@@ -146,60 +148,24 @@ pub fn responsible(pid: Pid) -> Pid {
 
 pub fn working_directory(pid: Pid) -> Option<String> {
     let mut b = vec![0u8; 2352];
-    let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr() as *mut c_void, b.len() as c_int) };
-    if n != b.len() as c_int {
-        return None;
-    }
-    let p = cstr_at(&b, 152, 1024);
-    if p.is_empty() { None } else { Some(p) }
+    let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr().cast(), c_int::try_from(b.len()).ok()?) };
+    (usize::try_from(n) == Ok(b.len())).then(|| cstr_at(&b, 152, 1024)).filter(|p| !p.is_empty())
 }
 
 /// A process's arguments. macOS hands back the arguments and the environment in one block;
 /// only the arguments are decoded, and the rest is discarded with the buffer.
 pub fn arguments(pid: Pid) -> Vec<String> {
     let mut mib = [libc::CTL_KERN, 49 /* KERN_PROCARGS2 */, pid];
-    let Some(buffer) = sysctl::mib_bytes(&mut mib, 0) else { return Vec::new() };
-    parse_procargs(&buffer)
+    sysctl::mib_bytes(&mut mib, 0).map_or_else(Vec::new, |buffer| parse_procargs(&buffer))
 }
 
+/// The arguments in a `KERN_PROCARGS2` block: the argument count, the executable's path and its
+/// padding, then each argument up to the count.
 pub fn parse_procargs(buffer: &[u8]) -> Vec<String> {
-    let size = buffer.len();
-    if size <= 4 {
-        return Vec::new();
-    }
-    let argc = i32_at(buffer, 0).max(0) as usize;
-    let mut i = 4;
-    // Skip the executable path and the NUL padding that follows it.
-    while i < size && buffer[i] != 0 {
-        i += 1;
-    }
-    while i < size && buffer[i] == 0 {
-        i += 1;
-    }
-    let mut args = Vec::new();
-    while i < size && args.len() < argc {
-        let start = i;
-        while i < size && buffer[i] != 0 {
-            i += 1;
-        }
-        args.push(String::from_utf8_lossy(&buffer[start..i]).into_owned());
-        i += 1;
-    }
-    args
-}
-
-/// (descriptor, type) for each open file descriptor.
-pub fn file_descriptors(pid: Pid) -> Vec<(i32, u32)> {
-    let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
-    if size <= 0 {
-        return Vec::new();
-    }
-    let mut b = vec![0u8; size as usize + 8 * 8];
-    let used = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, b.as_mut_ptr() as *mut c_void, b.len() as c_int) };
-    if used <= 0 {
-        return Vec::new();
-    }
-    (0..used as usize / 8).map(|i| (i32_at(&b, i * 8), u32_at(&b, i * 8 + 4))).collect()
+    let [a, b, c, d, rest @ ..] = buffer else { return Vec::new() };
+    let argc = usize::try_from(i32::from_ne_bytes([*a, *b, *c, *d])).unwrap_or(0);
+    let fields = rest.strip_suffix(&[0]).unwrap_or(rest).split(|&b| b == 0).skip(1).skip_while(|f| f.is_empty());
+    fields.take(argc).map(|f| String::from_utf8_lossy(f).into_owned()).collect()
 }
 
 /// A TCP socket a process is listening on.
@@ -215,44 +181,37 @@ pub struct ListeningSocket {
 
 /// TCP sockets this process is listening on.
 pub fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
+    const SIZE: usize = 792;
+    let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    let mut fds = vec![0u8; usize::try_from(size).unwrap_or(0) + 64];
+    let used = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), c_int::try_from(fds.len()).unwrap_or(0)) };
     let mut result = Vec::new();
-    for (fd, kind) in file_descriptors(pid) {
-        if kind != PROX_FDTYPE_SOCKET {
+    for fd in fds.chunks_exact(8).take(usize::try_from(used).unwrap_or(0) / 8).filter(|f| u32_at(f, 4) == PROX_FDTYPE_SOCKET) {
+        let mut b = [0u8; SIZE];
+        let n = unsafe { proc_pidfdinfo(pid, i32_at(fd, 0), PROC_PIDFDSOCKETINFO, b.as_mut_ptr().cast(), 792) };
+        let port = u16::from_be_bytes([b[268], b[269]]);
+        if n != 792 || i32_at(&b, 256) != SOCKINFO_TCP || i32_at(&b, 344) != TSI_S_LISTEN || port == 0 {
             continue;
         }
-        let mut b = vec![0u8; 792];
-        let n = unsafe { proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, b.as_mut_ptr() as *mut c_void, 792) };
-        if n != 792 || i32_at(&b, 256) != SOCKINFO_TCP || i32_at(&b, 344) != TSI_S_LISTEN {
-            continue;
-        }
-        let port = u16::from_be((i32_at(&b, 268) as u32 & 0xffff) as u16);
-        if port == 0 {
-            continue;
-        }
-        let vflag = b[288];
-        let is_v6 = vflag & INI_IPV6 != 0 && vflag & INI_IPV4 == 0;
-        let local_only = if is_v6 { is_loopback_v6(&b[312..328]) } else { is_loopback_v4(u32_at(&b, 324)) };
-        let address = if is_v6 { address_v6(&b[312..328]) } else { address_v4(&b[324..328]) };
-        result.push(ListeningSocket { port, local_only, ipv6: is_v6, address });
+        let ipv6 = b[288] & INI_IPV6 != 0 && b[288] & INI_IPV4 == 0;
+        let (local_only, address) = if ipv6 {
+            (is_loopback_v6(&b[312..328]), address_v6(&b[312..328]))
+        } else {
+            (is_loopback_v4(u32_at(&b, 324)), address_v4(&b[324..328]))
+        };
+        result.push(ListeningSocket { port, local_only, ipv6, address });
     }
     result
 }
 
 /// An IPv4 address in network byte order, or `*` for INADDR_ANY.
 pub fn address_v4(bytes: &[u8]) -> String {
-    if bytes.len() != 4 || bytes.iter().all(|&b| b == 0) {
-        return "*".into();
-    }
-    std::net::Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]).to_string()
+    <[u8; 4]>::try_from(bytes).map(std::net::Ipv4Addr::from).ok().filter(|ip| !ip.is_unspecified()).map_or_else(|| "*".into(), |ip| ip.to_string())
 }
 
 /// An IPv6 address in brackets, or `*` for in6addr_any. A mapped IPv4 address is written as IPv4.
 pub fn address_v6(bytes: &[u8]) -> String {
-    let Ok(octets) = <[u8; 16]>::try_from(bytes) else { return "*".into() };
-    if octets.iter().all(|&b| b == 0) {
-        return "*".into();
-    }
-    let ip = std::net::Ipv6Addr::from(octets);
+    let Some(ip) = <[u8; 16]>::try_from(bytes).map(std::net::Ipv6Addr::from).ok().filter(|ip| !ip.is_unspecified()) else { return "*".into() };
     ip.to_ipv4_mapped().map_or_else(|| format!("[{ip}]"), |v4| v4.to_string())
 }
 
@@ -264,24 +223,18 @@ pub fn is_loopback_v4(address: u32) -> bool {
 
 /// True for `::1`, and for an IPv4 loopback address written as IPv6 (`::ffff:127.x.x.x`).
 pub fn is_loopback_v6(bytes: &[u8]) -> bool {
-    if bytes.len() != 16 {
-        return false;
-    }
-    if bytes[..15].iter().all(|&b| b == 0) && bytes[15] == 1 {
-        return true;
-    }
-    bytes[..10].iter().all(|&b| b == 0) && bytes[10] == 0xff && bytes[11] == 0xff && bytes[12] == 127
+    <[u8; 16]>::try_from(bytes).map(std::net::Ipv6Addr::from).is_ok_and(|ip| ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()))
 }
 
 pub fn user_name(uid: Uid) -> String {
     static NAMES: OnceLock<Mutex<HashMap<Uid, String>>> = OnceLock::new();
-    let mut names = NAMES.get_or_init(Default::default).lock().unwrap();
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     names.entry(uid).or_insert_with(|| sys::user_name(uid)).clone()
 }
 
 /// The outermost `.app` bundle that contains an executable, if any.
 pub fn bundle_path(executable: &str) -> Option<String> {
-    executable.find(".app/").map(|i| format!("{}.app", &executable[..i]))
+    executable.split_once(".app/").map(|(head, _)| format!("{head}.app"))
 }
 
 pub fn last_component(path: &str) -> &str {
@@ -292,65 +245,55 @@ pub fn last_component(path: &str) -> &str {
     trimmed.rsplit('/').next().unwrap_or(trimmed)
 }
 
-pub fn deleting_last_component(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rfind('/') {
-        Some(0) => "/".into(),
-        Some(i) => trimmed[..i].into(),
-        None => String::new(),
+fn deleting_last_component(path: &str) -> &str {
+    match path.trim_end_matches('/').rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((head, _)) => head,
+        None => "",
     }
 }
 
 pub fn deleting_extension(name: &str) -> &str {
-    match name.rfind('.') {
-        Some(i) if i > 0 => &name[..i],
-        _ => name,
-    }
+    name.rsplit_once('.').filter(|(head, _)| !head.is_empty()).map_or(name, |(head, _)| head)
 }
 
 /// The name to show for an executable. Tools installed as `…/claude/versions/2.1.332` are
 /// named after the tool, not the version number that happens to be the file name.
 pub fn display_name(path: &str) -> String {
-    let base = last_component(path).to_string();
-    let looks_like_version =
-        |t: &str| t.chars().next().is_some_and(char::is_numeric) && t.chars().all(|c| c.is_numeric() || c == '.');
+    let base = last_component(path);
+    let looks_like_version = |t: &str| t.starts_with(char::is_numeric) && t.chars().all(|c| c.is_numeric() || c == '.');
     // Helpers named by bundle identifier ("com.apple.quicklook.ThumbnailsAgent") read better by
     // their last part.
     let parts: Vec<&str> = base.split('.').filter(|p| !p.is_empty()).collect();
-    if parts.len() >= 3 && ["com", "org", "net", "io", "app", "dev"].contains(&parts[0].to_lowercase().as_str()) {
-        let last = parts[parts.len() - 1];
-        if last.chars().next().is_some_and(char::is_alphabetic) && last.chars().count() > 2 {
-            return last.to_string();
+    if let [first, _, .., last] = parts.as_slice()
+        && ["com", "org", "net", "io", "app", "dev"].contains(&first.to_lowercase().as_str())
+        && last.starts_with(char::is_alphabetic)
+        && last.chars().count() > 2
+    {
+        return (*last).to_string();
+    }
+    if looks_like_version(base) {
+        let mut directory = deleting_last_component(path);
+        for _ in 0..5 {
+            let name = last_component(directory);
+            if name.is_empty() || name == "/" {
+                break;
+            }
+            if !looks_like_version(name) && !["versions", "bin", "releases"].contains(&name.to_lowercase().as_str()) {
+                return name.to_string();
+            }
+            directory = deleting_last_component(directory);
         }
     }
-    if !looks_like_version(&base) {
-        return base;
-    }
-    let mut directory = deleting_last_component(path);
-    for _ in 0..5 {
-        let name = last_component(&directory).to_string();
-        if name.is_empty() || name == "/" {
-            break;
-        }
-        if !looks_like_version(&name) && !["versions", "bin", "releases"].contains(&name.to_lowercase().as_str()) {
-            return name;
-        }
-        directory = deleting_last_component(&directory);
-    }
-    base
+    base.to_string()
 }
 
 pub fn is_system_path(path: &str) -> bool {
-    if path.is_empty() {
-        return true;
-    }
     // Apple's own apps live under /System too, but they are apps a person launches.
-    for keep in ["/System/Applications/", "/System/Volumes/Preboot/Cryptexes/App/", "/System/Library/CoreServices/Finder.app/"] {
-        if path.starts_with(keep) {
-            return false;
-        }
-    }
-    ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/", "/usr/bin/"].iter().any(|p| path.starts_with(p))
+    let under = |dirs: &[&str]| dirs.iter().any(|d| path.starts_with(d));
+    path.is_empty()
+        || (!under(&["/System/Applications/", "/System/Volumes/Preboot/Cryptexes/App/", "/System/Library/CoreServices/Finder.app/"])
+            && under(&["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/", "/usr/bin/"]))
 }
 
 // MARK: - Sampler
@@ -599,84 +542,39 @@ fn run_ps() -> Vec<(Pid, f64, u64)> {
 }
 
 pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
-    let f: Vec<&str> = line.split_whitespace().collect();
-    if f.len() < 3 {
-        return None;
-    }
-    let pid: Pid = f[0].parse().ok()?;
-    let rss: u64 = f[2].parse().ok()?;
-    Some((pid, parse_cpu_time(f[1])?, rss * 1024))
+    let mut f = line.split_whitespace();
+    let (pid, time, rss) = (f.next()?, f.next()?, f.next()?);
+    Some((pid.parse().ok()?, parse_cpu_time(time)?, rss.parse::<u64>().ok()? * 1024))
 }
 
 /// Parses `ps` cumulative CPU time: `MM:SS.ss`, `HH:MM:SS.ss` or `D-HH:MM:SS.ss`.
 pub fn parse_cpu_time(text: &str) -> Option<f64> {
-    let (days, rest) = match text.find('-') {
-        Some(i) => (text[..i].parse::<f64>().ok()?, &text[i + 1..]),
+    let (days, rest) = match text.split_once('-') {
+        Some((days, rest)) => (days.parse::<f64>().ok()?, rest),
         None => (0.0, text),
     };
-    let parts: Vec<&str> = rest.split(':').filter(|p| !p.is_empty()).collect();
-    if parts.is_empty() || parts.len() > 3 {
-        return None;
-    }
-    let mut seconds = 0.0;
-    for p in parts {
-        seconds = seconds * 60.0 + p.parse::<f64>().ok()?;
-    }
-    Some(days * 86400.0 + seconds)
+    let (seconds, parts) = rest.split(':').filter(|p| !p.is_empty()).try_fold((0.0, 0), |(s, n), p| Some((s * 60.0 + p.parse::<f64>().ok()?, n + 1)))?;
+    (1..=3).contains(&parts).then_some(days * 86400.0 + seconds)
 }
 
 /// Rolls helper processes up into the app that is responsible for them.
 pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
-    let mut index_by_pid: FastMap<Pid, usize> = fasthash::map_with_capacity(processes.len());
-    index_by_pid.extend(processes.iter().enumerate().map(|(i, p)| (p.pid, i)));
-    // Where each group is: by the process that leads it, so the path is taken apart once per
-    // leader rather than once per process, and by its key, for an app that has several leaders.
-    let mut slot_by_leader: FastMap<Pid, usize> = fasthash::map_with_capacity(processes.len());
+    let by_pid: FastMap<Pid, &ProcessSample> = processes.iter().map(|p| (p.pid, p)).collect();
     let mut slot_by_key: FastMap<String, usize> = fasthash::map_with_capacity(processes.len() / 2);
     let mut groups: Vec<AppGroup> = Vec::new();
     for process in processes {
-        let leader_index = index_by_pid.get(&process.responsible_pid).copied();
-        let leader_pid = if leader_index.is_none() { process.pid } else { process.responsible_pid };
-        let slot = if let Some(&s) = slot_by_leader.get(&leader_pid) { s } else {
-            let leader = leader_index.map_or(process, |i| &processes[i]);
-            let bundle = bundle_path(&leader.path);
-            let key = bundle.clone().unwrap_or_else(|| {
-                if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() }
-            });
-            let s = if let Some(&s) = slot_by_key.get(&key) { s } else {
-                let name = bundle.as_ref().map_or_else(|| leader.name.clone(), |b| deleting_extension(last_component(b)).to_string());
-                let s = groups.len();
-                slot_by_key.insert(key.clone(), s);
-                groups.push(AppGroup {
-                    id: key,
-                    name,
-                    bundle_path: bundle,
-                    leader_pid: leader.pid,
-                    pids: Vec::new(),
-                    cpu: 0.0,
-                    memory: 0,
-                    power: 0.0,
-                    energy_nj: 0,
-                    disk_rate: 0.0,
-                    net_in_rate: 0.0,
-                    net_out_rate: 0.0,
-                    is_system: leader.is_system,
-                    is_suspended: false,
-                    start_time: leader.start_time,
-                    measured_count: 0,
-                    gpu: 0.0,
-                });
-                s
-            };
-            slot_by_leader.insert(leader_pid, s);
-            s
-        };
-        let g = &mut groups[slot];
+        let leader = by_pid.get(&process.responsible_pid).copied().unwrap_or(process);
+        let bundle = bundle_path(&leader.path);
+        let key = bundle.clone().unwrap_or_else(|| if leader.path.is_empty() { format!("pid:{}", leader.pid) } else { leader.path.clone() });
+        let slot = *slot_by_key.entry(key.clone()).or_insert_with(|| {
+            let name = bundle.as_deref().map_or_else(|| leader.name.clone(), |b| deleting_extension(last_component(b)).to_string());
+            groups.push(AppGroup { id: key, name, bundle_path: bundle, leader_pid: leader.pid, is_system: leader.is_system, start_time: leader.start_time, ..Default::default() });
+            groups.len() - 1
+        });
+        let Some(g) = groups.get_mut(slot) else { continue };
         g.pids.push(process.pid);
         // Suspended as soon as any of its processes is: that is what Resume has to undo.
-        if process.is_suspended {
-            g.is_suspended = true;
-        }
+        g.is_suspended |= process.is_suspended;
         if !process.is_restricted {
             g.measured_count += 1;
             g.energy_nj += process.energy_nj;
@@ -688,7 +586,7 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
         g.net_in_rate += process.net_in_rate;
         g.net_out_rate += process.net_out_rate;
         g.gpu = (g.gpu + process.gpu).min(100.0);
-        if process.pid == leader_pid && process.start_time < g.start_time {
+        if process.pid == leader.pid && process.start_time < g.start_time {
             g.start_time = process.start_time;
         }
     }

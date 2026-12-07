@@ -462,8 +462,8 @@ impl IoCounters {
     pub fn since(&self, earlier: &IoCounters) -> Option<IoCounters> {
         let (now, then) = (self.fields(), earlier.fields());
         let mut out = [0; 10];
-        for i in 0..10 {
-            out[i] = now[i].checked_sub(then[i])?;
+        for ((o, n), t) in out.iter_mut().zip(now).zip(then) {
+            *o = n.checked_sub(t)?;
         }
         Some(IoCounters::from_fields(out))
     }
@@ -696,7 +696,7 @@ pub struct Adapter {
 
 // MARK: - Sensors
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SensorGroup {
     Cpu,
     Gpu,
@@ -889,7 +889,7 @@ impl SensorSnapshot {
 
 // MARK: - Processes
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct ProcessSample {
     pub pid: Pid,
     pub ppid: Pid,
@@ -922,32 +922,11 @@ pub struct ProcessSample {
 impl ProcessSample {
     /// A sample with every figure at zero, for building test data.
     pub fn blank(pid: Pid, name: &str, path: &str) -> ProcessSample {
-        ProcessSample {
-            pid,
-            ppid: 1,
-            responsible_pid: pid,
-            uid: 501,
-            user: String::new(),
-            name: name.into(),
-            path: path.into(),
-            start_time: DISTANT_PAST,
-            cpu: 0.0,
-            memory: 0,
-            disk_read_rate: 0.0,
-            disk_write_rate: 0.0,
-            power: 0.0,
-            energy_nj: 0,
-            net_in_rate: 0.0,
-            net_out_rate: 0.0,
-            is_suspended: false,
-            is_restricted: false,
-            is_system: false,
-            gpu: 0.0,
-        }
+        ProcessSample { pid, ppid: 1, responsible_pid: pid, uid: 501, name: name.into(), path: path.into(), start_time: DISTANT_PAST, ..Default::default() }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct AppGroup {
     pub id: String,
     pub name: String,

@@ -6,7 +6,8 @@ use crate::cf::{self, CFTypeRef, Value};
 use crate::models::{FanReading, PortReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalLevel, ThermalPressure};
 use crate::sys::{self, ioreg, Date, DISTANT_PAST};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState as State};
 use std::ffi::{c_char, c_void};
 
 // These symbols live in IOKit but are not in the public headers.
@@ -43,6 +44,8 @@ const FEATURE_REPORT: u32 = 2;
 /// next reloaded. Asking costs a round trip to the kernel, and a third of the services (power
 /// stages, on Apple silicon) never answer with a temperature.
 const MISS_LIMIT: u32 = 3;
+/// How often the sensors outside the chip are read while the Sensors page is closed.
+pub const REST_INTERVAL: f64 = 60.0;
 
 /// A sensor's last reading and how many readings in a row it has missed.
 #[derive(Default)]
@@ -54,40 +57,21 @@ struct Last {
 
 impl Last {
     fn record(&mut self, value: Option<f64>) {
-        self.celsius = value.filter(|v| plausible(*v));
+        self.celsius = value.filter(|&v| plausible(v));
         self.misses = if self.celsius.is_some() { 0 } else { self.misses + 1 };
     }
 }
 
+/// A HID temperature service. Its label is `describe`'s name until `sensor_labels` tells it
+/// apart from the services that share it.
 struct Service {
-    /// The name it is shown under, one of its own: services that share a vendor name are told
-    /// apart by the SMC key they carry, or by which power manager they hang off.
     label: String,
-    /// What `describe` makes of its name: whether it is read when only the chip is asked for.
     group: SensorGroup,
     /// Its vendor name, and the SMC key it carries, as a person would check them.
     raw: String,
     key: String,
-    service: cf::Owned,
+    handle: cf::Owned,
     last: Last,
-}
-
-/// A HID temperature service as found, before it is named.
-struct Found {
-    registry: u64,
-    raw: String,
-    /// The SMC key the service carries as its `LocationID` ("TP6b"), when it has one.
-    key: String,
-    name: String,
-    group: SensorGroup,
-    service: cf::Owned,
-}
-
-/// Names each found service so no two share a name, in registry order (see `sensor_labels`).
-fn label_services(found: Vec<Found>) -> Vec<Service> {
-    let names: Vec<(&str, &str, &str)> = found.iter().map(|f| (f.raw.as_str(), f.name.as_str(), f.key.as_str())).collect();
-    let labels = sensor_labels(&names);
-    found.into_iter().zip(labels).map(|(f, label)| Service { label, group: f.group, raw: f.raw, key: f.key, service: f.service, last: Last::default() }).collect()
 }
 
 /// The name each HID service is shown under, given each one's vendor name, `describe`'s name
@@ -108,10 +92,11 @@ pub fn sensor_labels(found: &[(&str, &str, &str)]) -> Vec<String> {
             if same_name > 1 && same_key < same_name && !key.is_empty() {
                 label = format!("{label} {key}");
             }
-            if same_key > 1 {
-                label = if raw.starts_with("PMU") { format!("{label} · PMU {nth}") } else { format!("{label} ({nth})") };
+            match (same_key > 1, raw.starts_with("PMU")) {
+                (false, _) => label,
+                (true, true) => format!("{label} · PMU {nth}"),
+                (true, false) => format!("{label} ({nth})"),
             }
-            label
         })
         .collect()
 }
@@ -132,9 +117,6 @@ pub enum SensorScope {
     All,
 }
 
-/// How often the sensors outside the chip are read while the Sensors page is closed.
-pub const REST_INTERVAL: f64 = 60.0;
-
 impl SensorScope {
     pub fn reads(self, group: SensorGroup) -> bool {
         self == SensorScope::All || group.is_chip() || group == SensorGroup::Battery
@@ -149,12 +131,20 @@ struct SmcTemperature {
     last: Last,
 }
 
+/// The thermal pressure notification: registered the first time it is read.
+enum Pressure {
+    Unregistered,
+    Unavailable,
+    Token(i32),
+}
+
 pub struct SensorSampler {
     client: Option<cf::Owned>,
     services: Vec<Service>,
     services_loaded: Date,
     smc: Option<Smc>,
-    fan_count: Option<usize>,
+    /// The SMC's `FNum`, read once.
+    fan_count: Option<f64>,
     fan_limits: HashMap<usize, (f64, f64)>,
     /// The SMC's temperature keys, found by walking its key list once. That takes most of a
     /// second, so it is done on a thread of its own and picked up when it is ready.
@@ -172,13 +162,12 @@ pub struct SensorSampler {
     cached_scope: SensorScope,
     /// When every sensor was last read.
     rest_refreshed: Date,
-    /// The thermal pressure notification's token, once registered; None when it can't be.
-    pressure: Option<Option<i32>>,
+    pressure: Pressure,
 }
 
 impl Drop for SensorSampler {
     fn drop(&mut self) {
-        if let Some(Some(token)) = self.pressure {
+        if let Pressure::Token(token) = self.pressure {
             unsafe { notify_cancel(token) };
         }
     }
@@ -203,25 +192,15 @@ unsafe fn set_usage(dict: *mut c_void, page: i64, usage: i64) {
     }
 }
 
-/// A matching dictionary for HID services by usage page and usage, owned.
-fn usage_matching(page: i64, usage: i64) -> cf::Owned {
-    unsafe {
-        let d = cf::CFDictionaryCreateMutable(
-            cf::kCFAllocatorDefault,
-            0,
-            &cf::kCFTypeDictionaryKeyCallBacks as *const c_void,
-            &cf::kCFTypeDictionaryValueCallBacks as *const c_void,
-        );
-        set_usage(d, page, usage);
-        cf::Owned(d as CFTypeRef)
-    }
-}
-
 /// An event-system client that sees only the HID services of one usage.
 fn hid_client(page: i64, usage: i64) -> Option<cf::Owned> {
     let client = cf::Owned::new(unsafe { IOHIDEventSystemClientCreate(cf::kCFAllocatorDefault) })?;
-    let matching = usage_matching(page, usage);
-    unsafe { IOHIDEventSystemClientSetMatching(client.0, matching.0) };
+    unsafe {
+        let matching = cf::CFDictionaryCreateMutable(cf::kCFAllocatorDefault, 0, &raw const cf::kCFTypeDictionaryKeyCallBacks, &raw const cf::kCFTypeDictionaryValueCallBacks);
+        set_usage(matching, page, usage);
+        let matching = cf::Owned(matching.cast_const());
+        IOHIDEventSystemClientSetMatching(client.0, matching.0);
+    }
     Some(client)
 }
 
@@ -238,29 +217,22 @@ fn first_service(client: &cf::Owned) -> Option<cf::Owned> {
     }
 }
 
-/// The hinge's angle sensor, opened. MacBooks from 2019 on have one; it reports through a
-/// feature report and needs no permission.
-fn open_lid_sensor() -> Option<cf::Owned> {
-    unsafe {
-        let matching = sys::IOServiceMatching(c"IOHIDDevice".as_ptr());
-        if matching.is_null() {
-            return None;
-        }
-        set_usage(matching, 0x20, 0x8a);
-        let service = ioreg::first_match(matching)?;
-        let device = cf::Owned::new(IOHIDDeviceCreate(cf::kCFAllocatorDefault, service));
-        ioreg::release(service);
-        let device = device?;
-        if IOHIDDeviceOpen(device.0, 0) != 0 {
-            return None;
-        }
-        Some(device)
-    }
-}
-
 impl SensorSampler {
     pub fn new() -> SensorSampler {
         let light_client = hid_client(0xff00, 4);
+        // The hinge's angle sensor, which MacBooks from 2019 on have: it reports through a
+        // feature report and needs no permission.
+        let lid = unsafe {
+            let matching = sys::IOServiceMatching(c"IOHIDDevice".as_ptr());
+            if !matching.is_null() {
+                set_usage(matching, 0x20, 0x8a);
+            }
+            ioreg::first_match(matching).and_then(|service| {
+                let device = cf::Owned::new(IOHIDDeviceCreate(cf::kCFAllocatorDefault, service));
+                ioreg::release(service);
+                device.filter(|d| IOHIDDeviceOpen(d.0, 0) == 0)
+            })
+        };
         SensorSampler {
             client: hid_client(0xff00, 5),
             services: Vec::new(),
@@ -274,12 +246,12 @@ impl SensorSampler {
             port_ids: None,
             light: light_client.as_ref().and_then(first_service),
             light_client,
-            lid: open_lid_sensor(),
+            lid,
             cached: SensorSnapshot::default(),
             refreshed: DISTANT_PAST,
             cached_scope: SensorScope::Chip,
             rest_refreshed: DISTANT_PAST,
-            pressure: None,
+            pressure: Pressure::Unregistered,
         }
     }
 
@@ -297,21 +269,26 @@ impl SensorSampler {
         }
         self.refreshed = now;
         self.cached_scope = scope;
-        let read = if scope == SensorScope::All || due(now, self.rest_refreshed, REST_INTERVAL) { SensorScope::All } else { SensorScope::Chip };
-        if read == SensorScope::All {
+        let all = scope == SensorScope::All || due(now, self.rest_refreshed, REST_INTERVAL);
+        let read = if all { SensorScope::All } else { SensorScope::Chip };
+        if all {
             self.rest_refreshed = now;
         }
         let mut temperatures = self.read_temperatures(now, read);
         temperatures.extend(self.read_smc_temperatures(now, smc_interval, read));
         drop_mirrors(&mut temperatures);
-        temperatures.sort_by(|a, b| group_index(a.group).cmp(&group_index(b.group)).then_with(|| reading_order(a, b)));
+        temperatures.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| reading_order(a, b)));
         let previous = std::mem::take(&mut self.cached);
-        let all = read == SensorScope::All;
         let (ambient_lux, light_kelvin) = if all { self.read_light() } else { (previous.ambient_lux, previous.light_kelvin) };
         let snapshot = SensorSnapshot {
             temperatures,
             fans: self.read_fans(),
-            thermal: thermal_state(),
+            thermal: match NSProcessInfo::processInfo().thermalState() {
+                State::Fair => ThermalLevel::Fair,
+                State::Serious => ThermalLevel::Serious,
+                State::Critical => ThermalLevel::Critical,
+                _ => ThermalLevel::Nominal,
+            },
             pressure: self.read_pressure(),
             ports: if all { self.read_ports() } else { previous.ports },
             lid_angle: if all { self.read_lid() } else { previous.lid_angle },
@@ -337,33 +314,38 @@ impl SensorSampler {
         let Some(client) = &self.client else { return Vec::new() };
         if self.services.is_empty() || due(now, self.services_loaded, 300.0) {
             self.services_loaded = now;
-            self.services = label_services(find_services(client));
+            self.services = find_services(client);
+            let triples: Vec<_> = self.services.iter().map(|s| (s.raw.as_str(), s.label.as_str(), s.key.as_str())).collect();
+            let labels = sensor_labels(&triples);
+            for (s, label) in self.services.iter_mut().zip(labels) {
+                s.label = label;
+            }
         }
-
         // A Mac whose sensors don't say which are the chip's has every one read.
         let scope = if self.services.iter().any(|s| s.group.is_chip()) { scope } else { SensorScope::All };
         let mut readings = Vec::new();
         for s in self.services.iter_mut().filter(|s| s.last.misses < MISS_LIMIT) {
             if scope.reads(s.group) {
-                let event = cf::Owned::new(unsafe { IOHIDServiceClientCopyEvent(s.service.0, TEMPERATURE_EVENT, 0, 0) });
-                let value = event.map(|e| unsafe { IOHIDEventGetFloatValue(e.0, TEMPERATURE_FIELD) });
-                s.last.record(value);
+                let event = cf::Owned::new(unsafe { IOHIDServiceClientCopyEvent(s.handle.0, TEMPERATURE_EVENT, 0, 0) });
+                s.last.record(event.map(|e| unsafe { IOHIDEventGetFloatValue(e.0, TEMPERATURE_FIELD) }));
             }
-            let Some(celsius) = s.last.celsius else { continue };
-            readings.push(TemperatureReading { key: s.key.clone(), vendor: Some(s.raw.clone()), ..TemperatureReading::new(s.label.clone(), s.group, celsius) });
+            if let Some(celsius) = s.last.celsius {
+                readings.push(TemperatureReading { key: s.key.clone(), vendor: Some(s.raw.clone()), ..TemperatureReading::new(s.label.clone(), s.group, celsius) });
+            }
         }
         readings
     }
 
     /// The thermal pressure level, registering for it the first time.
     fn read_pressure(&mut self) -> Option<ThermalPressure> {
-        let token = (*self.pressure.get_or_insert_with(|| {
+        if matches!(self.pressure, Pressure::Unregistered) {
             let mut token = -1;
-            let ok = unsafe { notify_register_check(c"com.apple.system.thermalpressurelevel".as_ptr(), &mut token) };
-            (ok == 0).then_some(token)
-        }))?;
+            let ok = unsafe { notify_register_check(c"com.apple.system.thermalpressurelevel".as_ptr(), &raw mut token) };
+            self.pressure = if ok == 0 { Pressure::Token(token) } else { Pressure::Unavailable };
+        }
+        let Pressure::Token(token) = self.pressure else { return None };
         let mut state = 0u64;
-        if unsafe { notify_get_state(token, &mut state) } != 0 {
+        if unsafe { notify_get_state(token, &raw mut state) } != 0 {
             return None;
         }
         ThermalPressure::from_level(state)
@@ -371,22 +353,16 @@ impl SensorSampler {
 
     fn read_fans(&mut self) -> Vec<FanReading> {
         let Some(smc) = self.smc.as_mut() else { return Vec::new() };
-        if self.fan_count.is_none() {
-            self.fan_count = Some(smc.read_number("FNum").unwrap_or(0.0).max(0.0) as usize);
-        }
-        let count = self.fan_count.unwrap_or(0);
+        let count = *self.fan_count.get_or_insert_with(|| smc.read_number("FNum").unwrap_or(0.0));
         let mut fans = Vec::new();
-        for index in 0..count.min(8) {
+        for index in (0..8u8).take_while(|&i| f64::from(i) < count).map(usize::from) {
             let Some(rpm) = smc.read_number(&format!("F{index}Ac")) else { continue };
-            self.fan_limits.entry(index).or_insert_with(|| {
-                let low = smc.read_number(&format!("F{index}Mn")).unwrap_or(0.0);
-                let high = smc.read_number(&format!("F{index}Mx")).unwrap_or(0.0);
-                (low, high)
+            let (min_rpm, max_rpm) = *self.fan_limits.entry(index).or_insert_with(|| {
+                (smc.read_number(&format!("F{index}Mn")).unwrap_or(0.0), smc.read_number(&format!("F{index}Mx")).unwrap_or(0.0))
             });
-            let (min, max) = self.fan_limits[&index];
             let target_rpm = smc.read_number(&format!("F{index}Tg")).filter(|&t| t >= 1.0);
-            let manual = smc.read_number(&format!("F{index}md")).is_some_and(|m| m == 1.0);
-            fans.push(FanReading { id: index, rpm: rpm.max(0.0), min_rpm: min, max_rpm: max, target_rpm, manual });
+            let manual = smc.read_number(&format!("F{index}md")).is_some_and(|m| (m - 1.0).abs() < 0.5);
+            fans.push(FanReading { id: index, rpm: rpm.max(0.0), min_rpm, max_rpm, target_rpm, manual });
         }
         fans
     }
@@ -428,15 +404,14 @@ impl SensorSampler {
             .map(|&id| PortReading {
                 id,
                 partner: None,
-                volts: smc.read_number(&format!("D{id}JV")).filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0),
-                amps: smc.read_number(&format!("D{id}JI")).filter(|v| v.is_finite()).unwrap_or(0.0).abs(),
+                volts: smc.read_number(&format!("D{id}JV")).unwrap_or(0.0).max(0.0),
+                amps: smc.read_number(&format!("D{id}JI")).unwrap_or(0.0).abs(),
             })
             .collect();
-        let contracted: Vec<bool> =
-            ports.iter().map(|p| !p.is_live() && smc.read_number(&format!("D{}MP", p.id)).is_some_and(|mw| mw > 0.0)).collect();
+        let contracted: Vec<bool> = ports.iter().map(|p| !p.is_live() && smc.read_number(&format!("D{}MP", p.id)).is_some_and(|mw| mw > 0.0)).collect();
         if contracted.contains(&true) {
-            let volts = smc.read_number("VD0R").filter(|v| v.is_finite()).unwrap_or(0.0);
-            let amps = smc.read_number("ID0R").filter(|v| v.is_finite()).unwrap_or(0.0).abs();
+            let volts = smc.read_number("VD0R").unwrap_or(0.0);
+            let amps = smc.read_number("ID0R").unwrap_or(0.0).abs();
             feed_charger_port(&mut ports, &contracted, volts, amps);
         }
         for port in ports.iter_mut().filter(|p| p.is_live()) {
@@ -449,12 +424,11 @@ impl SensorSampler {
     fn read_lid(&mut self) -> Option<f64> {
         let device = self.lid.as_ref()?;
         let mut report = [0u8; 8];
-        let mut length = report.len() as isize;
-        let ok = unsafe { IOHIDDeviceGetReport(device.0, FEATURE_REPORT, 1, report.as_mut_ptr(), &mut length) };
-        if ok != 0 {
+        let mut length = 8isize;
+        if unsafe { IOHIDDeviceGetReport(device.0, FEATURE_REPORT, 1, report.as_mut_ptr(), &raw mut length) } != 0 {
             return None;
         }
-        lid_angle(&report[..(length.max(0) as usize).min(report.len())])
+        lid_angle(report.get(..usize::try_from(length).ok()?)?)
     }
 
     fn read_light(&mut self) -> (Option<f64>, Option<f64>) {
@@ -464,8 +438,7 @@ impl SensorSampler {
         }
         let Some(service) = &self.light else { return (None, None) };
         let Some(event) = cf::Owned::new(unsafe { IOHIDServiceClientCopyEvent(service.0, LIGHT_EVENT, 0, 0) }) else { return (None, None) };
-        let lux = unsafe { IOHIDEventGetFloatValue(event.0, LUX_FIELD) };
-        let kelvin = unsafe { IOHIDEventGetFloatValue(event.0, KELVIN_FIELD) };
+        let (lux, kelvin) = unsafe { (IOHIDEventGetFloatValue(event.0, LUX_FIELD), IOHIDEventGetFloatValue(event.0, KELVIN_FIELD)) };
         light_reading(lux, kelvin)
     }
 }
@@ -474,42 +447,46 @@ impl SensorSampler {
 /// sync) puts `last` in the future; that counts as due, or every reading would stand still until
 /// the clock caught up.
 pub fn due(now: Date, last: Date, interval: f64) -> bool {
-    let since = now - last;
-    !(0.0..interval).contains(&since)
+    !(0.0..interval).contains(&(now - last))
 }
 
 /// Every HID temperature service a person would want to see, in registry order, so services
 /// that share a name are always told apart the same way. A calibration channel is never shown,
 /// so it is never read either.
-fn find_services(client: &cf::Owned) -> Vec<Found> {
-    let mut found = Vec::new();
+fn find_services(client: &cf::Owned) -> Vec<Service> {
+    let mut found: Vec<(u64, Service)> = Vec::new();
     unsafe {
-        let Some(list) = cf::Owned::new(IOHIDEventSystemClientCopyServices(client.0)) else { return found };
+        let Some(list) = cf::Owned::new(IOHIDEventSystemClientCopyServices(client.0)) else { return Vec::new() };
         let (product, location) = (cf::string("Product"), cf::string("LocationID"));
         for i in 0..cf::CFArrayGetCount(list.0) {
-            let service = cf::CFArrayGetValueAtIndex(list.0, i);
-            let Some(Value::Str(raw)) = cf::Owned::new(IOHIDServiceClientCopyProperty(service, product.0)).map(|o| o.value()) else { continue };
-            let Some((name, group)) = describe(&raw) else { continue };
-            let key = match cf::Owned::new(IOHIDServiceClientCopyProperty(service, location.0)).map(|o| o.value()) {
-                Some(Value::Int(code)) => smc_key_text(code as u32).unwrap_or_default(),
+            let handle = cf::CFArrayGetValueAtIndex(list.0, i);
+            let Some(Value::Str(raw)) = cf::Owned::new(IOHIDServiceClientCopyProperty(handle, product.0)).map(|o| o.value()) else { continue };
+            let Some((label, group)) = describe(&raw) else { continue };
+            let key = match cf::Owned::new(IOHIDServiceClientCopyProperty(handle, location.0)).map(|o| o.value()) {
+                Some(Value::Int(code)) => u32::try_from(code).ok().and_then(smc_key_text).unwrap_or_default(),
                 _ => String::new(),
             };
             // Not a copy: the registry ID is the service's own, released with it.
-            let registry = IOHIDServiceClientGetRegistryID(service);
-            let registry = if registry.is_null() { u64::MAX } else { cf::CFRetain(registry); cf::Owned(registry).value().as_u64().unwrap_or(u64::MAX) };
-            cf::CFRetain(service);
-            found.push(Found { registry, raw, key, name, group, service: cf::Owned(service) });
+            let registry = IOHIDServiceClientGetRegistryID(handle);
+            let registry = if registry.is_null() {
+                u64::MAX
+            } else {
+                cf::CFRetain(registry);
+                cf::Owned(registry).value().as_u64().unwrap_or(u64::MAX)
+            };
+            cf::CFRetain(handle);
+            found.push((registry, Service { label, group, raw, key, handle: cf::Owned(handle), last: Last::default() }));
         }
     }
-    found.sort_by_key(|f| f.registry);
-    found
+    found.sort_by_key(|f| f.0);
+    found.into_iter().map(|f| f.1).collect()
 }
 
 /// The hinge sensor's feature report as an angle: the report's id, then whole degrees,
 /// little-endian. A report too short to hold one, or past a full turn, is no reading.
 pub fn lid_angle(report: &[u8]) -> Option<f64> {
     let [_, low, high, ..] = *report else { return None };
-    let angle = u16::from_le_bytes([low, high]) as f64;
+    let angle = f64::from(u16::from_le_bytes([low, high]));
     (angle <= 360.0).then_some(angle)
 }
 
@@ -526,26 +503,30 @@ pub fn light_reading(lux: f64, kelvin: f64) -> (Option<f64>, Option<f64>) {
 /// and TG2B through HID read what the SMC's TB0T, TB1T and TB2T do, to the hundredth. The
 /// SMC's are kept, so the battery's rows don't change once its key list has been walked.
 pub fn drop_mirrors(temperatures: &mut Vec<TemperatureReading>) {
-    let smc: Vec<String> = temperatures.iter().filter(|t| t.vendor.is_none()).map(|t| t.key.clone()).collect();
+    let smc: HashSet<String> = temperatures.iter().filter(|t| t.vendor.is_none()).map(|t| t.key.clone()).collect();
     temperatures.retain(|t| {
-        let b: Vec<char> = t.key.chars().collect();
-        let mirrored = t.vendor.is_some() && b.len() == 4 && b[0] == 'T' && b[1] == 'G' && b[3] == 'B' && smc.iter().any(|k| *k == format!("TB{}T", b[2]));
+        let mut c = t.key.chars();
+        let mirrored = matches!((c.next(), c.next(), c.next(), c.next(), c.next()), (Some('T'), Some('G'), Some(n), Some('B'), None) if t.vendor.is_some() && smc.contains(&format!("TB{n}T")));
         !mirrored
     });
 }
 
+/// A four-character code as text, when every character is one `keep` accepts.
+fn code_text(code: u32, keep: fn(&char) -> bool) -> Option<String> {
+    let text: String = code.to_be_bytes().into_iter().map(char::from).collect();
+    text.chars().all(|c| keep(&c)).then_some(text)
+}
+
 /// A four-character code as text, when it is one an SMC key could be ("TP6b").
 pub fn smc_key_text(code: u32) -> Option<String> {
-    let text: String = code.to_be_bytes().iter().map(|&b| b as char).collect();
-    text.chars().all(|c| c.is_ascii_alphanumeric()).then_some(text)
+    code_text(code, char::is_ascii_alphanumeric)
 }
 
 /// A temperature a sensor could truly read, in °C: unpowered channels answer far below zero
 /// (the power stages' −9,201) or not a number.
 pub fn plausible(celsius: f64) -> bool {
-    celsius.is_finite() && celsius > 0.0 && celsius < 130.0
+    celsius > 0.0 && celsius < 130.0
 }
-
 
 /// Walks the SMC's key list on a thread of its own, over a connection of its own, and sends
 /// back the temperature keys `describe_smc` can name.
@@ -563,7 +544,7 @@ fn find_smc_temperatures() -> Option<std::sync::mpsc::Receiver<Vec<SmcTemperatur
                     Some(SmcTemperature { key, name, group, last: Last::default() })
                 })
                 .collect();
-            let _ = tx.send(found);
+            tx.send(found).ok();
         })
         .ok()?;
     Some(rx)
@@ -573,26 +554,25 @@ fn find_smc_temperatures() -> Option<std::sync::mpsc::Receiver<Vec<SmcTemperatur
 /// four-character code. Returns None for the rest: the SMC also keeps copies of the HID
 /// readings, limits and set points under T keys, and showing those as sensors would mislead.
 pub fn describe_smc(key: &str) -> Option<(String, SensorGroup)> {
-    let c: Vec<char> = key.chars().collect();
-    if c.len() != 4 || c[0] != 'T' {
-        return None;
-    }
-    let alnum = |ch: char| ch.is_ascii_alphanumeric();
-    match (c[1], c[2], c[3]) {
+    let Ok(['T', a, d, x]) = <[char; 4]>::try_from(key.chars().collect::<Vec<_>>()) else { return None };
+    let digit = d.to_digit(10);
+    let alnum = x.is_ascii_alphanumeric();
+    let (name, group) = match (a, x) {
         // Thermal sensors spread over the CPU clusters and the GPU cores.
-        ('p' | 'm' | 'e', d, x) if d.is_ascii_digit() && alnum(x) => Some((format!("CPU sensor {key}"), SensorGroup::Cpu)),
-        ('s', d, x) if d.is_ascii_digit() && alnum(x) && x != 'P' => Some((format!("CPU sensor {key}"), SensorGroup::Cpu)),
-        ('g', d, x) if d.is_ascii_digit() && alnum(x) => Some((format!("GPU sensor {key}"), SensorGroup::Gpu)),
+        ('p' | 'm' | 'e', _) if digit.is_some() && alnum => (format!("CPU sensor {key}"), SensorGroup::Cpu),
+        ('s', 'P') => (format!("Palm rest {}", digit? + 1), SensorGroup::Enclosure),
+        ('s', _) if digit.is_some() && alnum => (format!("CPU sensor {key}"), SensorGroup::Cpu),
+        ('g', _) if digit.is_some() && alnum => (format!("GPU sensor {key}"), SensorGroup::Gpu),
         // The SSD's flash, one per channel.
-        ('N', d, e) if d.is_ascii_digit() && e.is_ascii_digit() => Some((format!("SSD flash {}", e.to_digit(10)? + 1), SensorGroup::Storage)),
+        ('N', _) if digit.is_some() => (format!("SSD flash {}", x.to_digit(10)? + 1), SensorGroup::Storage),
         // The battery's thermistors: not one per cell, as three of them on a three-cell pack
         // suggest, since they read what the gas gauge's TG0B, TG1B and TG2B do.
-        ('B', d, 'T') if d.is_ascii_digit() => Some((format!("Battery {}", d.to_digit(10)? + 1), SensorGroup::Battery)),
-        ('W', '0', 'P') => Some(("Wi-Fi module".into(), SensorGroup::Wireless)),
-        ('C', 'H', 'P') => Some(("Charger".into(), SensorGroup::Charger)),
-        ('s', d, 'P') if d.is_ascii_digit() => Some((format!("Palm rest {}", d.to_digit(10)? + 1), SensorGroup::Enclosure)),
-        _ => None,
-    }
+        ('B', 'T') => (format!("Battery {}", digit? + 1), SensorGroup::Battery),
+        ('W', 'P') if d == '0' => ("Wi-Fi module".into(), SensorGroup::Wireless),
+        ('C', 'P') if d == 'H' => ("Charger".into(), SensorGroup::Charger),
+        _ => return None,
+    };
+    Some((name, group))
 }
 
 /// Gives the charger's input (`volts`, `amps`, the SMC's DC-in) to the port it must be coming
@@ -600,39 +580,22 @@ pub fn describe_smc(key: &str) -> Option<(String, SensorGroup)> {
 /// contract (`contracted`, one flag per port). With two such ports, or no input, nothing is
 /// guessed.
 pub fn feed_charger_port(ports: &mut [PortReading], contracted: &[bool], volts: f64, amps: f64) {
-    if volts < 0.5 {
-        return;
-    }
     let mut candidates = ports.iter_mut().zip(contracted).filter(|(p, c)| **c && !p.is_live());
-    if let (Some((port, _)), None) = (candidates.next(), candidates.next()) {
+    if let (true, Some((port, _)), None) = (volts >= 0.5, candidates.next(), candidates.next()) {
         port.volts = volts;
         port.amps = amps;
     }
-}
-
-/// The thermal state macOS reports to apps (`ProcessInfo.thermalState`).
-pub fn thermal_state() -> ThermalLevel {
-    use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState};
-    let state = NSProcessInfo::processInfo().thermalState();
-    match state {
-        NSProcessInfoThermalState::Fair => ThermalLevel::Fair,
-        NSProcessInfoThermalState::Serious => ThermalLevel::Serious,
-        NSProcessInfoThermalState::Critical => ThermalLevel::Critical,
-        _ => ThermalLevel::Nominal,
-    }
-}
-
-fn group_index(g: SensorGroup) -> usize {
-    SensorGroup::ALL.iter().position(|&x| x == g).unwrap_or(0)
 }
 
 /// Two readings of one group in the order they are listed: by name as a person reads it, except
 /// that a name ending in its SMC key ("CPU sensor Tm0C") orders that key as the SMC does, letter
 /// by letter, since its digits are not numbers: Tm04 comes before Tm2n.
 pub fn reading_order(a: &TemperatureReading, b: &TemperatureReading) -> Ordering {
-    let stem = |t: &TemperatureReading| if !t.key.is_empty() && t.name.ends_with(&t.key) { Some(t.name.len() - t.key.len()) } else { None };
+    fn stem(t: &TemperatureReading) -> Option<&str> {
+        t.name.strip_suffix(t.key.as_str()).filter(|_| !t.key.is_empty())
+    }
     match (stem(a), stem(b)) {
-        (Some(i), Some(j)) => natural_cmp(&a.name[..i], &b.name[..j]).then_with(|| a.key.cmp(&b.key)),
+        (Some(x), Some(y)) => natural_cmp(x, y).then_with(|| a.key.cmp(&b.key)),
         _ => natural_cmp(&a.name, &b.name),
     }
 }
@@ -641,29 +604,25 @@ pub fn reading_order(a: &TemperatureReading, b: &TemperatureReading) -> Ordering
 /// "Chip die 10", and "Chip die 10 · PMU 1" before "Chip die 10 · PMU 2".
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
+        let mut digits = String::new();
+        while let Some(c) = it.next_if(char::is_ascii_digit) {
+            digits.push(c);
+        }
+        digits.trim_start_matches('0').to_string()
+    };
     loop {
         match (x.peek().copied(), y.peek().copied()) {
             (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut digits = String::new();
-                    while let Some(c) = it.next_if(char::is_ascii_digit) {
-                        digits.push(c);
-                    }
-                    digits.trim_start_matches('0').to_string()
-                };
                 let (m, n) = (run(&mut x), run(&mut y));
                 let order = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
                 if order != Ordering::Equal {
                     return order;
                 }
             }
-            (Some(c), Some(d)) => {
-                if c != d {
-                    return c.cmp(&d);
-                }
+            (c, d) if c != d => return c.cmp(&d),
+            _ => {
                 x.next();
                 y.next();
             }
@@ -674,73 +633,66 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// Turns a raw sensor name into something a person can read. Returns None for calibration channels.
 pub fn describe(raw: &str) -> Option<(String, SensorGroup)> {
     let lower = raw.to_lowercase();
-    if lower.contains("tcal") {
+    let has = |word: &str| lower.contains(word);
+    if has("tcal") {
         return None;
     }
     // The number right after the word ("PMU2 tdie3" is die 3 of the second manager, not die 2).
-    let number_after = |word: &str| -> String { lower.split(word).nth(1).unwrap_or("").chars().take_while(char::is_ascii_digit).collect() };
-    if lower.contains("tdie") {
-        return Some((format!("Chip die {}", number_after("tdie")).trim_end().to_string(), SensorGroup::Cpu));
-    }
-    if lower.contains("tdev") {
-        return Some((format!("Power stage {}", number_after("tdev")).trim_end().to_string(), SensorGroup::Other));
-    }
-    if lower.contains("nand") {
-        return Some(("SSD".into(), SensorGroup::Storage));
-    }
-    if lower.contains("gas gauge") {
-        return Some(("Battery gauge".into(), SensorGroup::Battery));
-    }
-    if lower.contains("battery") {
-        return Some(("Battery".into(), SensorGroup::Battery));
-    }
+    let counted = |name: &str, word: &str| {
+        let number: String = lower.split(word).nth(1).unwrap_or("").chars().take_while(char::is_ascii_digit).collect();
+        format!("{name} {number}").trim_end().to_string()
+    };
     // The sensor's own number, when its name ends in one ("GPU MTR Temp Sensor1").
-    let mut digits: Vec<char> = raw.chars().rev().take_while(|c| c.is_numeric()).collect();
-    digits.reverse();
-    let digits: String = digits.into_iter().collect();
-    let suffix = if digits.is_empty() { String::new() } else { format!(" {digits}") };
-    if lower.contains("gpu") {
-        return Some((format!("GPU{suffix}"), SensorGroup::Gpu));
-    }
+    let digits = raw.strip_prefix(raw.trim_end_matches(char::is_numeric)).unwrap_or_default();
+    let suffixed = |name: &str| if digits.is_empty() { name.to_string() } else { format!("{name} {digits}") };
+    let (name, group) = if has("tdie") {
+        (counted("Chip die", "tdie"), SensorGroup::Cpu)
+    } else if has("tdev") {
+        (counted("Power stage", "tdev"), SensorGroup::Other)
+    } else if has("nand") {
+        ("SSD".into(), SensorGroup::Storage)
+    } else if has("gas gauge") {
+        ("Battery gauge".into(), SensorGroup::Battery)
+    } else if has("battery") {
+        ("Battery".into(), SensorGroup::Battery)
+    } else if has("gpu") {
+        (suffixed("GPU"), SensorGroup::Gpu)
     // The M1's CPU clusters: performance (pACC) and efficiency (eACC) cores.
-    if lower.starts_with("pacc") {
-        return Some((format!("Performance cores{suffix}"), SensorGroup::Cpu));
-    }
-    if lower.starts_with("eacc") {
-        return Some((format!("Efficiency cores{suffix}"), SensorGroup::Cpu));
-    }
-    if lower.contains("cpu") || lower.contains("soc") || lower.contains("pmu") {
-        return Some((format!("Chip{suffix}"), SensorGroup::Cpu));
-    }
-    Some((plain(raw), SensorGroup::Other))
+    } else if lower.starts_with("pacc") {
+        (suffixed("Performance cores"), SensorGroup::Cpu)
+    } else if lower.starts_with("eacc") {
+        (suffixed("Efficiency cores"), SensorGroup::Cpu)
+    } else if has("cpu") || has("soc") || has("pmu") {
+        (suffixed("Chip"), SensorGroup::Cpu)
+    } else {
+        (plain(raw), SensorGroup::Other)
+    };
+    Some((name, group))
 }
 
 /// A vendor's sensor name with the boilerplate removed, in sentence case.
 pub fn plain(raw: &str) -> String {
-    let mut words: Vec<String> = Vec::new();
-    for word in raw.split([' ', '_']).filter(|w| !w.is_empty()) {
-        let lower = word.to_lowercase();
-        if ["mtr", "temp", "temperature", "sensor"].contains(&lower.as_str()) {
-            continue;
-        }
-        // A number glued to a dropped word ("Sensor1") is kept on its own.
-        let rest: String = word.chars().skip(6).collect();
-        if lower.starts_with("sensor") && rest.chars().all(char::is_numeric) {
-            words.push(rest);
-        } else {
-            words.push(word.to_string());
-        }
-    }
+    let words: Vec<String> = raw
+        .split([' ', '_'])
+        .filter(|w| !w.is_empty())
+        .filter_map(|word| {
+            let lower = word.to_lowercase();
+            if ["mtr", "temp", "temperature", "sensor"].contains(&lower.as_str()) {
+                return None;
+            }
+            // A number glued to a dropped word ("Sensor1") is kept on its own.
+            let rest: String = word.chars().skip(6).collect();
+            Some(if lower.starts_with("sensor") && rest.chars().all(char::is_numeric) { rest } else { word.to_string() })
+        })
+        .collect();
     // A short all-capital word is an abbreviation and stays as it is (ANE, ISP, TAOL), unless
     // the name is shouted, as one with a longer all-capital word is (AIRFLOW LEFT): then every
     // all-capital word is lowered. Then the first letter is a capital.
     let capitals = |w: &str| w.chars().any(char::is_alphabetic) && w == w.to_uppercase();
     let shouted = words.iter().any(|w| capitals(w) && w.chars().filter(|c| c.is_alphabetic()).count() > 4);
-    let words: Vec<String> = words.into_iter().map(|w| if shouted && capitals(&w) { w.to_lowercase() } else { w }).collect();
-    let joined = words.join(" ");
+    let joined = words.iter().map(|w| if shouted && capitals(w) { w.to_lowercase() } else { w.clone() }).collect::<Vec<_>>().join(" ");
     let mut chars = joined.chars();
-    let Some(first) = chars.next() else { return "Sensor".into() };
-    format!("{}{}", first.to_uppercase(), chars.as_str())
+    chars.next().map_or_else(|| "Sensor".into(), |first| format!("{}{}", first.to_uppercase(), chars.as_str()))
 }
 
 // MARK: - SMC
@@ -782,8 +734,8 @@ struct SmcKeyData {
     key_info: SmcKeyInfo,
     result: u8,
     status: u8,
-    data8: u8,
-    data32: u32,
+    selector: u8,
+    index: u32,
     bytes: [u8; 32],
 }
 
@@ -792,12 +744,13 @@ const _: () = assert!(std::mem::size_of::<SmcKeyData>() == 80);
 /// Minimal read-only client for the System Management Controller (fans and power rails).
 pub struct Smc {
     connection: u32,
+    /// Each key's size and data type, asked once.
     info_cache: HashMap<u32, (u32, u32)>,
 }
 
 /// A four-character code as the SMC numbers it ("flt " is 0x666c7420).
 pub fn four_cc(text: &str) -> u32 {
-    text.bytes().take(4).fold(0u32, |acc, b| (acc << 8) | b as u32)
+    text.bytes().take(4).fold(0, |acc, b| (acc << 8) | u32::from(b))
 }
 
 impl Smc {
@@ -807,43 +760,28 @@ impl Smc {
             return None;
         }
         let mut connection = 0u32;
-        let ok = unsafe { sys::IOServiceOpen(service, sys::mach_task_self_, 0, &mut connection) };
+        let ok = unsafe { sys::IOServiceOpen(service, sys::mach_task_self_, 0, &raw mut connection) };
         ioreg::release(service);
-        if ok != sys::KERN_SUCCESS {
-            return None;
-        }
-        Some(Smc { connection, info_cache: HashMap::new() })
+        (ok == sys::KERN_SUCCESS).then(|| Smc { connection, info_cache: HashMap::new() })
     }
 
     fn call(&self, input: &SmcKeyData) -> Option<SmcKeyData> {
         let mut output = SmcKeyData::default();
         let mut size = std::mem::size_of::<SmcKeyData>();
         let r = unsafe {
-            sys::IOConnectCallStructMethod(
-                self.connection,
-                2,
-                input as *const _ as *const c_void,
-                std::mem::size_of::<SmcKeyData>(),
-                &mut output as *mut _ as *mut c_void,
-                &mut size,
-            )
+            sys::IOConnectCallStructMethod(self.connection, 2, std::ptr::from_ref(input).cast(), size, (&raw mut output).cast(), &raw mut size)
         };
-        if r == sys::KERN_SUCCESS && output.result == 0 { Some(output) } else { None }
+        (r == sys::KERN_SUCCESS && output.result == 0).then_some(output)
     }
 
-    /// A key's size and data type, asked once.
+    /// A key's size and data type.
     fn info(&mut self, code: u32) -> Option<(u32, u32)> {
         if let Some(&info) = self.info_cache.get(&code) {
             return Some(info);
         }
-        let request = SmcKeyData { key: code, data8: 9, ..Default::default() };
-        let response = self.call(&request)?;
-        if response.key_info.data_size == 0 {
-            return None;
-        }
+        let response = self.call(&SmcKeyData { key: code, selector: 9, ..Default::default() })?;
         let info = (response.key_info.data_size, response.key_info.data_type);
-        self.info_cache.insert(code, info);
-        Some(info)
+        (info.0 != 0).then(|| *self.info_cache.entry(code).or_insert(info))
     }
 
     pub fn has_key(&mut self, key: &str) -> bool {
@@ -852,37 +790,34 @@ impl Smc {
 
     /// Every key the SMC has, in its own order.
     pub fn keys(&mut self) -> Vec<String> {
-        let count = self.read_number("#KEY").unwrap_or(0.0).clamp(0.0, 20_000.0) as u32;
-        (0..count)
-            .filter_map(|index| {
-                let request = SmcKeyData { data8: 8, data32: index, ..Default::default() };
-                let code = self.call(&request)?.key;
-                let text: String = code.to_be_bytes().iter().map(|&b| b as char).collect();
-                text.chars().all(|c| c.is_ascii_graphic() || c == ' ').then_some(text)
-            })
+        let count = self.read_number("#KEY").unwrap_or(0.0).min(20_000.0);
+        (0..20_000u32)
+            .take_while(|&index| f64::from(index) < count)
+            .filter_map(|index| code_text(self.call(&SmcKeyData { selector: 8, index, ..Default::default() })?.key, |c| c.is_ascii_graphic() || *c == ' '))
             .collect()
     }
 
-    fn read_raw(&mut self, key: &str) -> Option<(u32, u32, [u8; 32])> {
+    /// A key's data type and its bytes, as many as its size says.
+    fn read_raw(&mut self, key: &str) -> Option<(u32, Vec<u8>)> {
         let code = four_cc(key);
         let (size, kind) = self.info(code)?;
-        let mut request = SmcKeyData { key: code, data8: 5, ..Default::default() };
+        let mut request = SmcKeyData { key: code, selector: 5, ..Default::default() };
         request.key_info.data_size = size;
-        Some((size, kind, self.call(&request)?.bytes))
+        let bytes = self.call(&request)?.bytes;
+        Some((kind, bytes.into_iter().take(usize::try_from(size).ok()?).collect()))
     }
 
     /// Reads a text key, up to its first NUL.
     pub fn read_text(&mut self, key: &str) -> Option<String> {
-        let (size, _, b) = self.read_raw(key)?;
-        let bytes: Vec<u8> = b[..(size as usize).min(32)].iter().copied().take_while(|&c| c != 0).collect();
-        let text = String::from_utf8(bytes).ok()?;
+        let (_, bytes) = self.read_raw(key)?;
+        let text = String::from_utf8(bytes.into_iter().take_while(|&c| c != 0).collect()).ok()?;
         Some(text.trim().to_string())
     }
 
     /// Reads a numeric key, decoding the handful of SMC data types Velm needs.
     pub fn read_number(&mut self, key: &str) -> Option<f64> {
-        let (size, kind, b) = self.read_raw(key)?;
-        decode_number(kind, &b[..(size as usize).min(b.len())])
+        let (kind, bytes) = self.read_raw(key)?;
+        decode_number(kind, &bytes)
     }
 }
 
@@ -890,15 +825,15 @@ impl Smc {
 /// bytes the key holds: floats little-endian as the Apple silicon SMC keeps them, the integer
 /// and fixed-point types big-endian as the SMC has always kept them. A value of a type Velm
 /// doesn't decode, of the wrong size for its type, or not a number, is no reading.
-pub fn decode_number(kind: u32, b: &[u8]) -> Option<f64> {
+pub fn decode_number(kind: u32, bytes: &[u8]) -> Option<f64> {
     let is = |code: &str| kind == four_cc(code);
-    let v = match *b {
-        [a, b2, c, d] if is("flt ") => f32::from_le_bytes([a, b2, c, d]) as f64,
-        [a] if is("ui8 ") => a as f64,
-        [a, b2] if is("ui16") => u16::from_be_bytes([a, b2]) as f64,
-        [a, b2, c, d] if is("ui32") => u32::from_be_bytes([a, b2, c, d]) as f64,
-        [a, b2] if is("fpe2") => u16::from_be_bytes([a, b2]) as f64 / 4.0,
-        [a, b2] if is("sp78") => i16::from_be_bytes([a, b2]) as f64 / 256.0,
+    let v = match *bytes {
+        [a, b, c, d] if is("flt ") => f64::from(f32::from_le_bytes([a, b, c, d])),
+        [a] if is("ui8 ") => f64::from(a),
+        [a, b] if is("ui16") => f64::from(u16::from_be_bytes([a, b])),
+        [a, b, c, d] if is("ui32") => f64::from(u32::from_be_bytes([a, b, c, d])),
+        [a, b] if is("fpe2") => f64::from(u16::from_be_bytes([a, b])) / 4.0,
+        [a, b] if is("sp78") => f64::from(i16::from_be_bytes([a, b])) / 256.0,
         _ => return None,
     };
     v.is_finite().then_some(v)
@@ -907,9 +842,7 @@ pub fn decode_number(kind: u32, b: &[u8]) -> Option<f64> {
 impl Drop for Smc {
     fn drop(&mut self) {
         if self.connection != 0 {
-            unsafe {
-                sys::IOServiceClose(self.connection);
-            }
+            unsafe { sys::IOServiceClose(self.connection) };
         }
     }
 }
