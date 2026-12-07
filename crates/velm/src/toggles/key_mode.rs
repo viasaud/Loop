@@ -14,6 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::tweaks::cg::CGEventGetIntegerValueField;
+use crate::tweaks::tap::{AUTOREPEAT, KEYCODE, KEY_DOWN};
 
 /// A mode ends by itself after this long.
 const FAILSAFE_SECS: f64 = 600.0;
@@ -21,9 +22,6 @@ const ESCAPE_KEYCODE: i64 = 53;
 /// Escape presses that end it, and the time they must come within.
 const ESCAPE_PRESSES: u32 = 5;
 const ESCAPE_WITHIN_MS: u64 = 3000;
-/// `CGEventField`: kCGKeyboardEventKeycode and kCGKeyboardEventAutorepeat.
-const KEYCODE: u32 = 9;
-const AUTOREPEAT: u32 = 8;
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -68,9 +66,34 @@ impl KeyMode {
         true
     }
 
+    /// Whether the mode may start: it needs the Accessibility permission to hold the keys, and
+    /// without it macOS is asked for it. Main thread.
+    pub fn can_start() -> bool {
+        let trusted = crate::tweaks::trusted();
+        if !trusted {
+            crate::tweaks::request_trust();
+        }
+        trusted
+    }
+
+    /// Has the tap take the keys, or let go of them. Main thread.
+    pub fn apply_tap() {
+        crate::app::post(|app| crate::tweaks::apply(&app.store.settings.tweaks));
+    }
+
+    /// For every event the tap hands the mode, on the tap's thread: when it is the Escape press
+    /// that ends the mode, the mode ends here at once, so keys work again even if the main thread
+    /// is stuck, and `finished` runs on the main thread for the rest.
+    pub fn escape(&self, kind: u32, event: *mut c_void, finished: fn()) {
+        if kind == KEY_DOWN && self.escape_ends(event) {
+            self.end();
+            dispatch2::DispatchQueue::main().exec_async(finished);
+        }
+    }
+
     /// For a key-down on the tap's thread: counts it, and says whether it is the Escape press that
     /// ends the mode. Held-down repeats count for nothing.
-    pub fn escape_ends(&self, event: *mut c_void) -> bool {
+    fn escape_ends(&self, event: *mut c_void) -> bool {
         // SAFETY: `event` is the live event the tap was handed, read on the tap's thread.
         let (keycode, repeat) = unsafe { (CGEventGetIntegerValueField(event, KEYCODE), CGEventGetIntegerValueField(event, AUTOREPEAT) != 0) };
         if repeat {

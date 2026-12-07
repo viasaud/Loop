@@ -7,7 +7,7 @@
 //! needs the Accessibility permission: without it, macOS is asked for it and the mode doesn't start.
 
 use super::key_mode::KeyMode;
-use crate::tweaks::tap::{bit, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SYSTEM_DEFINED};
+use crate::tweaks::tap::{bit, wants, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SYSTEM_DEFINED};
 use std::ffi::c_void;
 
 /// What the tap must watch while Cat Mode is on.
@@ -21,26 +21,21 @@ pub fn is_on() -> bool {
 
 /// Turns Cat Mode on or off. Main thread.
 pub fn set(on: bool) {
-    if on && !crate::tweaks::trusted() {
-        crate::tweaks::request_trust();
+    if on && !KeyMode::can_start() {
         return;
     }
     let changed = if on { MODE.begin(|| set(false)) } else { MODE.end() };
     if changed {
-        crate::app::post(|app| crate::tweaks::apply(&app.store.settings.tweaks));
+        KeyMode::apply_tap();
     }
 }
 
 /// Called on the tap's thread for every event it watches: false swallows it.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
-    if !(is_on() && matches!(kind, KEY_DOWN | KEY_UP | FLAGS_CHANGED | SYSTEM_DEFINED)) {
+    if !(is_on() && wants(MASK, kind)) {
         return true;
     }
-    if kind == KEY_DOWN && MODE.escape_ends(event) {
-        // Keys work again from this event on, even if the main thread is stuck; the tap's mask
-        // is narrowed once it runs.
-        MODE.end();
-        crate::app::post_send(|app| crate::tweaks::apply(&app.store.settings.tweaks));
-    }
+    // The tap's mask is narrowed once the main thread runs `apply_tap`.
+    MODE.escape(kind, event, KeyMode::apply_tap);
     false
 }

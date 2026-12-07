@@ -4,7 +4,7 @@
 use super::{run, MoleModel, Work};
 use crate::app::App;
 use crate::fetch::Fetch;
-use crate::kit::{button_row, card, hairline, item_list, line, note, plural, quiet_line, reveal_entry, unfold, Card, Column, Item, Lead, Line, CARD_PAD, CARD_ROW};
+use crate::kit::{FILTER_W, button_row, card, hairline, item_list, line, note, plural, quiet_line, reveal_entry, unfold, Card, Column, Item, Lead, Line, CARD_PAD, CARD_ROW};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Truncate;
@@ -18,9 +18,6 @@ const FIRST_APPS: usize = 8;
 
 /// An app's size column.
 const SIZE_W: f64 = 90.0;
-
-/// The filter field's width, at the head's right.
-const FILTER_W: f64 = 180.0;
 
 pub fn apps_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
@@ -64,11 +61,10 @@ pub fn apps_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-/// The apps a filter matches by name or bundle identifier, largest first.
+/// The apps a filter matches by name or bundle identifier, in the list's order, which is largest first.
 fn matching<'a>(apps: &'a [mole::App], filter: &str) -> Vec<&'a mole::App> {
     let f = filter.trim().to_lowercase();
-    let mut shown: Vec<&mole::App> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.bundle_id.as_deref().unwrap_or("").to_lowercase().contains(&f)).collect();
-    shown.sort_by_key(|a| std::cmp::Reverse(a.bytes()));
+    let shown: Vec<&mole::App> = apps.iter().filter(|a| f.is_empty() || a.name.to_lowercase().contains(&f) || a.bundle_id.as_deref().unwrap_or("").to_lowercase().contains(&f)).collect();
     shown
 }
 
@@ -154,8 +150,8 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_matches_names_and_identifiers_largest_first() {
-        let apps = [app("Xcode", "com.apple.dt.Xcode", "4GB"), app("Helium", "net.imput.helium", "256MB"), app("Claude", "com.anthropic.claude", "703MB")];
+    fn the_filter_matches_names_and_identifiers_keeping_the_lists_order() {
+        let apps = [app("Xcode", "com.apple.dt.Xcode", "4GB"), app("Claude", "com.anthropic.claude", "703MB"), app("Helium", "net.imput.helium", "256MB")];
         let names = |f: &str| matching(&apps, f).iter().map(|a| a.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(""), ["Xcode", "Claude", "Helium"]);
         assert_eq!(names(" COM. "), ["Xcode", "Claude"]);

@@ -68,7 +68,7 @@ pub fn time_weighted(points: &[TimedValue]) -> Option<(f64, f64)> {
     if points.len() <= 1 {
         return points.first().map(|p| (p.value, 0.0));
     }
-    let gap = (median_spacing(points)? * 3.5).max(150.0);
+    let gap = gap_after(points);
     let (mut area, mut covered) = (0.0, 0.0);
     for (from, to) in points.iter().zip(points.iter().skip(1)) {
         let span = to.date - from.date;
@@ -151,7 +151,7 @@ pub fn heat_color(celsius: f64) -> Color {
 /// Mac being held back never shows calm, and the dot always matches a colour of the line.
 pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
     let zones = heat_zones();
-    let by_heat = if celsius.is_nan() { 0 } else { zone_of(&zones, celsius) };
+    let by_heat = zone_of(&zones, celsius);
     // macOS's word as the zone it matches: fair a warning, serious or critical an error.
     let by_state = match thermal {
         ThermalLevel::Nominal => 0,
@@ -352,7 +352,7 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, are
     let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
     let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), th), "chart");
     let pointed = ui.mouse.filter(|_| hovered).map(|m| ticks.at(m.x)).filter(|&i| columns.get(i).is_some_and(Option::is_some));
-    let tick = |i: usize, from: f64, to: f64| Rect::new(ticks.left + fl(i) * 4.0, ty + th - to, 2.0, to - from);
+    let tick = |i: usize, from: f64, to: f64| ticks.rect(i, ty + th - from, to - from);
     ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, CHART_TRACK);
     if let Some(i) = pointed {
         ui.p.fill_round(tick(i, 0.0, th), 1.0, palette::GRAY_6);
@@ -618,9 +618,14 @@ pub fn held_peak(points: &[TimedValue], start: f64) -> Option<TimedValue> {
     shown_steps(points, start).map(|(_, p)| *p).max_by(|a, b| a.value.total_cmp(&b.value))
 }
 
-/// The value of a series at a moment: the reading nearest it, if it has any.
+/// The value of a series, oldest first, at a moment: the reading nearest it, if it has any, the
+/// earlier one when two are as near.
 pub fn nearest(points: &[TimedValue], date: f64) -> Option<f64> {
-    points.iter().min_by(|a, b| (a.date - date).abs().total_cmp(&(b.date - date).abs())).map(|p| p.value)
+    let after = points.partition_point(|p| p.date < date);
+    match (after.checked_sub(1).map(|i| &points[i]), points.get(after)) {
+        (Some(before), Some(next)) => Some(if date - before.date <= next.date - date { before.value } else { next.value }),
+        (before, next) => before.or(next).map(|p| p.value),
+    }
 }
 
 /// Two series added reading by reading, each of the first's readings matched with the second's

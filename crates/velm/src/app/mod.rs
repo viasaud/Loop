@@ -101,7 +101,6 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
-    /// Scrolls the page so `y`, in its flipped space, is at the top.
     /// Scrolls the page to `y`, never past its end: a clip view scrolled beyond its document
     /// shows only the empty background.
     fn scroll_to(&self, y: f64) {
@@ -616,6 +615,7 @@ impl App {
                     Some(&w.scroll.contentView()),
                 );
             });
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(&w.knob) };
             for field in app.fields.values() {
                 field.removeFromSuperview();
             }

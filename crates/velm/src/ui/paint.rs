@@ -113,7 +113,8 @@ fn paragraph_style(truncate: Option<Truncate>, align: Align, line: Option<f64>) 
 #[derive(Default)]
 struct TextCache {
     attributes: std::collections::HashMap<(TypoKey, [u64; 4], Option<Truncate>, Align, bool), Retained<NSDictionary<NSString, AnyObject>>>,
-    sizes: std::collections::HashMap<(String, TypoKey), (f64, f64)>,
+    sizes: std::collections::HashMap<TypoKey, std::collections::HashMap<String, (f64, f64)>>,
+    sized: usize,
     paragraphs: std::collections::HashMap<(String, TypoKey, u64), f64>,
 }
 
@@ -124,7 +125,7 @@ thread_local! {
 fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
     TEXT.with(|c| {
         let mut c = c.borrow_mut();
-        if c.sizes.len() > 4096 || c.paragraphs.len() > 1024 {
+        if c.sized > 4096 || c.attributes.len() > 4096 || c.paragraphs.len() > 1024 {
             *c = TextCache::default();
         }
         f(&mut c)
@@ -179,13 +180,16 @@ fn attributed_as(text: &str, typo: Typo, color: Color, truncate: Option<Truncate
 
 /// The size one line of text's glyph box takes, unrounded.
 fn text_size(text: &str, typo: Typo) -> (f64, f64) {
-    let key = (text.to_string(), typo.key());
-    if let Some(s) = with_text_cache(|c| c.sizes.get(&key).copied()) {
+    let key = typo.key();
+    if let Some(s) = with_text_cache(|c| c.sizes.get(&key).and_then(|m| m.get(text)).copied()) {
         return s;
     }
     let size = attributed(text, typo, Color::WHITE, None, Align::Left).size();
     let s = (size.width, size.height);
-    with_text_cache(|c| c.sizes.insert(key, s));
+    with_text_cache(|c| {
+        c.sizes.entry(key).or_default().insert(text.to_string(), s);
+        c.sized += 1;
+    });
     s
 }
 
@@ -478,7 +482,9 @@ impl Painter {
     pub fn text_in(&self, text: &str, typo: Typo, color: Color, r: Rect, align: Align, truncate: Truncate) -> f64 {
         let w = text_size(text, typo).0;
         if !self.dry {
-            guides::note_text(&shown(text, w, r.w), align_edge(r, align), r.mid_y(), "middle");
+            if guides::enabled() {
+                guides::note_text(&shown(text, w, r.w), align_edge(r, align), r.mid_y(), "middle");
+            }
             draw_line(text, typo, color, r, centred_baseline(r, typo), align, truncate);
         }
         w.min(r.w)
@@ -490,7 +496,9 @@ impl Painter {
     pub fn text_at_baseline(&self, text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) -> f64 {
         let w = text_size(text, typo).0;
         if !self.dry {
-            guides::note_text(&shown(text, w, r.w), align_edge(r, align), baseline, "baseline");
+            if guides::enabled() {
+                guides::note_text(&shown(text, w, r.w), align_edge(r, align), baseline, "baseline");
+            }
             draw_line(text, typo, color, r, baseline, align, truncate);
         }
         w.min(r.w)

@@ -8,7 +8,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::motion;
 use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, size, text};
-use crate::ui::widgets::{checkbox, raised, write, write_width};
+use crate::ui::widgets::{checkbox, raised, write};
 
 /// One row of the list: what it is called, whether it is ticked, what ticking does, and the
 /// group it stays among when dragged.
@@ -23,12 +23,11 @@ pub struct ReorderRow<'a> {
     pub tick: Action,
 }
 
-/// The list: its card's icon and title, the note at the head's right, and the rows.
+/// The list: its card's icon and title, and the rows.
 pub struct Reorder<'a> {
     pub key: &'a str,
     pub symbol: &'a str,
     pub title: &'a str,
-    pub note: &'a str,
     pub rows: Vec<ReorderRow<'a>>,
 }
 
@@ -50,8 +49,6 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     let height = CARD_ROW + fl(count) * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, height), true);
     card_head(ui, list.symbol, list.title, None, x, y, w);
-    let note_w = write_width(ui, text::META, list.note);
-    write(ui, text::META, list.note, Rect::new(left + width - note_w, y, note_w, CARD_ROW), Align::Right);
     if count == 0 {
         return CARD_ROW;
     }

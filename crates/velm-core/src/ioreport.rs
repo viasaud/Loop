@@ -248,7 +248,7 @@ impl ChipSampler {
         let seconds = now - then;
         if !(0.05..=stale).contains(&seconds) {
             self.carried.clear();
-            return None;
+            return bridge;
         }
         let after = &self.previous.as_ref()?.0;
         let delta = cf::Owned::new(unsafe { IOReportCreateSamplesDelta(before.0, after.0, std::ptr::null()) })?;
@@ -272,8 +272,8 @@ impl ChipSampler {
                 let name = text(IOReportChannelGetChannelName(channel));
                 let format = IOReportChannelGetFormat(channel);
                 if group == ENERGY && format == SIMPLE {
+                    let Some(part) = [ChipPart::Cpu, ChipPart::Gpu].into_iter().find(|p| name == p.energy_channel()) else { continue };
                     let joules = IOReportSimpleGetIntegerValue(channel, 0) as f64 * joules_per(&text(IOReportChannelGetUnitLabel(channel)));
-                    let part = if name == ChipPart::Cpu.energy_channel() { ChipPart::Cpu } else { ChipPart::Gpu };
                     let energy = self.energy.entry(part).or_insert(Energy::Silent(0));
                     if joules > 0.0 {
                         *energy = Energy::Counted;
@@ -361,7 +361,10 @@ impl ChipSampler {
     fn chosen_table(&mut self, prefix: &str, states: &[(String, f64)], cpu: bool) -> Option<&Vec<f64>> {
         let count = active(states).count();
         let tables = &self.tables;
-        self.chosen.entry(prefix.to_string()).or_insert_with(|| choose_table(tables, prefix, count, cpu)).as_ref()
+        if !self.chosen.contains_key(prefix) {
+            self.chosen.insert(prefix.to_string(), choose_table(tables, prefix, count, cpu));
+        }
+        self.chosen.get(prefix)?.as_ref()
     }
 }
 

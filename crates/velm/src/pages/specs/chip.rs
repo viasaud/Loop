@@ -63,9 +63,6 @@ struct Pen<'a> {
 }
 
 impl Pen<'_> {
-    fn ink(&self, c: Color, op: f64) -> Color {
-        c.alpha(op)
-    }
     fn rect(&self, x: f64, y: f64, w: f64, h: f64) -> Rect {
         Rect::new(self.ox + x * self.k, self.oy + y * self.k, w.max(0.0) * self.k, h.max(0.0) * self.k)
     }
@@ -76,11 +73,11 @@ impl Pen<'_> {
     fn r(&self, x: f64, y: f64, w: f64, h: f64, rx: f64, fill: Option<Color>, line: Option<(Color, f64)>, op: f64) {
         let rect = self.rect(x, y, w, h);
         if let Some(c) = fill {
-            self.ui.p.fill_round(rect, rx * self.k, self.ink(c, op));
+            self.ui.p.fill_round(rect, rx * self.k, c.alpha(op));
         }
         if let Some((c, sw)) = line {
             let half = sw * self.k / 2.0;
-            self.ui.p.stroke_round(rect.inset(-half, -half), rx * self.k + half, self.ink(c, op), sw * self.k);
+            self.ui.p.stroke_round(rect.inset(-half, -half), rx * self.k + half, c.alpha(op), sw * self.k);
         }
     }
     fn fill(&self, x: f64, y: f64, w: f64, h: f64, rx: f64, c: Color, op: f64) {
@@ -90,21 +87,21 @@ impl Pen<'_> {
         self.r(x, y, w, h, rx, None, Some((c, sw)), op);
     }
     fn l(&self, x1: f64, y1: f64, x2: f64, y2: f64, c: Color, sw: f64, op: f64) {
-        self.ui.p.line(self.pt(x1, y1), self.pt(x2, y2), self.ink(c, op), sw * self.k);
+        self.ui.p.line(self.pt(x1, y1), self.pt(x2, y2), c.alpha(op), sw * self.k);
     }
     /// A horizontal rule as a thin filled bar: cheaper than a stroke, and there are thousands.
     fn hl(&self, x1: f64, x2: f64, y: f64, c: Color, sw: f64, op: f64) {
-        self.ui.p.fill_rect(self.rect(x1, y - sw / 2.0, x2 - x1, sw), self.ink(c, op));
+        self.ui.p.fill_rect(self.rect(x1, y - sw / 2.0, x2 - x1, sw), c.alpha(op));
     }
     fn dot(&self, x: f64, y: f64, rad: f64, c: Color, op: f64) {
-        self.ui.p.circle(self.pt(x, y), rad * self.k, self.ink(c, op));
+        self.ui.p.circle(self.pt(x, y), rad * self.k, c.alpha(op));
     }
     fn polyline(&self, pts: &[(f64, f64)], c: Color, sw: f64, op: f64) {
         let path = Path::new();
         for (i, &(x, y)) in pts.iter().enumerate() {
             if i == 0 { path.move_to(self.pt(x, y)) } else { path.line_to(self.pt(x, y)) }
         }
-        self.ui.p.stroke(&path, self.ink(c, op), sw * self.k);
+        self.ui.p.stroke(&path, c.alpha(op), sw * self.k);
     }
 
     /// A part standing `lift` off what is under it: a tight contact shadow and a wide soft one,
@@ -288,6 +285,14 @@ struct Plan {
     gb: f64,
 }
 
+impl Plan {
+    /// The top and bottom of the clusters of one kind, when there are any.
+    fn span(&self, chip: &Chip, kind: usize) -> Option<(f64, f64)> {
+        let at: Vec<usize> = (0..chip.clusters.len()).filter(|&i| chip.clusters[i].kind == kind).collect();
+        Some((self.cluster_ys[*at.first()?], self.cluster_ys[*at.last()?] + self.ch))
+    }
+}
+
 /// Draws the chip across `w` at x, y. Returns its height.
 pub fn draw(ui: &Ui, chip: &Chip, x: f64, y: f64, w: f64) -> f64 {
     let k = w / W;
@@ -315,15 +320,11 @@ pub fn draw(ui: &Ui, chip: &Chip, x: f64, y: f64, w: f64) -> f64 {
     let plan = Plan { ix, iw, cluster_ys, ch, gy, gb };
 
     // Callouts, and the place on the drawing each points at.
-    let span = |kind: usize| -> Option<(f64, f64)> {
-        let at: Vec<usize> = (0..chip.clusters.len()).filter(|&i| chip.clusters[i].kind == kind).collect();
-        Some((plan.cluster_ys[*at.first()?], plan.cluster_ys[*at.last()?] + ch))
-    };
     let bx = ix - 3.0;
     let gx = ix + iw + 3.0;
     let mut callouts = Vec::new();
     for (i, words) in chip.kinds.iter().enumerate() {
-        if let Some((y0, y1)) = span(i) {
+        if let Some((y0, y1)) = plan.span(chip, i) {
             callouts.push(Callout { words: words.clone(), side: Side::Left, ty: (y0 + y1) / 2.0 + 4.0, target: (bx, (y0 + y1) / 2.0), ink: kind_ink(i) });
         }
     }
@@ -363,7 +364,7 @@ fn package(p: &Pen, (px, py, pw, ph): (f64, f64, f64, f64)) {
     chamfer.line_to(p.pt(px + 9.0, py + 9.0));
     chamfer.line_to(p.pt(px + 22.0, py + 9.0));
     chamfer.close();
-    p.ui.p.fill(&chamfer, p.ink(G6, 1.0));
+    p.ui.p.fill(&chamfer, G6);
     for i in 0..16 {
         let x = px + 40.0 + i as f64 * 16.6;
         for y in [py + 8.0, py + ph - 13.0] {
@@ -413,7 +414,7 @@ fn die(p: &Pen, (dx, dy, dw, dh): (f64, f64, f64, f64), phy_w: f64, etched: &str
         }
     }
     if !etched.is_empty() {
-        let mut style = text::META.ink(p.ink(G7, 1.0));
+        let mut style = text::META.ink(G7);
         style.typo.size = 6.5 * p.k;
         style.typo.line = 8.0 * p.k;
         style.typo.weight = 500;
@@ -440,9 +441,8 @@ fn cpu(p: &Pen, chip: &Chip, plan: &Plan, bx: f64) {
         p.sram(ix + iw - l2w, y, l2w, ch, if mb > 8.0 { 2 } else { 1 }, 2);
     }
     for kind in 0..chip.kinds.len() {
-        let at: Vec<usize> = (0..chip.clusters.len()).filter(|&i| chip.clusters[i].kind == kind).collect();
-        if let (Some(&a), Some(&b)) = (at.first(), at.last()) {
-            p.bracket(bx, plan.cluster_ys[a], plan.cluster_ys[b] + ch, kind_ink(kind), 1.0);
+        if let Some((top, bottom)) = plan.span(chip, kind) {
+            p.bracket(bx, top, bottom, kind_ink(kind), 1.0);
         }
     }
 }

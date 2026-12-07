@@ -176,6 +176,28 @@ pub fn last_lines(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+/// The line a transcript is on, found from its last few kilobytes: the transcript can be megabytes
+/// long and this is asked every time it changes. Only the whole text is read when the tail holds
+/// no complete line to say.
+fn last_line(text: &str) -> String {
+    const TAIL: usize = 8 * 1024;
+    let mut start = text.len().saturating_sub(TAIL);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 {
+        let tail = plain(&text[start..]);
+        // The first line of a tail may be cut short.
+        if let Some((_, whole)) = tail.split_once('\n') {
+            let line = last_lines(whole, 1);
+            if !line.is_empty() {
+                return line;
+            }
+        }
+    }
+    last_lines(&plain(text), 1)
+}
+
 /// Stops a run from another thread.
 #[derive(Clone, Default, Debug)]
 pub struct StopFlag(Arc<std::sync::atomic::AtomicBool>);
@@ -342,7 +364,7 @@ pub fn drive(job: &Job, stop: &StopFlag, progress: &mut dyn FnMut(&str), passwor
         let t = transcript.text.as_str();
         if t.len() + dropped != before {
             last_change = Instant::now();
-            let line = last_lines(&plain(t), 1);
+            let line = last_line(t);
             if line != said {
                 progress(&line);
                 said = line;
@@ -396,5 +418,14 @@ mod transcript_tests {
         let big = vec![b'x'; OUTPUT_CAP];
         assert_eq!(t.feed(&big), 3);
         assert_eq!(t.text.len(), OUTPUT_CAP);
+    }
+
+    #[test]
+    fn the_line_it_is_on_matches_the_whole_transcript_read_from_its_tail() {
+        let long = format!("start line\n{}\n⠴ Cleaning caches...\n\n", "é".repeat(20_000));
+        assert_eq!(last_line(&long), last_lines(&plain(&long), 1));
+        assert_eq!(last_line(&long), "Cleaning caches");
+        let only = "é".repeat(20_000);
+        assert_eq!(last_line(&only), last_lines(&plain(&only), 1));
     }
 }

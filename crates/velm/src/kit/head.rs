@@ -12,6 +12,9 @@ pub const TITLE_H: f64 = 34.0;
 
 pub const SUMMARY_H: f64 = 16.0;
 
+/// The width of a page's search field in its header.
+pub const FILTER_W: f64 = 180.0;
+
 /// A page's header: its name, and a line of summary under it, the room for a key at the right
 /// left free when `key_room` is. Returns the height.
 pub fn header(ui: &Ui, name: &str, summary: &str, x: f64, y: f64, w: f64, key_room: f64) -> f64 {

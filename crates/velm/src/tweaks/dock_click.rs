@@ -5,7 +5,7 @@
 
 use super::ax::{self, Element, Rect};
 use super::settings::Tweaks;
-use super::tap::{bit, LEFT_MOUSE_DOWN, LEFT_MOUSE_UP};
+use super::tap::{bit, wants, LEFT_MOUSE_DOWN, LEFT_MOUSE_UP};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
 
@@ -43,7 +43,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
 
 /// Called on the tap's thread for every event: reads and writes atomics, then returns.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
-    if (kind != LEFT_MOUSE_DOWN && kind != LEFT_MOUSE_UP) || !ON.load(Relaxed) {
+    if !wants(MASK, kind) || !ON.load(Relaxed) {
         return true;
     }
     let (x, y) = ax::event_location(event);

@@ -136,18 +136,14 @@ pub mod role {
     }
 }
 
-/// A state colour and the one drawn over it:
-///
-/// - `main`, the state's colour: a line, a meter's lit ticks, a dot.
-/// - `over`, white, for a line drawn over the main one, so the two lines never blur.
+/// A state colour: `main`, a line, a meter's lit ticks, a dot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hue {
     pub main: Color,
-    pub over: Color,
 }
 
 const fn hue(accent: Color) -> Hue {
-    Hue { main: accent, over: palette::GRAY_10 }
+    Hue { main: accent }
 }
 
 /// What every reading is drawn in while it is healthy, in mint: a line, a meter's lit ticks and a
@@ -174,11 +170,6 @@ pub fn severity_color(s: Severity) -> Color {
         Severity::Warning => role::WARNING,
         Severity::Serious | Severity::Critical => role::ERROR,
     }
-}
-
-/// A state's words, when they are written in its colour: the accent itself, which reads on dark.
-pub fn severity_text(s: Severity) -> Color {
-    severity_color(s)
 }
 
 /// Memory's colour follows its pressure, not how full it is: mint while normal.

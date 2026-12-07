@@ -3,10 +3,11 @@
 //! Mac is read in `smoke.rs`.
 
 use std::cmp::Ordering::*;
+use velm_core::time::due;
 use velm_core::format::{temperature, temperature_tenths};
 use velm_core::models::{FanReading, PortReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalPressure};
 use velm_core::sensors::{
-    decode_number, describe, describe_smc, drop_mirrors, due, feed_charger_port, four_cc, light_reading, lid_angle, natural_cmp, plain, plausible, reading_order, sensor_labels, smc_key_text,
+    decode_number, describe, describe_smc, drop_mirrors, feed_charger_port, four_cc, light_reading, lid_angle, natural_cmp, plain, plausible, reading_order, sensor_labels, smc_key_text,
     SensorScope,
 };
 

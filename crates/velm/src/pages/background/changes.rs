@@ -108,8 +108,9 @@ pub enum Removal {
 /// Commands run as root, behind macOS's password prompt. The first command must succeed; the
 /// rest are tried after it.
 fn as_admin(commands: &[Vec<String>]) -> Result<(), Option<String>> {
-    let rest: String = commands[1..].iter().map(|c| format!(" && ({} || true)", shell::line(c))).collect();
-    shell::as_root(&(shell::line(&commands[0]) + &rest))
+    let Some((first, others)) = commands.split_first() else { return Ok(()) };
+    let rest: String = others.iter().map(|c| format!(" && ({} || true)", shell::line(c))).collect();
+    shell::as_root(&(shell::line(first) + &rest))
 }
 
 /// After a change: macOS's list read afresh, and the row let go.

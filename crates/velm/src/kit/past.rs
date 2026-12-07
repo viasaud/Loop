@@ -89,11 +89,11 @@ fn is_bundle(id: &str) -> bool {
 
 /// What the saved minutes can rank apps by, for a page's figure; None when they keep nothing
 /// of it (graphics, traffic) and the page lists the apps live instead.
-fn usage_of(metric: AppMetric) -> Option<(&'static str, fn(&AppUsage) -> f64, fn(&AppUsage) -> String)> {
+fn usage_of(metric: AppMetric) -> Option<(fn(&AppUsage) -> f64, fn(&AppUsage) -> String)> {
     match metric {
-        AppMetric::Cpu => Some(("CPU time", |a| a.cpu_seconds, |a| if a.cpu_seconds < 60.0 { format!("{}s", whole(a.cpu_seconds.round())) } else { fmt::duration(a.cpu_seconds) })),
-        AppMetric::Memory => Some(("Memory", |a| a.average_memory(), |a| fmt::bytes_f(a.average_memory()))),
-        AppMetric::Disk => Some(("Disk", |a| a.disk_bytes, |a| fmt::storage(u64::try_from(whole(a.disk_bytes)).unwrap_or(0)))),
+        AppMetric::Cpu => Some((|a| a.cpu_seconds, |a| if a.cpu_seconds < 60.0 { format!("{}s", whole(a.cpu_seconds.round())) } else { fmt::duration(a.cpu_seconds) })),
+        AppMetric::Memory => Some((|a| a.average_memory(), |a| fmt::bytes_f(a.average_memory()))),
+        AppMetric::Disk => Some((|a| a.disk_bytes, |a| fmt::storage(u64::try_from(whole(a.disk_bytes)).unwrap_or(0)))),
         AppMetric::Gpu | AppMetric::Network => None,
     }
 }
@@ -113,7 +113,6 @@ struct Listed {
 /// `moment` (pointed at on the page's chart), the head saying which. Live and in a minute, each
 /// figure is the app's share of the Mac; over a range, what the saved minutes add up. A row opens
 /// the app on the Apps page. `key` names the card's rows. Returns the height.
-#[allow(clippy::too_many_arguments, reason = "every page passes its own metric, range and place")]
 pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let (listed, aside_words, empty) = match (moment, usage_of(metric)) {
@@ -151,7 +150,7 @@ fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, 
 }
 
 /// The apps by what the saved minutes add up over the range: CPU time, or memory on average.
-fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, text): (&str, fn(&AppUsage) -> f64, fn(&AppUsage) -> String)) -> (Vec<Listed>, String, String) {
+fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (value, text): (fn(&AppUsage) -> f64, fn(&AppUsage) -> String)) -> (Vec<Listed>, String, String) {
     let all = app.store.app_usage(range);
     let mut ranked: Vec<&AppUsage> = all.iter().flatten().filter(|a| value(a) > 0.0).collect();
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));

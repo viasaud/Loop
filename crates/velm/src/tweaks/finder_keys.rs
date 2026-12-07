@@ -9,11 +9,10 @@
 //! The release of a swallowed key is swallowed too, and a key held down repeats only when it was
 //! passed on, so nothing is left pressed and nothing opens twice.
 
-use super::cg::{CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
-use crate::sys::CFRelease;
+use super::cg::{CGEventGetFlags, CGEventGetIntegerValueField};
 use super::ax::{self, Element};
 use super::settings::Tweaks;
-use super::tap::{bit, KEY_DOWN, KEY_UP};
+use super::tap::{bit, post_key, wants, AUTOREPEAT, COMMAND, KEYCODE, KEY_DOWN, KEY_UP, MODIFIERS, SHIFT, USER_DATA};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -30,19 +29,8 @@ const DELETE: i64 = 51;
 const F2: i64 = 120;
 const O: i64 = 31;
 
-const SHIFT: u64 = 0x2_0000;
-const CONTROL: u64 = 0x4_0000;
-const OPTION: u64 = 0x8_0000;
-const COMMAND: u64 = 0x10_0000;
-const MODIFIERS: u64 = SHIFT | CONTROL | OPTION | COMMAND;
-
-/// kCGKeyboardEventKeycode, kCGKeyboardEventAutorepeat, kCGEventSourceUserData.
-const KEYCODE: u32 = 9;
-const AUTOREPEAT: u32 = 8;
-const USER_DATA: u32 = 42;
 /// What Velm's own posted keys carry in their user data.
 const MARK: i64 = 0x464B_4559;
-const FINDER: &str = "com.apple.finder";
 
 /// What a key press becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +124,7 @@ pub fn set(t: &Tweaks, trusted: bool) {
 fn front_is_finder() -> bool {
     let pid = ax::front_pid();
     if pid != SEEN_PID.load(Relaxed) {
-        let finder = objc2::rc::autoreleasepool(|_| ax::bundle_id(pid).as_deref() == Some(FINDER));
+        let finder = objc2::rc::autoreleasepool(|_| ax::bundle_id(pid).as_deref() == Some(crate::toggles::finder::BUNDLE));
         SEEN_FINDER.store(finder, Relaxed);
         SEEN_PID.store(pid, Relaxed);
     }
@@ -147,7 +135,7 @@ fn front_is_finder() -> bool {
 /// no waiting on another app.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     let modes = MODES.load(Relaxed);
-    if modes == 0 || (kind != KEY_DOWN && kind != KEY_UP) {
+    if modes == 0 || !wants(MASK, kind) {
         return true;
     }
     // SAFETY: `event` is the live event the tap was handed; these only read it.
@@ -250,29 +238,13 @@ pub fn interrupted() {
 
 /// Posts one marked key event of Velm's own.
 fn post(keycode: i64, flags: u64, down: bool) {
-    // SAFETY: the source and event are created, used and released here; a private source keeps
-    // modifier keys still held down out of the posted key.
-    unsafe {
-        let source = CGEventSourceCreate(PRIVATE_SOURCE);
-        let event = CGEventCreateKeyboardEvent(source, keycode as u16, down);
-        if !event.is_null() {
-            CGEventSetFlags(event, flags);
-            CGEventSetIntegerValueField(event, USER_DATA, MARK);
-            // kCGSessionEventTap.
-            CGEventPost(1, event);
-            CFRelease(event);
-        }
-        if !source.is_null() {
-            CFRelease(source);
-        }
-    }
+    post_key(keycode, flags, down, MARK);
 }
-
-const PRIVATE_SOURCE: i32 = -1;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tweaks::tap::OPTION;
 
     const BOTH: u8 = RETURN_OPENS | DELETE_TRASHES;
 

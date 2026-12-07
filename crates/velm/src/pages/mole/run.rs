@@ -118,7 +118,10 @@ fn load_apps(app: &mut App, force: bool) {
         match apps {
             // Velm doesn't offer to remove itself.
             Some(a) => {
-                m.apps.finish(ticket, a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect());
+                let mut apps: Vec<_> = a.into_iter().filter(|x| x.bundle_id != me || me.is_none()).collect();
+                // Largest first, parsed once here and not at every draw.
+                apps.sort_by_cached_key(|a| std::cmp::Reverse(a.bytes()));
+                m.apps.finish(ticket, apps);
             }
             None => m.apps.fail(ticket),
         }

@@ -365,7 +365,7 @@ fn finished_days_are_read_once() {
 fn awake_usage_weighs_dark_wakes_and_adds_the_unsaved_apps() {
     let dir = temp_dir("awake");
     let start = (sys::now() / 60.0).floor() * 60.0 - 3600.0;
-    let store = AppHistoryStore::new(Some(dir), 30, false);
+    let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
     // Two minutes of one app at 2 W; the second minute was a 6-second dark wake.
     for minute in 0..3 {
         store.add(start + f64::from(minute) * 60.0, &[app("/Applications/Busy.app", 50.0, 1, 2.0, false)]);
@@ -378,4 +378,5 @@ fn awake_usage_weighs_dark_wakes_and_adds_the_unsaved_apps() {
     assert!((busy.energy - (2.0 * 60.0 + 2.0 * 6.0)).abs() < 1e-6);
     let other = usage.iter().find(|u| u.id == apphistory::OTHER_APPS).unwrap();
     assert!((other.energy - (3.0 * 60.0 + 3.0 * 6.0)).abs() < 1e-6);
+    let _ = std::fs::remove_dir_all(dir);
 }

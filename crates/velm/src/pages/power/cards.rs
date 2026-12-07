@@ -89,8 +89,12 @@ const DAY_TICK_H: f64 = 24.0;
 /// the Apps page.
 pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64) -> f64 {
     let now = app.store.snapshot.date;
-    let count = holders.len().to_string();
-    let head = if holders.is_empty() { Card::plain("Keeping it awake") } else { Card::plain("Keeping it awake").count(&count) };
+    let count = (!holders.is_empty()).then(|| holders.len().to_string());
+    let head = Card::plain("Keeping it awake");
+    let head = match &count {
+        Some(count) => head.count(count),
+        None => head,
+    };
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if holders.is_empty() {
             return note(ui, "Nothing is keeping the Mac awake", x, y, w);

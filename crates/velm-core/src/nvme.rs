@@ -125,6 +125,10 @@ pub fn read_health() -> Option<DriveHealth> {
         if found.is_some() || !matches!(ioreg::property(entry, "NVMe SMART Capable"), Some(Value::Bool(true))) {
             return;
         }
+        let internal = ioreg::property(entry, "Protocol Characteristics").and_then(|p| p.get("Physical Interconnect Location").and_then(Value::as_str).map(|s| s.trim() == "Internal"));
+        if internal == Some(false) {
+            return;
+        }
         found = unsafe { read_log(entry) }.and_then(|log| DriveHealth::parse(&log));
     });
     found

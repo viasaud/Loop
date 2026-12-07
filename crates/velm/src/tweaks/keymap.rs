@@ -63,14 +63,21 @@ fn edit(change: impl FnOnce(&[Pair]) -> Vec<Pair>) -> bool {
             return false;
         }
         let (property, src, dst) = (NSString::from_str("UserKeyMapping"), NSString::from_str("HIDKeyboardModifierMappingSrc"), NSString::from_str("HIDKeyboardModifierMappingDst"));
-        let existing: Vec<Pair> = Retained::from_raw(copy(client, &raw const *property))
+        let current: Vec<Retained<AnyObject>> = Retained::from_raw(copy(client, &raw const *property))
             .and_then(|current| current.downcast::<NSArray>().ok())
-            .map(|entries| entries.iter().filter_map(|e| { let e = e.downcast::<NSDictionary>().ok()?; Some((number_at(&e, &src)?, number_at(&e, &dst)?)) }).collect())
+            .map(|entries| entries.iter().collect())
             .unwrap_or_default();
-        let entries: Vec<Retained<NSDictionary<NSString, NSNumber>>> = change(&existing)
-            .into_iter()
-            .map(|(s, d)| NSDictionary::from_retained_objects(&[&*src, &*dst], &[NSNumber::new_i64(s.cast_signed()), NSNumber::new_i64(d.cast_signed())]))
-            .collect();
+        let pair = |e: &Retained<AnyObject>| {
+            let e = e.downcast_ref::<NSDictionary>()?;
+            Some((number_at(e, &src)?, number_at(e, &dst)?))
+        };
+        let existing: Vec<Pair> = current.iter().filter_map(pair).collect();
+        // An entry that isn't a source and destination pair is not ours to drop.
+        let mut entries: Vec<Retained<AnyObject>> = current.iter().filter(|e| pair(e).is_none()).cloned().collect();
+        entries.extend(change(&existing).into_iter().map(|(s, d)| {
+            let entry: Retained<NSDictionary<NSString, NSNumber>> = NSDictionary::from_retained_objects(&[&*src, &*dst], &[NSNumber::new_i64(s.cast_signed()), NSNumber::new_i64(d.cast_signed())]);
+            Retained::cast_unchecked::<AnyObject>(entry)
+        }));
         let done = set(client, &raw const *property, Retained::as_ptr(&NSArray::from_retained_slice(&entries)).cast());
         CFRelease(client.cast());
         done

@@ -6,13 +6,13 @@
 //! clicked while it is held. A crash can't leave the remap behind for good: the applied key is
 //! recorded in the defaults, and the next launch takes it away unless the tweak still wants it.
 
-use super::cg::{CFArrayGetCount, CFArrayGetValueAtIndex, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
+use super::cg::{kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFArrayGetCount, CFArrayGetValueAtIndex, CFDictionaryCreate, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
 use crate::sys::CFRelease;
 use super::keymap;
 use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweaks};
 use super::tap::{
-    bit, FLAGS_CHANGED, KEY_DOWN, KEY_UP, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP,
-    RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP, SCROLL_WHEEL,
+    bit, post, wants, AUTOREPEAT, COMMAND, CONTROL, FLAGS_CHANGED, KEYCODE, KEY_DOWN, KEY_UP, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP,
+    RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP, SCROLL_WHEEL, OPTION, SHIFT, USER_DATA,
 };
 use crate::settings::{get_string, set_string};
 use std::ffi::{c_char, c_void};
@@ -40,11 +40,6 @@ const TAP_MS: u64 = 500;
 /// Stamped on every event Velm posts here, so the tap lets it through untouched.
 const MARK: i64 = 42;
 const APPLIED_KEY: &str = "tweakSuperKeyApplied";
-
-const CONTROL: u64 = 0x4_0000;
-const OPTION: u64 = 0x8_0000;
-const SHIFT: u64 = 0x2_0000;
-const COMMAND: u64 = 0x10_0000;
 
 fn modifier_flags(m: SuperModifiers) -> u64 {
     match m {
@@ -144,22 +139,7 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if !ACTIVE.load(Ordering::Relaxed) {
         return true;
     }
-    if !matches!(
-        kind,
-        KEY_DOWN
-            | KEY_UP
-            | FLAGS_CHANGED
-            | LEFT_MOUSE_DOWN
-            | RIGHT_MOUSE_DOWN
-            | OTHER_MOUSE_DOWN
-            | LEFT_MOUSE_UP
-            | RIGHT_MOUSE_UP
-            | OTHER_MOUSE_UP
-            | LEFT_MOUSE_DRAGGED
-            | RIGHT_MOUSE_DRAGGED
-            | OTHER_MOUSE_DRAGGED
-            | SCROLL_WHEEL
-    ) {
+    if !wants(MASK, kind) {
         return true;
     }
     // SAFETY: `event` is the live event the tap was handed; these only read it.
@@ -225,10 +205,6 @@ fn now_ms() -> u64 {
 }
 
 const CLOCK_UPTIME_RAW: u32 = 8;
-/// kCGKeyboardEventKeycode, kCGKeyboardEventAutorepeat, kCGEventSourceUserData.
-const KEYCODE: u32 = 9;
-const AUTOREPEAT: u32 = 8;
-const USER_DATA: u32 = 42;
 /// A left Control key's code, which the posted modifier-change events claim to come from.
 const LEFT_CONTROL_KEYCODE: i64 = 59;
 const ESCAPE_KEYCODE: u16 = 53;
@@ -237,33 +213,9 @@ unsafe extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    static kCFBooleanTrue: *const c_void;
-    static kCFTypeDictionaryKeyCallBacks: u8;
-    static kCFTypeDictionaryValueCallBacks: u8;
-    fn CFDictionaryCreate(allocator: *const c_void, keys: *const *const c_void, values: *const *const c_void, count: isize, key_callbacks: *const u8, value_callbacks: *const u8) -> *const c_void;
-}
-
-/// Posts one event of Velm's own, marked so the tap lets it by. `event` is released.
-fn post_marked(event: *mut c_void, flags: u64) {
-    if event.is_null() {
-        return;
-    }
-    // SAFETY: `event` is a live event made by the caller and owned here; it is posted, then
-    // released once.
-    unsafe {
-        CGEventSetFlags(event, flags);
-        CGEventSetIntegerValueField(event, USER_DATA, MARK);
-        // kCGSessionEventTap.
-        CGEventPost(1, event);
-        CFRelease(event);
-    }
-}
-
 /// Posts a modifier-change event carrying `flags`, so apps that read the modifier state see it.
 fn post_flags(flags: u64) {
-    // SAFETY: the event is made, retyped as a modifier change, and handed to `post_marked`.
+    // SAFETY: the event is made, retyped as a modifier change, and handed to `post`.
     let event = unsafe {
         let e = CGEventCreate(std::ptr::null());
         if !e.is_null() {
@@ -272,7 +224,7 @@ fn post_flags(flags: u64) {
         }
         e
     };
-    post_marked(event, flags);
+    post(event, flags, MARK);
 }
 
 /// Does the tap action. Main thread.
@@ -281,8 +233,8 @@ fn perform(action: SuperTap) {
         SuperTap::Nothing => {}
         SuperTap::Escape => {
             for down in [true, false] {
-                // SAFETY: a null source is allowed; the event goes to `post_marked`.
-                post_marked(unsafe { CGEventCreateKeyboardEvent(std::ptr::null_mut(), ESCAPE_KEYCODE, down) }, 0);
+                // SAFETY: a null source is allowed; the event goes to `post`.
+                post(unsafe { CGEventCreateKeyboardEvent(std::ptr::null_mut(), ESCAPE_KEYCODE, down) }, 0, MARK);
             }
         }
         SuperTap::CapsLock => toggle_caps_lock(),

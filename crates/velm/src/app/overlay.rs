@@ -109,8 +109,21 @@ fn text_width(text: &str, typo: Typo) -> f64 {
 }
 
 /// A tip's size: one line up to `TIP_MAX_W`, and past it wrapped and only as wide as its lines
-/// need, the narrowest width that still takes no more lines.
+/// need, the narrowest width that still takes no more lines. The last tip's is kept: the one
+/// on show is asked for every frame.
 fn tip_size(text: &str) -> (f64, f64) {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(String, (f64, f64))>> = const { std::cell::RefCell::new(None) };
+    }
+    if let Some(size) = LAST.with(|l| l.borrow().as_ref().filter(|(t, _)| t == text).map(|(_, s)| *s)) {
+        return size;
+    }
+    let size = measure_tip(text);
+    LAST.with(|l| *l.borrow_mut() = Some((text.to_string(), size)));
+    size
+}
+
+fn measure_tip(text: &str) -> (f64, f64) {
     let p = crate::ui::paint::Painter::new(true);
     let one_line = text_width(text, TIP_TYPO);
     let mut w = one_line.min(TIP_MAX_W);

@@ -1,9 +1,9 @@
-//! Tweaks: a header with a live summary and a key that edits Velm's menu, a card of quick actions
+//! Tweaks: a header with a key that edits Velm's menu, a card of quick actions
 //! (keys for actions, two columns of switch rows), then one card per group of small settings, each
 //! a name on the left and its control on the right. The key turns the quick actions into the list
 //! that sets what Velm's menu shows and in what order. A line at the top asks for the Accessibility
 //! permission while a tweak that needs it is on and it is missing.
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, header as page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, TITLE_H, status_note, DETAIL_LINE};
+use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, MAX_W, status_note, DETAIL_LINE};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -46,7 +46,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let w = w.min(MAX_W);
     let order = app.store.settings.toggles.grouped();
-    let mut cy = y + header(ui, app, &order, x, y, w);
+    let mut cy = y + header(ui, app, x, y, w);
     if missing {
         cy += size::GAP_HALF;
         cy += permission_note(ui, x, cy, w);
@@ -75,20 +75,15 @@ fn permission_note(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Header
 
-/// The page's name, a line saying how many switches are on, and at the right the key that edits
-/// Velm's menu. Returns the height.
-fn header(ui: &mut Ui, app: &App, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
-    let switches: Vec<Toggle> = order.iter().copied().filter(|t| t.is_switch()).collect();
-    let on = switches.iter().filter(|t| t.state(&app.store.toggles_seen) == Some(true)).count();
-    let summary = format!("{on} of {} switch{} on", switches.len(), if switches.len() == 1 { "" } else { "es" });
-    page_header(ui, PAGE.title, &summary, x, y, w, KEY + size::GAP_HALF);
-
+/// The page's name and, at the right, the key that edits Velm's menu. Returns the height.
+fn header(ui: &mut Ui, app: &App, x: f64, y: f64, w: f64) -> f64 {
     let editing = app.page_state.tweaks.editing;
-    let r = Rect::new(x + w - KEY, y + (TITLE_H - KEY) / 2.0, KEY, KEY);
-    let flip = action(|app: &mut App| app.page_state.tweaks.editing = !app.page_state.tweaks.editing);
-    let (symbol, ink) = if editing { ("checkmark", role::ACCENT) } else { ("slider.horizontal.3", palette::GRAY_10) };
-    icon_key(ui, "tweaks.edit", r, symbol, ink, if editing { "Done" } else { "Edit Velm's menu" }, flip);
-    TITLE_H + SUMMARY_H
+    page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
+        let r = Rect::new(right - KEY, ty + (size::SMALL - KEY) / 2.0, KEY, KEY);
+        let flip = action(|app: &mut App| app.page_state.tweaks.editing = !app.page_state.tweaks.editing);
+        let (symbol, ink) = if editing { ("checkmark", role::ACCENT) } else { ("slider.horizontal.3", palette::GRAY_10) };
+        icon_key(ui, "tweaks.edit", r, symbol, ink, if editing { "Done" } else { "Edit Velm's menu" }, flip);
+    })
 }
 
 // MARK: Quick actions
@@ -147,7 +142,7 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
             ReorderRow { key: t.raw().to_string(), symbol: t.symbol(), name: t.title(), ticked: shown, quiet: t.is_switch(), group: t.is_switch() as usize, tick: change(move |s| s.toggles.set_in_menu(t, !shown)) }
         })
         .collect();
-    let list = Reorder { key: "tweaks.menu", symbol: "slider.horizontal.3", title: "Velm's menu", note: "Tick, then drag into order", rows };
+    let list = Reorder { key: "tweaks.menu", symbol: "slider.horizontal.3", title: "Velm's menu", rows };
     let place = |from: usize, onto: usize, after: bool| {
         let (moved, target) = (order[from], order[onto]);
         change(move |s| s.toggles.place(moved, target, after))

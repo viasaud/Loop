@@ -26,35 +26,35 @@ enum Scale {
     Busiest(f64),
 }
 
-/// Everything a list needs to know of a figure, one arm a figure, with no catch-all: a new one
-/// says here what its meter measures against and what hue it takes, and borrows no other's.
-fn spec(metric: AppMetric) -> (Hue, Scale) {
+/// What a figure's meter measures against, one arm a figure, with no catch-all: a new one
+/// says here what its meter measures against, and borrows no other's.
+fn scale(metric: AppMetric) -> Scale {
     match metric {
-        AppMetric::Cpu => (HEALTHY_HUE, Scale::Share(cpu_capacity)),
-        AppMetric::Gpu => (HEALTHY_HUE, Scale::Share(|_| 100.0)),
-        AppMetric::Memory => (HEALTHY_HUE, Scale::Share(|s| fl(s.memory.total.max(1)))),
-        AppMetric::Disk => (HEALTHY_HUE, Scale::Busiest(64.0 * 1024.0)),
-        AppMetric::Network => (HEALTHY_HUE, Scale::Busiest(16.0 * 1024.0)),
+        AppMetric::Cpu => Scale::Share(cpu_capacity),
+        AppMetric::Gpu => Scale::Share(|_| 100.0),
+        AppMetric::Memory => Scale::Share(|s| fl(s.memory.total.max(1))),
+        AppMetric::Disk => Scale::Busiest(64.0 * 1024.0),
+        AppMetric::Network => Scale::Busiest(16.0 * 1024.0),
     }
 }
 
 /// What a full meter of an app's figure stands for, in this snapshot.
 pub fn full(column: AppMetric, s: &Snapshot) -> f64 {
-    match spec(column).1 {
+    match scale(column) {
         Scale::Share(whole) => whole(s),
         Scale::Busiest(least) => s.processes.apps.iter().map(|a| column.value(a)).fold(0.0, f64::max).max(least),
     }
 }
 
 /// The hue an app's figure is drawn in: the healthy colour.
-pub fn hue(metric: AppMetric) -> Hue {
-    spec(metric).0
+pub fn hue(_: AppMetric) -> Hue {
+    HEALTHY_HUE
 }
 
 pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> MeterFigure {
     let fraction = (column.value(app) / full(column, s)).min(1.0);
     let share = fraction * 100.0;
-    if matches!(spec(column).1, Scale::Busiest(_)) {
+    if matches!(scale(column), Scale::Busiest(_)) {
         // One app doing all of the traffic is no cause for alarm: a rate's meter keeps its hue.
         let active = column.value(app) >= column.floor();
         return MeterFigure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: hue(column).main };
@@ -111,14 +111,8 @@ pub fn pick_top<'a>(app: &'a App, ui: &mut Ui, key: &str, metric: AppMetric, cou
         ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| by_name(a.0, b.0)));
         shown = ranked.into_iter().take(count).map(|r| r.0).collect();
     } else if shown.is_empty() {
-        let mut list: Vec<(&AppGroup, f64, String)> =
-            all.iter().map(|a| (a, metric.value(a), metric.text(a))).filter(|(_, v, _)| *v >= metric.floor()).collect();
-        list.sort_by(|a, b| {
-            if a.2 != b.2 {
-                return b.1.total_cmp(&a.1);
-            }
-            by_name(a.0, b.0)
-        });
+        let mut list: Vec<(&AppGroup, f64)> = all.iter().map(|a| (a, metric.value(a))).filter(|(_, v)| *v >= metric.floor()).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| by_name(a.0, b.0)));
         shown = list.into_iter().take(count).map(|l| l.0).collect();
     }
     if !ui.dry() {

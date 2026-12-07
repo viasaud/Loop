@@ -3,9 +3,8 @@
 //! The shortcut swaps the clipboard for its text alone, presses ⌘V (which needs Accessibility),
 //! and half a second later puts the original contents back, unless something was copied since.
 
-use super::cg::{CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSourceCreate};
-use crate::sys::CFRelease;
 use super::settings::Tweaks;
+use super::tap::{post_key, COMMAND};
 use crate::{app::dispatch_after, hotkey};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -17,10 +16,6 @@ const HOTKEY_ID: u32 = 2;
 const V_KEY: u32 = 9;
 /// Carbon's shift (0x0200), option (0x0800) and command (0x0100) bits.
 const MODIFIERS: u32 = 0x0200 | 0x0800 | 0x0100;
-const COMMAND_FLAG: u64 = 0x0010_0000;
-const PRIVATE_SOURCE: i32 = -1;
-/// kCGSessionEventTap: posted as the session sees it, past the hardware's own modifier state.
-const SESSION_TAP: u32 = 1;
 const RESTORE_AFTER: f64 = 0.5;
 
 #[link(name = "AppKit", kind = "framework")]
@@ -111,21 +106,9 @@ fn restore() {
 }
 
 fn press_command_v() {
-    // SAFETY: the source and events are created, used and released here; a private source keeps
-    // modifier keys still held down (the shortcut's own) out of the pasted key press.
-    unsafe {
-        let source = CGEventSourceCreate(PRIVATE_SOURCE);
-        for down in [true, false] {
-            let event = CGEventCreateKeyboardEvent(source, V_KEY as u16, down);
-            if event.is_null() {
-                continue;
-            }
-            CGEventSetFlags(event, COMMAND_FLAG);
-            CGEventPost(SESSION_TAP, event);
-            CFRelease(event);
-        }
-        if !source.is_null() {
-            CFRelease(source);
-        }
+    // A private source keeps modifier keys still held down (the shortcut's own) out of the pasted
+    // key press; no tap ignores these, so they carry no mark.
+    for down in [true, false] {
+        post_key(i64::from(V_KEY), COMMAND, down, 0);
     }
 }

@@ -127,7 +127,8 @@ impl CpuSnapshot {
 
     /// How many cores the Mac has: the ones measured, or the system's count before any are.
     pub fn core_count(&self) -> usize {
-        (if self.cores.is_empty() { crate::sys::processor_count() } else { self.cores.len() }).max(1)
+        static SYSTEM: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        (if self.cores.is_empty() { *SYSTEM.get_or_init(crate::sys::processor_count) } else { self.cores.len() }).max(1)
     }
 
     /// A process's CPU, given in percent of one core, as a percent of the whole Mac.

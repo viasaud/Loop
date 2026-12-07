@@ -99,7 +99,7 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, keyed: bool, x: f64, y: f64, w: 
     let report = m.dry_runs.report(t).filter(|r| !r.findings.is_empty());
     let open = report.is_some() && m.open.contains(&t);
     let (h, _) = unfold(ui, &key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
-        let mut hy = y + line(ui, job_line(m, t, keyed, report.is_some(), open), x, y, w);
+        let mut hy = y + line(ui, job_line(m, t, &key, keyed, report.is_some(), open), x, y, w);
         job_button(m, ui, t, icon_slot(x, w, y + CARD_ROW / 2.0, 0));
         if full && let Some(r) = report {
             hy += findings(ui, r, x, hy, w);
@@ -111,10 +111,10 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, keyed: bool, x: f64, y: f64, w: 
 
 /// A job's line: its key and symbol, its name, its figure, and under the name what it is doing or
 /// how it went.
-fn job_line(m: &MoleModel, t: Task, keyed: bool, opens: bool, open: bool) -> Line<'static> {
+fn job_line(m: &MoleModel, t: Task, key: &str, keyed: bool, opens: bool, open: bool) -> Line<'static> {
     let work = Work::Task(t);
     let (figure, ink) = job_figure(m, t);
-    let mut l = Line::new(format!("mole.job.{}", t.raw()), Lead::Keyed(t.symbol(), part(t).filter(|_| keyed)), t.title());
+    let mut l = Line::new(key.to_string(), Lead::Keyed(t.symbol(), part(t).filter(|_| keyed)), t.title());
     l.tip = Some(job_tip(t, m.dry_runs.report(t), &figure));
     l.cells = vec![Column::Text(figure, ink, FIGURE_W), Column::Text(String::new(), ink, icon_slots_width(1))];
     l.click = opens.then(|| action(move |app: &mut App| flip(&mut app.store.mole.open, t)));

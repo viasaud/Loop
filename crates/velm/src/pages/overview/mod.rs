@@ -10,7 +10,7 @@ pub mod fake;
 
 use crate::app::App;
 use crate::kit::{
-    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text,
+    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, share_top,
     tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
     GUTTER, SUMMARY_H,
 };
@@ -19,7 +19,7 @@ use crate::store::{AppMetric, ChartRange, InsightEvent};
 use crate::kit::{heat_color, load_color, time_label};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, pressure_color, severity_text, text, Color, HEALTHY_HUE};
+use crate::ui::theme::{palette, pressure_color, severity_color, text, Color, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use std::borrow::Cow;
@@ -108,7 +108,7 @@ fn attention(seen: &Seen, ui: &mut Ui, active: &[&Insight], x: f64, y: f64, w: f
         for (n, i) in active.iter().enumerate() {
             let (iid, iapp) = (i.id.clone(), i.app_id.clone());
             let mut l = Line::new(format!("overview.alert.{}", i.id), Lead::Symbol(&i.symbol), &i.title);
-            l.name_style = text::BODY.ink(severity_text(i.severity));
+            l.name_style = text::BODY.ink(severity_color(i.severity));
             l.note = (!i.detail.is_empty()).then(|| i.detail.clone());
             l.cells = vec![Column::Text(fmt::duration((now - i.since).max(0.0)), palette::GRAY_9, 60.0)];
             l.h = ATTENTION_ROW;
@@ -173,11 +173,11 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
 /// its figure, how high it runs (0 to 1) and its gauge's colour, none while it can't be read.
 fn cell(label: &str, page: PageId, shown: Option<(fmt::Reading, f64, Color)>, alert: Option<Severity>, tip: Option<String>) -> SheetCell {
     let (figure, gauge) = match shown {
-        Some((figure, share, ink)) => (figure, Some((steps(share), alert.map_or(ink, severity_text)))),
+        Some((figure, share, ink)) => (figure, Some((steps(share), alert.map_or(ink, severity_color)))),
         None => (fmt::bare("\u{2014}"), None),
     };
     let mut c = SheetCell::new(label, vec![figure]);
-    c.ink = alert.map_or(palette::GRAY_10, severity_text);
+    c.ink = alert.map_or(palette::GRAY_10, severity_color);
     c.ladder = gauge;
     c.tip = tip;
     c.click = Some(action(move |app: &mut App| app.store.go(page)));
@@ -226,12 +226,6 @@ fn rate_share(bytes_per_second: f64) -> f64 {
 /// The chart's height, the row for its top's figure included.
 const CHART_H: f64 = 96.0;
 
-/// The highest the chart's top goes to fit `peak` (0 to 1): a quarter, a half, or all of the CPU,
-/// and a tenth when it is nearly idle.
-fn chart_top(peak: f64) -> f64 {
-    [0.1, 0.25, 0.5].into_iter().find(|t| peak <= *t).unwrap_or(1.0)
-}
-
 /// The load over the range as ticks, each in its load's colour, the alerts of that time marked
 /// along it, and in the foot how many there were and the peak. Pointed at, the foot gives the
 /// moment instead.
@@ -246,7 +240,7 @@ fn load_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let marks: Vec<EventMark> = events.iter().map(|e| mark(e, end)).collect();
     let n = tick_count(w - crate::kit::CARD_PAD * 2.0);
     let values = if seen.bare { vec![None; n] } else { buckets(&st.series_steps(MetricKey::Cpu, range, n * 4), start, end, n) };
-    let top = chart_top(values.iter().flatten().copied().fold(0.0, f64::max));
+    let top = share_top(values.iter().flatten().copied().fold(0.0, f64::max));
     let columns: Vec<TickColumn> = values.iter().map(|v| v.map(|v| vec![(v / top, load_color(HEALTHY_HUE.main, v))])).collect();
     let pointed = std::cell::Cell::new(None);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
@@ -293,7 +287,7 @@ fn mark(e: &InsightEvent, now: f64) -> EventMark {
         key: e.id.clone(),
         from: e.date,
         to: e.ended(),
-        ink: if e.insight.severity >= Severity::Warning { severity_text(e.insight.severity) } else { palette::GRAY_9 },
+        ink: if e.insight.severity >= Severity::Warning { severity_color(e.insight.severity) } else { palette::GRAY_9 },
         tip: format!("{}\n{}", capitalized(&e.insight.title), alert_when(e, now)),
         click: Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))),
     }
@@ -409,12 +403,5 @@ mod tests {
         assert_eq!(battery_state(true, false, false, None), "Not charging");
         assert_eq!(battery_state(false, false, false, None), "On battery");
         assert_eq!(battery_state(false, false, false, Some(90)), format!("{} left", fmt::duration(5400.0)));
-    }
-
-    #[test]
-    fn the_charts_top_is_the_first_step_over_its_highest_column() {
-        assert_eq!(chart_top(0.05), 0.1);
-        assert_eq!(chart_top(0.3), 0.5);
-        assert_eq!(chart_top(0.9), 1.0);
     }
 }

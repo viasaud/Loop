@@ -108,7 +108,7 @@ fn controls(device: u32) -> Vec<Address> {
     sets.into_iter().find(|set| set.iter().all(|a| settable(device, a))).unwrap_or_default()
 }
 
-/// The volume each control is to be left at: no louder than `max`, as loud as it was if quieter.
+/// What a control louder than `max` (by more than the tolerance) is turned down to; none for one that is not.
 fn limited(current: f32, max: f32) -> Option<f32> {
     (current > max + TOLERANCE).then_some(max)
 }

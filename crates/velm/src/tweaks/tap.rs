@@ -1,6 +1,7 @@
 //! One event tap shared by every tweak that watches or changes input, on a thread of its own
 //! with its own run loop. With no tweak asking for events there is no tap and no thread.
 
+use super::cg::{CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
 use crate::sys::CFRelease;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -27,6 +28,53 @@ pub const OTHER_MOUSE_DRAGGED: u32 = 27;
 /// The mask bit that asks the tap for events of one type.
 pub const fn bit(kind: u32) -> u64 {
     1 << kind
+}
+
+/// Whether `mask` (see `bit`) asks for events of type `kind`.
+pub const fn wants(mask: u64, kind: u32) -> bool {
+    kind < 64 && mask & bit(kind) != 0
+}
+
+pub const SHIFT: u64 = 0x2_0000;
+pub const CONTROL: u64 = 0x4_0000;
+pub const OPTION: u64 = 0x8_0000;
+pub const COMMAND: u64 = 0x10_0000;
+pub const MODIFIERS: u64 = SHIFT | CONTROL | OPTION | COMMAND;
+
+/// `CGEventField`: kCGKeyboardEventKeycode, kCGKeyboardEventAutorepeat, kCGEventSourceUserData.
+pub const KEYCODE: u32 = 9;
+pub const AUTOREPEAT: u32 = 8;
+pub const USER_DATA: u32 = 42;
+
+/// Posts one event of Velm's own, carrying `mark` in its user data so a tap that ignores its own
+/// events (it compares `USER_DATA` with its mark) lets it by. `event` is released.
+pub fn post(event: *mut c_void, flags: u64, mark: i64) {
+    if event.is_null() {
+        return;
+    }
+    // SAFETY: `event` is a live event made by the caller and owned here; it is posted, then
+    // released once.
+    unsafe {
+        CGEventSetFlags(event, flags);
+        CGEventSetIntegerValueField(event, USER_DATA, mark);
+        // kCGSessionEventTap.
+        CGEventPost(1, event);
+        CFRelease(event);
+    }
+}
+
+/// Posts one key event with `flags`, marked as `post` does. A private source keeps modifier keys
+/// still held down out of the posted key.
+pub fn post_key(keycode: i64, flags: u64, down: bool, mark: i64) {
+    // SAFETY: the source is created and released here; the event goes to `post`.
+    unsafe {
+        // kCGEventSourcePrivate.
+        let source = CGEventSourceCreate(-1);
+        post(CGEventCreateKeyboardEvent(source, keycode as u16, down), flags, mark);
+        if !source.is_null() {
+            CFRelease(source);
+        }
+    }
 }
 
 /// The event types that say the system turned the tap off.

@@ -6,7 +6,7 @@
 //! the Unlock button. Five presses of Escape in a row also end it, and so does a time limit, so
 //! the keyboard can't stay locked: with the tap down the keys work anyway.
 
-use crate::tweaks::tap::{bit, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SCROLL_WHEEL, SYSTEM_DEFINED};
+use crate::tweaks::tap::{bit, wants, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SCROLL_WHEEL, SYSTEM_DEFINED};
 use std::ffi::c_void;
 use super::key_mode::KeyMode;
 
@@ -29,22 +29,25 @@ pub fn start() {
     if is_on() {
         return;
     }
-    if !crate::tweaks::trusted() {
-        crate::tweaks::request_trust();
+    if !KeyMode::can_start() {
         return;
     }
     MODE.begin(end);
     overlay::show();
-    apply();
+    KeyMode::apply_tap();
 }
 
 /// Ends cleaning mode. Main thread.
 pub fn end() {
-    if !MODE.end() {
-        return;
+    if MODE.end() {
+        finish();
     }
+}
+
+/// The overlay goes and the tap lets go of the keys. Main thread.
+fn finish() {
     overlay::hide();
-    apply();
+    KeyMode::apply_tap();
 }
 
 /// Velm quits: the overlay goes. (The tap goes with `tweaks::shutdown`, or the process.)
@@ -53,18 +56,11 @@ pub fn shutdown() {
     overlay::hide();
 }
 
-/// Has the tap take the keys, or let go of them.
-fn apply() {
-    crate::app::post(|app| crate::tweaks::apply(&app.store.settings.tweaks));
-}
-
 /// Called on the tap's thread for every event it watches: false swallows it.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
-    if !is_on() || (kind != KEY_DOWN && kind != KEY_UP && kind != FLAGS_CHANGED && kind != SCROLL_WHEEL && kind != SYSTEM_DEFINED) {
+    if !is_on() || !wants(MASK, kind) {
         return true;
     }
-    if kind == KEY_DOWN && MODE.escape_ends(event) {
-        dispatch2::DispatchQueue::main().exec_async(end);
-    }
+    MODE.escape(kind, event, finish);
     false
 }

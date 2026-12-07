@@ -5,6 +5,7 @@
 use crate::cf::{self, CFTypeRef, Value};
 use crate::models::{FanReading, PortReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalLevel, ThermalPressure};
 use crate::sys::{self, ioreg, Date, DISTANT_PAST};
+use crate::time::due;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState as State};
@@ -347,7 +348,10 @@ impl SensorSampler {
 
     fn read_fans(&mut self) -> Vec<FanReading> {
         let Some(smc) = self.smc.as_mut() else { return Vec::new() };
-        let count = *self.fan_count.get_or_insert_with(|| smc.read_number("FNum").unwrap_or(0.0));
+        if self.fan_count.is_none() {
+            self.fan_count = smc.read_number("FNum");
+        }
+        let count = self.fan_count.unwrap_or(0.0);
         let mut fans = Vec::new();
         for index in (0..8u8).take_while(|&i| f64::from(i) < count.trunc()).map(usize::from) {
             let Some(rpm) = smc.read_number(&format!("F{index}Ac")) else { continue };
@@ -435,13 +439,6 @@ impl SensorSampler {
         let (lux, kelvin) = unsafe { (IOHIDEventGetFloatValue(event.0, LUX_FIELD), IOHIDEventGetFloatValue(event.0, KELVIN_FIELD)) };
         light_reading(lux, kelvin)
     }
-}
-
-/// Whether `interval` seconds have passed since `last`. A clock set back (by hand, or by a time
-/// sync) puts `last` in the future; that counts as due, or every reading would stand still until
-/// the clock caught up.
-pub fn due(now: Date, last: Date, interval: f64) -> bool {
-    !(0.0..interval).contains(&(now - last))
 }
 
 /// Every HID temperature service a person would want to see, in registry order, so services

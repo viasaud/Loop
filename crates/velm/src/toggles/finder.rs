@@ -5,12 +5,12 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::msg_send;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
-use objc2_foundation::{ns_string, NSNumber, NSString};
+use objc2_foundation::{NSNumber, NSString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const DOMAIN: &str = "com.apple.finder";
-const BUNDLE: &str = "com.apple.finder";
+/// Finder's bundle identifier, which is also its preferences domain.
+pub const BUNDLE: &str = "com.apple.finder";
 const SHOW_ALL: &str = "AppleShowAllFiles";
 const DESKTOP: &str = "CreateDesktop";
 const COLUMN_AUTO_SIZING: &str = "_FXEnableColumnAutoSizing";
@@ -24,7 +24,7 @@ unsafe extern "C" {
 
 /// A Finder preference as a flag, or `default` when Finder has never been given one.
 fn read(key: &str, default: bool) -> bool {
-    let (key, domain) = (NSString::from_str(key), NSString::from_str(DOMAIN));
+    let (key, domain) = (NSString::from_str(key), NSString::from_str(BUNDLE));
     // SAFETY: an NSString is a CFString, the type both arguments are; the call returns an owned
     // property-list object or null. Synchronizing first picks up changes Finder or `defaults` made.
     let value = unsafe {
@@ -37,7 +37,7 @@ fn read(key: &str, default: bool) -> bool {
 }
 
 fn write(key: &str, on: bool) {
-    let (key, domain) = (NSString::from_str(key), NSString::from_str(DOMAIN));
+    let (key, domain) = (NSString::from_str(key), NSString::from_str(BUNDLE));
     let value = NSNumber::numberWithBool(on);
     // SAFETY: the key and domain are CFStrings and the NSNumber is the CFBoolean the preference
     // holds; both calls retain what they keep.
@@ -103,7 +103,7 @@ fn relaunch_finder() {
         },
         |_, ()| {
             let workspace = NSWorkspace::sharedWorkspace();
-            if let Some(url) = workspace.URLForApplicationWithBundleIdentifier(ns_string!("com.apple.finder")) {
+            if let Some(url) = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(BUNDLE)) {
                 workspace.openApplicationAtURL_configuration_completionHandler(&url, &NSWorkspaceOpenConfiguration::configuration(), None);
             }
         },

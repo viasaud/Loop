@@ -108,7 +108,7 @@ pub fn read() -> MacSpecs {
         os_version: sysctl::string("kern.osproductversion").filter(|s| !s.is_empty()),
         os_build: sysctl::string("kern.osversion").filter(|s| !s.is_empty()),
         cores: core_kinds(),
-        memory: sysctl::int("hw.memsize").unwrap_or(0).max(0) as u64,
+        memory: crate::sys::physical_memory(),
         memory_type: device_string("IODeviceTree:/chosen", "dram-type"),
         gpu_wire_limit_mb: gpu_wire_limit_mb(),
         battery: battery(),

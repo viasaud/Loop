@@ -38,7 +38,7 @@ impl ChartRange {
     pub const LONG_TERM: [ChartRange; 7] =
         [ChartRange::Hour, ChartRange::SixHours, ChartRange::Day, ChartRange::Week, ChartRange::Month, ChartRange::Quarter, ChartRange::Year];
 
-    /// Its name, how many seconds it spans, and its place in "in the last ...".
+    /// Its name, how many seconds it spans, and its place in "in the last 5 minutes".
     fn info(self) -> (&'static str, f64, &'static str) {
         const DAY: f64 = 86400.0;
         match self {

@@ -6,7 +6,7 @@ use objc2::msg_send;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
     NSArray, NSFileManager, NSURLVolumeIsEjectableKey, NSURLVolumeIsInternalKey, NSURLVolumeIsLocalKey, NSURLVolumeIsRemovableKey,
-    NSURLVolumeIsRootFileSystemKey, NSURLVolumeNameKey, NSVolumeEnumerationOptions, NSURL,
+    NSURLVolumeIsRootFileSystemKey, NSVolumeEnumerationOptions, NSURL,
 };
 
 /// What came of ejecting the disks: the names of those that went, and of those that did not
@@ -33,12 +33,6 @@ pub fn eject_all() {
     });
 }
 
-/// Whether a volume's resource value is a true flag; a volume that doesn't say counts as false.
-fn flag(url: &NSURL, key: &objc2_foundation::NSURLResourceKey) -> bool {
-    // SAFETY: a resource value for a volume flag is an NSNumber, which answers `boolValue`.
-    unsafe { url.resourceValuesForKeys_error(&NSArray::from_slice(&[key])).ok().and_then(|d| d.objectForKey(key)).is_some_and(|v: Retained<AnyObject>| msg_send![&*v, boolValue]) }
-}
-
 /// Whether a volume is still mounted, as its folder is there.
 fn mounted(url: &NSURL) -> bool {
     url.path().is_some_and(|p| std::path::Path::new(&p.to_string()).exists())
@@ -46,21 +40,18 @@ fn mounted(url: &NSURL) -> bool {
 
 fn eject() -> Outcome {
     let mut out = Outcome::default();
-    // SAFETY: the keys are Foundation's own constants.
-    let keys = unsafe { NSArray::from_slice(&[NSURLVolumeNameKey, NSURLVolumeIsLocalKey]) };
-    let volumes = NSFileManager::defaultManager().mountedVolumeURLsIncludingResourceValuesForKeys_options(Some(&keys), NSVolumeEnumerationOptions::SkipHiddenVolumes);
+    let volumes = NSFileManager::defaultManager().mountedVolumeURLsIncludingResourceValuesForKeys_options(None, NSVolumeEnumerationOptions::SkipHiddenVolumes);
     let workspace = NSWorkspace::sharedWorkspace();
     for url in volumes.into_iter().flatten() {
         // SAFETY: the keys are Foundation's own constants.
-        let (local, internal, root, ejectable, removable) = unsafe {
-            (
-                flag(&url, NSURLVolumeIsLocalKey),
-                flag(&url, NSURLVolumeIsInternalKey),
-                flag(&url, NSURLVolumeIsRootFileSystemKey),
-                flag(&url, NSURLVolumeIsEjectableKey),
-                flag(&url, NSURLVolumeIsRemovableKey),
-            )
+        let keys = unsafe { [NSURLVolumeIsLocalKey, NSURLVolumeIsInternalKey, NSURLVolumeIsRootFileSystemKey, NSURLVolumeIsEjectableKey, NSURLVolumeIsRemovableKey] };
+        let Ok(values) = url.resourceValuesForKeys_error(&NSArray::from_slice(&keys)) else { continue };
+        // A volume that doesn't say counts as false. A flag's value is an NSNumber, which answers `boolValue`.
+        let flag = |i: usize| -> bool {
+            // SAFETY: as above.
+            values.objectForKey(keys[i]).is_some_and(|v: Retained<AnyObject>| unsafe { msg_send![&*v, boolValue] })
         };
+        let (local, internal, root, ejectable, removable) = (flag(0), flag(1), flag(2), flag(3), flag(4));
         if !local || internal || root || !(ejectable || removable) {
             continue;
         }

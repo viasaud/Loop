@@ -68,7 +68,7 @@ const ASLEEP: Color = PARTS[3];
 
 fn charge_range(app: &App) -> ChartRange {
     let ranges = app.store.page_ranges(PageId::Power);
-    let chosen = app.store.ranges.get(&PageId::Power).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
+    let chosen = app.store.ranges.get(&PageId::Power).copied().unwrap_or_else(|| if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
 
@@ -328,7 +328,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
         if !has_battery && st.has_data && b.system_power.is_none() && columns.iter().all(Option::is_none) {
             sheet(ui, &now, cols, x, y, w);
             let empty = "This Mac doesn't report how much power it uses";
-            write(ui, text::MUTED, empty, Rect::new(x, chart_y + CHART_H / 2.0 - 10.0, w, 20.0), Align::Center);
+            crate::kit::note(ui, empty, x, chart_y, w);
             return chart_y + CHART_H - y;
         }
         let pointed = tick_chart(ui, if has_battery { "battery.chart" } else { "power.chart" }, &columns, &label, Rect::new(x, chart_y, w, CHART_H));
@@ -355,7 +355,7 @@ fn stretch_view(app: &App, session: &DischargeSession) -> (cards::Unplugged, Vec
     let b = DrainBreakdown::new(session, &st.power_minutes(session.start, session.last_seen), usage.as_ref().map_or(&[][..], |u| &u.0), apps_since, st.sleep_events());
     let ready = b.measured >= 60.0 && usage.is_some();
     let pending = if session.duration() < 120.0 && !session.ended() {
-        "Nothing to show until the Mac has been on battery for 2 minutes"
+        "Measuring"
     } else if usage.is_none() {
         "Adding up each app's usage"
     } else {
@@ -398,7 +398,7 @@ fn sleep_view(app: &App) -> Option<cards::Sleep> {
         awake: minutes_figure(((86400.0 - s.asleep).max(0.0) / 60.0).round() as i64),
         by_you: s.wakes_by_person,
         by_itself: s.wakes_on_its_own,
-        tip: s.causes.first().map(|(cause, n)| format!("Mostly {cause}, {}", plural(n.max(&0).to_owned() as usize, "time"))),
+        tip: s.causes.first().map(|(cause, n)| format!("Mostly {cause}, {}", plural((*n).max(0) as usize, "time"))),
         now,
     })
 }
@@ -651,7 +651,9 @@ struct Holder<'a> {
 
 /// The blockers, one per app: the longest hold, and the plainest of its reasons first.
 fn holders(list: &[SleepBlocker]) -> Vec<Holder<'_>> {
-    let key = |x: &SleepBlocker| x.bundle_path.clone().unwrap_or_else(|| x.name.clone());
+    fn key(x: &SleepBlocker) -> &str {
+        x.bundle_path.as_deref().unwrap_or(&x.name)
+    }
     let mut out: Vec<Holder> = Vec::new();
     for b in list {
         let reason = if b.reason.is_empty() { "No reason given".to_string() } else { b.reason.clone() };

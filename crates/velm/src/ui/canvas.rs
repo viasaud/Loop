@@ -251,7 +251,9 @@ impl CanvasView {
     fn paint_layer(&self) {
         let started = std::time::Instant::now();
         self.paint_layer_timed();
-        crate::perf::slow(&format!("{:?} layer paint", self.ivars().surface.get()), started.elapsed());
+        if crate::perf::enabled() {
+            crate::perf::slow(&format!("{:?} layer paint", self.ivars().surface.get()), started.elapsed());
+        }
     }
 
     fn paint_layer_timed(&self) {

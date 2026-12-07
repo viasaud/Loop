@@ -29,16 +29,15 @@ pub fn clear() {
     super::job_once(&BUSY, sweep, |_, _| {});
 }
 
-/// Presses the buttons one at a time, since each press redraws the list. Returns how many.
-fn sweep() -> usize {
-    let Some(pid) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(CENTER)).firstObject().map(|a| a.processIdentifier()) else { return 0 };
-    let Some(center) = Element::application(pid) else { return 0 };
+/// Presses the buttons one at a time, since each press redraws the list.
+fn sweep() {
+    let Some(pid) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(CENTER)).firstObject().map(|a| a.processIdentifier()) else { return };
+    let Some(center) = Element::application(pid) else { return };
     let mut pressed = 0;
     while pressed < MOST_PRESSES && center.elements("AXWindows").iter().any(|w| press_first(w, 0)) {
         pressed += 1;
         std::thread::sleep(SETTLE);
     }
-    pressed
 }
 
 /// Presses the button of the first notification or stack under `node`; false if there is none.

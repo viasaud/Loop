@@ -98,7 +98,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
     }
     let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if measuring {
-            return crate::kit::note(ui, "Measuring. Each app's energy appears here after the first readings", x, y, w);
+            return crate::kit::note(ui, "Measuring", x, y, w);
         }
         share_bar(ui, &lines, x, y + 16.0, w);
         let rows_y = y + BAR_ROOM + 6.0;

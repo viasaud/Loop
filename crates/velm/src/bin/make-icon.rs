@@ -51,7 +51,7 @@ fn render(tool: &Path, document: &Path, out: &Path, side: usize) {
 }
 
 /// Draws into a new `side`-pixel bitmap, its coordinates on the 1024-point icon canvas with y
-/// growing downwards, as in the SVG, and returns it as a PNG.
+/// growing upwards, and returns it as a PNG.
 fn bitmap(side: usize, draw: impl FnOnce()) -> Option<Vec<u8>> {
     let rep = unsafe {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(

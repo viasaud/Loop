@@ -13,7 +13,7 @@ fn core_symbols_are_covered() {
     ]);
     for symbol in used {
         let svg = hugeicons::svg(symbol, 1.75).unwrap_or_else(|| panic!("{symbol}"));
-        assert!(svg.contains("stroke-width=\"1.75\"") || !svg.contains("stroke-width"), "{symbol}");
+        assert!(svg.contains("stroke-width=\"1.75\""), "{symbol}");
         assert!(svg.starts_with("<svg") && svg.ends_with("</svg>"), "{symbol}");
     }
 }

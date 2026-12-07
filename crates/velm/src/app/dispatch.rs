@@ -39,8 +39,15 @@ pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 /// Runs `f` with the app on a later turn of the main run loop. Main thread only.
 pub fn post(f: impl FnOnce(&mut App) + 'static) {
-    QUEUE.with(|q| q.borrow_mut().push_back(Box::new(f)));
-    dispatch2::DispatchQueue::main().exec_async(drain);
+    // A queue that already holds work has a drain coming, which takes this too.
+    let first = QUEUE.with(|q| {
+        let mut q = q.borrow_mut();
+        q.push_back(Box::new(f));
+        q.len() == 1
+    });
+    if first {
+        dispatch2::DispatchQueue::main().exec_async(drain);
+    }
 }
 
 /// Runs `f` with the app on the main thread, from any thread.

@@ -1,6 +1,8 @@
 //! The Accessibility API as the tweaks use it: owned elements that release themselves, a queue
 //! for every call that waits on another app, and a tracker of which app is in front.
 
+use super::cg::{kCFBooleanFalse, kCFBooleanTrue, CFArrayGetCount, CFArrayGetValueAtIndex, CFEqual, CGEventGetFlags, CGEventSourceButtonState};
+use super::tap::MODIFIERS;
 use crate::sys::CFRelease;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
@@ -60,10 +62,7 @@ unsafe extern "C" {
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    static kCFBooleanTrue: *const c_void;
-    static kCFBooleanFalse: *const c_void;
     fn CFRetain(object: *const c_void) -> *const c_void;
-    fn CFEqual(a: *const c_void, b: *const c_void) -> bool;
     fn CFGetTypeID(object: *const c_void) -> usize;
     fn CFStringCreateWithBytes(allocator: *const c_void, bytes: *const u8, len: isize, encoding: u32, external: bool) -> *const c_void;
     fn CFStringGetTypeID() -> usize;
@@ -73,8 +72,6 @@ unsafe extern "C" {
     fn CFBooleanGetTypeID() -> usize;
     fn CFBooleanGetValue(boolean: *const c_void) -> bool;
     fn CFArrayGetTypeID() -> usize;
-    fn CFArrayGetCount(array: *const c_void) -> isize;
-    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     fn CFURLGetTypeID() -> usize;
     fn CFURLCopyFileSystemPath(url: *const c_void, style: isize) -> *const c_void;
 }
@@ -82,8 +79,6 @@ unsafe extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGEventGetLocation(event: *mut c_void) -> Point;
-    fn CGEventGetFlags(event: *mut c_void) -> u64;
-    fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
 }
 
 /// Nanoseconds on a clock that only goes forward, never zero: zero can mean "never".
@@ -102,10 +97,9 @@ pub fn event_location(event: *mut c_void) -> (f64, f64) {
 
 /// Whether Shift, Control, Option or Command is held for `event`.
 pub fn has_modifiers(event: *mut c_void) -> bool {
-    const SHIFT_CONTROL_OPTION_COMMAND: u64 = 0x2_0000 | 0x4_0000 | 0x8_0000 | 0x10_0000;
     // SAFETY: the callback hands a live event to its tweaks, and this only reads it.
     let flags = unsafe { CGEventGetFlags(event) };
-    flags & SHIFT_CONTROL_OPTION_COMMAND != 0
+    flags & MODIFIERS != 0
 }
 
 /// Whether the left, right or any other mouse button is held down.
@@ -285,9 +279,7 @@ impl Element {
     }
 
     pub fn raise(&self) -> bool {
-        let Some(action) = Owned::string("AXRaise") else { return false };
-        // SAFETY: both are live.
-        unsafe { AXUIElementPerformAction(self.0, action.0) == 0 }
+        self.perform("AXRaise")
     }
 
     /// The names of the actions the element offers, such as "Name:Close\nTarget:0x0\nSelector:(null)".

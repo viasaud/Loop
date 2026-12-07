@@ -3,8 +3,8 @@
 //! - What is drawn on a canvas moves by being drawn again, a frame at a time, while it moves
 //!   (`Tweens`): a row or button lighting and letting go, a toggle's thumb crossing, a switch's
 //!   choice sliding to the option clicked, a checkbox filling, an app's details opening on Apps
-//!   with the rows under them making room. A view asks `Ui::ease` for where something is on its way
-//!   to where it belongs; while anything is on its way the surface asks the display for frames
+//!   with the rows under them making room. A view asks `Ui::fade` or `Ui::glide` for where something is on
+//!   its way to where it belongs; while anything is on its way the surface asks the display for frames
 //!   (`CanvasView::keep_moving`), at up to 60 a second, and when nothing is, it asks for none. At
 //!   rest a tween costs a lookup a pass.
 //! - A menu or tooltip, a canvas of its own, fades in, moving a few points from the side it opens

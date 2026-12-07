@@ -15,7 +15,7 @@
 
 pub mod fake;
 
-use crate::kit::{self, card, columns_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, CARD_PAD, GUTTER, MAX_W};
+use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, CARD_PAD, GUTTER, MAX_W};
 use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
@@ -104,7 +104,7 @@ const NAME_ROOM: f64 = 170.0;
 
 /// How many of a row's figure columns fit across w: both, or CPU alone.
 fn figure_columns(w: f64) -> usize {
-    if columns_x(0.0, w, 2) - Lead::DOT - 12.0 < NAME_ROOM { 1 } else { 2 }
+    if figures_x(0.0, w, 2) - Lead::DOT - 12.0 < NAME_ROOM { 1 } else { 2 }
 }
 
 // MARK: Agents

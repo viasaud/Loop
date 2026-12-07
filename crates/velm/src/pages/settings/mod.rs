@@ -2,14 +2,14 @@
 //! (`pages::form`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Velm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, flow_network, status_note};
+use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, header, section, strings, CARD_ROW, GUTTER, MAX_W, flow_network, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::paint::{baseline, centred_baseline, Align};
-use crate::ui::theme::{role, size, text, Typo};
-use crate::ui::widgets::{allow_link, button, button_width, select_at_right, toggle_at_right, write};
+use crate::ui::paint::{baseline, centred_baseline};
+use crate::ui::theme::{role, size, Typo};
+use crate::ui::widgets::{allow_link, button, button_width, select_at_right, toggle_at_right};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 use crate::pages::page::{Group, Page};
@@ -177,18 +177,11 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-/// The menu bar item as a dark menu bar shows it, centred on a strip sunk into the card, and a
-/// warning under it when it is wide enough for macOS to hide. Returns the height.
+/// The menu bar item as a dark menu bar shows it, centred on a strip sunk into the card.
+/// Returns the height.
 fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let img = crate::status::image(&crate::status::look(&app.store, true, crate::toggles::awake::is_on()));
-    let size = img.size();
-    let mut h = image_strip(ui, &img, x, y, w);
-    if size.width > 240.0 {
-        let warn = "On a Mac with a notch, macOS may hide an item this wide";
-        write(ui, text::META.ink(role::WARNING), warn, Rect::new(x, y + h - 4.0, w, SUMMARY_H), Align::Left);
-        h += SUMMARY_H + 4.0;
-    }
-    h
+    image_strip(ui, &img, x, y, w)
 }
 
 /// When Velm raises an alert, then whether it sends a notification, and for which kinds.

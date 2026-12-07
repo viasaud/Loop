@@ -330,7 +330,7 @@ impl Parser {
             return;
         }
         let Some(transition) = Transition::from_name(kind) else { return };
-        let Some(date) = parse_log_date(&line[..25]) else { return };
+        let Some(date) = line.get(..25).and_then(parse_log_date) else { return };
         let (charge, battery) = charge(details);
         self.record(transition, date, details, charge, battery);
     }

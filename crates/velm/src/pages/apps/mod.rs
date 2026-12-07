@@ -280,7 +280,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let unread = l.unrecognised.clone();
     let mut cy = y + page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
-        let fw = 180.0;
+        let fw = kit::FILTER_W;
         super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, size::SMALL));
         if !unread.is_empty() {
             let words = format!("{}: {}", if unread.len() == 1 { "Unknown term" } else { "Unknown terms" }, unread.join(", "));
@@ -420,7 +420,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
     let s = &st.snapshot;
     let trail = st.trail(&a.id);
     let (nx, nw) = indented(x, w);
-    let cols_x = kit::columns_x(x, w, cols.len());
+    let cols_x = kit::figures_x(x, w, cols.len());
     let mut cy = y;
     hairline(ui, x, cy, w);
     let items: Vec<kit::Trend> = cols
@@ -681,7 +681,7 @@ mod tests {
     fn the_columns_fit_beside_names_at_the_windows_width() {
         let frame = crate::settings::WINDOW_FRAME;
         let w = crate::app::WINDOW_W - crate::app::SIDEBAR_WIDTH - frame - crate::ui::theme::metrics::PAGE_MARGIN * 2.0;
-        let names = kit::columns_x(CARD_PAD, w - CARD_PAD * 2.0, COLUMNS.len()) - COLUMN_GAP - CARD_PAD - Lead::App(None).name_inset();
+        let names = kit::figures_x(CARD_PAD, w - CARD_PAD * 2.0, COLUMNS.len()) - COLUMN_GAP - CARD_PAD - Lead::App(None).name_inset();
         assert!(names >= 100.0, "{} columns leave {names:.0} points for names at the window's width", COLUMNS.len());
     }
 

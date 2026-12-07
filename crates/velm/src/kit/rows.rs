@@ -231,11 +231,6 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Where a line's columns begin: `n` figure columns ending at the line's right edge.
-pub fn columns_x(x: f64, w: f64, n: usize) -> f64 {
-    figures_x(x, w, n)
-}
-
 /// The least room a list's figure columns leave an app's name.
 const NAME_ROOM: f64 = 110.0;
 
@@ -243,7 +238,7 @@ const NAME_ROOM: f64 = 110.0;
 /// that would crowd the names, from the right, never the one the list is sorted by.
 pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
     let mut cols = COLUMNS.to_vec();
-    let room = |n: usize| columns_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
+    let room = |n: usize| figures_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
     while cols.len() > 1 && room(cols.len()) < NAME_ROOM {
         let Some(i) = cols.iter().rposition(|c| Some(*c) != sorted) else { break };
         cols.remove(i);
@@ -253,7 +248,7 @@ pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
 
 /// The right edge of each of `n` figure columns' numbers, where its head ends, in a card's inner x and width.
 pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
-    let cols_x = columns_x(x, w, n);
+    let cols_x = figures_x(x, w, n);
     (0..n).map(|i| cols_x + fl(i) * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
 }
 
@@ -364,9 +359,14 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
     if opened == 0.0 {
         return (draw(ui, false), 0.0);
     }
-    let closed = ui.measure(|ui| draw(ui, false));
     let full = ui.measure(|ui| draw(ui, true));
-    let h = closed + (full - closed) * opened;
+    // Fully open it is as tall as it is open: the closed height is only needed on the way.
+    let h = if opened < 1.0 {
+        let closed = ui.measure(|ui| draw(ui, false));
+        closed + (full - closed) * opened
+    } else {
+        full
+    };
     if !ui.dry() {
         let part = opened < 1.0;
         if part {
@@ -509,8 +509,8 @@ pub fn item_list(ui: &mut Ui, heading: Option<&str>, items: &[Item], truncate: T
         let line = Rect::new(x, cy, w, DETAIL_LINE);
         // A name cut short is said in full on hover, before the item's own tip.
         let typo = Typo::LABEL_13;
-        let fw = if it.figure.is_empty() { 0.0 } else { ui.p.text_width(&it.figure, typo).min(w * 0.4) + 16.0 };
-        let cut = ui.p.text_width(&it.name, typo) > w - fw + 0.5;
+        let fw = figure_width(ui, &it.figure, typo, w);
+        let cut = ui.p.text_width(&it.name, typo) > w - fw - if fw > 0.0 { FIGURE_GAP } else { 0.0 } + 0.5;
         let tip = match (cut, &it.tip) {
             (true, Some(more)) => Some(format!("{}\n{more}", it.name)),
             (true, None) => Some(it.name.clone()),
@@ -559,12 +559,20 @@ pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
 /// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
 pub const DETAIL_LINE: f64 = size::TINY;
 
+/// The room between a detail line's name and its figure.
+const FIGURE_GAP: f64 = 16.0;
+
+/// How wide a detail line's figure runs: its text, at most two fifths of the line.
+fn figure_width(ui: &Ui, figure: &str, typo: Typo, w: f64) -> f64 {
+    if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) }
+}
+
 /// A small line of an opened row (`label-13`): a name on the left in `ink`, its figure on the
 /// right in secondary text. Returns `DETAIL_LINE`.
 pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
     let typo = Typo::LABEL_13;
-    let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) };
-    ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
+    let fw = figure_width(ui, figure, typo, w);
+    ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { FIGURE_GAP } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
     if fw > 0.0 {
         ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
     }
@@ -775,17 +783,18 @@ pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x:
     let top = y + (CARD_ROW - sh) / 2.0;
     let mut right = x + w;
     for act in actions.iter().rev() {
+        let at = |bw: f64| Rect::new(right - bw, top, bw, sh);
         let bw = match (act.symbol, act.label) {
-            (Some(_), None) => sh,
-            (Some(_), Some(label)) => button_icon_width(ui, label),
-            (None, Some(label)) => button_width(ui, label),
             (None, None) => continue,
-        };
-        let at = Rect::new(right - bw, top, bw, sh);
-        match (act.symbol, act.label) {
-            (Some(symbol), None) => icon_only_button(ui, &act.key, at, symbol, act.click.clone()),
-            (symbol, Some(label)) => button_icon(ui, &act.key, at, symbol, label, act.click.is_some(), act.click.clone()),
-            (None, None) => false,
+            (Some(symbol), None) => {
+                icon_only_button(ui, &act.key, at(sh), symbol, act.click.clone());
+                sh
+            }
+            (symbol, Some(label)) => {
+                let bw = if symbol.is_some() { button_icon_width(ui, label) } else { button_width(ui, label) };
+                button_icon(ui, &act.key, at(bw), symbol, label, act.click.is_some(), act.click.clone());
+                bw
+            }
         };
         if let Some(tip) = &act.tip {
             ui.tip(tip);

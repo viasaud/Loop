@@ -73,8 +73,14 @@ pub fn storage(value: u64) -> String {
 }
 
 pub fn storage_reading(value: u64) -> Reading {
-    let (v, i, unit) = shrink(value, 1000.0);
-    (if i >= 4 { format!("{v:.2}") } else { format!("{}", v.round()) }, unit.to_string())
+    let (mut v, mut i, _) = shrink(value, 1000.0);
+    let shown = |v: f64, i: usize| if i >= 4 { format!("{v:.2}") } else { format!("{}", v.round()) };
+    // A figure that rounds up to 1000 belongs to the next unit ("999.6 MB" is "1 GB").
+    if shown(v, i).parse::<f64>().is_ok_and(|r| r >= 1000.0) && i < SIZE_UNITS.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    (shown(v, i), SIZE_UNITS[i].to_string())
 }
 
 /// How a rate is counted: bytes a second in steps of 1024, or bits a second (Mbps), the way

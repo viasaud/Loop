@@ -197,5 +197,5 @@ pub fn kind_words(kind: ItemKind) -> (&'static str, &'static str) {
 /// The order never depends on whether an item is on or running, so a row stays put while it is
 /// switched.
 pub fn sort(entries: &mut [Entry]) {
-    entries.sort_by(|a, b| b.doubtful.cmp(&a.doubtful).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())).then_with(|| a.item.id.cmp(&b.item.id)));
+    entries.sort_by_cached_key(|e| (std::cmp::Reverse(e.doubtful), e.title.to_lowercase(), e.item.id.clone()));
 }

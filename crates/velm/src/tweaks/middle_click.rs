@@ -14,7 +14,7 @@
 use super::cg::{CFArrayGetCount, CFArrayGetValueAtIndex, CGEventCreate, CGEventPost, CGEventSetIntegerValueField, CGEventSetType};
 use crate::sys::{private_fn, CFRelease};
 use super::settings::Tweaks;
-use super::tap::{bit, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
+use super::tap::{bit, wants, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -59,7 +59,7 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if !ACTIVE.load(Ordering::Relaxed) {
         return true;
     }
-    if kind != LEFT_MOUSE_DOWN && kind != LEFT_MOUSE_DRAGGED && kind != LEFT_MOUSE_UP {
+    if !wants(MASK, kind) {
         return true;
     }
     if kind == LEFT_MOUSE_DOWN {
