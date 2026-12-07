@@ -1,7 +1,7 @@
 //! Watches successive snapshots and reports what is worth a look.
 
 use crate::format as fmt;
-use crate::latch::{Latch, Latches, Level, Rule};
+use crate::latch::{BandRule, Latch, Latches, Level, Rule};
 use crate::models::{AppGroup, MemoryPressure, Snapshot, ThermalLevel};
 use crate::sys::Date;
 use serde::{Deserialize, Serialize};
@@ -100,26 +100,26 @@ impl Default for InsightThresholds {
 
 /// Whole-Mac CPU: counted from 90%, and only let go after ten seconds below 75%, so a build
 /// swinging between 85% and 100% is one busy stretch, not none.
-const LOAD: Rule = Rule { raise_after: 120.0, release_after: 10.0, band_counts: true };
+const LOAD: Rule = Rule { raise_after: 120.0, release_after: 10.0, band: BandRule::Counts };
 /// Memory growth has to last a minute to be raised, and ease well off to be cleared, so an app
 /// that briefly balloons and gives the memory back is not an alert, let alone several.
-const GROWTH: Rule = Rule { raise_after: 60.0, release_after: 0.0, band_counts: false };
+const GROWTH: Rule = Rule { raise_after: 60.0, release_after: 0.0, band: BandRule::OnlyHolds };
 /// Storage: raised below the limit, cleared a point above it, so a disk hovering at the limit
 /// is one alert, not one for every file written and deleted.
-const DISK: Rule = Rule { raise_after: 0.0, release_after: 0.0, band_counts: false };
+const DISK: Rule = Rule { raise_after: 0.0, release_after: 0.0, band: BandRule::OnlyHolds };
 
 impl InsightThresholds {
     /// An app counts as busy from the limit up, and stays counted until it has been well under
     /// it (below four fifths of it) for ten seconds: one quiet reading does not clear the alert
     /// and restart it.
     fn app_cpu_rule(&self) -> Rule {
-        Rule { raise_after: self.app_cpu_seconds, release_after: 10.0, band_counts: true }
+        Rule { raise_after: self.app_cpu_seconds, release_after: 10.0, band: BandRule::Counts }
     }
     /// Heat: a sensor has to stay above the limit for a while to raise the alert, and drop five
     /// degrees below it to clear it, so a reading hovering at the limit can't raise it again
     /// and again.
     fn heat_rule(&self) -> Rule {
-        Rule { raise_after: self.hot_seconds, release_after: 0.0, band_counts: false }
+        Rule { raise_after: self.hot_seconds, release_after: 0.0, band: BandRule::OnlyHolds }
     }
 }
 

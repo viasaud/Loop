@@ -457,7 +457,7 @@ impl AppHistoryStore {
                 mapped: Mapped::None,
                 mapped_size: -1,
                 pending: Vec::new(),
-                retention: retention_days.max(1) as f64 * 86400.0,
+                retention: crate::history::seconds(retention_days),
                 bucket_start: 0.0,
                 samples: 0,
                 running: HashMap::new(),
@@ -611,7 +611,7 @@ impl AppHistoryStore {
     /// Changes how long minutes are kept. A shorter period drops the older ones now.
     pub fn set_retention(&self, days: i64) {
         let mut inner = self.inner.lock().unwrap();
-        inner.retention = days.max(1) as f64 * 86400.0;
+        inner.retention = crate::history::seconds(days);
         let cutoff = sys::now() - inner.retention;
         if inner.record_count() > 0 && inner.timestamp(0) < cutoff {
             self.prune(&mut inner, cutoff);

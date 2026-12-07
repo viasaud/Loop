@@ -3,7 +3,7 @@
 use loop_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage, SLOTS};
 use loop_core::background::{self, BackgroundItem, Disposition, ItemKind, ItemState, Record, RecordKind};
 use loop_core::models::AppGroup;
-use loop_core::powerlog::{self, PowerLogStore};
+use loop_core::sleep::PowerLogStore;
 use loop_core::sleep::{self, PowerEventKind, SleepSummary, WakeCause};
 use loop_core::sys::{self, DISTANT_PAST};
 use std::collections::{HashMap, HashSet};
@@ -230,7 +230,7 @@ fn launchd_switches_are_read_applied_and_turned_into_commands() {
     let daemon = job(ItemKind::Daemon, "net.mullvad.daemon", plist);
     let mut agent = job(ItemKind::Agent, "com.example.agent", "/Applications/Example.app/Contents/Library/LaunchAgents/com.example.agent.plist");
     agent.state = ItemState::NotInUse;
-    let o = background::Overrides { system: HashMap::from([("net.mullvad.daemon".to_string(), true)]), user: HashMap::from([("com.example.agent".to_string(), false)]) };
+    let o = background::Overrides { system: HashMap::from([("net.mullvad.daemon".to_string(), background::Switch::Off)]), user: HashMap::from([("com.example.agent".to_string(), background::Switch::On)]) };
     let out = background::apply_overrides(vec![daemon.clone(), agent.clone()], &o);
     assert_eq!((out[0].state, out[1].state), (ItemState::Disabled, ItemState::NotInUse));
 
@@ -248,7 +248,7 @@ fn launchd_switches_are_read_applied_and_turned_into_commands() {
 
     let text = "\n\tdisabled services = {\n\t\t\"com.apple.Siri.agent\" => disabled\n\t\t\"com.1password.1password-launcher\" => enabled\n\t\t\"com.old.style\" => true\n\t}\n";
     let o = background::parse_overrides(text);
-    assert_eq!((o.get("com.apple.Siri.agent"), o.get("com.1password.1password-launcher"), o.get("com.old.style"), o.len()), (Some(&true), Some(&false), Some(&true), 3));
+    assert_eq!((o.get("com.apple.Siri.agent"), o.get("com.1password.1password-launcher"), o.get("com.old.style"), o.len()), (Some(&background::Switch::Off), Some(&background::Switch::On), Some(&background::Switch::Off), 3));
 }
 
 // MARK: - The power log store
@@ -327,14 +327,14 @@ fn messages() -> Vec<Message> {
 fn only_sleeps_wakes_and_requests_are_decoded_and_a_store_file_becomes_events() {
     use PowerEventKind::*;
     let mut seen = Vec::new();
-    let ok = powerlog::for_each_message(&asl_file(&messages()), powerlog::DOMAINS, |time, domain, _, fields| {
+    let ok = sleep::for_each_message(&asl_file(&messages()), sleep::DOMAINS, |time, domain, _, fields| {
         seen.push(domain.to_string());
         assert!(domain != "Sleep" || fields.get("batterypercentage").map(String::as_str) == Some("90"));
         assert!(domain != "Wake" || time == BASE + 900.0);
     });
-    assert!(ok && !powerlog::for_each_message(b"not a store", powerlog::DOMAINS, |_, _, _, _| {}));
+    assert!(ok && !sleep::for_each_message(b"not a store", sleep::DOMAINS, |_, _, _, _| {}));
     assert_eq!(seen, vec!["Sleep", "ClientWakeRequests", "DarkWake", "Wake"]);
-    let events = powerlog::parse(&asl_file(&messages()), None, 0, 0.0).unwrap().events;
+    let events = sleep::parse(&asl_file(&messages()), None, 0, 0.0).unwrap().events;
     assert_eq!(events.iter().map(|e| e.kind).collect::<Vec<_>>(), vec![Sleep, DarkWake, Wake]);
     assert_eq!((events[0].cause(), events[0].on_battery), (WakeCause::Sleep("Clamshell Sleep".into()), Some(true)));
     assert_eq!(events[1].requested_by.as_deref(), Some("dasd"), "the wake macOS chose, not the first listed");
@@ -346,7 +346,7 @@ fn only_sleeps_wakes_and_requests_are_decoded_and_a_store_file_becomes_events() 
 fn finished_days_are_read_once() {
     use std::os::unix::fs::PermissionsExt;
     let dir = temp_dir("pm");
-    let file = dir.join(format!("{}.asl", powerlog::day_name(BASE)));
+    let file = dir.join(format!("{}.asl", sleep::day_name(BASE)));
     std::fs::write(&file, asl_file(&messages())).unwrap();
     let cache = dir.join("cache.json");
     let since = BASE - 3600.0;

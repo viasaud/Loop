@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use loop_core::gputime;
+use loop_core::processes::gputime;
 use loop_core::history::{self, HistoryStore, Keep, MetricKey, MinuteRecord};
 use loop_core::link::{PageId, LoopLink};
 use loop_core::sys;
