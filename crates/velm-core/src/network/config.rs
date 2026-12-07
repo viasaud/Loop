@@ -57,7 +57,7 @@ impl Info {
             self.router = global.str("Router").map(str::to_owned);
         }
         if let Some(dns) = store.dict("State:/Network/Global/DNS") {
-            let list = |key: &str| -> Vec<String> { dns.array(key).unwrap_or(&[]).iter().filter_map(|v| v.as_str()).map(|s| unscoped(s).to_string()).collect() };
+            let list = |key: &str| -> Vec<String> { dns.array(key).unwrap_or(&[]).iter().filter_map(|v| v.as_str()).map(|s| s.split('%').next().unwrap_or(s).to_string()).collect() };
             let mut servers: Vec<String> = Vec::new();
             for s in list("ServerAddresses") {
                 if !servers.contains(&s) {
@@ -86,11 +86,6 @@ impl Info {
         self.proxies = store.dict("State:/Network/Global/Proxies").map(|p| proxies(&p)).unwrap_or_default();
         self.airport.extend(per_interface("AirPort"));
     }
-}
-
-/// An address without its interface suffix (`fe80::1%en0)`: it means nothing to a reader.
-fn unscoped(address: &str) -> &str {
-    address.split('%').next().unwrap_or(address)
 }
 
 /// The proxies switched on, from `State:/Network/Global/Proxies`.
@@ -133,8 +128,3 @@ pub(super) fn display_names() -> HashMap<String, String> {
     }
     names
 }
-
-pub(super) fn display_name(bsd_name: &str) -> Option<String> {
-    display_names().remove(bsd_name)
-}
-

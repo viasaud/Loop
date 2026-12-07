@@ -261,7 +261,7 @@ impl Store {
         self.events_dirty = false;
         let Some(path) = Self::events_path() else { return };
         if let Ok(data) = serde_json::to_vec(&self.events) {
-            let _ = sys::write_atomic(&path, &data);
+            sys::write_atomic(&path, &data);
         }
     }
 }

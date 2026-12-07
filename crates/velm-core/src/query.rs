@@ -273,12 +273,10 @@ pub fn parse(token: &str) -> Option<Term> {
             "is" | "not" => {
                 // The start of a state is enough when only one state starts that way: "is:susp".
                 let wanted = value.to_lowercase();
-                let matches: Vec<&str> = if FLAGS.contains(&wanted.as_str()) {
-                    vec![FLAGS.iter().find(|f| **f == wanted).unwrap()]
-                } else if wanted.is_empty() {
-                    vec![]
-                } else {
-                    FLAGS.iter().copied().filter(|f| f.starts_with(&wanted)).collect()
+                let matches: Vec<&str> = match FLAGS.iter().copied().find(|f| *f == wanted) {
+                    Some(exact) => vec![exact],
+                    None if wanted.is_empty() => vec![],
+                    None => FLAGS.iter().copied().filter(|f| f.starts_with(&wanted)).collect(),
                 };
                 return if matches.len() == 1 { Some(Term::Flag(matches[0].to_string(), key == "not")) } else { None };
             }

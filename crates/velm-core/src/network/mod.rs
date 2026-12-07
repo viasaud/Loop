@@ -25,7 +25,7 @@ pub use wifi::{band, security, standard, width};
 
 use crate::cf::{Dict, DictExt, Value};
 use crate::sys::{self, Date};
-use config::{display_name, display_names, Store};
+use config::{display_names, Store};
 use routes::{mask_prefix, PUBLIC_PROBE};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -273,12 +273,6 @@ pub fn is_tunnel(name: &str) -> bool {
     ["utun", "ipsec", "ppp", "tun", "tap", "wg"].iter().any(|p| name.starts_with(p))
 }
 
-/// Interfaces that are never a link of their own: loopback and the kernel's IPv6 transition
-/// pseudo-interfaces.
-fn is_internal(name: &str) -> bool {
-    ["lo", "gif", "stf"].iter().any(|p| name.starts_with(p))
-}
-
 /// What an interface is for, when System Settings has no name for it.
 fn plain_label(name: &str) -> String {
     let label = if is_tunnel(name) {
@@ -420,7 +414,7 @@ impl NetworkSampler {
     fn internet_route(&self) -> Option<Route> {
         let r = best_route(&self.info.routes, PUBLIC_PROBE)?;
         let name = self.links.iter().find(|l| l.index == u32::from(r.index))?.name.clone();
-        Some(Route { interface: name, gateway: r.gateway.map(ipv4_text), prefix: r.prefix })
+        Some(Route { interface: name, gateway: r.gateway.map(|g| std::net::Ipv4Addr::from(g).to_string()), prefix: r.prefix })
     }
 
     /// Reads each link's counters, or forgets them for a link not wanted now. Returns the counted
@@ -506,14 +500,15 @@ impl NetworkSampler {
             }
         } else if let Some(p) = &info.primary
             && !self.labels.1.contains_key(p)
-            && let Some(name) = display_name(p)
+            && let Some(name) = display_names().remove(p)
         {
             // Only the primary's name is needed; the rest wait for the page.
             self.labels.1.insert(p.clone(), name);
         }
         let mut links = Vec::new();
         for (index, name) in interfaces {
-            if is_internal(&name) {
+            // Never a link of their own: loopback and the kernel's IPv6 transition pseudo-interfaces.
+            if ["lo", "gif", "stf"].iter().any(|p| name.starts_with(p)) {
                 continue;
             }
             let a = info.addresses.get(&name);
@@ -703,9 +698,4 @@ unsafe fn host_string(address: *const libc::sockaddr, length: u32) -> Option<Str
         }
         Some(CStr::from_ptr(host.as_ptr()).to_string_lossy().into_owned())
     }
-}
-
-fn ipv4_text(address: u32) -> String {
-    let b = address.to_be_bytes();
-    format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])
 }

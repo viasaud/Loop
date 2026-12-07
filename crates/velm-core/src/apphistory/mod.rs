@@ -214,7 +214,7 @@ fn save_names(path: &Path, all: &[(String, String)], change: NameChange) {
         NameChange::None => {}
         NameChange::Added(added) if append(&added) => {}
         NameChange::Added(_) | NameChange::Renamed => {
-            let _ = sys::write_atomic(path, names_text(all).as_bytes());
+            sys::write_atomic(path, names_text(all).as_bytes());
         }
     }
 }
@@ -542,8 +542,8 @@ impl AppHistoryStore {
                 data.extend_from_slice(r);
             }
             inner.mapped = Mapped::None;
-            let _ = sys::write_atomic(rp, &data);
-            let _ = sys::write_atomic(np, names_text(&inner.names).as_bytes());
+            sys::write_atomic(rp, &data);
+            sys::write_atomic(np, names_text(&inner.names).as_bytes());
             inner.pending.clear();
             inner.mapped_size = -1;
             self.remap(inner);

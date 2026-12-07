@@ -250,7 +250,7 @@ impl HistoryStore {
     #[must_use]
     pub fn default_path() -> PathBuf {
         let dir = PathBuf::from(sys::home_dir()).join("Library/Application Support/Velm");
-        let _ = std::fs::create_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
         dir.join("history.velm")
     }
 
@@ -297,7 +297,7 @@ impl HistoryStore {
         let (Some(_), Some(file)) = (&self.lock, &self.file) else { return };
         let mut data = header(MinuteRecord::FIELD_COUNT);
         data.extend(records.iter().flat_map(MinuteRecord::encoded));
-        let _ = sys::write_atomic(file, &data);
+        sys::write_atomic(file, &data);
     }
 
     /// Feeds one live sample. Returns the minute record it completed, if any.

@@ -102,7 +102,7 @@ pub mod sysctl {
 /// `N` bytes of `buf` from `at`, for `u32::from_le_bytes(sys::rd(b, at))` and the like.
 #[must_use]
 pub fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
-    buf[at..at + N].try_into().unwrap()
+    buf.get(at..at + N).and_then(|b| b.try_into().ok()).unwrap_or([0; N])
 }
 
 // MARK: - I/O Registry
@@ -379,7 +379,6 @@ unsafe extern "C" {
 /// `timeout` is stopped and counts as having printed nothing, so one stuck helper can never hold
 /// up every reading that queues behind it. Only a tool that exited of its own accord is
 /// believed, whatever its exit status.
-#[must_use]
 pub fn run_tool(path: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     let (pid, output) = spawn_piped(path, args)?;
     let child = Child { pid, deadline: Instant::now() + timeout };
@@ -558,7 +557,6 @@ pub fn trim_heap() {
 }
 
 /// Writes a file whole, through a temporary file beside it, so a reader never sees half of it.
-#[must_use]
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
     let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
     std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, path).is_ok()

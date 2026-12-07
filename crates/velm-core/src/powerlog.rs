@@ -120,7 +120,7 @@ impl PowerLogStore {
         if changed && let Some(c) = &self.cache {
             let file = CacheFile { version: 1, files: st.entries.clone() };
             if let Ok(data) = serde_json::to_vec(&file) {
-                let _ = crate::sys::write_atomic(c, &data);
+                crate::sys::write_atomic(c, &data);
             }
         }
         Some(result.into_iter().filter(|e| e.date >= since).collect())
