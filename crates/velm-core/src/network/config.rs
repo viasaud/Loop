@@ -25,6 +25,9 @@ unsafe extern "C" {
 /// One session with the configuration daemon, for a refresh's questions.
 pub(super) struct Store(cf::Owned);
 
+// Used from the sampler's thread only, one call at a time.
+unsafe impl Send for Store {}
+
 impl Store {
     pub(super) fn new() -> Option<Store> {
         let name = cf::string("Velm");

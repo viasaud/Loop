@@ -41,6 +41,8 @@ pub struct DiskSampler {
     /// device itself, whose health log is the one read.
     pub startup_driver: Option<u64>,
     startup_device: Option<u64>,
+    /// The mount points the startup layout and IDs were read for; read again when they change.
+    startup_mounts: Option<Vec<String>>,
     /// Read once: the drive does not change while the Mac runs.
     drive: Option<Option<DriveInfo>>,
     booted: Option<Date>,
@@ -68,6 +70,7 @@ impl Default for DiskSampler {
             startup: None,
             startup_driver: None,
             startup_device: None,
+            startup_mounts: None,
             drive: None,
             booted: None,
             volumes_refreshed: DISTANT_PAST,
@@ -86,8 +89,12 @@ impl DiskSampler {
         let mut snapshot = DiskSnapshot::default();
         if now - self.volumes_refreshed > 20.0 {
             self.refresh_volumes(now);
-            self.startup = read_startup_layout();
-            (self.startup_driver, self.startup_device) = startup_ids();
+            let mounts: Vec<String> = self.volumes.iter().map(|v| v.mount_point.clone()).collect();
+            if self.startup_mounts.as_ref() != Some(&mounts) {
+                self.startup = read_startup_layout();
+                (self.startup_driver, self.startup_device) = startup_ids();
+                self.startup_mounts = Some(mounts);
+            }
             self.volumes_refreshed = now;
         }
         snapshot.volumes.clone_from(&self.volumes);
@@ -326,7 +333,13 @@ fn startup_chain() -> Option<(u32, u32)> {
         } else {
             ioreg::release(entry);
         }
-        entry = up?;
+        let Some(next) = up else {
+            if let Some(d) = driver {
+                ioreg::release(d);
+            }
+            return None;
+        };
+        entry = next;
     }
     ioreg::release(entry);
     if let Some(d) = driver {

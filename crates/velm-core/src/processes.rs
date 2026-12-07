@@ -519,6 +519,7 @@ impl ProcessSampler {
         if elapsed < self.restricted_interval {
             return;
         }
+        self.restricted_refreshed = now;
         let rows = run_ps();
         if rows.is_empty() {
             return;
@@ -532,7 +533,6 @@ impl ProcessSampler {
             next.insert(pid, Restricted { cpu_time, memory, cpu });
         }
         self.restricted = next;
-        self.restricted_refreshed = now;
     }
 }
 

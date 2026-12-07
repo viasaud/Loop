@@ -146,10 +146,13 @@ pub type Ticks = [u32; sys::CPU_STATE_MAX];
 
 /// Every logical CPU's tick counters now, in the kernel's CPU order.
 pub fn read_ticks() -> Option<Vec<Ticks>> {
+    // Asked once: each `mach_host_self` adds a send right to the host port.
+    static HOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let host = *HOST.get_or_init(|| unsafe { sys::mach_host_self() });
     let mut cpu_count: u32 = 0;
     let mut info: *mut i32 = std::ptr::null_mut();
     let mut info_count: u32 = 0;
-    let ok = unsafe { sys::host_processor_info(sys::mach_host_self(), sys::PROCESSOR_CPU_LOAD_INFO, &raw mut cpu_count, &raw mut info, &raw mut info_count) };
+    let ok = unsafe { sys::host_processor_info(host, sys::PROCESSOR_CPU_LOAD_INFO, &raw mut cpu_count, &raw mut info, &raw mut info_count) };
     if ok != sys::KERN_SUCCESS || info.is_null() {
         return None;
     }
