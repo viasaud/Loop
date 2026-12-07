@@ -11,14 +11,13 @@
 //! - a pair: the battery's own figures, and what keeps the Mac awake;
 //! - a tile for each USB-C port.
 //!
-//! The pieces are in `parts` and the cards in `cards`. Without a battery the tiles are the draw,
+//! The smaller cards are in `cards`. Without a battery the tiles are the draw,
 //! its average, peak and energy, the chart is of the draw, and there is no battery card.
 
 mod cards;
 mod energy;
-mod parts;
 
-use crate::kit::{self, buckets, event_lane, rate_top, tick_chart, tick_count, EventMark, TickColumn, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half, readouts, Readout, READOUT_H};
+use crate::kit::{self, buckets, event_lane, rate_top, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half, ports_card, Port, PortFoot, page_title, readouts, Readout, READOUT_H};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::chart::{time_label, time_weighted};
@@ -28,7 +27,6 @@ use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
 use crate::ui::widgets::{write};
-use parts::Port;
 use std::cell::RefCell;
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
@@ -198,14 +196,14 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let has_battery = b.present;
 
     // The header: the name, and under it a condition macOS isn't happy with.
-    let mut cy = y + header(ui, PAGE.title, "", x, y, w, 0.0) - crate::kit::SUMMARY_H;
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
     if let Some(c) = b.condition.as_ref().filter(|_| has_battery && !condition_is_good(&b)) {
         let l = c.to_lowercase();
         let color = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
         write(ui, text::META.ink(color), &capitalized(&l), Rect::new(x, cy, w, 16.0), Align::Left);
         cy += crate::kit::SUMMARY_H;
     }
-    cy += GUTTER + 4.0;
+    cy += GUTTER;
 
     // The chart card is drawn before the tiles above it, so they can show the moment under the pointer.
     let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Battery) };
@@ -253,7 +251,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let ports = port_tiles(&st.snapshot.sensors.ports);
     if !ports.is_empty() {
         cy += GUTTER;
-        cy += parts::ports_card(ui, &ports, port_foot(&b, &st.snapshot.sensors.ports).as_ref(), x, cy, w);
+        cy += ports_card(ui, &ports, port_foot(&b, &st.snapshot.sensors.ports).as_ref(), x, cy, w);
     }
     cy - y
 }
@@ -439,7 +437,7 @@ fn port_tiles(ports: &[PortReading]) -> Vec<Port> {
 }
 
 /// What stands under the ports: the first live one, and what it is plugged into.
-fn port_foot(b: &BatterySnapshot, ports: &[PortReading]) -> Option<parts::PortFoot> {
+fn port_foot(b: &BatterySnapshot, ports: &[PortReading]) -> Option<PortFoot> {
     let p = ports.iter().find(|p| p.is_live())?;
     let adapter = b.detail.as_deref().and_then(|d| d.adapter.as_ref()).and_then(|a| a.description.clone());
     let charger = p.partner.as_deref().is_none_or(|n| n.contains("charger"));
@@ -448,7 +446,7 @@ fn port_foot(b: &BatterySnapshot, ports: &[PortReading]) -> Option<parts::PortFo
         (_, _, Some(name)) => partner_name(name),
         _ => "Connected".into(),
     };
-    Some(parts::PortFoot { name: format!("Port {}", p.id), watts: fmt::power(p.watts()), partner })
+    Some(PortFoot { name: format!("Port {}", p.id), watts: fmt::power(p.watts()), partner })
 }
 
 /// What a port's power-delivery controller calls its partner, as a person would write it:

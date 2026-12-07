@@ -153,6 +153,18 @@ pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f6
     total(narrow)
 }
 
+/// A key to colours in a line: for each of `items`, a short upright mark in its colour, then its
+/// name in quiet words and its value in white, one after another from x. Returns the width used.
+pub fn legend(ui: &Ui, items: &[(Color, &str, &str)], x: f64, y: f64, room: f64) -> f64 {
+    let mut lx = x;
+    for (ink, name, value) in items {
+        ui.p.fill_round(Rect::new(lx, y + 3.0, 2.0, 10.0), 1.0, *ink);
+        let pieces = [(name.to_string(), false), (value.to_string(), true)];
+        lx += 8.0 + rich(ui, &pieces, lx + 8.0, y, 16.0, room, false) + 16.0;
+    }
+    lx - x
+}
+
 /// META at weight 500 in `ink`: a figure in a line of quiet words.
 pub fn bold(ink: Color) -> text::Style {
     let mut s = text::META.ink(ink);

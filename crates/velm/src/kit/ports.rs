@@ -1,41 +1,11 @@
-//! What only the Power page is drawn with: a day of ticks, a battery, tiles that read one figure,
-//! and the USB-C ports. The card, its rows, the ladder and the figures it shares with other pages
-//! are in `pages::kit`.
+//! The USB-C card: a column for each port with its state over a socket over its name.
 
-use crate::kit::{CARD_ROW, card, fitted, rich, Card};
+use crate::kit::{card, fitted, rich, Card, CARD_ROW};
 use crate::ui::ctx::{id, Ui};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text};
 use crate::ui::widgets::write;
-// MARK: Ticks
-
-/// A day as one row of Velm's ticks, oldest at the left and now at the right: each tick a slice
-/// of the day, lit in mint where the Mac slept through most of it, the track gray where it was
-/// awake. `asleep` holds the day in equal slots, resampled to the ticks that fit across w. At
-/// x, y; returns where the ticks start and how wide they run, for the axis under them.
-pub fn day_ticks(ui: &Ui, x: f64, y: f64, w: f64, asleep: &[bool]) -> (f64, f64) {
-    let n = ((w + 2.0) / 4.0).floor().max(1.0) as usize;
-    let span = n as f64 * 4.0 - 2.0;
-    let left = x + (w - span) / 2.0;
-    let lit = |i: usize| !asleep.is_empty() && asleep[((i as f64 + 0.5) / n as f64 * asleep.len() as f64) as usize];
-    let tick = |i: usize| Rect::new(left + i as f64 * 4.0, y, 2.0, DAY_TICK_H);
-    ui.p.fill_rounds((0..n).filter(|&i| lit(i)).map(tick), 1.0, palette::MINT);
-    ui.p.fill_rounds((0..n).filter(|&i| !lit(i)).map(tick), 1.0, crate::kit::TRACK);
-    (left, span)
-}
-pub const DAY_TICK_H: f64 = 24.0;
-
-
-/// A battery drawn 52 by 26, its inside filled `fraction` of the way in gray 6. At x, y.
-pub fn battery_glyph(ui: &Ui, x: f64, y: f64, fraction: f64) {
-    ui.p.stroke_round(Rect::new(x + 1.6, y + 4.6, 42.8, 16.8), 3.4, palette::GRAY_8, 1.2);
-    ui.p.fill_round(Rect::new(x + 4.0, y + 7.0, 37.0 * fraction.clamp(0.0, 1.0), 12.0), 2.0, palette::GRAY_6);
-    ui.p.line(Point::new(x + 48.0, y + 10.0), Point::new(x + 48.0, y + 16.0), palette::GRAY_8, 2.0);
-}
-
-
-// MARK: Ports
 
 /// A USB-C port: its name and, while power flows, what it carries.
 pub struct Port {

@@ -90,6 +90,21 @@ pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
     ui.p.fill_rounds((at..n).map(tick), 1.0, TRACK);
 }
 
+/// A day, or any stretch, as one row of Velm's ticks, `h` tall: each tick a slice of `slots`
+/// (resampled to the ticks that fit across w), lit in `ink` where its slot is set and the track
+/// where it isn't. At x, y; returns where the ticks start and how wide they run, for an axis
+/// under them.
+pub fn tick_strip(ui: &Ui, slots: &[bool], ink: Color, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
+    let n = ((w + 2.0) / 4.0).floor().max(1.0) as usize;
+    let span = n as f64 * 4.0 - 2.0;
+    let left = x + (w - span) / 2.0;
+    let lit = |i: usize| !slots.is_empty() && slots[((i as f64 + 0.5) / n as f64 * slots.len() as f64) as usize];
+    let tick = |i: usize| Rect::new(left + i as f64 * 4.0, y, 2.0, h);
+    ui.p.fill_rounds((0..n).filter(|&i| lit(i)).map(tick), 1.0, ink);
+    ui.p.fill_rounds((0..n).filter(|&i| !lit(i)).map(tick), 1.0, TRACK);
+    (left, span)
+}
+
 /// One step of `segments`: a pill this wide.
 pub const SEGMENT_W: f64 = 14.0;
 

@@ -2,8 +2,7 @@
 //! the battery's figures, and what keeps the Mac awake. A pair stands equally high, each drawn at
 //! x, y across w and at least `min_h` tall; each returns its height.
 
-use crate::kit::{card, note, row, Mark, Row, draw_figure, figure_width, fitted, fits, ladder, rich, stack, Card, Figure, LADDER_H, Fact, Lead, CARD_ROW};
-use super::parts::{battery_glyph, day_ticks, DAY_TICK_H};
+use crate::kit::{battery_glyph, legend, tick_strip, card, note, row, Mark, Row, draw_figure, figure_width, fitted, fits, ladder, rich, stack, Card, Figure, LADDER_H, Fact, Lead, CARD_ROW};
 use super::{ChargePart, Holder};
 use crate::app::App;
 use crate::ui::ctx::{action, id, Ui};
@@ -12,6 +11,9 @@ use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color};
 use crate::ui::widgets::{write};
 use velm_core::format as fmt;
+
+/// A day strip's tick height.
+const DAY_TICK_H: f64 = 24.0;
 
 /// What the stretch on battery says.
 pub struct Unplugged {
@@ -93,15 +95,10 @@ pub fn sleep(ui: &mut Ui, v: &Sleep, x: f64, y: f64, w: f64, min_h: f64) -> f64 
     let head = Card::new("moon", "Sleep").foot(&foot);
     card(ui, &head, x, y, w, min_h, |ui, x, y, w| {
         let top = y + 18.0;
-        let (left, span) = day_ticks(ui, x, top, w, &v.asleep_slots);
+        let (left, span) = tick_strip(ui, &v.asleep_slots, palette::MINT, x, top, w, DAY_TICK_H);
         let axis = crate::kit::past::axis(ui, 86400.0, v.now, left, top + DAY_TICK_H - 2.0, span);
         let ly = top + DAY_TICK_H - 2.0 + axis + 6.0;
-        let mut lx = x;
-        for (name, value, ink) in [("Asleep ", &v.asleep, palette::MINT), ("Awake ", &v.awake, crate::kit::TRACK)] {
-            ui.p.fill_round(Rect::new(lx, ly + 3.0, 2.0, 10.0), 1.0, ink);
-            let pieces = [(name.to_string(), false), (value.clone(), true)];
-            lx += 8.0 + rich(ui, &pieces, lx + 8.0, ly, 16.0, w, false) + 16.0;
-        }
+        legend(ui, &[(palette::MINT, "Asleep ", &v.asleep), (crate::kit::TRACK, "Awake ", &v.awake)], x, ly, w);
         ly + 16.0 + 16.0 - y
     })
 }
