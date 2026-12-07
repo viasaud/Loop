@@ -5,7 +5,7 @@
 //! names and suspended apps) or `all` (every section unfolded).
 
 use crate::app::App;
-use crate::store::{AppSection, Selection};
+use super::{AppSection, Selection};
 use std::sync::{Arc, Mutex};
 use velm_core::models::ProcessSnapshot;
 
@@ -30,16 +30,16 @@ pub fn apply(app: &mut App) {
         return;
     }
     match name.as_str() {
-        "open" | "long" if app.store.selection.is_none() => {
+        "open" | "long" if app.store.apps.selection.is_none() => {
             let busiest = apps.iter().filter(|a| super::section_of(a) == AppSection::Apps).max_by(|l, r| l.process_count().cmp(&r.process_count()));
             if let Some(a) = busiest.map(|a| a.id.clone()) {
-                app.store.apps_expanded.insert(a.clone());
-                app.store.selection = Some(Selection::App(a));
+                app.store.apps.expanded.insert(a.clone());
+                app.store.apps.selection = Some(Selection::App(a));
             }
         }
-        "filter" if app.store.search.is_empty() => super::set_search(app, "helper".into()),
-        "none" if app.store.search.is_empty() => super::set_search(app, "zzzz".into()),
-        "all" => app.store.apps_collapsed.clear(),
+        "filter" if app.store.apps.search.is_empty() => super::set_search(app, "helper".into()),
+        "none" if app.store.apps.search.is_empty() => super::set_search(app, "zzzz".into()),
+        "all" => app.store.apps.collapsed.clear(),
         _ => {}
     }
 }

@@ -14,14 +14,22 @@ use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::{MetricKey, TimedValue};
-use velm_core::link::PageId as Page;
 use velm_core::models::{LinkCounters, NetworkInterface, NetworkSnapshot, WifiInfo};
 use velm_core::sys::Date;
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| crate::kit::flow_network(&st.snapshot.network).0,
+    reads: Reads { app_traffic: true, network_detail: true, ..Reads::NONE },
+    ..Page::new(PageId::Network, "Network", "arrow.up.arrow.down", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Network);
+    let range = st.chart_range(PageId::Network);
     let n = &st.snapshot.network;
     let now = st.snapshot.date;
     let offline = n.primary_interface.is_none();
@@ -52,7 +60,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             (words::net_flow_total(n.down_rate, n.up_rate), flow_color(HEALTHY_HUE, n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
         }
     };
-    let (lead_h, moment) = lead(ui, st, Page::Network, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Network, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     let facts = connection(n);
     cy += top_apps_under(app, ui, AppMetric::Network, "Traffic", range, moment, x, cy, w, |ui, x, y, w| fact_table(ui, "network.connection", "Connection", &facts, x, y, w));

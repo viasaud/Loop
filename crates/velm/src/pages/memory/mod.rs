@@ -14,13 +14,22 @@ use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{pressure_color, Color};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{MemorySnapshot, VmEvents};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| velm_core::format::percent(st.snapshot.memory.used_fraction()),
+    reads: Reads { memory_detail: true, ..Reads::NONE },
+    explains: |alert| alert.starts_with("growth.") || alert.starts_with("memory"),
+    ..Page::new(PageId::Memory, "Memory", "memorychip", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Memory);
+    let range = st.chart_range(PageId::Memory);
     let m = &st.snapshot.memory;
     let total = m.total.max(1) as f64;
     // The line and the figure say the pressure: memory's hue while it is normal, yellow or red
@@ -45,7 +54,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         m.used_fraction(),
         || now_caption(m),
     );
-    let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Memory, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     cy += top_apps_under(app, ui, AppMetric::Memory, "Memory", range, moment, x, cy, w, |ui, x, y, w| composition(ui, m, x, y, w));
 

@@ -12,6 +12,14 @@ use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{icon_button, icon_slot, icon_slots_width};
 use velm_core::format as fmt;
 use velm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    reads: Reads { developer: true, ..Reads::NONE },
+    ..Page::new(PageId::Developer, "Code", "terminal", Group::Tools, render)
+};
 
 /// An address and port.
 const PORT: Typo = Typo::LABEL_14;
@@ -21,7 +29,7 @@ const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
-    let mut cy = y + page_title(ui, "Code", x, y, w);
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
     // Read only while this page or Apps is open: until the first reading, say so rather than
     // claim nothing is running.
     let Some(d) = app.store.snapshot.developer.clone() else {

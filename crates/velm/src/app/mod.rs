@@ -349,8 +349,8 @@ impl App {
             w.place_band();
         }
         pages::place_native(self);
-        if self.store.apps_requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
-            self.store.apps_requests.scroll = false;
+        if self.store.apps.requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
+            self.store.apps.requests.scroll = false;
             let visible = scroll.contentView().bounds();
             let top = visible.origin.y;
             let bottom = top + visible.size.height;
@@ -465,9 +465,9 @@ impl App {
         }
         if let Some(first) = self.page_state.apps.order.first().cloned() {
             if pages::apps::open_app(self).is_none() {
-                self.store.selection = Some(crate::store::Selection::App(first));
+                self.store.apps.selection = Some(crate::pages::apps::Selection::App(first));
             }
-            self.store.apps_requests.scroll = true;
+            self.store.apps.requests.scroll = true;
         }
         if let Some(w) = &self.window {
             w.window.makeFirstResponder(Some(&*w.page));

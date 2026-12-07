@@ -24,6 +24,11 @@ use crate::ui::widgets::{allow_link, checkbox, raised, segments_at_right, sunken
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page::new(PageId::Tweaks, "Tweaks", "slider.horizontal.3", Group::Tools, render);
 
 /// The keys' columns, `GUTTER` apart across and down.
 const KEY_COLS: usize = 3;
@@ -97,7 +102,7 @@ fn header(ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
     let switches: Vec<Toggle> = order.iter().copied().filter(|t| t.is_switch()).collect();
     let on = switches.iter().filter(|t| t.state() == Some(true)).count();
     let summary = format!("{on} of {} switch{} on", switches.len(), if switches.len() == 1 { "" } else { "es" });
-    page_header(ui, "Tweaks", &summary, x, y, w, KEY + size::GAP_HALF);
+    page_header(ui, PAGE.title, &summary, x, y, w, KEY + size::GAP_HALF);
 
     let editing = EDITING.with(Cell::get);
     let r = Rect::new(x + w - KEY, y + (TITLE_H - KEY) / 2.0, KEY, KEY);

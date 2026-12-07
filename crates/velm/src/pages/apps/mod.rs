@@ -3,10 +3,13 @@
 //! has been doing, its other figures, what can be done about it and its processes.
 
 pub mod fake;
+mod model;
+
+pub use model::{AppSection, AppsModel, Selection};
 
 use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, COLUMN_W, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
-use crate::store::{AppMetric, AppSection, Selection};
+use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -17,6 +20,16 @@ use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
 use velm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
 use velm_core::query::{ProcessQuery, QuerySubject};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    key,
+    reads: Reads { developer: true, app_traffic: true, ..Reads::NONE },
+    fields: &[("apps.search", "Search", crate::app::SearchField::AppsSearch)],
+    ..Page::new(PageId::Apps, "Apps", "square.stack.3d.up", Group::Monitor, render)
+};
 
 #[derive(Default)]
 pub struct AppsState {
@@ -49,12 +62,12 @@ fn section_title(s: AppSection) -> &'static str {
 }
 
 fn metric(app: &App) -> AppMetric {
-    if COLUMNS.contains(&app.store.apps_metric) { app.store.apps_metric } else { AppMetric::Cpu }
+    if COLUMNS.contains(&app.store.apps.metric) { app.store.apps.metric } else { AppMetric::Cpu }
 }
 
 /// The app whose row is open: the one selected, or the one holding the selected process.
 pub fn open_app(app: &App) -> Option<String> {
-    match &app.store.selection {
+    match &app.store.apps.selection {
         Some(Selection::App(id)) => Some(id.clone()),
         Some(Selection::Process(pid)) => app.store.snapshot.processes.apps.iter().find(|a| a.pids.contains(pid)).map(|a| a.id.clone()),
         None => None,
@@ -149,7 +162,7 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
     let st = &app.store;
     let s = &st.snapshot;
     let by_pid: HashMap<Pid, &ProcessSample> = procs.processes.iter().map(|p| (p.pid, p)).collect();
-    let query = ProcessQuery::new(&st.search);
+    let query = ProcessQuery::new(&st.apps.search);
     let ports_by_pid = if query.is_empty() { HashMap::new() } else { ports_by_pid(s) };
     let mut partial = HashMap::new();
     let filtered: Vec<&AppGroup> = procs
@@ -171,7 +184,7 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
         })
         .collect();
     let m = metric(app);
-    let by_name = st.apps_by_name;
+    let by_name = st.apps.by_name;
     // Each row's keys worked out once, not in every comparison: a name lowercased, and the
     // column's full scale (for some columns, the busiest app of all), found again per
     // comparison, made sorting most of the cost of laying out the page.
@@ -199,7 +212,7 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
         if apps.is_empty() {
             continue;
         }
-        let open = !query.is_empty() || !st.apps_collapsed.contains(&kind);
+        let open = !query.is_empty() || !st.apps.collapsed.contains(&kind);
         if open {
             out.order.extend(apps.iter().map(|a| a.id.clone()));
         }
@@ -211,8 +224,8 @@ fn listing<'a>(app: &App, procs: &'a ProcessSnapshot, held: Option<&Vec<String>>
 /// Carries out a request to show a row, on the measuring pass: clears what could hide it and
 /// opens its section. Then forgets the open process lists of apps down to one process.
 fn settle_requests(app: &mut App, ui: &Ui) {
-    if app.store.apps_requests.reveal && ui.dry() {
-        app.store.apps_requests.reveal = false;
+    if app.store.apps.requests.reveal && ui.dry() {
+        app.store.apps.requests.reveal = false;
         set_search(app, String::new());
         app.page_state.apps.held = None;
         // Where the open row was on an earlier visit says nothing of where it is now: wait for
@@ -220,17 +233,17 @@ fn settle_requests(app: &mut App, ui: &Ui) {
         app.page_state.apps.open_y = None;
         let target = open_app(app).and_then(|i| app.store.app(&i).cloned());
         if let Some(t) = target {
-            app.store.apps_collapsed.remove(&section_of(&t));
-            if matches!(app.store.selection, Some(Selection::Process(_))) && t.process_count() > 1 {
-                app.store.apps_expanded.insert(t.id);
+            app.store.apps.collapsed.remove(&section_of(&t));
+            if matches!(app.store.apps.selection, Some(Selection::Process(_))) && t.process_count() > 1 {
+                app.store.apps.expanded.insert(t.id);
             }
         }
-        app.store.apps_requests.scroll = true;
+        app.store.apps.requests.scroll = true;
     }
     // An app that is down to one process has no list of them left to show.
     let single: Vec<String> = app.store.snapshot.processes.apps.iter().filter(|a| a.process_count() <= 1).map(|a| a.id.clone()).collect();
     for s in single {
-        app.store.apps_expanded.remove(&s);
+        app.store.apps.expanded.remove(&s);
     }
 }
 
@@ -265,7 +278,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
 
     let unread = l.unrecognised.clone();
-    let mut cy = y + page_header(ui, "Apps", x, y, w, |ui, right, ty| {
+    let mut cy = y + page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
         let fw = 180.0;
         super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, size::SMALL));
         if !unread.is_empty() {
@@ -279,7 +292,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let open_y = std::cell::Cell::new(None);
     if l.sections.is_empty() {
         cy += if l.filtering {
-            let words = format!("No apps match “{}”", st.search);
+            let words = format!("No apps match “{}”", st.apps.search);
             kit::nothing(ui, "apps.clear", &words, Some(("Clear Search", action(|app: &mut App| set_search(app, String::new())))), x, cy, w)
         } else {
             kit::nothing(ui, "apps.wait", "Measuring", None, x, cy, w)
@@ -288,14 +301,14 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     for (kind, apps, open) in &l.sections {
         cy += section_card(app, ui, &l, *kind, apps, *open, &open_y, x, cy, w) + GUTTER;
     }
-    if st.show_filter_help {
+    if st.apps.show_filter_help {
         filter_help(ui, x + w - 440.0, y + 40.0, x, w);
     }
     // Where the open row ended up, for scrolling it into view once the page is laid out.
     if let Some(o) = open_y.get().filter(|_| !ui.dry()) {
         crate::app::post(move |app| {
             app.page_state.apps.open_y = Some(o);
-            if app.store.apps_requests.scroll {
+            if app.store.apps.requests.scroll {
                 app.layout();
             }
         });
@@ -309,7 +322,7 @@ const NAME_ROOM: f64 = 110.0;
 /// The columns shown in a card `w` wide inside: all of them, less those that would crowd the
 /// names, from the right, never the one the list is sorted by.
 fn shown_columns(app: &App, w: f64) -> Vec<AppMetric> {
-    let sorted = (!app.store.apps_by_name).then(|| metric(app));
+    let sorted = (!app.store.apps.by_name).then(|| metric(app));
     let mut cols = COLUMNS.to_vec();
     let room = |n: usize| kit::columns_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
     while cols.len() > 1 && room(cols.len()) < NAME_ROOM {
@@ -335,14 +348,14 @@ fn resort(app: &mut App) {
 /// The column names over a section's figures: a click sorts by that column, and on the column
 /// sorted by, by name.
 fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static>> {
-    let sorted = (!app.store.apps_by_name).then(|| metric(app));
+    let sorted = (!app.store.apps.by_name).then(|| metric(app));
     cols.iter()
         .zip(column_rights(x, w, cols.len()))
         .map(|(c, right)| {
             let (c, on) = (*c, sorted == Some(*c));
             let click = action(move |app: &mut App| {
-                app.store.apps_by_name = on;
-                app.store.apps_metric = c;
+                app.store.apps.by_name = on;
+                app.store.apps.metric = c;
                 resort(app);
             });
             kit::Head { name: column_title(c), right, sorted: on, click, tip: on.then(|| "Sort by name".to_string()) }
@@ -354,7 +367,7 @@ fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static
 /// the open one opened in place. Folds while the search is empty.
 fn section_card(app: &App, ui: &mut Ui, l: &Listing, kind: AppSection, apps: &[&AppGroup], open: bool, open_y: &std::cell::Cell<Option<(f64, f64)>>, x: f64, y: f64, w: f64) -> f64 {
     let count = apps.len().to_string();
-    let fold = (!l.filtering).then(|| action(move |app: &mut App| flip(&mut app.store.apps_collapsed, kind)));
+    let fold = (!l.filtering).then(|| action(move |app: &mut App| flip(&mut app.store.apps.collapsed, kind)));
     let title = section_title(kind);
     let key = format!("apps.section.{title}");
     let (ix, iw) = (x + CARD_PAD, w - CARD_PAD * 2.0);
@@ -400,7 +413,7 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, r
     let aid = a.id.clone();
     let mut l = kit::Line::new(format!("apps.row.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
     l.click = Some(action(move |app: &mut App| {
-        app.store.selection = if open_app(app).as_deref() == Some(aid.as_str()) { None } else { Some(Selection::App(aid.clone())) };
+        app.store.apps.selection = if open_app(app).as_deref() == Some(aid.as_str()) { None } else { Some(Selection::App(aid.clone())) };
     }));
     let menu_app = a.clone();
     l.menu = Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &menu_app), true)));
@@ -442,7 +455,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
     cy += kit::trends(ui, &format!("apps.trend.{}", a.id), &items, x, cy, w);
     cy += kit::facts(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), x, cy, w);
     cy += actions(app, ui, a, x, cy, w);
-    if a.process_count() > 1 && st.apps_expanded.contains(&a.id) {
+    if a.process_count() > 1 && st.apps.expanded.contains(&a.id) {
         cy += process_list(app, ui, a, cols, by_pid, x, cy, w);
     }
     cy - y
@@ -467,7 +480,7 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
     let sh = size::TINY;
     let top = y + (CARD_ROW - sh) / 2.0;
     if a.process_count() > 1 {
-        let open = app.store.apps_expanded.contains(&a.id);
+        let open = app.store.apps.expanded.contains(&a.id);
         let aid = a.id.clone();
         let label = plural(a.process_count(), "process");
         disclosure(ui, &format!("apps.procs.{}", a.id), &label, None, open, x, y, CARD_ROW, Some(action(move |app: &mut App| toggle_processes(app, &aid))));
@@ -529,7 +542,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
 /// list's own columns, the one ranked by (`m`) brightest.
 fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric, cols: &[AppMetric]) -> kit::Line<'a> {
     let s = &app.store.snapshot;
-    let selected = app.store.selection == Some(Selection::Process(p.pid));
+    let selected = app.store.apps.selection == Some(Selection::Process(p.pid));
     let name = short_name(&p.name, &a.name);
     let mut l = kit::Line::new(format!("apps.proc.{}", p.pid), Lead::Bare, name);
     l.name_style = text::MUTED;
@@ -540,7 +553,7 @@ fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric,
     l.badge = p.is_suspended.then_some(("Suspended", Tone::Warning));
     let (pid, aid) = (p.pid, a.id.clone());
     l.click = Some(action(move |app: &mut App| {
-        app.store.selection = if app.store.selection == Some(Selection::Process(pid)) { Some(Selection::App(aid.clone())) } else { Some(Selection::Process(pid)) };
+        app.store.apps.selection = if app.store.apps.selection == Some(Selection::Process(pid)) { Some(Selection::App(aid.clone())) } else { Some(Selection::Process(pid)) };
     }));
     let mp = p.clone();
     l.menu = Some(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
@@ -563,13 +576,13 @@ fn short_name<'a>(process: &'a str, app: &str) -> &'a str {
 }
 
 fn toggle_processes(app: &mut App, id: &str) {
-    if app.store.apps_expanded.remove(id) {
+    if app.store.apps.expanded.remove(id) {
         // A selected process inside hands the selection back to its app.
-        if let Some(Selection::Process(pid)) = app.store.selection && app.store.app(id).is_some_and(|a| a.pids.contains(&pid)) {
-            app.store.selection = Some(Selection::App(id.to_string()));
+        if let Some(Selection::Process(pid)) = app.store.apps.selection && app.store.app(id).is_some_and(|a| a.pids.contains(&pid)) {
+            app.store.apps.selection = Some(Selection::App(id.to_string()));
         }
     } else {
-        app.store.apps_expanded.insert(id.to_string());
+        app.store.apps.expanded.insert(id.to_string());
     }
 }
 
@@ -588,7 +601,7 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
         let term = t.to_string();
         action(move |app: &mut App| add_term(app, &term))
     };
-    kit::examples(ui, "apps.help", &rows, "Combine terms: chrome mem>1GB. >= and <= work too.", x, y, 440.0, (page_x, page_w), pick, action(|app: &mut App| app.store.show_filter_help = false));
+    kit::examples(ui, "apps.help", &rows, "Combine terms: chrome mem>1GB. >= and <= work too.", x, y, 440.0, (page_x, page_w), pick, action(|app: &mut App| app.store.apps.show_filter_help = false));
 }
 
 /// Puts `text` in the search, and in its field.
@@ -596,20 +609,20 @@ pub fn set_search(app: &mut App, text: String) {
     if let Some(f) = app.fields.get("apps.search") {
         f.setStringValue(&objc2_foundation::NSString::from_str(&text));
     }
-    app.store.search = text;
+    app.store.apps.search = text;
 }
 
 /// Adds a term to the search, in place of any term of the same kind already there.
 fn add_term(app: &mut App, term: &str) {
     let key: String = term.chars().take_while(|c| *c != '>' && *c != ':').collect::<String>().to_lowercase();
-    let mut words = velm_core::query::words(&app.store.search);
+    let mut words = velm_core::query::words(&app.store.apps.search);
     if term.contains('>') || term.contains(':') {
         words.retain(|w| ![">", "<", ":"].iter().any(|s| w.to_lowercase().starts_with(&format!("{key}{s}"))));
     }
     words.push(term.to_string());
     set_search(app, words.join(" "));
-    app.store.apps_requests.focus_search = true;
-    app.store.show_filter_help = false;
+    app.store.apps.requests.focus_search = true;
+    app.store.apps.show_filter_help = false;
 }
 
 // MARK: Keyboard
@@ -628,12 +641,12 @@ pub fn key(app: &mut App, code: u16) -> bool {
                 None => if offset > 0 { 0 } else { order.len() as i64 - 1 },
             };
             if next < 0 {
-                app.store.selection = None;
-                app.store.apps_requests.focus_search = true;
+                app.store.apps.selection = None;
+                app.store.apps.requests.focus_search = true;
                 super::place_native(app);
             } else if (next as usize) < order.len() {
-                app.store.selection = Some(Selection::App(order[next as usize].clone()));
-                app.store.apps_requests.scroll = true;
+                app.store.apps.selection = Some(Selection::App(order[next as usize].clone()));
+                app.store.apps.requests.scroll = true;
             }
             app.refresh();
             true
@@ -647,10 +660,10 @@ pub fn key(app: &mut App, code: u16) -> bool {
             false
         }
         53 => {
-            if app.store.show_filter_help {
-                app.store.show_filter_help = false;
-            } else if app.store.selection.is_some() {
-                app.store.selection = None;
+            if app.store.apps.show_filter_help {
+                app.store.apps.show_filter_help = false;
+            } else if app.store.apps.selection.is_some() {
+                app.store.apps.selection = None;
             } else {
                 return false;
             }

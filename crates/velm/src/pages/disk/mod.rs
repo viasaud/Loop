@@ -19,13 +19,22 @@ use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{metrics, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{BlockDevice, DeviceKind, DiskSnapshot, IoRates, StartupLayout, VolumeInfo};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| st.snapshot.disk.boot().map(|b| format!("{} free", velm_core::format::storage(b.available))).unwrap_or_default(),
+    reads: Reads { drive_health: true, ..Reads::NONE },
+    explains: |alert| alert == "disk.low",
+    ..Page::new(PageId::Disk, "Disk", "internaldrive", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Disk);
+    let range = st.chart_range(PageId::Disk);
     let d = &st.snapshot.disk;
     let now = st.snapshot.date;
     let reads = st.series_steps(MetricKey::DiskRead, range, 360);
@@ -54,7 +63,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             (flow_total(d.read_rate, d.write_rate), flow_color(HEALTHY_HUE, d.read_rate, d.write_rate), format!("Read {r} · write {w}"))
         }
     };
-    let (lead_h, moment) = lead(ui, st, Page::Disk, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Disk, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     cy += top_apps_under(app, ui, AppMetric::Disk, "Disk", range, moment, x, cy, w, |ui, x, y, w| storage(ui, d, x, y, w));
 

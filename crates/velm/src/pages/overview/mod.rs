@@ -11,10 +11,14 @@ use crate::ui::paint::{baseline, line_height, Align, Path, Truncate};
 use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
 use crate::ui::theme::{palette, material, metrics, pressure_color, role, severity_color, severity_text, HEALTHY_HUE, Color, Typo};
 use crate::ui::widgets::{chevron, row_button, show_more};
-use velm_core::link::PageId as Page;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::insights::Severity;
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page::new(PageId::Overview, "Overview", "square.grid.2x2", Group::Monitor, render);
 
 const SLOTS: usize = 48;
 
@@ -82,7 +86,7 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 struct Reading {
-    page: Page,
+    page: PageId,
     label: &'static str,
     value: String,
     aside: Option<String>,
@@ -105,20 +109,20 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let only = |hue: crate::ui::theme::Hue| vec![(f64::NEG_INFINITY, hue.main)];
     let pressure = pressure_color(s.memory.pressure);
     let mut items = vec![
-        reading(Page::Cpu, "CPU", kit::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(HEALTHY_HUE.main, 1.0)),
+        reading(PageId::Cpu, "CPU", kit::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(HEALTHY_HUE.main, 1.0)),
         Reading {
             aside: Some(fmt::bytes(s.memory.used())),
-            ..reading(Page::Memory, "Memory", kit::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
+            ..reading(PageId::Memory, "Memory", kit::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
         },
     ];
     if s.gpu.available {
-        items.push(reading(Page::Gpu, "GPU", kit::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(HEALTHY_HUE.main, 1.0)));
+        items.push(reading(PageId::Gpu, "GPU", kit::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(HEALTHY_HUE.main, 1.0)));
     } else if s.disk.boot().is_some() {
         let trend = sum(recent(MetricKey::DiskRead), recent(MetricKey::DiskWrite));
-        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), only(HEALTHY_HUE)));
+        items.push(reading(PageId::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), only(HEALTHY_HUE)));
     }
     let trend = sum(recent(MetricKey::NetDown), recent(MetricKey::NetUp));
-    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, only(HEALTHY_HUE)));
+    items.push(reading(PageId::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, only(HEALTHY_HUE)));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
     let h = pad + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;

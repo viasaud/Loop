@@ -23,8 +23,17 @@ use crate::ui::theme::{palette, text, HEALTHY_HUE};
 use std::cell::Cell as Slot;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{ClusterClock, CoreKind, CoreLoad, CoreResidency};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| velm_core::format::percent(st.snapshot.cpu.total()),
+    reads: Reads { chip: Some(velm_core::ioreport::ChipPart::Cpu), ..Reads::NONE },
+    explains: |alert| alert.starts_with("cpu."),
+    ..Page::new(PageId::Cpu, "CPU", "cpu", Group::Hardware, render)
+};
 
 /// User time's colour, in the figures and the chart alike.
 const USER: crate::ui::theme::Color = palette::SKY;
@@ -35,7 +44,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let cpu = &app.store.snapshot.cpu;
     let w = w.min(MAX_W);
-    let mut cy = y + page_title(ui, "CPU", x, y, w) + GUTTER;
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = load_card(app, ui, x, cy, w);
     cy += load_h + GUTTER;
     let clusters = clusters_in_order(&cpu.cores);
@@ -69,12 +78,12 @@ fn chart_top(peak: f64) -> f64 {
 fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let cpu = &st.snapshot.cpu;
-    let range = st.chart_range(Page::Cpu);
-    let ranges = st.page_ranges(Page::Cpu);
+    let range = st.chart_range(PageId::Cpu);
+    let ranges = st.page_ranges(PageId::Cpu);
     let (window, end) = (range.seconds(), st.snapshot.date);
     let [peak, average] = Stat::peak_average(st, MetricKey::Cpu, range, share_text);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, Page::Cpu, &ranges, right, mid - 16.0, range);
+        range_tabs(ui, PageId::Cpu, &ranges, right, mid - 16.0, range);
     };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         foot_ends(ui, [("cpu.average", "Average", &average.value, average.tip.as_deref()), ("cpu.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
@@ -274,7 +283,7 @@ struct Listed {
 /// The head says which. Returns the card's height.
 fn apps_card(app: &App, ui: &mut Ui, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
-    let range = st.chart_range(Page::Cpu);
+    let range = st.chart_range(PageId::Cpu);
     let (listed, aside_words, empty) = match moment {
         Some(m) => minute_apps(app, range, m),
         None if !range.is_live() => range_apps(app, range),

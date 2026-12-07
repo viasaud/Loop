@@ -15,6 +15,11 @@ use crate::ui::widgets::{write, write_width};
 use velm_core::format as fmt;
 use velm_core::models::{DiskSnapshot, MemorySnapshot};
 use velm_core::specs::MacSpecs;
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page { opened: refresh, in_menu: false, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
 
 /// One screen: macOS's name for it, its colour, and the facts known of it.
 pub struct Screen {
@@ -48,7 +53,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = &st.snapshot;
     let w = w.min(MAX_W);
 
-    let mut cy = y + page_title(ui, "Specs", x, y, w) + GUTTER;
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     cy += mac_card(ui, specs, disk, x, cy, w) + GUTTER;
     let chip_h = chip_card(ui, specs, memory, s.gpu.states.as_ref().and_then(|g| g.max_mhz), x, cy, w);
     if chip_h > 0.0 {

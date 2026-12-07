@@ -9,8 +9,20 @@ use crate::ui::ctx::Ui;
 use crate::ui::theme::role;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+use crate::store::ChartRange;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| st.snapshot.sensors.hottest().map(|h| velm_core::format::temperature(h.celsius, st.settings.fahrenheit)).unwrap_or_default(),
+    // The SSD's and the battery pack's temperatures are shown here too.
+    reads: Reads { temperatures: true, all_sensors: true, drive_health: true, battery_detail: true, ..Reads::NONE },
+    explains: |alert| alert == "thermal",
+    first_range: ChartRange::Fifteen,
+    ..Page::new(PageId::Sensors, "Sensors", "thermometer.medium", Group::Hardware, render)
+};
 
 /// How far along a temperature is, from room temperature to as hot as a Mac's chip runs.
 fn heat_fraction(celsius: f64) -> f64 {
@@ -36,7 +48,7 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Sensors);
+    let range = st.chart_range(PageId::Sensors);
     let s = &st.snapshot.sensors;
     let f = st.settings.fahrenheit;
     let t = |c: f64| fmt::temperature(c, f);
@@ -73,7 +85,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             Some(h) => (tenths(now), dot, format!("Hottest: {} · {state}", h.group.label())),
         },
     };
-    let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
+    let (lead_h, _) = lead(ui, st, PageId::Sensors, chart, &stats, read, x, y, w);
     // The groups, then the lid and the light, then the fans. macOS's word for the heat is in the caption.
     let facts = surroundings(s);
     let groups = |ui: &mut Ui, x, y, w| group_table(ui, s, f, x, y, w);

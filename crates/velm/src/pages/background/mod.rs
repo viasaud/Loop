@@ -19,6 +19,15 @@ use velm_core::apphistory::AppUsage;
 use velm_core::background::{self as bg, BackgroundItem, ItemKind, ItemState};
 use velm_core::format as fmt;
 use velm_core::models::{ProcessSample, ProcessSnapshot};
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    opened: |app| app.store.refresh_background_items(false),
+    figure: |st| st.background_items.get().map_or(String::new(), |i| i.len().to_string()),
+    ..Page::new(PageId::Background, "Login Items", "rectangle.portrait.and.arrow.forward", Group::Tools, render)
+};
 
 pub fn open_settings() {
     crate::app::open_url("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
@@ -241,7 +250,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
 
-    let mut cy = y + page_title(ui, "Login Items", x, y, w);
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
 
     let Some(items) = st.background_items.get() else {
         cy += verdict(ui, "Reading login and background items", "", role::QUIET, palette::GRAY_9, None, x, cy, w);

@@ -16,10 +16,11 @@ mod series;
 mod traffic;
 
 pub use alerts::{InsightEvent, Status};
-pub use choices::{page_symbol, page_title, AppMetric, AppReading, AppSection, AppsRequests, ChartRange, Selection};
+pub use choices::{page_symbol, page_title, AppMetric, AppReading, ChartRange};
 pub use traffic::AppTraffic;
 
 use crate::fetch::Fetch;
+use crate::pages::apps::{AppsModel, Selection};
 use crate::settings::Settings;
 use choices::shows_app_traffic;
 use discharge::DischargeUsage;
@@ -60,14 +61,8 @@ pub struct Store {
     /// The Mac's name, memory and macOS version, read when the Overview first draws.
     pub mac_title: Option<Option<velm_core::specs::MacTitle>>,
     pending_page: Option<Page>,
-    pub show_filter_help: bool,
-    pub apps_requests: AppsRequests,
-    pub selection: Option<Selection>,
-    pub search: String,
-    pub apps_metric: AppMetric,
-    pub apps_by_name: bool,
-    pub apps_expanded: HashSet<String>,
-    pub apps_collapsed: HashSet<AppSection>,
+    /// What the Apps page is set to and pointed at.
+    pub apps: AppsModel,
     pub ranges: HashMap<Page, ChartRange>,
     pub notifications_denied: bool,
     pub window_visible: bool,
@@ -137,14 +132,7 @@ impl Store {
             specs: None,
             mac_title: None,
             pending_page: None,
-            show_filter_help: false,
-            apps_requests: AppsRequests::default(),
-            selection: None,
-            search: String::new(),
-            apps_metric: AppMetric::Cpu,
-            apps_by_name: false,
-            apps_expanded: HashSet::new(),
-            apps_collapsed: HashSet::from([AppSection::Background, AppSection::System]),
+            apps: AppsModel::default(),
             ranges: HashMap::new(),
             notifications_denied: false,
             window_visible: false,
@@ -345,30 +333,13 @@ impl Store {
             self.reveal_app(&a);
             return;
         }
-        let page = if id.starts_with("growth.") || id.starts_with("memory") {
-            Page::Memory
-        } else if id == "thermal" {
-            Page::Sensors
-        } else if id == "disk.low" {
-            Page::Disk
-        } else if id.starts_with("battery") {
-            Page::Battery
-        } else if id.starts_with("cpu.") {
-            Page::Cpu
-        } else {
-            Page::Overview
-        };
+        let page = crate::pages::ALL.iter().find(|p| (p.explains)(id)).map_or(Page::Overview, |p| p.id);
         self.go(page);
     }
 
     /// False for a page this Mac has nothing to show on.
     pub fn is_available(&self, page: Page) -> bool {
-        match page {
-            Page::Gpu => self.snapshot.gpu.available,
-            // Without a battery the page is still worth having for the power draw.
-            Page::Battery => self.snapshot.battery.present || self.snapshot.battery.system_power.is_some(),
-            _ => true,
-        }
+        (crate::pages::page(page).available)(self)
     }
 
     pub fn available_pages(&self) -> Vec<Page> {
@@ -385,25 +356,25 @@ impl Store {
 
     /// Opens Apps on this row.
     fn reveal(&mut self, selection: Selection) {
-        self.selection = Some(selection);
-        self.apps_requests.reveal = true;
+        self.apps.selection = Some(selection);
+        self.apps.requests.reveal = true;
         self.go(Page::Apps);
     }
 
     // MARK: Chart ranges
 
-    /// The range a live page's chart is set to: one minute until one is chosen, fifteen on Sensors.
+    /// The range a live page's chart is set to: the page's first range until one is chosen.
     pub fn chart_range(&self, page: Page) -> ChartRange {
-        let chosen = self.ranges.get(&page).copied().unwrap_or(if page == Page::Sensors { ChartRange::Fifteen } else { ChartRange::Minute });
+        let chosen = self.ranges.get(&page).copied().unwrap_or(crate::pages::page(page).first_range);
         // A long range the kept history no longer reaches falls back to the longest it does.
         let ranges = self.page_ranges(page);
         if ranges.contains(&chosen) || chosen.is_live() { chosen } else { ranges.last().copied().unwrap_or(ChartRange::Hour) }
     }
 
-    /// A hardware page's ranges: the live ones, then the long ones the kept history can fill.
-    /// A battery's charge moves too slowly for the shortest.
+    /// A hardware page's ranges: the live ones it offers, then the long ones the kept history can
+    /// fill.
     pub fn page_ranges(&self, page: Page) -> Vec<ChartRange> {
-        let live: &[ChartRange] = if page == Page::Battery && self.snapshot.battery.present { &[ChartRange::Hour] } else { &ChartRange::LIVE };
+        let live = (crate::pages::page(page).live_ranges)(self);
         live.iter().copied().chain(self.history_ranges().into_iter().filter(|r| !r.is_live())).collect()
     }
 

@@ -18,6 +18,16 @@ use crate::ui::widgets::{chevron, icon_button, icon_slot, icon_slots_width, link
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
 use velm_core::mole::{self, Install, Job, Outcome, Plan, Report, Session, StopFlag, Task};
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    opened: refresh,
+    figure: |st| freeable_text(&st.mole),
+    fields: &[("mole.filter", "Filter apps", crate::app::SearchField::MoleFilter)],
+    ..Page::new(PageId::Mole, "Clean Up", "velm.clean", Group::Tools, render)
+};
 
 /// The apps shown before "Show all".
 const FIRST_APPS: usize = 8;
@@ -418,7 +428,7 @@ pub fn menu_title(app: &App, t: Task) -> (String, bool) {
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let m = &app.store.mole;
-    let mut cy = y + page_header(ui, "Clean Up", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
+    let mut cy = y + page_header(ui, PAGE.title, x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
 
     if m.probe.get().is_none() {
         cy += verdict(ui, "Looking for Mole", "", role::QUIET, palette::GRAY_9, None, x, cy, w);

@@ -15,13 +15,22 @@ use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{HEALTHY_HUE, Color};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{GpuSnapshot, GpuStates, SensorGroup, Snapshot};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    available: |st| st.snapshot.gpu.available,
+    figure: |st| velm_core::format::percent(st.snapshot.gpu.utilization),
+    reads: Reads { chip: Some(velm_core::ioreport::ChipPart::Gpu), ..Reads::NONE },
+    ..Page::new(PageId::Gpu, "GPU", "cube", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Gpu);
+    let range = st.chart_range(PageId::Gpu);
     let s = &st.snapshot;
     let g = &s.gpu;
     let now = g.utilization;
@@ -31,7 +40,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let [peak, average] = Stat::peak_average(st, MetricKey::Gpu, range, share_text);
     let stats = [peak, average, clock_stat(g.states.as_ref()), power_stat(g)];
     let read = share_read(|f| load_color(HEALTHY_HUE.main, f), |date, _| time_label(date, range.seconds()), now, || "Share of time the GPU was busy".to_string());
-    let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Gpu, chart, &stats, read, x, y, w);
     let fahrenheit = st.settings.fahrenheit;
     lead_h
         + top_apps_under(app, ui, AppMetric::Gpu, "GPU", range, moment, x, y + lead_h, w, |ui, x, y, w| {
