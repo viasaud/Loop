@@ -2,13 +2,13 @@
 //! takes the readings and hands each one over.
 //!
 //! - `choices`: what the pages let a person choose (chart ranges, the metric apps rank by).
-//!
-//! A page's own state that others reach (`apps`, `background`, `mole`) is defined in its folder.
 //! - `sampling`: the sampling thread and what it is told to read.
 //! - `alerts`: the alert log and its notifications.
 //! - `series`: chart points from live readings and saved minutes.
 //! - `discharge`: the stretch on battery and each app's share of it.
 //! - `traffic`: when per-app traffic is measured, and when it means something.
+//!
+//! A page's own state that others reach (`apps`, `background`, `mole`) is defined in its folder.
 
 mod alerts;
 mod choices;
