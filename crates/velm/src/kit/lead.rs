@@ -4,7 +4,7 @@
 use super::*;
 use crate::ui::widgets::*;
 use crate::app::App;
-use crate::store::{ChartRange, AppMetric, Store};
+use crate::store::{ChartRange, Store};
 use crate::ui::chart::{TimeChart, time_weighted};
 use crate::ui::ctx::{Ui, action, id};
 use crate::ui::geom::Rect;
@@ -147,35 +147,6 @@ pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &s
 const FIGURE: Typo = Typo::HEADING_48;
 
 const CAPTION: Typo = Typo::LABEL_14;
-
-/// Below a hardware page's line: a table of its own, then the apps using the most of it under it.
-/// `left` draws the table at (x, y) across a width and returns its height (none, for no table). Over a range of
-/// hours or days the apps are those that used the most over it, or in the minute at `moment`.
-pub fn top_apps_under(
-    app: &App,
-    ui: &mut Ui,
-    metric: AppMetric,
-    column: &str,
-    range: ChartRange,
-    moment: Option<f64>,
-    x: f64,
-    y: f64,
-    w: f64,
-    left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64,
-) -> f64 {
-    let key = &format!("top.{metric:?}");
-    list_under(ui, x, y, w, left, |ui, x, y, w| {
-        if !range.is_live() && past::has_usage(metric) {
-            past::range_apps(app, ui, key, metric, range, moment, TOP_ROWS, x, y, w)
-        } else {
-            let h = table_head(ui, "Top apps", Some(column), x, y, w);
-            h + app_list(app, ui, key, metric, TOP_ROWS, x, y + h, w)
-        }
-    })
-}
-
-/// How many apps the list under a table shows.
-pub const TOP_ROWS: usize = 5;
 
 /// A table with a list under it: the list's `TOP_ROWS` rows. `left` and `right` each get their x,
 /// y and width and return their height (`left` none, for no table). Returns the height.

@@ -121,11 +121,15 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
         let highest = downs.iter().chain(&ups).flatten().copied().fold(0.0, f64::max);
         let (factor, base) = if fmt::network_bits() { (8.0, 1000.0) } else { (1.0, 1024.0) };
         let top = rate_top(highest, CHART_FLOOR, factor, base);
-        let columns: Vec<_> = downs.iter().zip(&ups).map(|(d, u)| match (d, u) {
-            _ if fake::no_history() => None,
-            (None, None) => None,
-            _ => Some((d.unwrap_or(0.0) / top, u.unwrap_or(0.0) / top)),
-        }).collect();
+        // Each column read in either direction shows both, the other at nothing.
+        let half = |share: &dyn Fn(&(Option<f64>, Option<f64>)) -> Option<f64>, ink| -> Vec<_> {
+            downs.iter().copied().zip(ups.iter().copied()).map(|c| match c {
+                _ if fake::no_history() => None,
+                (None, None) => None,
+                _ => Some(vec![(share(&c).unwrap_or(0.0) / top, ink)]),
+            }).collect()
+        };
+        let (down_ticks, up_ticks) = (half(&|c| c.0, DOWN), half(&|c| c.1, UP));
 
         // The figures' height is the same at any moment, so the chart under them is drawn first
         // and they can show the moment it is pointed at.
@@ -133,7 +137,7 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
         let figure_cols = even_columns(4, w, FIGURE_CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &traffic_cells(n, &live, top), figure_cols, x, y, w)) + 16.0;
         let empty = if n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
-        let pointed = mirror_chart(ui, "network.chart", &columns, (DOWN, UP), &fmt::net_rate(top), empty, x, chart_y, w, CHART_H);
+        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, "", &fmt::net_rate(top), empty, x, chart_y, w, CHART_H);
         crate::kit::past::axis(ui, window, end, x, chart_y + CHART_H, w);
         let shown = match pointed {
             Some(i) => {

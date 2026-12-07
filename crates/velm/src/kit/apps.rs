@@ -4,9 +4,9 @@
 use super::*;
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::ctx::{Ui, action, id};
+use crate::ui::ctx::{Ui, id};
 use crate::ui::geom::{Rect, Point};
-use crate::ui::theme::{palette, metrics, Hue, HEALTHY_HUE};
+use crate::ui::theme::{palette, Hue, HEALTHY_HUE};
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSImage, NSWorkspace};
@@ -224,25 +224,4 @@ pub fn empty_text(app: &App, metric: AppMetric) -> String {
         return format!("Measuring each app's traffic ({so_far} of {needed} readings)");
     }
     metric.empty_text().into()
-}
-
-/// The apps using the most of one thing, as the Apps page lists them: icon, name, and the
-/// figure as a tick meter with its share of the Mac. A row opens the app on the Apps page.
-pub fn app_list(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, count: usize, x: f64, y: f64, w: f64) -> f64 {
-    let shown = pick_top(app, ui, key, metric, count, Rect::new(x - 8.0, y, w + 16.0, count as f64 * metrics::LIST_PITCH), true);
-    if shown.is_empty() {
-        return quiet_row(ui, &empty_text(app, metric), x, y, w);
-    }
-    let s = &app.store.snapshot;
-    rows(ui, shown, y, |ui, a, cy| app_row(app, ui, key, &a.id, a.bundle_path.as_deref(), &a.name, &[figure(a, metric, s)], None, x, cy, w))
-}
-
-/// An app's row on the app lists' grid: its icon, its name, and its figures as tick meters in
-/// the figure columns. While the app runs, clicking the row opens it on the Apps page. `tip`
-/// says more on hover; without one, the name does when it is cut short.
-pub fn app_row(app: &App, ui: &mut Ui, key: &str, app_id: &str, bundle: Option<&str>, name: &str, figures: &[MeterFigure], tip: Option<&str>, x: f64, y: f64, w: f64) {
-    let aid = app_id.to_string();
-    let click = app.store.app(app_id).is_some().then(|| action(move |app: &mut App| app.store.reveal_app(&aid)));
-    let cells = figures.iter().cloned().map(Column::Figure).collect();
-    table_row(ui, TableRow { key: format!("{key}.{app_id}"), lead: Lead::App(bundle), name, cells, tip: tip.map(str::to_owned), click, ..Default::default() }, x, y, w);
 }

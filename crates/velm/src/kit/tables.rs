@@ -309,17 +309,6 @@ pub fn fact_table(ui: &mut Ui, key: &str, title: &str, facts: &[Fact], x: f64, y
     })
 }
 
-/// The tables under a page's top: `first` when there is one, then each section's facts under its
-/// title (a section is its key, title and facts), one under another. A
-/// section without facts is left out. Returns their height with the gap above, or 0 for none.
-pub fn tables_below(ui: &mut Ui, x: f64, y: f64, w: f64, first: Option<Block>, sections: &[(&str, &str, Vec<Fact>)]) -> f64 {
-    let tables: Vec<_> = sections.iter().map(|(key, title, facts)| move |ui: &mut Ui, x, y, w| fact_table(ui, key, title, facts, x, y, w)).collect();
-    let blocks = first.into_iter().chain(tables.iter().map(|t| t as Block));
-    let blocks: Vec<Block> = blocks.collect();
-    let h = table_stack(ui, x, y + metrics::SECTION_GAP, w, &blocks);
-    if h > 0.0 { metrics::SECTION_GAP + h } else { 0.0 }
-}
-
 /// A fact's row: its name quiet on the left, its value on the right.
 fn fact_row(ui: &mut Ui, name: &str, value: &str, x: f64, cy: f64, w: f64) {
     let rh = metrics::LIST_ROW;

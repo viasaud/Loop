@@ -4,11 +4,11 @@
 use super::*;
 use crate::ui::widgets::*;
 use crate::store::ChartRange;
-use crate::ui::chart::{step_chart, time_label, Scale, Series, TimeChart};
+use crate::ui::chart::{step_chart, Scale, Series, TimeChart};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, role, text, Color, Hue};
+use crate::ui::theme::{palette, text, Color, Hue};
 use velm_core::history::TimedValue;
 
 /// How many of Velm's ticks, 2 points wide on a 4 point pitch, fit across w.
@@ -59,6 +59,71 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
                 ui.p.fill_round(tick(i, at, to), 1.0, if dim { color.alpha(0.4) } else { *color });
             }
             at = to;
+        }
+    }
+    pointed
+}
+
+/// A chart of ticks either side of a middle line, for a figure that moves two ways at once (read
+/// and written, received and sent): for each column (as many as `tick_count` gives for w), a
+/// tick climbing from the middle by its `up` parts and one hanging from it by its `down` parts,
+/// each a share of a half's height (0 to 1) and a colour, on tracks as tall as the halves. The
+/// label row over the ticks names the upper half at its left (`upper`) and says what a full half
+/// stands for at its right (`top`); the lower half is named in the row under the chart, as
+/// `past::axis_named` sets it. Pointed at, the column under the pointer stays lit
+/// and the others step back; returns that column, when it was read. At x, y, w across and h
+/// tall, the label row included. While no column was read, `empty` stands in the middle instead.
+#[allow(clippy::too_many_arguments)]
+pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColumn], upper: &str, top: &str, empty: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    const TRACK: Color = palette::GRAY_3;
+    /// Between the halves, so a column's two ticks read as two.
+    const SPLIT: f64 = 2.0;
+    let n = up.len().max(down.len()).max(1);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
+    let half = ((th - SPLIT) / 2.0).floor();
+    let mid = ty + half;
+    if !empty.is_empty() && up.iter().chain(down).all(Option::is_none) {
+        write(ui, fitted(ui, text::MUTED, empty, w), empty, Rect::new(x, mid - 10.0, w, 20.0), Align::Center);
+        return None;
+    }
+    write(ui, text::META, upper, Rect::new(x, y, w / 2.0, 14.0), Align::Left);
+    write(ui, text::META, top, Rect::new(x + w / 2.0, y, w / 2.0, 14.0), Align::Right);
+    let area = Rect::new(x, ty, w, th);
+    let (hovered, _) = ui.hit(id(key), area, None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, half * 2.0 + SPLIT), "chart");
+    let read = |i: usize| up.get(i).is_some_and(|c| c.is_some()) || down.get(i).is_some_and(|c| c.is_some());
+    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
+    let pointed = pointed.filter(|&i| read(i));
+    if ui.dry() {
+        return pointed;
+    }
+    // A tick from `from` to `to` points out of the middle, upward or downward.
+    let tick = |i: usize, from: f64, to: f64, upward: bool| {
+        let cx = left + i as f64 * 4.0;
+        if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + SPLIT + from, 2.0, to - from) }
+    };
+    for upward in [true, false] {
+        ui.p.fill_rounds((0..n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, TRACK);
+        if let Some(i) = pointed {
+            ui.p.fill_round(tick(i, 0.0, half, upward), 1.0, palette::GRAY_6);
+        }
+    }
+    for (columns, upward) in [(up, true), (down, false)] {
+        for (i, parts) in columns.iter().enumerate() {
+            let Some(parts) = parts else { continue };
+            let dim = pointed.is_some_and(|p| p != i);
+            let mut at = 0.0;
+            for (share, color) in parts {
+                if *share <= 0.0 {
+                    continue;
+                }
+                let to = (at + (share * half).max(2.0)).min(half);
+                if to > at {
+                    ui.p.fill_round(tick(i, at, to, upward), 1.0, if dim { color.alpha(0.4) } else { *color });
+                }
+                at = to;
+            }
         }
     }
     pointed
@@ -140,61 +205,6 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], start: f64, end: 
         }
     }
     4.0 + lanes as f64 * EVENT_LANE
-}
-
-/// One column of a mirrored tick chart: how far it reaches above its middle line and below it,
-/// each a share of the chart's half (0 to 1); None where nothing was read.
-pub type MirrorColumn = Option<(f64, f64)>;
-
-/// A chart of ticks for something with two directions (in and out): a column of Velm's ticks for
-/// each of `columns`, each a track the chart's height split at a middle line, lit from the line
-/// up in `inks.0` and down in `inks.1`. `top` says what either half's full height stands for,
-/// at the right over the ticks, and `empty` stands in the middle while no column was read. Pointed at, it behaves as `tick_chart` does and returns the
-/// column under the pointer, when it was read. At x, y, w across and h tall, the label's row
-/// included.
-#[allow(clippy::too_many_arguments)]
-pub fn mirror_chart(ui: &mut Ui, key: &str, columns: &[MirrorColumn], inks: (Color, Color), top: &str, empty: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
-    const TRACK: Color = palette::GRAY_3;
-    /// The gap between the halves, where the middle line runs.
-    const SPLIT: f64 = 4.0;
-    let n = columns.len().max(1);
-    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
-    let ty = y + TICK_CHART_LABEL;
-    let half = ((h - TICK_CHART_LABEL - SPLIT) / 2.0).max(1.0);
-    let mid = ty + half + SPLIT / 2.0;
-    let area = Rect::new(x, ty, w, h - TICK_CHART_LABEL);
-    if columns.iter().all(Option::is_none) {
-        write(ui, fitted(ui, text::MUTED, empty, w), empty, Rect::new(x, mid - 10.0, w, 20.0), Align::Center);
-        return None;
-    }
-    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
-    let (hovered, _) = ui.hit(id(key), area, None);
-    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, h - TICK_CHART_LABEL), "chart");
-    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
-    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
-    // A tick from the middle line out to `reach` of its half, upward or downward.
-    let tick = |i: usize, reach: f64, up: bool| {
-        let len = reach * half;
-        let cx = left + i as f64 * 4.0;
-        if up { Rect::new(cx, mid - SPLIT / 2.0 - len, 2.0, len) } else { Rect::new(cx, mid + SPLIT / 2.0, 2.0, len) }
-    };
-    let read = |i: &usize| columns[*i].is_some() && Some(*i) != pointed;
-    ui.p.fill_rounds((0..n).filter(read).flat_map(|i| [tick(i, 1.0, true), tick(i, 1.0, false)]), 1.0, TRACK);
-    if let Some(i) = pointed {
-        ui.p.fill_rounds([tick(i, 1.0, true), tick(i, 1.0, false)], 1.0, palette::GRAY_6);
-    }
-    for (i, c) in columns.iter().enumerate() {
-        let Some((above, below)) = c else { continue };
-        let dim = pointed.is_some_and(|p| p != i);
-        for (share, up, ink) in [(*above, true, inks.0), (*below, false, inks.1)] {
-            if share > 0.0 {
-                // Anything at all reaches one tick's height, so a trickle still shows.
-                let reach = share.clamp((2.0 / half).min(1.0), 1.0);
-                ui.p.fill_round(tick(i, reach, up), 1.0, if dim { ink.alpha(0.4) } else { ink });
-            }
-        }
-    }
-    pointed
 }
 
 /// The top a chart of rates goes to, so its label reads round in the unit it is shown in: the
@@ -333,21 +343,6 @@ pub fn flow_chart<'a>(key: &'a str, hue: Hue, names: (&str, &str), over: Vec<Tim
     chart
 }
 
-/// What a traffic page reads out for a moment on its line: the total, a dot that is quiet while
-/// both directions are, and the time with each direction's rate, the one drawn over first
-/// (`words`, as "read" and "write"). `v` is the line's values at that moment: the total, then
-/// the one drawn over.
-pub fn flow_at(hue: Hue, words: (&str, &str), total: fn(f64, f64) -> String, rate: fn(f64) -> String, range: ChartRange, date: f64, v: &[f64]) -> (String, Color, String) {
-    let first = v.get(1).copied().unwrap_or(0.0);
-    let second = (v[0] - first).max(0.0);
-    (total(first, second), flow_color(hue, first, second), format!("{} · {} {}, {} {}", time_label(date, range.seconds()), words.0, rate(first), words.1, rate(second)))
-}
-
-/// The dot of a traffic page: the hue's, or quiet while both directions are idle.
-pub fn flow_color(hue: Hue, a: f64, b: f64) -> Color {
-    if words::flow_idle(a, b) { role::QUIET } else { hue.main }
-}
-
 /// The steps of a stepped line that show after `start`: each point holds until the next, so one
 /// before `start` shows when the next comes after it.
 pub fn shown_steps(points: &[TimedValue], start: f64) -> impl Iterator<Item = (usize, &TimedValue)> {
@@ -416,6 +411,10 @@ mod tests {
         assert_eq!(even_columns(12, 612.0, 96.0), 6);
         assert_eq!(even_columns(5, 300.0, 96.0), 3);
         assert_eq!(even_columns(0, 300.0, 96.0), 1);
+        // Rows that fill alike win over the fewest rows, while they keep half the columns.
+        assert_eq!(even_columns(8, 420.0, 128.0), 2);
+        assert_eq!(even_columns(10, 530.0, 128.0), 2);
+        assert_eq!(even_columns(7, 612.0, 96.0), 4);
     }
 
     #[test]
