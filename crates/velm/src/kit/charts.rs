@@ -64,6 +64,67 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
     pointed
 }
 
+/// A chart of ticks either side of a middle line, for a figure that moves two ways at once (read
+/// and written, received and sent): for each column (as many as `tick_count` gives for w), a
+/// tick climbing from the middle by its `up` parts and one hanging from it by its `down` parts,
+/// each a share of a half's height (0 to 1) and a colour, on tracks as tall as the halves. The
+/// label row over the ticks names the upper half at its left (`upper`) and says what a full half
+/// stands for at its right (`top`); the lower half is named in the row under the chart, as
+/// `past::axis_named` sets it. Pointed at, the column under the pointer stays lit
+/// and the others step back; returns that column, when it was read. At x, y, w across and h
+/// tall, the label row included.
+#[allow(clippy::too_many_arguments)]
+pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColumn], upper: &str, top: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    const TRACK: Color = palette::GRAY_3;
+    /// Between the halves, so a column's two ticks read as two.
+    const SPLIT: f64 = 2.0;
+    let n = up.len().max(down.len()).max(1);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
+    let half = ((th - SPLIT) / 2.0).floor();
+    let mid = ty + half;
+    write(ui, text::META, upper, Rect::new(x, y, w / 2.0, 14.0), Align::Left);
+    write(ui, text::META, top, Rect::new(x + w / 2.0, y, w / 2.0, 14.0), Align::Right);
+    let area = Rect::new(x, ty, w, th);
+    let (hovered, _) = ui.hit(id(key), area, None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, half * 2.0 + SPLIT), "chart");
+    let read = |i: usize| up.get(i).is_some_and(|c| c.is_some()) || down.get(i).is_some_and(|c| c.is_some());
+    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
+    let pointed = pointed.filter(|&i| read(i));
+    if ui.dry() {
+        return pointed;
+    }
+    // A tick from `from` to `to` points out of the middle, upward or downward.
+    let tick = |i: usize, from: f64, to: f64, upward: bool| {
+        let cx = left + i as f64 * 4.0;
+        if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + SPLIT + from, 2.0, to - from) }
+    };
+    for upward in [true, false] {
+        ui.p.fill_rounds((0..n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, TRACK);
+        if let Some(i) = pointed {
+            ui.p.fill_round(tick(i, 0.0, half, upward), 1.0, palette::GRAY_6);
+        }
+    }
+    for (columns, upward) in [(up, true), (down, false)] {
+        for (i, parts) in columns.iter().enumerate() {
+            let Some(parts) = parts else { continue };
+            let dim = pointed.is_some_and(|p| p != i);
+            let mut at = 0.0;
+            for (share, color) in parts {
+                if *share <= 0.0 {
+                    continue;
+                }
+                let to = (at + (share * half).max(2.0)).min(half);
+                if to > at {
+                    ui.p.fill_round(tick(i, at, to, upward), 1.0, if dim { color.alpha(0.4) } else { *color });
+                }
+                at = to;
+            }
+        }
+    }
+    pointed
+}
+
 /// Something that happened over a stretch of a chart's time: when it began, when it ended (None
 /// while it goes on), its state's colour, what it says on hover and what a click on it does.
 pub struct EventMark {
@@ -296,6 +357,10 @@ mod tests {
         assert_eq!(even_columns(12, 612.0, 96.0), 6);
         assert_eq!(even_columns(5, 300.0, 96.0), 3);
         assert_eq!(even_columns(0, 300.0, 96.0), 1);
+        // Rows that fill alike win over the fewest rows, while they keep half the columns.
+        assert_eq!(even_columns(8, 420.0, 128.0), 2);
+        assert_eq!(even_columns(10, 530.0, 128.0), 2);
+        assert_eq!(even_columns(7, 612.0, 96.0), 4);
     }
 
     #[test]

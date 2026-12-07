@@ -25,13 +25,16 @@ pub struct SheetCell {
     /// A tick meter under the figure, of parts as `stack` takes them.
     pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
+    /// A tick in the colour of the part the cell stands for, before its label, as a row's
+    /// `Mark::Swatch`: the key to a strip of parts drawn with the sheet.
+    pub swatch: Option<Color>,
     /// What a click on the cell does: the whole cell is then a button, tinted under the pointer.
     pub click: Option<Action>,
 }
 
 impl SheetCell {
     pub fn new(label: impl Into<String>, figure: Figure) -> SheetCell {
-        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None, click: None }
+        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None, swatch: None, click: None }
     }
 }
 
@@ -64,8 +67,12 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
             row_button(ui, &key, tint, TINT_RADIUS, c.click.clone());
         }
         let room = cw - CELL_PAD * 2.0;
-        let label_room = if c.ladder.is_some() { room - 14.0 } else { room };
-        write(ui, fitted(ui, text::META, &c.label, label_room), &c.label, Rect::new(cx + CELL_PAD, cy + 12.0, label_room, 16.0), Align::Left);
+        let lead = if c.swatch.is_some() { 8.0 } else { 0.0 };
+        let label_room = if c.ladder.is_some() { room - 14.0 } else { room } - lead;
+        if let Some(color) = c.swatch {
+            ui.p.fill_round(Rect::new(cx + CELL_PAD, cy + 20.0 - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+        }
+        write(ui, fitted(ui, text::META, &c.label, label_room), &c.label, Rect::new(cx + CELL_PAD + lead, cy + 12.0, label_room, 16.0), Align::Left);
         // A figure too wide for its cell gives up its units, then steps its size down; it never
         // runs into the next cell.
         let fit = room - 6.0;
@@ -102,11 +109,13 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
 }
 
 /// How many columns an even grid of `n` cells takes across w, none narrower than `min_w`: all
-/// in one row when they fit, else as few rows as fit, each as full as the others.
+/// in one row when they fit, else rows that fill alike (8 cells as two rows of 4, or four of 2,
+/// never 3, 3 and 2) as long as that keeps at least half the columns that fit; failing that, as
+/// few rows as fit, each as full as the others.
 pub fn even_columns(n: usize, w: f64, min_w: f64) -> usize {
     let fit = ((w / min_w).floor() as usize).max(1);
     if n <= fit {
         return n.max(1);
     }
-    n.div_ceil(n.div_ceil(fit))
+    (fit.div_ceil(2).max(2)..=fit).rev().find(|c| n.is_multiple_of(*c)).unwrap_or_else(|| n.div_ceil(n.div_ceil(fit)))
 }

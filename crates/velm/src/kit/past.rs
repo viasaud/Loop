@@ -14,6 +14,12 @@ use velm_core::apphistory::AppUsage;
 /// Quiet names under a long line for the moments a calendar or a clock would name, and "now"
 /// at its end. Returns the height.
 pub fn axis(ui: &mut Ui, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
+    axis_named(ui, "", window, end, x, y, w)
+}
+
+/// `axis`, with `name` at its left first, in the same quiet words: the name of what hangs under
+/// the middle of a `mirror_chart` above it. The clock's names keep clear of it.
+pub fn axis_named(ui: &mut Ui, name: &str, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
     let h = 26.0;
     if ui.dry() {
         return h;
@@ -22,6 +28,10 @@ pub fn axis(ui: &mut Ui, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
     let ty = y + 10.0;
     let now_w = ui.p.text_width("now", AXIS);
     let mut last_edge = x - 8.0;
+    if !name.is_empty() {
+        ui.p.text(name, AXIS, palette::GRAY_9, x, ty);
+        last_edge = x + ui.p.text_width(name, AXIS);
+    }
     {
         // Where the clock's names fall follows the time, not the layout.
         let _mute = crate::ui::guides::mute();
@@ -203,6 +213,7 @@ fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, t
     let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
     let words = match metric {
         AppMetric::Cpu => "CPU time",
+        AppMetric::Disk => "Read and written",
         _ => "Average",
     };
     (listed, words.into(), empty)
@@ -215,19 +226,28 @@ fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64
         AppMetric::Memory => s.memory.total.max(1) as f64,
         _ => cpu_capacity(s),
     };
+    let finite = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    // A rate has no whole to be a share of: it is said as it is.
     let mut apps: Vec<_> = app
         .store
         .apps_at(moment)
         .into_iter()
-        .map(|a| {
-            let v = if metric == AppMetric::Memory { a.memory } else { a.cpu };
-            let share = if v.is_finite() { (v.max(0.0) / whole).min(1.0) } else { 0.0 };
-            (a, share)
+        .map(|a| match metric {
+            AppMetric::Disk => {
+                let v = finite(a.disk);
+                let text = fmt::rate(v);
+                (a, v, text)
+            }
+            _ => {
+                let share = (finite(if metric == AppMetric::Memory { a.memory } else { a.cpu }) / whole).min(1.0);
+                let share = if share < 0.00005 { 0.0 } else { share };
+                (a, share, percent_text(share * 100.0))
+            }
         })
-        .filter(|(_, s)| *s >= 0.00005)
+        .filter(|(_, v, _)| *v > 0.0)
         .collect();
     apps.sort_by(|a, b| b.1.total_cmp(&a.1));
     let when = time_label(moment, range.seconds());
-    let listed = apps.into_iter().take(CARD_APPS).map(|(a, s)| Listed { bundle: a.id.ends_with(".app").then(|| a.id.clone()), id: a.id, name: a.name, value: percent_text(s * 100.0) }).collect();
+    let listed = apps.into_iter().take(CARD_APPS).map(|(a, _, value)| Listed { bundle: a.id.ends_with(".app").then(|| a.id.clone()), id: a.id, name: a.name, value }).collect();
     (listed, when, format!("No app usage recorded at {}", time::format(moment, "%H:%M")))
 }

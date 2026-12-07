@@ -73,6 +73,9 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     if let Some(case) = arg(args, "--memory-case") {
         crate::pages::memory::fake::enable(case);
     }
+    if let Some(case) = arg(args, "--disk-case") {
+        crate::pages::disk::fake::enable(case);
+    }
     if let Some(case) = arg(args, "--overview-case") {
         crate::pages::overview::fake::enable(case);
     }
