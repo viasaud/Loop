@@ -10,6 +10,7 @@ use objc2::{class, msg_send};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSString, NSURL};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 #[link(name = "Vision", kind = "framework")]
 unsafe extern "C" {
@@ -50,7 +51,8 @@ fn start(qr: bool) {
         unsafe { CGRequestScreenCaptureAccess() };
         return;
     }
-    crate::app::job_then(move || capture(qr), move |_, outcome| match outcome {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    super::job_once(&BUSY, move || capture(qr), move |_, outcome| match outcome {
         Outcome::Cancelled => {}
         Outcome::Found(text) => super::copy_and_chime(&text),
         Outcome::Nothing => {

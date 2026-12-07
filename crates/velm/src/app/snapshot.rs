@@ -81,7 +81,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
                 app.open_for_snapshot(size);
                 for p in pages(app, only.as_deref()) {
                     app.store.go(p);
-                    app.refresh();
+                    app.refresh_now();
                 }
             });
         });
@@ -115,7 +115,7 @@ impl App {
         self.open_for_snapshot(size);
         for p in pages(self, only) {
             self.store.go(p);
-            self.refresh();
+            self.refresh_now();
             let Some(page) = self.window.as_ref().map(|w| w.page.clone()) else { continue };
             if let Some(rep) = page.bitmapImageRepForCachingDisplayInRect(page.bounds()) {
                 // Drawing calls back into the app, so it happens with the app free.

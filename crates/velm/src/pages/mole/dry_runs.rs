@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use velm_core::mole::{Report, Task};
 
 /// How long a dry run's answer stands before the page asks again.
-const FRESH: Duration = Duration::from_secs(600);
+const FRESH: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub struct DryRuns {

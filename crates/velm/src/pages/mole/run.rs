@@ -1,8 +1,10 @@
 //! What the page sets going: looking for Mole and reading what depends on it, the dry runs, an
 //! app's uninstall plan, and running something with Mole for real, one thing at a time.
 
-use super::{result_of, Probe, Result, Run, Work, HISTORY_FRESH};
+use super::{result_of, Probe, Result, Run, Work, HISTORY_FRESH, PROBE_FRESH};
 use crate::app::App;
+use std::cell::Cell;
+use std::time::{Duration, Instant};
 use velm_core::mole::{self, Job, Outcome, StopFlag, Task};
 
 pub(super) fn path(app: &App) -> Option<String> {
@@ -20,7 +22,7 @@ fn refresh_then(app: &mut App, ran: bool) {
     if super::fake::on() {
         return;
     }
-    let Some(ticket) = app.store.mole.probe.begin() else { return };
+    let Some(ticket) = app.store.mole.probe.begin_forced_or_due(ran, PROBE_FRESH) else { return };
     let work = || {
         let install = mole::detect();
         let update = install.as_ref().and_then(mole::update_available);
@@ -30,7 +32,7 @@ fn refresh_then(app: &mut App, ran: bool) {
         let install = probe.install.clone();
         app.store.mole.probe.finish(ticket, probe);
         load_history(app, ran);
-        load_apps(app);
+        load_apps(app, ran);
         check(app, false);
         if let Some(install) = install {
             check_for_update(install);
@@ -38,9 +40,16 @@ fn refresh_then(app: &mut App, ran: bool) {
     });
 }
 
-/// Has Mole check for a newer release of itself (at most once a day, as it counts), then reads
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(3600);
+
+/// Has Mole check for a newer release of itself (at most once an hour here, once a day as it counts), then reads
 /// the notice it leaves, so the update button appears without Mole being run in Terminal.
 fn check_for_update(install: mole::Install) {
+    thread_local!(static LAST: Cell<Option<Instant>> = const { Cell::new(None) });
+    if LAST.get().is_some_and(|t| t.elapsed() < UPDATE_CHECK_EVERY) {
+        return;
+    }
+    LAST.set(Some(Instant::now()));
     let work = move || {
         mole::check_for_update(&install);
         mole::update_available(&install)
@@ -96,13 +105,13 @@ pub(super) fn check(app: &mut App, force: bool) {
     });
 }
 
-fn load_apps(app: &mut App) {
+fn load_apps(app: &mut App, force: bool) {
     let Some(p) = path(app).or_else(mole::locate) else { return };
     let m = &mut app.store.mole;
     if matches!(m.running(), Some(Work::Uninstall(_))) {
         return;
     }
-    let Some(ticket) = m.apps.begin() else { return };
+    let Some(ticket) = m.apps.begin_forced_or_due(force, PROBE_FRESH) else { return };
     crate::app::job_then(move || mole::apps(&p), move |app, apps| {
         let me = crate::app::bundle_identifier();
         let m = &mut app.store.mole;

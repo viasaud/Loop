@@ -203,6 +203,8 @@ pub struct App {
     /// The menu bar image's key and spoken label, as last set.
     status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
+    /// A `refresh` is queued for the next run-loop turn.
+    refresh_queued: bool,
     pub page_state: pages::PageState,
     /// The menu or tooltip floating over the window, if any.
     pub overlay: overlay::Overlay,
@@ -216,8 +218,19 @@ impl App {
         crate::perf::mark("first reading on show");
     }
 
-    /// Brings everything on show up to date with the store.
+    /// Brings everything on show up to date with the store, once on the next run-loop turn
+    /// however many times it is asked for before then.
     pub fn refresh(&mut self) {
+        if !std::mem::replace(&mut self.refresh_queued, true) {
+            post(|app| {
+                app.refresh_queued = false;
+                app.refresh_now();
+            });
+        }
+    }
+
+    /// `refresh`, at once: for a caller that draws or lays out right after.
+    pub fn refresh_now(&mut self) {
         self.refresh_status_item();
         if self.store.window_visible {
             if self.last_page != Some(self.store.page) {
@@ -443,7 +456,7 @@ impl App {
         }
         #[allow(deprecated, reason = "the replacement `activate` is only polite, and Velm must come forward")]
         ns_app.activateIgnoringOtherApps(true);
-        self.refresh();
+        self.refresh_now();
     }
 
     /// ⌘Q: looks like quitting (the window, the Dock icon and the menus go, and the app before
