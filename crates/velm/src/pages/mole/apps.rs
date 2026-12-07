@@ -28,7 +28,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let filters = m.apps.get().is_some_and(|a| a.len() > FIRST_APPS);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         if filters {
-            crate::pages::request_field(ui, "mole.filter", Rect::new(right - FILTER_W, mid - size::SMALL / 2.0, FILTER_W, size::SMALL));
+            crate::pages::request_field(ui, "mole.filter", Rect::new(right - FILTER_W, mid - size::TINY / 2.0, FILTER_W, size::TINY));
         }
     };
     let mut head = Card::plain("Apps").control(&control);
