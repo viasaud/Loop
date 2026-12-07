@@ -6,6 +6,7 @@
 
 mod app;
 mod app_icon;
+mod control;
 mod fetch;
 mod hotkey;
 mod kit;

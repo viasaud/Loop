@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod background;
 pub mod cpu;
+pub mod developer;
 pub mod disk;
 pub mod gpu;
 pub mod memory;
@@ -12,9 +13,7 @@ pub mod overview;
 pub mod power;
 pub mod sensors;
 pub mod settings;
-pub mod sidebar;
 pub mod specs;
-pub mod tools;
 pub mod tweaks;
 
 use crate::app::{App, SearchField};
@@ -65,9 +64,9 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         Page::Disk => disk::render(app, ui, x, y, w),
         Page::Network => network::render(app, ui, x, y, w),
         Page::Battery => power::render(app, ui, x, y, w),
-        Page::Sensors => sensors::sensors(app, ui, x, y, w),
+        Page::Sensors => sensors::render(app, ui, x, y, w),
         Page::Specs => specs::render(app, ui, x, y, w),
-        Page::Developer => tools::developer(app, ui, x, y, w),
+        Page::Developer => developer::render(app, ui, x, y, w),
         Page::Background => background::render(app, ui, x, y, w),
         Page::Mole => mole::render(app, ui, x, y, w),
         Page::Tweaks => tweaks::render(app, ui, x, y, w),
@@ -141,10 +140,10 @@ pub fn place_native(app: &mut App) {
 
 pub fn key(app: &mut App, surface: Surface, code: u16) -> bool {
     match surface {
-        Surface::Sidebar | Surface::Overlay => sidebar::key(app, code),
+        Surface::Sidebar | Surface::Overlay => crate::app::sidebar::key(app, code),
         Surface::Page => match app.store.page {
             Page::Apps => apps::key(app, code),
-            _ => sidebar::key(app, code),
+            _ => crate::app::sidebar::key(app, code),
         },
     }
 }

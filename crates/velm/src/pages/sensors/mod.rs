@@ -33,7 +33,7 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
 
 /// The sensors page, laid out as the other hardware pages are: the hottest reading as one big
 /// figure over its line, then the groups of sensors and the fans.
-pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
     let range = st.chart_range(Page::Sensors);

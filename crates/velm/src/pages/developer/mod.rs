@@ -2,7 +2,7 @@
 //! the servers you started, a row each; macOS's own listeners get one quiet line at the end.
 
 use crate::kit::{cpu_capacity, table, table_row, usage_cells, Column, Lead, TableRow, and_list, capitalized, plural, dotted_line, page_title, Bit};
-use super::apps::control::ask_to_end;
+use crate::control::ask_to_end;
 use crate::app::App;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
@@ -19,7 +19,7 @@ const PORT: Typo = Typo::LABEL_14;
 /// The room a row's two icon buttons take at its trailing edge, with the gap before them.
 const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;
 
-pub fn developer(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let mut cy = y + page_title(ui, "Code", x, y, w);
     // Read only while this page or Apps is open: until the first reading, say so rather than

@@ -84,7 +84,7 @@ fn items(app: &App) -> Vec<Item> {
         item(Page::Specs, String::new()),
         headed("TOOLS", Page::Developer, String::new()),
         item(Page::Background, store.background_items.get().map_or(String::new(), |i| i.len().to_string())),
-        item(Page::Mole, super::mole::freeable_text(&store.mole)),
+        item(Page::Mole, crate::pages::mole::freeable_text(&store.mole)),
         item(Page::Tweaks, String::new()),
     ]);
     items

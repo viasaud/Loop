@@ -15,6 +15,7 @@ mod dispatch;
 mod menus;
 mod native;
 mod overlay;
+pub mod sidebar;
 mod snapshot;
 
 pub use delegate::run;
@@ -51,7 +52,7 @@ pub const SIDEBAR_WIDTH: f64 = 208.0;
 /// The window's one width: the sidebar and a page of one column. Every page is laid out to fit it.
 pub const WINDOW_W: f64 = 920.0;
 /// The window's one height: taller than the sidebar's every page, its Settings row and its
-/// footer (680 points), so none of them overlap (`pages::sidebar`).
+/// footer (680 points), so none of them overlap (`sidebar`).
 pub const WINDOW_H: f64 = 780.0;
 
 /// What the pointer is doing over one surface, and where its hit regions are.
@@ -285,7 +286,7 @@ impl App {
                 crate::ui::guides::begin();
             }
             let h = match surface {
-                Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
+                Surface::Sidebar => sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
                 Surface::Overlay => overlay::render(self, &mut ui, bounds),
             };

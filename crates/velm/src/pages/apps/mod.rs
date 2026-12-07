@@ -2,7 +2,6 @@
 //! background apps, macOS), drawn from the shared kit. A row opens in place to show how the app
 //! has been doing, its other figures, what can be done about it and its processes.
 
-pub(super) mod control;
 pub mod fake;
 
 use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, COLUMN_W, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
@@ -13,7 +12,7 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{metrics, palette, role, size, text, Typo};
 use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, show_more, write, Tone};
-use control::Target;
+use crate::control::{self, Target};
 use std::collections::{HashMap, HashSet};
 use velm_core::format as fmt;
 use velm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
@@ -28,8 +27,6 @@ pub struct AppsState {
     /// Where the open row sits on the page, for bringing it into view.
     pub open_y: Option<(f64, f64)>,
     pub show_all: HashSet<String>,
-    /// What Quit was pressed on, by app id or process number.
-    pub asked: HashMap<String, control::Asked>,
 }
 
 
@@ -487,8 +484,8 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
     // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
     let (qa, restricted) = (a.clone(), a.is_restricted());
     // Quit that has not worked becomes Force Quit.
-    let force = app.page_state.apps.asked.get(&a.id).is_some_and(control::Asked::overdue);
-    let quit = action(move |app: &mut App| control::quit(app, &Target::app(&app.store, &qa), force));
+    let force = crate::control::quit_overdue(&a.id);
+    let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), force));
     let label = if force { "Force Quit" } else { "Quit" };
     let qw = if restricted { button_icon_width(ui, label) } else { button_width(ui, label) };
     button_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, top, qw, sh), restricted.then_some("lock.fill"), label, true, Some(quit));
