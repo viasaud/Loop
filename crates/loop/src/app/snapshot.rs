@@ -66,7 +66,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     // A page's made-up states, for what a Mac doesn't show on demand.
     for page in crate::pages::ALL {
         if let Some(case) = arg(args, &format!("--{}-case", page.id.raw())) {
-            (page.fake)(case);
+            crate::pages::cases::enable(page.id, case);
         }
     }
     // The window opened, and each page drawn, now and again shortly before saving, so what its

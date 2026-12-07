@@ -34,7 +34,6 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    fake: fake::enable,
     opened: |app| app.store.background.refresh(false),
     figure: |st| st.background.items.get().map_or(String::new(), |i| i.len().to_string()),
     key,

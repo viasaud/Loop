@@ -2,15 +2,9 @@
 //! read, so states that can't be brought about on demand can be checked. `--snapshot <folder>
 //! --only overview --overview-case <alerts|long|bare>`.
 
+use loop_core::link::PageId;
 use crate::store::{InsightEvent, Status};
-use std::sync::Mutex;
 use loop_core::insights::{Insight, Severity};
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
 
 /// What the page is drawn from in place of the store's.
 pub struct Case {
@@ -22,10 +16,7 @@ pub struct Case {
 
 /// The made-up state asked for, in a debug build, at `now`.
 pub fn case(now: f64) -> Option<Case> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Overview)?;
     match name.as_str() {
         "alerts" => Some(alerts(now, false)),
         "long" => Some(alerts(now, true)),

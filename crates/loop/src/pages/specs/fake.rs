@@ -2,17 +2,11 @@
 //! can be checked on hardware we don't have. `--snapshot <folder> --only specs --specs-case
 //! <m1|max|ultra|bare>`.
 
+use loop_core::link::PageId;
 use crate::kit::SheetCell;
 use super::{count_figure, Screen};
-use std::sync::Mutex;
 use loop_core::models::{DiskSnapshot, DriveInfo, MemorySnapshot, VolumeInfo};
 use loop_core::specs::{BatterySpecs, CoreKindSpec, MacSpecs};
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
 
 /// Everything the page reads, made up.
 pub struct Mac {
@@ -24,10 +18,7 @@ pub struct Mac {
 
 /// The made-up Mac asked for, in a debug build.
 pub fn mac() -> Option<Mac> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Specs)?;
     match name.as_str() {
         "m1" => Some(m1()),
         "max" => Some(max()),

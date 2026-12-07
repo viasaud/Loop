@@ -57,25 +57,32 @@ choices! {
 /// The fastest pace readings keep on battery while `slow_on_battery` is on, in seconds.
 pub const BATTERY_INTERVAL: f64 = 5.0;
 
-/// The kinds of alert, as Settings lets notifications be chosen by: (name kept in the
-/// defaults, label).
-pub const ALERT_KINDS: [(&str, &str); 5] = [("memory", "Memory"), ("cpu", "CPU"), ("heat", "Heat"), ("disk", "Disk"), ("battery", "Battery")];
+choices! {
+    /// The kinds of alert, as Settings lets notifications be chosen by.
+    AlertKind {
+        Memory => ("memory", "Memory"),
+        Cpu => ("cpu", "CPU"),
+        Heat => ("heat", "Heat"),
+        Disk => ("disk", "Disk"),
+        Battery => ("battery", "Battery"),
+    }
+}
 
 /// Which kind an alert is, by its id.
-pub fn alert_kind(id: &str) -> &'static str {
-    if id.starts_with("memory") || id.starts_with("growth.") {
-        "memory"
+pub fn alert_kind(id: &str) -> Option<AlertKind> {
+    Some(if id.starts_with("memory") || id.starts_with("growth.") {
+        AlertKind::Memory
     } else if id.starts_with("cpu.") {
-        "cpu"
+        AlertKind::Cpu
     } else if id == "thermal" {
-        "heat"
+        AlertKind::Heat
     } else if id.starts_with("disk") {
-        "disk"
+        AlertKind::Disk
     } else if id.starts_with("battery") {
-        "battery"
+        AlertKind::Battery
     } else {
-        ""
-    }
+        return None;
+    })
 }
 
 pub fn defaults() -> Retained<NSUserDefaults> {
@@ -173,8 +180,8 @@ pub struct Settings {
     pub growth_alert_mb: f64,
     /// How little of the startup disk may be free before an alert, in percent.
     pub low_disk_percent: f64,
-    /// Kinds of alert (`ALERT_KINDS`) that are listed but never sent as notifications.
-    pub muted_alerts: Vec<String>,
+    /// Kinds of alert that are listed but never sent as notifications.
+    pub muted_alerts: Vec<AlertKind>,
     /// On battery power, readings are taken at most every 5 seconds.
     pub slow_on_battery: bool,
     /// Network speeds in bits a second rather than bytes.
@@ -205,7 +212,7 @@ impl Settings {
             hot_alert_celsius: get("hotAlertCelsius", 95.0),
             growth_alert_mb: get("growthAlertMB", 1024.0),
             low_disk_percent: get("lowDiskPercent", 10.0),
-            muted_alerts: get("mutedAlerts", Vec::new()),
+            muted_alerts: Vec::<String>::read("mutedAlerts").map(|v| v.iter().filter_map(|s| AlertKind::parse(s)).collect()).unwrap_or_default(),
             slow_on_battery: get("slowOnBattery", true),
             network_bits: get("networkBits", false),
             cpu_alert_seconds: get("cpuAlertSeconds", 120.0),
@@ -229,7 +236,7 @@ impl Settings {
         self.hot_alert_celsius.write("hotAlertCelsius");
         self.growth_alert_mb.write("growthAlertMB");
         self.low_disk_percent.write("lowDiskPercent");
-        self.muted_alerts.write("mutedAlerts");
+        self.muted_alerts.iter().map(|k| k.raw().to_string()).collect::<Vec<_>>().write("mutedAlerts");
         self.slow_on_battery.write("slowOnBattery");
         self.network_bits.write("networkBits");
         self.cpu_alert_seconds.write("cpuAlertSeconds");
@@ -250,9 +257,9 @@ impl Settings {
         }
     }
 
-    /// Whether notifications for one kind of alert (`alert_kind`) are muted.
-    pub fn is_muted(&self, kind: &str) -> bool {
-        self.muted_alerts.iter().any(|m| m == kind)
+    /// Whether notifications for one kind of alert are muted.
+    pub fn is_muted(&self, kind: AlertKind) -> bool {
+        self.muted_alerts.contains(&kind)
     }
 
     /// How long history is kept, in seconds.
@@ -261,11 +268,11 @@ impl Settings {
     }
 
     /// Mutes or unmutes notifications for one kind of alert.
-    pub fn toggle_muted(&mut self, kind: &str) {
-        if let Some(i) = self.muted_alerts.iter().position(|m| m == kind) {
+    pub fn toggle_muted(&mut self, kind: AlertKind) {
+        if let Some(i) = self.muted_alerts.iter().position(|m| *m == kind) {
             self.muted_alerts.remove(i);
         } else {
-            self.muted_alerts.push(kind.to_string());
+            self.muted_alerts.push(kind);
         }
     }
 
@@ -286,7 +293,7 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::toggles::Toggle;
-    use crate::tweaks::{SuperModifiers, SuperSource, SuperTap};
+    use crate::tweaks::{SuperModifiers, SuperSource, SuperTap, Tweak};
 
     /// Every preference written by `save` comes back from `load` unchanged.
     #[test]
@@ -302,30 +309,24 @@ mod tests {
             hot_alert_celsius: 88.0,
             growth_alert_mb: 512.0,
             low_disk_percent: 7.0,
-            muted_alerts: vec!["cpu".into(), "disk".into()],
+            muted_alerts: vec![AlertKind::Cpu, AlertKind::Disk],
             slow_on_battery: false,
             network_bits: true,
             cpu_alert_seconds: 60.0,
             charge_alert: 80,
             tweaks: Tweaks {
-                dock_minimize: true,
-                focus_follows_mouse: true,
+                on: {
+                    let mut on = Tweaks::OFF.on;
+                    for t in Tweak::ALL {
+                        on.set(t, !matches!(t, Tweak::FocusWaitForStop | Tweak::DmgTrashDownload));
+                    }
+                    on
+                },
                 focus_delay_ms: 500,
-                focus_wait_for_stop: false,
-                middle_click: true,
-                super_key: true,
                 super_source: SuperSource::RightOption,
                 super_modifiers: SuperModifiers::Meh,
                 super_tap: SuperTap::Escape,
-                paste_plain: true,
-                url_cleaner: true,
-                dmg_installer: true,
-                dmg_trash_download: false,
-                volume_limit: true,
                 volume_max: 35,
-                finder_delete_trashes: true,
-                finder_return_opens: true,
-                finder_column_widths: true,
             },
             toggles: ToggleSettings { order: Toggle::ALL.into_iter().rev().collect(), in_menu: vec![Toggle::LockScreen, Toggle::DarkMode] },
         };

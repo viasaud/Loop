@@ -3,10 +3,8 @@
 //! one event tap (`tap`), which needs the Accessibility permission.
 
 pub(crate) mod ax;
-pub(crate) mod cg;
 mod disk_image;
 mod dock_click;
-mod finder_columns;
 mod finder_keys;
 mod focus;
 mod keymap;
@@ -18,10 +16,9 @@ pub mod tap;
 mod url_cleaner;
 mod volume;
 
-pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweaks, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
+pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweak, Tweaks, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 
-use cg::{kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFDictionaryCreate};
-use crate::sys::CFRelease;
+use crate::sys::{CFRelease, kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFDictionaryCreate};
 use std::cell::Cell;
 use std::ffi::c_void;
 
@@ -72,7 +69,7 @@ pub fn apply(t: &Tweaks) {
         request_trust();
     }
     sync(t, trusted);
-    finder_columns::set(t);
+    crate::toggles::finder::fit_columns(t.has(Tweak::FinderColumnWidths));
 }
 
 /// Ends every tweak, as Loop quits.
@@ -97,11 +94,11 @@ struct Watcher {
 
 /// In the order the tap offers each event.
 const WATCHERS: [Watcher; 5] = [
-    Watcher { enabled: |t| t.super_key, mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
-    Watcher { enabled: |t| t.middle_click, mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
-    Watcher { enabled: |t| t.dock_minimize, mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
-    Watcher { enabled: |t| t.focus_follows_mouse, mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
-    Watcher { enabled: |t| t.finder_delete_trashes || t.finder_return_opens, mask: finder_keys::MASK, on_event: finder_keys::on_event, interrupted: finder_keys::interrupted, set: finder_keys::set },
+    Watcher { enabled: |t| t.has(Tweak::SuperKey), mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
+    Watcher { enabled: |t| t.has(Tweak::MiddleClick), mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
+    Watcher { enabled: |t| t.has(Tweak::DockMinimize), mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
+    Watcher { enabled: |t| t.has(Tweak::FocusFollowsMouse), mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
+    Watcher { enabled: |t| t.has(Tweak::FinderDeleteTrashes) || t.has(Tweak::FinderReturnOpens), mask: finder_keys::MASK, on_event: finder_keys::on_event, interrupted: finder_keys::interrupted, set: finder_keys::set },
 ];
 
 fn sync(t: &Tweaks, trusted: bool) {

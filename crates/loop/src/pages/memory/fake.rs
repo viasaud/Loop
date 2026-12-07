@@ -2,22 +2,13 @@
 //! Mac is rarely in can be checked. `--snapshot <folder> --only memory --memory-case
 //! <swapping|critical|older|empty>`.
 
-use std::sync::Mutex;
+use loop_core::link::PageId;
 use loop_core::memory::add_kinds;
 use loop_core::models::{MemoryDetail, MemoryPressure, MemorySnapshot, VmEvents, VmPages};
 
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
 /// The made-up reading asked for, in a debug build.
 pub fn memory() -> Option<MemorySnapshot> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Memory)?;
     match name.as_str() {
         "swapping" => Some(swapping(MemoryPressure::Warning, 41)),
         "critical" => Some(swapping(MemoryPressure::Critical, 9)),

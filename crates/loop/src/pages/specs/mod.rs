@@ -19,7 +19,7 @@ use crate::pages::page::{Group, Page};
 use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
-pub const PAGE: Page = Page { opened: refresh, in_menu: false, fake: fake::enable, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
+pub const PAGE: Page = Page { opened: refresh, in_menu: false, ..Page::new(PageId::Specs, "Specs", "display", Group::Hardware, render) };
 
 /// What the page reads as it opens, kept while Loop runs.
 #[derive(Default)]

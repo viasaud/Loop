@@ -3,7 +3,7 @@
 //! The shortcut swaps the clipboard for its text alone, presses ⌘V (which needs Accessibility),
 //! and half a second later puts the original contents back, unless something was copied since.
 
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use super::tap::{post_key, COMMAND};
 use crate::{app::dispatch_after, hotkey};
 use objc2::rc::Retained;
@@ -32,7 +32,7 @@ thread_local! {
 pub fn set(t: &Tweaks, trusted: bool) {
     // Registering needs no permission, but pressing ⌘V does, so the shortcut is held back
     // until Accessibility is granted.
-    let want = t.paste_plain && trusted;
+    let want = t.has(Tweak::PastePlain) && trusted;
     if REGISTERED.with(Cell::get) == want {
         return;
     }

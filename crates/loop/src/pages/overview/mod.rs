@@ -25,7 +25,6 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    fake: fake::enable,
     // The alerts of a day are what the chart is for; under an hour there are hardly any.
     first_range: ChartRange::Day,
     live_ranges: |_| &[ChartRange::Hour],

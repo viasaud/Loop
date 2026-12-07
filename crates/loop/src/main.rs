@@ -5,13 +5,11 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, reason = "views take where and what they draw, and keep closures in their state")]
 
 mod app;
-mod audio;
 mod control;
 mod fetch;
 mod hotkey;
 mod kit;
 mod mark;
-mod migrate;
 mod notify;
 mod pages;
 mod perf;
@@ -26,6 +24,5 @@ mod ui;
 
 fn main() {
     perf::started();
-    migrate::run();
     app::run();
 }

@@ -4,27 +4,15 @@
 //! processes), `none` (a search that matches nothing), `empty` (nothing read yet), `long` (long
 //! names and suspended apps) or `all` (every section unfolded).
 
+use loop_core::link::PageId;
 use crate::app::App;
 use super::{AppSection, Selection};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use loop_core::models::ProcessSnapshot;
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
-fn case() -> Option<String> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    loop_core::sys::lock(&CASE).clone()
-}
 
 /// Sets the page up for the case, once the first apps are in.
 pub fn apply(app: &mut App) {
-    let Some(name) = case() else { return };
+    let Some(name) = crate::pages::cases::get(PageId::Apps) else { return };
     let apps = &app.store.snapshot.processes.apps;
     if apps.is_empty() {
         return;
@@ -47,7 +35,7 @@ pub fn apply(app: &mut App) {
 
 /// Changes what the page lists for the case.
 pub fn dress(procs: &mut Arc<ProcessSnapshot>) {
-    match case().as_deref() {
+    match crate::pages::cases::get(PageId::Apps).as_deref() {
         Some("empty") => Arc::make_mut(procs).apps.clear(),
         Some("long") => {
             let names = ["Microsoft Remote Desktop Connection Client for Mac", "com.apple.WebKit.WebContent.Development.Helper"];

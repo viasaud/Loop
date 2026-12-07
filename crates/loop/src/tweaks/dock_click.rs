@@ -4,7 +4,7 @@
 //! Accessibility queue; everything that asks another app anything happens there.
 
 use super::ax::{self, Element, Rect};
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use super::tap::{bit, wants, LEFT_MOUSE_DOWN, LEFT_MOUSE_UP};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering::Relaxed};
@@ -38,7 +38,7 @@ static CLICK: Mutex<Option<(f64, f64, i32, bool)>> = Mutex::new(None);
 
 /// Main thread only.
 pub fn set(t: &Tweaks, trusted: bool) {
-    let on = t.dock_minimize && trusted;
+    let on = t.has(Tweak::DockMinimize) && trusted;
     ON.store(on, Relaxed);
     DOWN_VALID.store(false, Relaxed);
     ax::track_front(WATCHER, on);

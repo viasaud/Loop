@@ -7,7 +7,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use crate::audio::{read, settable, write, Address, AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectRemovePropertyListener, GLOBAL, INPUT, SYSTEM_OBJECT};
+use crate::sys::{read, settable, write, Address, AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectRemovePropertyListener, GLOBAL, INPUT, SYSTEM_OBJECT};
 use std::ffi::c_void;
 
 const DEVICES: u32 = 0x6465_7623; // 'dev#'

@@ -11,9 +11,9 @@
 //! a Magic Trackpad connected later is picked up at the next wake (or by switching the tweak off
 //! and on), not the moment it connects.
 
-use super::cg::{CFArrayGetCount, CFArrayGetValueAtIndex, CGEventCreate, CGEventPost, CGEventSetIntegerValueField, CGEventSetType};
+use crate::sys::{CFArrayGetCount, CFArrayGetValueAtIndex, CGEventCreate, CGEventPost, CGEventSetIntegerValueField, CGEventSetType};
 use crate::sys::{private_fn, CFRelease};
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use super::tap::{bit, wants, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -318,7 +318,7 @@ fn observe_wake() -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
 }
 
 pub fn set(t: &Tweaks, trusted: bool) {
-    let active = t.middle_click && trusted;
+    let active = t.has(Tweak::MiddleClick) && trusted;
     ACTIVE.store(active, Ordering::Relaxed);
     let mut state = crate::sys::locked(&STATE);
     if active && state.is_none() {

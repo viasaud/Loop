@@ -5,35 +5,22 @@
 //! `bare` (no readings at all), `long` (long sensor names, three fans, every group open) or `open`
 //! (this Mac's sensors with every group open).
 
-use std::sync::Mutex;
+use loop_core::link::PageId;
 use loop_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalLevel, ThermalPressure};
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
-fn case() -> Option<String> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    loop_core::sys::lock(&CASE).clone()
-}
 
 /// Whether every group is drawn open.
 pub fn all_open() -> bool {
-    matches!(case().as_deref(), Some("long" | "open"))
+    matches!(crate::pages::cases::get(PageId::Sensors).as_deref(), Some("long" | "open"))
 }
 
 /// Whether the case has no readings over the range, so the chart shows its empty state.
 pub fn no_history() -> bool {
-    case().as_deref() == Some("bare")
+    crate::pages::cases::get(PageId::Sensors).as_deref() == Some("bare")
 }
 
 /// The made-up readings asked for, in a debug build, from this Mac's own.
 pub fn sensors(real: &SensorSnapshot) -> Option<SensorSnapshot> {
-    match case()?.as_str() {
+    match crate::pages::cases::get(PageId::Sensors)?.as_str() {
         "hot" => Some(hot(real)),
         "fanless" => Some(SensorSnapshot { fans: Vec::new(), lid_angle: None, ambient_lux: None, light_kelvin: None, ..real.clone() }),
         "bare" => Some(SensorSnapshot::default()),

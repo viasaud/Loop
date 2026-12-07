@@ -27,7 +27,6 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    fake: fake::enable,
     reads: Reads { developer: true, ..Reads::NONE },
     ..Page::new(PageId::Developer, "Code", "terminal", Group::Tools, render)
 };

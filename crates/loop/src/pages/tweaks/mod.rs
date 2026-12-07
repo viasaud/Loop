@@ -7,7 +7,7 @@ use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, 
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
-use crate::tweaks::{self, SuperModifiers, SuperSource, SuperTap, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
+use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
@@ -21,6 +21,13 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page::new(PageId::Tweaks, "Tweaks", "slider.horizontal.3", Group::Tools, render);
+
+/// A switch's value and setter for one tweak.
+macro_rules! tweak {
+    ($s:expr, $t:ident) => {
+        ($s.tweaks.has(Tweak::$t), |s: &mut Settings, v| s.tweaks.on.set(Tweak::$t, v))
+    };
+}
 
 /// The round key in the header that edits Loop's menu.
 const KEY: f64 = 32.0;
@@ -153,31 +160,31 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
 fn dock(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "dock.rectangle", "Dock", x, y, w, |r| {
         let tip = Some("Click the front app's Dock icon to minimize its windows, and again to bring them back");
-        r.switch("Minimize on Dock click", tip, "tweaks.dock", field!(s, tweaks.dock_minimize), false);
+        r.switch("Minimize on Dock click", tip, "tweaks.dock", tweak!(s, DockMinimize), false);
     })
 }
 
 fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "cursorarrow", "Mouse and trackpad", x, y, w, |r| {
         let tip = Some("Windows come to the front as the pointer moves over them");
-        r.switch("Focus follows mouse", tip, "tweaks.focus", field!(s, tweaks.focus_follows_mouse), false);
-        if s.tweaks.focus_follows_mouse {
+        r.switch("Focus follows mouse", tip, "tweaks.focus", tweak!(s, FocusFollowsMouse), false);
+        if s.tweaks.has(Tweak::FocusFollowsMouse) {
             let labels = strings(&["None", "0.1 s", "0.25 s", "0.5 s", "1 s"]);
             let at = FOCUS_DELAYS.iter().position(|d| *d == s.tweaks.focus_delay_ms).unwrap_or(2);
             r.row("tweaks.delay", "Delay", Some("How long the pointer rests on a window before it comes forward"), true, None, |ui, right, mid| {
                 segments_at_right(ui, "tweaks.delay", right, mid, &labels, at, |i| change(move |s: &mut Settings| s.tweaks.focus_delay_ms = FOCUS_DELAYS[i]));
             });
-            r.switch("Wait for the pointer to stop", Some("Skips windows the pointer only passes over"), "tweaks.focuswait", field!(s, tweaks.focus_wait_for_stop), true);
+            r.switch("Wait for the pointer to stop", Some("Skips windows the pointer only passes over"), "tweaks.focuswait", tweak!(s, FocusWaitForStop), true);
         }
-        r.switch("Three-finger click or tap is a middle click", None, "tweaks.middle", field!(s, tweaks.middle_click), false);
+        r.switch("Three-finger click or tap is a middle click", None, "tweaks.middle", tweak!(s, MiddleClick), false);
     })
 }
 
 fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "keyboard", "Keyboard", x, y, w, |r| {
         let tip = Some("One key acts as several modifiers at once, for shortcuts no app uses");
-        r.switch("Super key", tip, "tweaks.super", field!(s, tweaks.super_key), false);
-        if s.tweaks.super_key {
+        r.switch("Super key", tip, "tweaks.super", tweak!(s, SuperKey), false);
+        if s.tweaks.has(Tweak::SuperKey) {
             r.choice("Key", None, "tweaks.source", &SuperSource::ALL.map(SuperSource::label), &SuperSource::ALL, field!(s, tweaks.super_source), 0, true);
             r.choice("Holds", None, "tweaks.holds", &SuperModifiers::ALL.map(SuperModifiers::label), &SuperModifiers::ALL, field!(s, tweaks.super_modifiers), 0, true);
             let tip = Some("What the key does when you press and release it without another key");
@@ -189,18 +196,18 @@ fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "clipboard", "Clipboard", x, y, w, |r| {
         let tip = Some("Pastes without fonts, colors or links");
-        r.switch("Paste as plain text with ⇧⌥⌘V", tip, "tweaks.plain", field!(s, tweaks.paste_plain), false);
+        r.switch("Paste as plain text with ⇧⌥⌘V", tip, "tweaks.plain", tweak!(s, PastePlain), false);
         let tip = Some("Strips tags like utm_source from links you copy");
-        r.switch("Remove tracking from copied links", tip, "tweaks.urls", field!(s, tweaks.url_cleaner), false);
+        r.switch("Remove tracking from copied links", tip, "tweaks.urls", tweak!(s, UrlCleaner), false);
     })
 }
 
 fn disk_images(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "opticaldiscdrive", "Disk images", x, y, w, |r| {
         let tip = Some("When you open a downloaded disk image, Loop asks whether to copy its app to Applications");
-        r.switch("Offer to install the app in a disk image", tip, "tweaks.dmg", field!(s, tweaks.dmg_installer), false);
-        if s.tweaks.dmg_installer {
-            r.switch("Move the download to the Trash", None, "tweaks.dmgtrash", field!(s, tweaks.dmg_trash_download), true);
+        r.switch("Offer to install the app in a disk image", tip, "tweaks.dmg", tweak!(s, DmgInstaller), false);
+        if s.tweaks.has(Tweak::DmgInstaller) {
+            r.switch("Move the download to the Trash", None, "tweaks.dmgtrash", tweak!(s, DmgTrashDownload), true);
         }
     })
 }
@@ -208,8 +215,8 @@ fn disk_images(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "speaker.wave.3", "Sound", x, y, w, |r| {
         let tip = Some("If the volume is above the maximum when the Mac wakes or unlocks, Loop turns it down");
-        r.switch("Limit volume after waking and unlocking", tip, "tweaks.volume", field!(s, tweaks.volume_limit), false);
-        if s.tweaks.volume_limit {
+        r.switch("Limit volume after waking and unlocking", tip, "tweaks.volume", tweak!(s, VolumeLimit), false);
+        if s.tweaks.has(Tweak::VolumeLimit) {
             let f = Fader { key: "tweaks.volumemax", symbol: "speaker.wave.3", name: "Maximum volume", value: s.tweaks.volume_max, min: VOLUME_MIN, step: VOLUME_STEP };
             r.add(|ui, x, y, w| fader(ui, &f, |v| change(move |s: &mut Settings| s.tweaks.volume_max = v), x, y, w));
         }
@@ -219,10 +226,10 @@ fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn finder(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     section(ui, "folder", "Finder", x, y, w, |r| {
         let tip = Some("Delete moves files to the Trash; in a text field, like a rename, it still deletes text");
-        r.switch("Move to Trash with ⌫ instead of ⌘⌫", tip, "tweaks.finderdelete", field!(s, tweaks.finder_delete_trashes), false);
+        r.switch("Move to Trash with ⌫ instead of ⌘⌫", tip, "tweaks.finderdelete", tweak!(s, FinderDeleteTrashes), false);
         let tip = Some("Rename with ⇧Return or F2 instead");
-        r.switch("Open files with Return", tip, "tweaks.finderreturn", field!(s, tweaks.finder_return_opens), false);
+        r.switch("Open files with Return", tip, "tweaks.finderreturn", tweak!(s, FinderReturnOpens), false);
         let tip = Some("In Columns view, each column fits its longest filename. Finder restarts to apply this");
-        r.switch("Fit columns to filenames", tip, "tweaks.fincolumns", field!(s, tweaks.finder_column_widths), false);
+        r.switch("Fit columns to filenames", tip, "tweaks.fincolumns", tweak!(s, FinderColumnWidths), false);
     })
 }

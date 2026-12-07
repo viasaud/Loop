@@ -25,7 +25,6 @@ use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    fake: fake::enable,
     key,
     reads: Reads { developer: true, app_traffic: true, ..Reads::NONE },
     fields: &[("apps.search", "Search", crate::app::SearchField::AppsSearch)],

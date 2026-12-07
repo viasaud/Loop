@@ -2,22 +2,13 @@
 //! Mac is rarely in can be checked. `--snapshot <folder> --only gpu --gpu-case
 //! <busy|off|unread>`.
 
+use loop_core::link::PageId;
 use super::Reading;
-use std::sync::Mutex;
 use loop_core::models::{GpuSnapshot, GpuStates};
-
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
 
 /// The made-up reading asked for, in a debug build.
 pub fn gpu() -> Option<Reading> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    let name = loop_core::sys::lock(&CASE).clone()?;
+    let name = crate::pages::cases::get(PageId::Gpu)?;
     match name.as_str() {
         "busy" => Some(busy()),
         "off" => Some(off()),

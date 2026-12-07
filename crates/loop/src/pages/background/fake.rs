@@ -3,37 +3,25 @@
 //! `--snapshot <folder> --only background --background-case
 //! <many|open|open-agent|locked|empty|bare|loading>`.
 
+use loop_core::link::PageId;
 use super::item::Running;
 use super::{Change, View};
 use crate::app::App;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use loop_core::background::{BackgroundItem, ItemKind, ItemState};
 use loop_core::models::ProcessSample;
 
-static CASE: Mutex<Option<String>> = Mutex::new(None);
 static OPENED: AtomicBool = AtomicBool::new(false);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
-fn case() -> Option<String> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    loop_core::sys::lock(&CASE).clone()
-}
 
 /// Whether the page is showing a made-up list.
 pub fn active() -> bool {
-    case().is_some()
+    crate::pages::cases::get(PageId::Background).is_some()
 }
 
 /// Opens the row the case asks for, once. Returns whether a made-up list is on show.
 pub fn apply(app: &mut App) -> bool {
-    let Some(case) = case() else { return false };
+    let Some(case) = crate::pages::cases::get(PageId::Background) else { return false };
     if !OPENED.swap(true, Ordering::Relaxed) {
         app.store.background.open = match case.as_str() {
             "open" => Some("fake.tinycast".into()),
@@ -46,7 +34,7 @@ pub fn apply(app: &mut App) -> bool {
 
 /// The made-up list the case asks for.
 pub fn view() -> Option<View> {
-    let case = case()?;
+    let case = crate::pages::cases::get(PageId::Background)?;
     let empty = |complete| View { items: Some(Vec::new()), complete, busy: HashMap::new(), running: Running::default() };
     Some(match case.as_str() {
         "loading" => View { items: None, complete: true, busy: HashMap::new(), running: Running::default() },

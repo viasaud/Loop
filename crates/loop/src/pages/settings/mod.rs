@@ -4,7 +4,7 @@
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
 use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, page_title, section, strings, CARD_ROW, GUTTER, flow_network, status_note};
 use crate::app::App;
-use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
+use crate::settings::{MenuBarReading, Settings, AlertKind, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{baseline, centred_baseline};
@@ -89,14 +89,14 @@ fn reading_key(app: &App, r: MenuBarReading) -> (&'static str, &'static str, Str
     }
 }
 
-/// The icon of a kind of alert (`ALERT_KINDS`), as a switch for its notifications.
-fn kind_symbol(kind: &str) -> &'static str {
+/// The icon of a kind of alert, as a switch for its notifications.
+fn kind_symbol(kind: AlertKind) -> &'static str {
     match kind {
-        "memory" => "memorychip",
-        "cpu" => "cpu",
-        "heat" => "thermometer.high",
-        "disk" => "internaldrive",
-        _ => "battery.50percent",
+        AlertKind::Memory => "memorychip",
+        AlertKind::Cpu => "cpu",
+        AlertKind::Heat => "thermometer.high",
+        AlertKind::Disk => "internaldrive",
+        AlertKind::Battery => "battery.50percent",
     }
 }
 
@@ -220,11 +220,11 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 }));
             }
         });
-        let kinds: Vec<KeyTile> = ALERT_KINDS
-            .iter()
-            .map(|(kind, label)| {
+        let kinds: Vec<KeyTile> = AlertKind::ALL
+            .into_iter()
+            .map(|kind| {
                 let on = !s.is_muted(kind);
-                KeyTile { key: format!("set.kinds.{kind}"), symbol: kind_symbol(kind), name: label, value: (if on { "On" } else { "Off" }).to_string(), tip: None, on, enabled: true, click: change(move |s| s.toggle_muted(kind)) }
+                KeyTile { key: format!("set.kinds.{}", kind.raw()), symbol: kind_symbol(kind), name: kind.label(), value: (if on { "On" } else { "Off" }).to_string(), tip: None, on, enabled: true, click: change(move |s| s.toggle_muted(kind)) }
             })
             .collect();
         // Which kinds notify, shown only while notifications are sent.

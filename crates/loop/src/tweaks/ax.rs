@@ -1,7 +1,7 @@
 //! The Accessibility API as the tweaks use it: owned elements that release themselves, a queue
 //! for every call that waits on another app, and a tracker of which app is in front.
 
-use super::cg::{kCFBooleanFalse, kCFBooleanTrue, CFArrayGetCount, CFArrayGetValueAtIndex, CFEqual, CGEventGetFlags, CGEventSourceButtonState};
+use crate::sys::{kCFBooleanFalse, kCFBooleanTrue, CFArrayGetCount, CFArrayGetValueAtIndex, CFEqual, CGEventGetFlags, CGEventSourceButtonState};
 use super::tap::MODIFIERS;
 use crate::sys::CFRelease;
 use dispatch2::{DispatchQueue, DispatchRetained};

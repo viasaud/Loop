@@ -6,7 +6,7 @@
 //! Threads: the notification and the alerts run on the main thread; `hdiutil`, the folder
 //! listing and the copy run on short-lived job threads.
 
-use super::settings::Tweaks;
+use super::settings::{Tweak, Tweaks};
 use crate::app::{job, run_free};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -38,11 +38,11 @@ thread_local! {
 
 /// Brings the observers in line with the setting. Main thread only; cheap and repeatable.
 pub fn set(t: &Tweaks) {
-    TRASH.with(|c| c.set(t.dmg_trash_download));
+    TRASH.with(|c| c.set(t.has(Tweak::DmgTrashDownload)));
     let on = WATCH.with(|w| w.borrow().is_some());
-    if t.dmg_installer && !on {
+    if t.has(Tweak::DmgInstaller) && !on {
         start();
-    } else if !t.dmg_installer && on {
+    } else if !t.has(Tweak::DmgInstaller) && on {
         stop();
     }
 }

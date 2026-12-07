@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod background;
+pub mod cases;
 pub mod cpu;
 pub mod developer;
 pub mod disk;

@@ -184,7 +184,7 @@ impl Store {
             return;
         }
         self.charge_armed = false;
-        if self.settings.notifications && !self.settings.is_muted("battery") && bundled() {
+        if self.settings.notifications && !self.settings.is_muted(crate::settings::AlertKind::Battery) && bundled() {
             crate::notify::post(&Insight {
                 id: "battery.charged".into(),
                 severity: Severity::Info,
@@ -200,7 +200,7 @@ impl Store {
     /// One notification per alert. An alert that clears and comes straight back stays quiet for
     /// half an hour.
     fn notify(&mut self, insight: &Insight, date: Date) {
-        let muted = self.settings.is_muted(crate::settings::alert_kind(&insight.id));
+        let muted = crate::settings::alert_kind(&insight.id).is_some_and(|k| self.settings.is_muted(k));
         if !self.settings.notifications || muted || insight.severity < Severity::Warning || self.notified.contains_key(&insight.id) || !bundled() {
             return;
         }

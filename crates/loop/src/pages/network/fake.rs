@@ -5,26 +5,13 @@
 //! but not joined), `offline` (no route, Wi-Fi off, no readings) or `loading` (on Wi-Fi before
 //! the page's own readings, and before any history).
 
-use std::sync::Mutex;
+use loop_core::link::PageId;
 use loop_core::models::{LinkCounters, LinkRates, NetworkDetail, NetworkInterface, NetworkSnapshot, Route, WifiInfo};
 use loop_core::sys::Date;
 
-static CASE: Mutex<Option<String>> = Mutex::new(None);
-
-pub fn enable(name: &str) {
-    *loop_core::sys::lock(&CASE) = Some(name.to_string());
-}
-
-fn case() -> Option<String> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
-    loop_core::sys::lock(&CASE).clone()
-}
-
 /// The made-up network asked for, in a debug build, as of `now`.
 pub fn network(now: Date) -> Option<NetworkSnapshot> {
-    match case()?.as_str() {
+    match crate::pages::cases::get(PageId::Network)?.as_str() {
         "wired" => Some(wired(now)),
         "radio" => Some(radio()),
         "offline" => Some(NetworkSnapshot { detail: Some(NetworkDetail { wifi: Some(WifiInfo { power_on: false, ..WifiInfo::default() }), ..Default::default() }), ..Default::default() }),
@@ -35,7 +22,7 @@ pub fn network(now: Date) -> Option<NetworkSnapshot> {
 
 /// Whether the case has no readings over the range, so the chart shows its empty state.
 pub fn no_history() -> bool {
-    matches!(case().as_deref(), Some("offline" | "loading"))
+    matches!(crate::pages::cases::get(PageId::Network).as_deref(), Some("offline" | "loading"))
 }
 
 fn link(name: &str, label: &str) -> NetworkInterface {
