@@ -88,7 +88,9 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     let tip = (!showing_since).then(|| head_tip(&week));
     let footer = match (&rest, all) {
         (Some((count, tip)), _) => Some((plural(*count, "more app"), tip.clone())),
-        (None, true) if !showing_since && week.apps.len() > TOP_ROWS => Some(("Show fewer".to_string(), String::new())),
+        (None, true) if !showing_since && matches!(table_rows(&week, false).last(), Some(EnergyRow::Rest { .. })) => {
+            Some(("Show fewer".to_string(), String::new()))
+        }
         _ => None,
     };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
@@ -192,7 +194,7 @@ fn average_watts(week: &WeekEnergy) -> Option<f64> {
 fn share_text(share: f64) -> String {
     let points = share * 100.0;
     if points < 0.05 {
-        "under 1%".into()
+        "under 0.1%".into()
     } else {
         format!("{points:.1}%")
     }
@@ -226,7 +228,9 @@ fn table_rows(week: &WeekEnergy, all: bool) -> Vec<EnergyRow> {
     let rest = &week.apps[shown..];
     if !rest.is_empty() {
         let nj = rest.iter().fold(0u64, |t, a| t.saturating_add(a.nanojoules));
-        rows.push(EnergyRow::Rest { text: fmt::energy_nj(nj), share: share(nj), count: rest.len(), tip: "Each used less than 1 mWh".into() });
+        let small = rest.iter().all(|a| a.nanojoules < ROW_MINIMUM_NJ);
+        let tip = if small { "Each used less than 1 mWh".into() } else { String::new() };
+        rows.push(EnergyRow::Rest { text: fmt::energy_nj(nj), share: share(nj), count: rest.len(), tip });
     }
     rows
 }
@@ -262,8 +266,8 @@ mod tests {
         let shares: Vec<f64> = table_rows(&week, false).iter().map(|r| match r { EnergyRow::App { share, .. } => *share, EnergyRow::Rest { share, .. } => *share }).collect();
         assert_eq!(shares, vec![0.75, 0.25]);
         assert_eq!(share_text(0.75), "75.0%");
-        assert_eq!(share_text(0.0), "under 1%");
-        assert_eq!(share_text(0.0001), "under 1%");
+        assert_eq!(share_text(0.0), "under 0.1%");
+        assert_eq!(share_text(0.0001), "under 0.1%");
     }
 
     #[test]

@@ -95,22 +95,20 @@ impl App {
     fn write_snapshots(&mut self, dir: &str, size: (f64, f64), only: Option<&[Page]>) {
         let _ = std::fs::create_dir_all(dir);
         // The menu bar item, at its real size, for both menu bar shades: as it is, then tinted by
-        // a warning, an error and Keep Awake (held only while it is drawn).
+        // a warning, an error and Keep Awake (only drawn, never held).
         use velm_core::insights::Severity;
         let real = self.store.health.severity;
         let awake = crate::toggles::awake::is_on();
         for (state, severity, keep_awake) in [("", real, awake), ("-warning", Severity::Warning, false), ("-error", Severity::Critical, false), ("-awake", Severity::Good, true)] {
             self.store.health.severity = severity;
-            crate::toggles::awake::set(keep_awake);
             for (shade, dark) in [("dark", true), ("light", false)] {
-                let img = crate::status::image(&crate::status::look(&self.store, dark));
+                let img = crate::status::image(&crate::status::look(&self.store, dark, keep_awake));
                 if let Some(rep) = img.TIFFRepresentation().and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff)) {
                     write_png(&rep, &format!("{dir}/status-{shade}{state}.png"));
                 }
             }
         }
         self.store.health.severity = real;
-        crate::toggles::awake::set(awake);
         self.open_for_snapshot(size);
         for p in pages(self, only) {
             self.store.go(p);

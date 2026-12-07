@@ -193,7 +193,7 @@ fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     if !ui.dry() {
         sunken(ui, strip, STRIP_RADIUS, palette::GRAY_0);
     }
-    let img = crate::status::image(&crate::status::look(&app.store, true));
+    let img = crate::status::image(&crate::status::look(&app.store, true, crate::toggles::awake::is_on()));
     let size = img.size();
     let ix = strip.x + (strip.w - size.width) / 2.0;
     ui.p.image(&img, Rect::new(ix, strip.y + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);

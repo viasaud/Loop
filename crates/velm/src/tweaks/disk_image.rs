@@ -219,18 +219,11 @@ fn in_downloads(image: &str, home: &str) -> bool {
     image.len() > prefix.len() && image.starts_with(&prefix)
 }
 
-/// What the offer says: title, text and the confirming button.
-fn offer_text(app: &str, replacing: bool, trash: bool) -> (String, String, &'static str) {
-    if replacing {
-        let text = "A copy is already in Applications. Velm replaces it with the one in the disk image.";
-        (format!("Replace {app}?"), with_trash(text, trash), "Replace")
-    } else {
-        (format!("Install {app}?"), with_trash("Velm copies it to Applications and ejects the disk image.", trash), "Install")
-    }
-}
-
-fn with_trash(text: &str, trash: bool) -> String {
-    if trash { format!("{text} The download moves to the Trash.") } else { text.to_string() }
+/// What the offer says: the title, which carries all of it, and the confirming button.
+fn offer_text(app: &str, replacing: bool, trash: bool) -> (String, &'static str) {
+    let (verb, button) = if replacing { ("Replace", "Replace") } else { ("Install", "Install") };
+    let title = if trash { format!("{verb} {app} and move the download to the Trash?") } else { format!("{verb} {app}?") };
+    (title, button)
 }
 
 // MARK: - Main thread: ask
@@ -239,14 +232,14 @@ fn offer(f: Found) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let destination = format!("/Applications/{}.app", f.app_name);
     if is_running(&destination) {
-        show(mtm, &format!("Quit {} first", f.app_name), "Velm can't replace an app while it is open. Quit it, then open the disk image again.", &["OK"]);
+        show(mtm, &format!("Quit {} to replace it", f.app_name), "", &["OK"]);
         return;
     }
     let replacing = Path::new(&destination).exists();
     let home = std::env::var("HOME").unwrap_or_default();
     let trash = TRASH.with(Cell::get) && in_downloads(&f.image_path, &home);
-    let (title, text, button) = offer_text(&f.app_name, replacing, trash);
-    if show(mtm, &title, &text, &[button, "Not Now"]) != NSAlertFirstButtonReturn {
+    let (title, button) = offer_text(&f.app_name, replacing, trash);
+    if show(mtm, &title, "", &[button, "Not Now"]) != NSAlertFirstButtonReturn {
         return;
     }
     job(move || {
@@ -283,11 +276,18 @@ fn install(source: &str, name: &str, replacing: bool) -> Result<(), String> {
     let _ = fm.removeItemAtURL_error(&temp_url);
     let steps = || -> Result<(), String> {
         fm.copyItemAtURL_toURL_error(&url(source), &temp_url).map_err(|e| e.localizedDescription().to_string())?;
-        let destination = format!("/Applications/{name}.app");
+        let destination = url(&format!("/Applications/{name}.app"));
+        let mut trashed = None;
         if replacing {
-            fm.trashItemAtURL_resultingItemURL_error(&url(&destination), None).map_err(|e| e.localizedDescription().to_string())?;
+            fm.trashItemAtURL_resultingItemURL_error(&destination, Some(&mut trashed)).map_err(|e| e.localizedDescription().to_string())?;
         }
-        fm.moveItemAtURL_toURL_error(&temp_url, &url(&destination)).map_err(|e| e.localizedDescription().to_string())
+        fm.moveItemAtURL_toURL_error(&temp_url, &destination).map_err(|e| {
+            // The old copy goes back, so Applications is never left without the app.
+            if let Some(old) = &trashed {
+                let _ = fm.moveItemAtURL_toURL_error(old, &destination);
+            }
+            e.localizedDescription().to_string()
+        })
     };
     let result = steps();
     if result.is_err() {
@@ -374,10 +374,8 @@ mod tests {
 
     #[test]
     fn wording() {
-        assert_eq!(offer_text("Foo", false, false), ("Install Foo?".into(), "Velm copies it to Applications and ejects the disk image.".into(), "Install"));
-        assert!(offer_text("Foo", false, true).1.ends_with(" The download moves to the Trash."));
-        let (t, i, b) = offer_text("Foo", true, false);
-        assert_eq!((t.as_str(), b), ("Replace Foo?", "Replace"));
-        assert_eq!(i, "A copy is already in Applications. Velm replaces it with the one in the disk image.");
+        assert_eq!(offer_text("Foo", false, false), ("Install Foo?".into(), "Install"));
+        assert_eq!(offer_text("Foo", true, false), ("Replace Foo?".into(), "Replace"));
+        assert_eq!(offer_text("Foo", false, true).0, "Install Foo and move the download to the Trash?");
     }
 }

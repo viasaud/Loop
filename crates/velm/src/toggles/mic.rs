@@ -168,10 +168,13 @@ pub fn is_muted() -> bool {
 
 /// Mutes (or unmutes) every input device. Main thread.
 pub fn set_muted(on: bool) {
-    MUTED.with(|m| m.set(on));
+    let was = MUTED.with(|m| m.replace(on));
     if on {
         input_devices().into_iter().for_each(mute_device);
-        watch(true);
+        // One listener only: a repeated mute must not add another.
+        if !was {
+            watch(true);
+        }
     } else {
         watch(false);
         input_devices().into_iter().for_each(unmute_device);

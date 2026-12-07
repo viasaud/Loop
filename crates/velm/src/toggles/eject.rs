@@ -25,7 +25,7 @@ pub fn eject_all() {
             if outcome.ejected > 0 {
                 return;
             }
-            ("No disks to eject".to_string(), "Every disk connected is part of this Mac.".to_string())
+            ("There are no disks to eject".to_string(), String::new())
         } else {
             (format!("Couldn't eject {}", outcome.failed.join(", ")), outcome.reason.unwrap_or_default())
         };

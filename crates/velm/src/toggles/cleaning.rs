@@ -19,8 +19,8 @@ mod overlay;
 pub const MASK: u64 = bit(KEY_DOWN) | bit(KEY_UP) | bit(FLAGS_CHANGED) | bit(SCROLL_WHEEL) | bit(SYSTEM_DEFINED);
 
 /// Cleaning mode ends by itself after this long.
-const FAILSAFE_SECS: f64 = 600.0;
-const ESCAPE_KEYCODE: i64 = 53;
+pub const FAILSAFE_SECS: f64 = 600.0;
+pub const ESCAPE_KEYCODE: i64 = 53;
 /// Escape presses that end it, and the time they must come within.
 const ESCAPE_PRESSES: u32 = 5;
 const ESCAPE_WITHIN_MS: u64 = 3000;
@@ -40,18 +40,18 @@ unsafe extern "C" {
 }
 
 /// Counts Escape presses that come close together.
-struct EscapeCounter {
+pub struct EscapeCounter {
     count: u32,
     first_ms: u64,
 }
 
 impl EscapeCounter {
-    const fn new() -> EscapeCounter {
+    pub const fn new() -> EscapeCounter {
         EscapeCounter { count: 0, first_ms: 0 }
     }
 
     /// An Escape press at `now_ms`; true when it is the one that ends cleaning mode.
-    fn press(&mut self, now_ms: u64) -> bool {
+    pub fn press(&mut self, now_ms: u64) -> bool {
         if self.count == 0 || now_ms.saturating_sub(self.first_ms) > ESCAPE_WITHIN_MS {
             self.count = 0;
             self.first_ms = now_ms;
@@ -65,12 +65,12 @@ impl EscapeCounter {
     }
 
     /// Any other key breaks the run.
-    fn other_key(&mut self) {
+    pub fn other_key(&mut self) {
         self.count = 0;
     }
 }
 
-fn now_ms() -> u64 {
+pub fn now_ms() -> u64 {
     u64::try_from(EPOCH.get_or_init(Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -122,23 +122,29 @@ fn apply() {
     crate::app::post(|app| crate::tweaks::apply(&app.store.settings.tweaks));
 }
 
+/// For a key-down on the tap's thread: counts it, and says whether it is the Escape press that ends
+/// the mode. Held-down repeats count for nothing. Shared with Cat Mode.
+pub fn escape_ends(escapes: &Mutex<EscapeCounter>, event: *mut c_void) -> bool {
+    // SAFETY: `event` is the live event the tap was handed, read on the tap's thread.
+    let (keycode, repeat) = unsafe { (CGEventGetIntegerValueField(event, KEYCODE), CGEventGetIntegerValueField(event, AUTOREPEAT) != 0) };
+    if repeat {
+        return false;
+    }
+    let mut escapes = escapes.lock().unwrap_or_else(|e| e.into_inner());
+    if keycode != ESCAPE_KEYCODE {
+        escapes.other_key();
+        return false;
+    }
+    escapes.press(now_ms())
+}
+
 /// Called on the tap's thread for every event it watches: false swallows it.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if !is_on() || (kind != KEY_DOWN && kind != KEY_UP && kind != FLAGS_CHANGED && kind != SCROLL_WHEEL && kind != SYSTEM_DEFINED) {
         return true;
     }
-    if kind == KEY_DOWN {
-        // SAFETY: `event` is the live event the tap was handed, read on the tap's thread.
-        let (keycode, repeat) = unsafe { (CGEventGetIntegerValueField(event, KEYCODE), CGEventGetIntegerValueField(event, AUTOREPEAT) != 0) };
-        if repeat {
-            return false;
-        }
-        let mut escapes = ESCAPES.lock().unwrap_or_else(|e| e.into_inner());
-        if keycode != ESCAPE_KEYCODE {
-            escapes.other_key();
-        } else if escapes.press(now_ms()) {
-            dispatch2::DispatchQueue::main().exec_async(end);
-        }
+    if kind == KEY_DOWN && escape_ends(&ESCAPES, event) {
+        dispatch2::DispatchQueue::main().exec_async(end);
     }
     false
 }

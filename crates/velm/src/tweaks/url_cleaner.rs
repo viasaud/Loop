@@ -68,11 +68,15 @@ fn tick() {
     let Some(text) = pb.stringForType(unsafe { NSPasteboardTypeString }) else { return };
     let Some(cleaned) = velm_core::urlclean::clean(&text.to_string()) else { return };
     let cleaned = NSString::from_str(&cleaned);
-    pb.clearContents();
+    // Everything else the item carries (a link's title, rich text, HTML) is written back as it was.
     // SAFETY: the type constants are AppKit's own.
-    unsafe {
-        pb.setString_forType(&cleaned, NSPasteboardTypeString);
-        pb.setString_forType(&cleaned, NSPasteboardTypeURL);
+    let (string, url) = unsafe { (NSPasteboardTypeString, NSPasteboardTypeURL) };
+    let kept: Vec<_> = pb.types().map(|types| types.iter().filter(|t| **t != *string && **t != *url).filter_map(|t| pb.dataForType(&t).map(|d| (t, d))).collect()).unwrap_or_default();
+    pb.clearContents();
+    for (t, d) in kept {
+        pb.setData_forType(Some(&d), &t);
     }
+    pb.setString_forType(&cleaned, string);
+    pb.setString_forType(&cleaned, url);
     SEEN.with(|s| s.set(pb.changeCount()));
 }

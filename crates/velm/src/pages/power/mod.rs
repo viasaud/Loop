@@ -551,7 +551,7 @@ fn is_shown(s: &DischargeSession, now: f64) -> bool {
 /// Points of charge, always to one decimal, so the rows can be added up against the total.
 fn points_text(v: f64) -> String {
     if v < 0.05 {
-        "under 1%".into()
+        "under 0.1%".into()
     } else {
         format!("{v:.1}%")
     }
@@ -878,9 +878,9 @@ mod tests {
 
     #[test]
     fn points_of_charge_are_always_to_one_decimal() {
-        assert_eq!(points_text(0.0), "under 1%");
-        assert_eq!(points_text(-0.3), "under 1%");
-        assert_eq!(points_text(0.049), "under 1%");
+        assert_eq!(points_text(0.0), "under 0.1%");
+        assert_eq!(points_text(-0.3), "under 0.1%");
+        assert_eq!(points_text(0.049), "under 0.1%");
         assert_eq!(points_text(0.05), "0.1%");
         assert_eq!(points_text(12.345), "12.3%");
         assert_eq!(points_text(84.25), "84.2%");

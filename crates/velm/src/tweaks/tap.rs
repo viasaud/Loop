@@ -102,7 +102,16 @@ pub fn configure(mask: u64) -> bool {
     if mask != 0 {
         *running = start(mask);
     }
+    // Events went unseen while the old tap was down: forget any key or button held.
+    interrupted();
     mask == 0 || running.is_some()
+}
+
+/// Presses and releases may have gone by unseen: every tweak forgets any key or button held.
+fn interrupted() {
+    super::super_key::interrupted();
+    super::middle_click::interrupted();
+    super::finder_keys::interrupted();
 }
 
 /// Starts the tap's thread, and waits until its run loop is running (or it couldn't make the tap).
@@ -164,10 +173,7 @@ extern "C" fn callback(_proxy: *mut c_void, kind: u32, event: *mut c_void, _user
             // SAFETY: the port is the live tap's; it is cleared before the tap is released.
             unsafe { CGEventTapEnable(port, true) };
         }
-        // Presses and releases may have gone by unseen: forget any key or button held.
-        super::super_key::interrupted();
-        super::middle_click::interrupted();
-        super::finder_keys::interrupted();
+        interrupted();
         // Cleaning mode has no state a missed event could leave wrong: a tap that was off lets
         // the keys through, and the overlay's Unlock button and its time limit still end it.
         return event;

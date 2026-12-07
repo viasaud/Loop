@@ -384,7 +384,7 @@ impl App {
         let Some(button) = item.button(self.mtm) else { return };
         let label = crate::status::accessibility_label(&self.store);
         let dark = button.effectiveAppearance().name().to_string().contains("Dark");
-        let look = crate::status::look(&self.store, dark);
+        let look = crate::status::look(&self.store, dark, crate::toggles::awake::is_on());
         let key = look.key();
         // A new image is drawn only when it would look different: macOS then redraws the item
         // in every display's menu bar. The spoken label follows every reading by itself.

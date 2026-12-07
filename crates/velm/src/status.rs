@@ -155,11 +155,11 @@ fn on_bar(state: Color, dark: bool) -> Color {
 
 /// The item's ink: an open alert's colour (yellow for a warning, red past it), else peach while
 /// Keep Awake holds the Mac awake, else the menu bar's own white or black.
-fn ink(store: &Store, dark: bool) -> Color {
+fn ink(store: &Store, dark: bool, awake: bool) -> Color {
     let severity = store.health.severity;
     if store.has_data && severity >= Severity::Warning {
         on_bar(severity_color(severity), dark)
-    } else if crate::toggles::awake::is_on() {
+    } else if awake {
         on_bar(palette::PEACH, dark)
     } else if dark {
         Color::WHITE
@@ -169,9 +169,9 @@ fn ink(store: &Store, dark: bool) -> Color {
 }
 
 /// What the item shows now, in its ink.
-pub fn look(store: &Store, dark: bool) -> Look {
+pub fn look(store: &Store, dark: bool, awake: bool) -> Look {
     let mut pieces: Vec<Piece> = Vec::new();
-    let calm = ink(store, dark);
+    let calm = ink(store, dark, awake);
     let readings = store.settings.menu_bar_readings.iter().filter_map(|r| shown(*r, store)).filter(|_| store.has_data);
     for r in readings {
         if !pieces.is_empty() {
