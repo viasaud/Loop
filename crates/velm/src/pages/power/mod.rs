@@ -4,7 +4,7 @@
 //!
 //! - four tiles: the charge, the time left or to full, what the Mac draws or what flows into the
 //!   battery, and the temperature;
-//! - the charge over the range (`TimeChart`, with its range tabs in the card's head);
+//! - the charge over the range (a tick chart, with its range tabs in the card's head);
 //! - a pair of cards: where the charge went since the Mac was unplugged (or the power flowing now),
 //!   and sleep, with the day in half hours;
 //! - the apps (`energy`), over the week or since unplugged;
@@ -18,10 +18,10 @@ mod cards;
 mod energy;
 mod parts;
 
-use crate::kit::{self, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half};
+use crate::kit::{self, buckets, event_lane, rate_top, tick_chart, tick_count, EventMark, TickColumn, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half};
 use crate::app::App;
 use crate::store::ChartRange;
-use crate::ui::chart::{time_label, time_weighted, Scale, Series, TimeChart};
+use crate::ui::chart::{time_label, time_weighted};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -258,54 +258,38 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - y
 }
 
-/// The chart's plot is this tall, and the badges for the moments it was unplugged and plugged in
-/// sit in the room above it.
-const PLOT_H: f64 = 128.0;
+/// The chart's ticks are this tall, their top's label included.
+const CHART_H: f64 = 128.0;
 
-/// The charge (or the draw) over the range as a card: the range tabs in its head, a line on what
-/// the Mac drew, the chart in an inset panel with the moments the Mac was unplugged or plugged in
-/// and, for the charge, a foot with its average and net change. `reading` takes the point under
-/// the pointer. Returns the card's height.
+/// The charge (or the draw) over the range as a card: the range tabs in its head, a chart of
+/// ticks as every page draws its history, the stretch on battery in a lane under it, and, for the
+/// charge, a foot with what the Mac drew. `reading` takes the moment pointed at, as the date and
+/// the value there. Returns the card's height.
 #[allow(clippy::too_many_arguments)]
 fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ranges: &[ChartRange], session: Option<&DischargeSession>, reading: &RefCell<Option<(f64, Vec<f64>)>>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let end = st.snapshot.date;
     let has_battery = b.present;
     let window = range.seconds();
-    let (key, color) = if has_battery { (MetricKey::Battery, palette::MINT) } else { (MetricKey::Power, HEALTHY_HUE.main) };
-    let pts = st.series_steps(key, range, 360);
-    let mut chart = TimeChart::new(if has_battery { "battery.chart" } else { "power.chart" }, vec![Series::new(if has_battery { "Charge" } else { "System power" }, color, pts)], window, end);
-    let top_pad = crate::ui::paint::line_height(crate::ui::chart::AXIS) + 6.0;
-    chart.height = top_pad + PLOT_H;
-    chart.flat_wash = Some(0.06);
-    if has_battery {
-        chart.scale = Scale::Fixed(1.0);
-    } else {
-        chart.scale = Scale::Auto { floor: 10.0, cap: f64::INFINITY };
-        chart.format = &fmt::power;
-        if st.has_data && b.system_power.is_none() {
-            chart.empty_text = "This Mac doesn't report how much power it uses";
-        }
-    }
+    let start = end - window;
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         crate::kit::range_tabs(ui, PageId::Battery, ranges, right, mid - 16.0, range);
     };
-    // The moments in view the Mac was unplugged, and plugged in again.
-    let start = end - window;
-    let mut events: Vec<(f64, bool)> = Vec::new();
-    if let Some(s) = session {
-        events.push((s.start, true));
-        if s.ended() {
-            events.push((s.last_seen, false));
-        }
-    }
-    events.retain(|(t, _)| *t > start && *t < end);
     // The foot: what the Mac drew over the range, on average and at most.
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         let ends = [("power.average", "Average", average.value.as_str(), average.tip.as_deref()), ("power.peak", "Peak", peak.value.as_str(), peak.tip.as_deref())];
         kit::foot_ends(ui, ends, x, y, w);
     };
+    // The stretch on battery in view, from unplugging to plugging in again.
+    let marks: Vec<EventMark> = session
+        .map(|s| {
+            let at = |t: f64| velm_core::time::format(t, "%H:%M");
+            let tip = if s.ended() { format!("On battery from {} to {}", at(s.start), at(s.last_seen)) } else { format!("On battery since {}", at(s.start)) };
+            EventMark { key: "battery".into(), from: s.start, to: s.ended().then_some(s.last_seen), ink: palette::MINT, tip, click: None }
+        })
+        .into_iter()
+        .collect();
     let (symbol, name) = ("bolt", if has_battery { "Charge" } else { "Power" });
     let mut head = kit::Card::new(symbol, name).badge();
     if ranges.len() > 1 {
@@ -315,38 +299,41 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
         head = head.foot(&foot);
     }
     kit::card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let cy = y + 16.0;
-        let (px, pw) = (x + 12.0, w - 24.0);
-        let chart_y = cy + 12.0;
-        let plot_top = chart_y + top_pad;
-        let plot_bottom = plot_top + PLOT_H;
-        let inset = Rect::new(x, cy, w, 12.0 + chart.height + 32.0);
-        ui.p.fill_round(inset, 10.0, palette::GRAY_2);
-        ui.p.stroke_round(inset.inset(0.5, 0.5), 9.5, palette::GRAY_4, 1.0);
-        let (_, point) = chart.render(ui, px, chart_y, pw);
+        let n = tick_count(w);
+        let key = if has_battery { MetricKey::Battery } else { MetricKey::Power };
+        let points = st.series_steps(key, range, n * 4);
+        let values = buckets(&points, start, end, n);
+        // The charge is a share of a full battery; the draw goes up to a round figure over its peak.
+        let (top, label) = if has_battery {
+            (1.0, "100%".to_string())
+        } else {
+            let top = rate_top(values.iter().flatten().copied().fold(0.0, f64::max), 10.0, 1.0, 1000.0);
+            (top, fmt::power(top))
+        };
+        let ink = |v: f64| match has_battery {
+            true if v < 0.1 => role::ERROR,
+            true if v < 0.2 => role::WARNING,
+            true => palette::MINT,
+            false => HEALTHY_HUE.main,
+        };
+        let columns: Vec<TickColumn> = values.iter().map(|v| v.map(|v| vec![((v / top).clamp(0.0, 1.0), ink(v))])).collect();
+        let chart_y = y;
+        if !has_battery && st.has_data && b.system_power.is_none() && columns.iter().all(Option::is_none) {
+            let empty = "This Mac doesn't report how much power it uses";
+            write(ui, text::MUTED, empty, Rect::new(x, chart_y + CHART_H / 2.0 - 10.0, w, 20.0), Align::Center);
+            return CHART_H + 26.0;
+        }
+        let pointed = tick_chart(ui, if has_battery { "battery.chart" } else { "power.chart" }, &columns, &label, x, chart_y, w, CHART_H);
+        let lane = event_lane(ui, "power.events", &marks, start, end, x, chart_y, w, CHART_H);
+        past::axis(ui, window, end, x, chart_y + CHART_H + lane, w);
         if !ui.dry() {
-            *reading.borrow_mut() = point;
+            *reading.borrow_mut() = pointed.and_then(|i| {
+                let column_end = start + (i + 1) as f64 * window / n as f64;
+                let date = points.iter().rev().find(|p| p.date < column_end)?.date;
+                Some((date, vec![values[i]?]))
+            });
         }
-        past::axis(ui, window, end, px, plot_bottom - 2.0, pw);
-        // The moments of unplugging and plugging in: a line down the plot and a badge above it.
-        let mut taken = px - 8.0;
-        for (t, unplugged) in &events {
-            let ex = px + (t - start) / window * pw;
-            ui.p.vline(ex.round(), cy + 30.0, plot_bottom - (cy + 30.0), palette::GRAY_5);
-            // Kept clear of the top figure at the plot's right end.
-            let gx = (ex - 10.0).clamp(px, (px + pw - 20.0 - 48.0).max(px));
-            if gx < taken + 8.0 {
-                continue;
-            }
-            taken = gx + 20.0;
-            let dot = Rect::new(gx, cy + 8.0, 20.0, 20.0);
-            ui.p.fill_round(dot, 10.0, palette::GRAY_4);
-            ui.p.stroke_round(dot.inset(0.5, 0.5), 9.5, palette::GRAY_5, 1.0);
-            ui.p.symbol(if *unplugged { "battery.50percent" } else { "powerplug" }, 10.0, palette::GRAY_9, crate::ui::geom::Point::new(gx + 10.0, cy + 18.0));
-            ui.hit(crate::ui::ctx::id(if *unplugged { "power.unplugged" } else { "power.pluggedin" }), dot, None);
-            ui.tip(&format!("{} at {}", if *unplugged { "Unplugged" } else { "Plugged in" }, velm_core::time::format(*t, "%H:%M")));
-        }
-        inset.max_y() + 16.0 - y
+        chart_y + CHART_H + lane + 26.0 - y
     })
 }
 
