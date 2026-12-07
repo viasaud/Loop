@@ -227,25 +227,6 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
 /// The row a table's column names are centred in, at the top of a `table_head`.
 pub const HEAD_ROW: f64 = 20.0;
 
-/// A table's rows, one per item, `LIST_ROW` tall and `LIST_PITCH` apart; `row` draws one at
-/// its y. Returns their height: none for no items.
-pub fn rows<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: impl FnMut(&mut Ui, T, f64)) -> f64 {
-    let mut cy = y;
-    for item in items {
-        row(ui, item, cy);
-        cy += metrics::LIST_PITCH;
-    }
-    if cy > y { cy - y - (metrics::LIST_PITCH - metrics::LIST_ROW) } else { 0.0 }
-}
-
-/// A whole table: its head, then a row per item (see `rows`), or `empty` quietly in their
-/// place when there are none. Returns the height.
-pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, items: impl IntoIterator<Item = T>, x: f64, y: f64, w: f64, row: impl FnMut(&mut Ui, T, f64)) -> f64 {
-    let head = table_head(ui, title, right, x, y, w);
-    let body = rows(ui, items, y + head, row);
-    head + if body > 0.0 || empty.is_empty() { body } else { quiet_row(ui, empty, x, y + head, w) }
-}
-
 /// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
 /// value comes from or what it means (nothing, when empty).
 pub struct Fact {

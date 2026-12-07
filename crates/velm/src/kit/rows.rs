@@ -9,7 +9,7 @@ use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
-use crate::ui::theme::{palette, icon, material, metrics, size, text, Color, Typo};
+use crate::ui::theme::{palette, icon, material, metrics, role, size, text, Color, Typo};
 
 /// What leads a row.
 pub enum Mark<'a> {
@@ -204,10 +204,14 @@ pub struct Line<'a> {
     /// Quiet words on the name's line, after it: a number, a kind.
     pub aside: Option<String>,
     pub badge: Option<(&'a str, Tone)>,
-    /// A line under the name.
+    /// A line under the name, and its ink: secondary text, or a state's colour.
     pub note: Option<String>,
+    pub note_ink: Color,
     pub cells: Vec<Column>,
     pub cell_typo: Typo,
+    /// Room kept clear at the right edge, past the cells, for a control the caller draws over
+    /// the row afterwards (a switch): the row still tints and takes clicks across it.
+    pub trail: f64,
     pub h: f64,
     /// Whether the row draws the hairline over it.
     pub rule: bool,
@@ -229,8 +233,10 @@ impl<'a> Line<'a> {
             aside: None,
             badge: None,
             note: None,
+            note_ink: palette::GRAY_9,
             cells: Vec::new(),
             cell_typo: Typo::LABEL_14,
+            trail: 0.0,
             h: CARD_ROW,
             rule: true,
             chosen: false,
@@ -305,8 +311,9 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
     let mid = y + l.h / 2.0;
     l.lead.draw(ui, x, mid);
     let name_x = x + l.lead.name_inset();
-    let cells_x = x + w - cells_width(&l.cells, COLUMN_GAP);
-    let room = if l.cells.is_empty() { x + w - name_x } else { cells_x - COLUMN_GAP - name_x };
+    let right = x + w - l.trail;
+    let cells_x = right - cells_width(&l.cells, COLUMN_GAP);
+    let room = if l.cells.is_empty() { right - name_x } else { cells_x - COLUMN_GAP - name_x };
     let whole = |r: f64| fits(ui, l.name_style, l.name, r);
     // A name that would be cut beside its quiet words keeps the room: they are said on hover.
     let aside = l.aside.as_ref().filter(|a| whole(room - 8.0 - write_width(ui, text::META, a)));
@@ -318,7 +325,7 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
     let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
     let note = match (badge_below, l.badge) {
         (true, Some((b, tone))) => Some((b.to_string(), tone.ink())),
-        _ => l.note.clone().map(|n| (n, palette::GRAY_9)),
+        _ => l.note.clone().map(|n| (n, l.note_ink)),
     };
     let style = fitted(ui, l.name_style, l.name, name_room);
     if let Some(m) = l.menu {
@@ -560,6 +567,22 @@ pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, 
         ui.tip(tip);
     }
     DETAIL_LINE
+}
+
+/// A row of a card saying what macOS keeps from Velm until it is allowed: a warning mark and the
+/// words on the left, and at the right the link to the one switch in System Settings that allows
+/// it, saying how on hover. Draws no hairline: put one over it when it follows a row. Returns
+/// `CARD_ROW`.
+pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, click: Action, x: f64, y: f64, w: f64) -> f64 {
+    let mid = y + CARD_ROW / 2.0;
+    state_mark(ui, Point::new(x + icon::SMALL / 2.0, mid), role::WARNING, icon::SMALL);
+    let tx = x + icon::SMALL + size::UNIT * 2.0;
+    let link_typo = Typo::LABEL_14.strong();
+    let lw = ui.p.text_width(link, link_typo);
+    let room = (x + w - lw - size::GAP_HALF - tx).max(0.0);
+    write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(tx, y, room, CARD_ROW), Align::Left);
+    allow_link(ui, key, link, x + w - lw, mid - line_height(link_typo) / 2.0, Some(tip), click);
+    CARD_ROW
 }
 
 /// A row's name, then something quieter after it, both `label-14`: the aside is set apart by its

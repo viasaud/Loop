@@ -3,6 +3,7 @@
 //! [--gallery] [--specs-case m1|max|ultra|bare] [--overview-case alerts|long|bare]
 //! [--network-case wired|radio|offline|loading]
 //! [--sensors-case hot|fanless|bare|long|open] [--developer-case many|open|long|one|empty|loading]
+//! [--background-case many|open|open-agent|locked|empty|bare|loading]
 //! [--guides]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
 //! for that many seconds; with the pages' charts over that range, and the pointer resting at that point of the page. The menu bar item and the whole
@@ -93,6 +94,9 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     }
     if let Some(case) = arg(args, "--developer-case") {
         crate::pages::developer::fake::enable(case);
+    }
+    if let Some(case) = arg(args, "--background-case") {
+        crate::pages::background::fake::enable(case);
     }
     if let Some(case) = arg(args, "--specs-case") {
         crate::pages::specs::fake::enable(case);
