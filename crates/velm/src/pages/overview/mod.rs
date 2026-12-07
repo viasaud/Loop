@@ -10,8 +10,8 @@ pub mod fake;
 
 use crate::app::App;
 use crate::kit::{
-    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, split_unit,
-    tick_chart, tick_count, buckets, capitalized, column_heads, flow_network, flow_total, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
+    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text,
+    tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
     GUTTER, SUMMARY_H,
 };
 use crate::pages::page::{Group, Page};
@@ -137,76 +137,61 @@ fn readings(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
-    let st = &seen.app.store;
-    let s = &*seen.snapshot;
-    let none = || vec![("\u{2014}".to_string(), String::new())];
+    let (st, s) = (&seen.app.store, &*seen.snapshot);
     if seen.bare {
         // Nothing read yet: every reading's place, empty, so the sheet doesn't shift when they come.
         let pages = [("CPU", PageId::Cpu), ("Memory", PageId::Memory), ("GPU", PageId::Gpu), ("Network", PageId::Network), ("Disk", PageId::Disk), ("Storage", PageId::Disk), ("Battery", PageId::Battery), ("Temperature", PageId::Sensors)];
-        return pages.into_iter().map(|(label, page)| {
-            let mut c = SheetCell::new(label, none());
-            c.click = Some(action(move |app: &mut App| app.store.go(page)));
-            c
-        }).collect();
+        return pages.into_iter().map(|(label, page)| cell(label, page, None, None, None)).collect();
     }
-    // A reading's cell: white while all is well, its alert's colour while one is going on.
-    let cell = |label: &str, page: PageId, figure: Vec<(String, String)>, gauge: Option<(f64, Color)>, alert: Option<Severity>| {
-        let mut c = SheetCell::new(label, figure);
-        c.ink = alert.map_or(palette::GRAY_10, severity_text);
-        c.ladder = gauge.map(|(share, ink)| (steps(share), alert.map_or(ink, severity_text)));
-        c.click = Some(action(move |app: &mut App| app.store.go(page)));
-        c
-    };
     let healthy = HEALTHY_HUE.main;
+    let load = |v: f64| (share_reading(v), v, load_color(healthy, v));
     let cpu = s.cpu.total().clamp(0.0, 1.0);
     let used = s.memory.used_fraction();
-    let mut memory = cell("Memory", PageId::Memory, vec![share_reading(used)], Some((used, pressure_color(s.memory.pressure))), seen.alert_on(&["memory.pressure", "growth."]));
-    memory.tip = Some(format!("{} of {} used", fmt::bytes(s.memory.used()), fmt::bytes(s.memory.total)));
-    let mut cells = vec![cell("CPU", PageId::Cpu, vec![share_reading(cpu)], Some((cpu, load_color(healthy, cpu))), seen.alert_on(&["cpu."])), memory];
-    // Always in its place, so the sheet stays an even grid.
     let gpu = s.gpu.utilization.clamp(0.0, 1.0);
-    cells.push(if s.gpu.available { cell("GPU", PageId::Gpu, vec![share_reading(gpu)], Some((gpu, load_color(healthy, gpu))), None) } else { cell("GPU", PageId::Gpu, none(), None, None) });
-    let net = &s.network;
-    let network = cell("Network", PageId::Network, vec![split_unit(&flow_network(net).0)], Some((rate_share(net.down_rate + net.up_rate), healthy)), None);
-    cells.push(network);
-    let disk = &s.disk;
-    let activity = cell("Disk", PageId::Disk, vec![split_unit(&flow_total(disk.read_rate, disk.write_rate))], Some((rate_share(disk.read_rate + disk.write_rate), healthy)), None);
-    cells.push(activity);
-    let storage = match disk.boot() {
-        Some(b) => {
-            let (amount, unit) = fmt::storage_reading(b.available);
-            let full = if b.total > 0 { 1.0 - b.available as f64 / b.total as f64 } else { 0.0 };
-            let mut c = cell("Storage", PageId::Disk, vec![(amount, format!("{unit} free"))], Some((full, healthy)), seen.alert_on(&["disk.low"]));
-            c.tip = Some(format!("The startup disk holds {}", fmt::storage(b.total)));
-            c
-        }
-        None => cell("Storage", PageId::Disk, none(), None, None),
-    };
-    cells.push(storage);
-    cells.push(power_cell(seen, &cell));
+    let (net, disk) = (&s.network, &s.disk);
+    let memory = cell("Memory", PageId::Memory, Some((share_reading(used), used, pressure_color(s.memory.pressure))), seen.alert_on(&["memory.pressure", "growth."]), Some(format!("{} of {} used", fmt::bytes(s.memory.used()), fmt::bytes(s.memory.total))));
+    let storage = disk.boot().map(|b| {
+        let (amount, unit) = fmt::storage_reading(b.available);
+        ((amount, format!("{unit} free")), if b.total > 0 { 1.0 - b.available as f64 / b.total as f64 } else { 0.0 }, healthy)
+    });
+    let storage = cell("Storage", PageId::Disk, storage, seen.alert_on(&["disk.low"]), disk.boot().map(|b| format!("The startup disk holds {}", fmt::storage(b.total))));
     let hottest = s.sensors.hottest();
-    let mut heat = match hottest {
-        Some(h) => cell("Temperature", PageId::Sensors, vec![fmt::temperature_reading(h.celsius, st.settings.fahrenheit)], Some((h.celsius / 100.0, heat_color(h.celsius))), seen.alert_on(&["thermal"])),
-        None => cell("Temperature", PageId::Sensors, none(), None, seen.alert_on(&["thermal"])),
+    let heat = cell("Temperature", PageId::Sensors, hottest.map(|h| (fmt::temperature_reading(h.celsius, st.settings.fahrenheit), h.celsius / 100.0, heat_color(h.celsius))), seen.alert_on(&["thermal"]), hottest.map(|h| format!("The hottest of the Mac's sensors: {}", h.name)));
+    vec![
+        cell("CPU", PageId::Cpu, Some(load(cpu)), seen.alert_on(&["cpu."]), None),
+        memory,
+        cell("GPU", PageId::Gpu, s.gpu.available.then(|| load(gpu)), None, None),
+        cell("Network", PageId::Network, Some((fmt::net_rate_reading(net.down_rate + net.up_rate), rate_share(net.down_rate + net.up_rate), healthy)), None, None),
+        cell("Disk", PageId::Disk, Some((fmt::rate_reading(disk.read_rate + disk.write_rate), rate_share(disk.read_rate + disk.write_rate), healthy)), None, None),
+        storage,
+        power_cell(seen),
+        heat,
+    ]
+}
+
+/// A reading's cell: white while all is well, its alert's colour while one is going on; `shown` is
+/// its figure, how high it runs (0 to 1) and its gauge's colour, none while it can't be read.
+fn cell(label: &str, page: PageId, shown: Option<(fmt::Reading, f64, Color)>, alert: Option<Severity>, tip: Option<String>) -> SheetCell {
+    let (figure, gauge) = match shown {
+        Some((figure, share, ink)) => (figure, Some((steps(share), alert.map_or(ink, severity_text)))),
+        None => (fmt::bare("\u{2014}"), None),
     };
-    heat.tip = hottest.map(|h| format!("The hottest of the Mac's sensors: {}", h.name));
-    cells.push(heat);
-    cells
+    let mut c = SheetCell::new(label, vec![figure]);
+    c.ink = alert.map_or(palette::GRAY_10, severity_text);
+    c.ladder = gauge;
+    c.tip = tip;
+    c.click = Some(action(move |app: &mut App| app.store.go(page)));
+    c
 }
 
 /// The battery's charge, or on a Mac without one, what it draws.
-fn power_cell(seen: &Seen, cell: &dyn Fn(&str, PageId, Vec<(String, String)>, Option<(f64, Color)>, Option<Severity>) -> SheetCell) -> SheetCell {
+fn power_cell(seen: &Seen) -> SheetCell {
     let b = &seen.snapshot.battery;
     if b.present {
-        let share = b.percent as f64 / 100.0;
-        let mut c = cell("Battery", PageId::Battery, vec![(b.percent.to_string(), "%".into())], Some((share, HEALTHY_HUE.main)), seen.alert_on(&["battery"]));
-        c.tip = Some(battery_state(b.on_ac, b.is_charging, b.fully_charged, b.minutes_remaining));
-        return c;
+        let shown = Some(((b.percent.to_string(), "%".into()), b.percent as f64 / 100.0, HEALTHY_HUE.main));
+        return cell("Battery", PageId::Battery, shown, seen.alert_on(&["battery"]), Some(battery_state(b.on_ac, b.is_charging, b.fully_charged, b.minutes_remaining)));
     }
-    match b.system_power {
-        Some(w) => cell("Power", PageId::Battery, vec![fmt::power_reading(w)], Some((w / POWER_FULL, HEALTHY_HUE.main)), None),
-        None => cell("Power", PageId::Battery, vec![("\u{2014}".into(), String::new())], None, None),
-    }
+    cell("Power", PageId::Battery, b.system_power.map(|w| (fmt::power_reading(w), w / POWER_FULL, HEALTHY_HUE.main)), None, None)
 }
 
 /// What a desktop Mac's gauge stands for when full, in watts.
