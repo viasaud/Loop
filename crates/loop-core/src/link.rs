@@ -15,14 +15,13 @@ pub enum PageId {
     Specs,
     Developer,
     Background,
-    Mole,
     Tweaks,
     Settings,
 }
 
 impl PageId {
     /// Every page with the name it goes by in settings and links.
-    const NAMES: [(PageId, &'static str); 15] = [
+    const NAMES: [(PageId, &'static str); 14] = [
         (PageId::Overview, "overview"),
         (PageId::Apps, "apps"),
         (PageId::Cpu, "cpu"),
@@ -35,14 +34,13 @@ impl PageId {
         (PageId::Specs, "specs"),
         (PageId::Developer, "developer"),
         (PageId::Background, "background"),
-        (PageId::Mole, "mole"),
         (PageId::Tweaks, "tweaks"),
         (PageId::Settings, "settings"),
     ];
 
     /// Every page, in the sidebar's order.
-    pub const ALL: [PageId; 15] = {
-        let mut all = [PageId::Overview; 15];
+    pub const ALL: [PageId; 14] = {
+        let mut all = [PageId::Overview; 14];
         let mut i = 0;
         while i < all.len() {
             all[i] = Self::NAMES[i].0;
@@ -60,7 +58,6 @@ impl PageId {
         let s = match s {
             "energy" | "battery" => "power",
             "toggles" => "tweaks",
-            "cleanup" => "mole",
             "code" => "developer",
             "login-items" => "background",
             other => other,

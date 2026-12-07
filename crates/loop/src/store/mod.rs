@@ -8,7 +8,7 @@
 //! - `discharge`: the stretch on battery and each app's share of it.
 //! - `traffic`: when per-app traffic is measured, and when it means something.
 //!
-//! A page's own state that others reach (`apps`, `background`, `mole`) is defined in its folder.
+//! A page's own state that others reach (`apps`, `background`) is defined in its folder.
 
 mod alerts;
 mod choices;
@@ -99,7 +99,6 @@ pub struct Store {
     pub sleep_log: Fetch<Vec<PowerEvent>>,
     /// What opens at login or runs in the background, for the Login Items page.
     pub background: crate::pages::background::BackgroundModel,
-    pub mole: crate::pages::mole::MoleModel,
     /// Each switch's state and when it was read (`Toggle::state`).
     pub toggles_seen: crate::toggles::Seen,
 }
@@ -154,7 +153,6 @@ impl Store {
             discharge_usage: RefCell::new(Fetch::default()),
             sleep_log: Fetch::default(),
             background: crate::pages::background::BackgroundModel::default(),
-            mole: crate::pages::mole::MoleModel::default(),
             toggles_seen: crate::toggles::Seen::default(),
         };
         store.load_events();

@@ -14,13 +14,11 @@ use objc2_foundation::{NSArray, NSString, NSURL};
 pub enum SearchField {
     /// The Apps page's search; Down steps from it into the list.
     AppsSearch = 1,
-    /// The Clean Up page's filter of apps to uninstall.
-    MoleFilter = 2,
 }
 
 impl SearchField {
     pub(super) fn from_tag(tag: isize) -> Option<SearchField> {
-        [SearchField::AppsSearch, SearchField::MoleFilter].into_iter().find(|f| *f as isize == tag)
+        (tag == SearchField::AppsSearch as isize).then_some(SearchField::AppsSearch)
     }
 }
 

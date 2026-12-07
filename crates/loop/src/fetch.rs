@@ -1,28 +1,23 @@
 //! A value read on a thread of its own, and where its reading stands.
 //!
 //! Loop reads several slow things off the main thread (macOS's power log, the background task
-//! list, what is keeping the Mac awake, Mole's install and apps, an app's uninstall plan) and
-//! keeps showing the last answer while a fresher one is found. `Fetch` is that state machine,
+//! list, what is keeping the Mac awake) and keeps showing the last answer while a fresher one is found. `Fetch` is that state machine,
 //! in one place, so no page keeps its own loose `value` / `read_at` / `reading` fields:
 //!
 //! ```text
 //!   unread ──begin──▶ reading ──finish──▶ read ──begin──▶ reading, last answer kept ──▶ …
-//!                        └──fail──▶ back as it was, last answer kept
-//!   anything ──replace / edit──▶ read; a read already under way is dropped when it lands
+//!   anything ──replace──▶ read; a read already under way is dropped when it lands
 //!   anything ──forget──▶ unread; a read already under way is dropped when it lands
 //! ```
 //!
-//! `begin` hands out a ticket that the reading thread carries; `finish` and `fail` take it back.
-//! A change made here (`replace`, `edit`) retires the ticket, so a read that started before the
+//! `begin` hands out a ticket that the reading thread carries; `finish` takes it back.
+//! A change made here (`replace`) retires the ticket, so a read that started before the
 //! change can't land after it and put back what it replaced.
 
 use loop_core::sys::{self, Date};
 
-/// How long, in seconds, after a failed read before a read that is merely due starts again.
-const RETRY_AFTER: f64 = 300.0;
-
 /// Proof that a read was started, carried by the thread doing it.
-#[must_use = "a read that is never finished or failed stays under way"]
+#[must_use = "a read that is never finished stays under way"]
 #[derive(Debug)]
 pub struct Ticket(u64);
 
@@ -30,8 +25,6 @@ pub struct Ticket(u64);
 pub struct Fetch<T> {
     value: Option<T>,
     read_at: Option<Date>,
-    /// When the last read failed, until one succeeds.
-    failed_at: Option<Date>,
     /// The ticket of the read under way, if any.
     reading: Option<u64>,
     issued: u64,
@@ -39,7 +32,7 @@ pub struct Fetch<T> {
 
 impl<T> Default for Fetch<T> {
     fn default() -> Self {
-        Fetch { value: None, read_at: None, failed_at: None, reading: None, issued: 0 }
+        Fetch { value: None, read_at: None, reading: None, issued: 0 }
     }
 }
 
@@ -54,20 +47,14 @@ impl<T> Fetch<T> {
         self.read_at
     }
 
-    pub fn is_reading(&self) -> bool {
+    #[cfg(test)]
+    fn is_reading(&self) -> bool {
         self.reading.is_some()
     }
 
-    /// Nothing is being read, the last answer is `max_age` seconds old or there is none, and the
-    /// last read didn't fail within `RETRY_AFTER`.
+    /// Nothing is being read, and the last answer is `max_age` seconds old or there is none.
     pub fn is_due(&self, max_age: f64) -> bool {
-        self.is_due_at(sys::now(), max_age)
-    }
-
-    fn is_due_at(&self, now: Date, max_age: f64) -> bool {
-        self.reading.is_none()
-            && self.read_at.is_none_or(|t| now - t >= max_age)
-            && self.failed_at.is_none_or(|t| now - t >= RETRY_AFTER)
+        self.reading.is_none() && self.read_at.is_none_or(|t| sys::now() - t >= max_age)
     }
 
     /// Starts a read, unless one is already under way.
@@ -99,18 +86,10 @@ impl<T> Fetch<T> {
         self.reading = None;
         self.value = Some(value);
         self.read_at = Some(sys::now());
-        self.failed_at = None;
         true
     }
 
     /// Ends a read that found nothing usable: the last answer stays.
-    pub fn fail(&mut self, ticket: Ticket) {
-        if self.reading == Some(ticket.0) {
-            self.reading = None;
-            self.failed_at = Some(sys::now());
-        }
-    }
-
     /// Shows a stand-in (a copy kept from an earlier run) while the first read is under way.
     /// Ignored once there is an answer.
     pub fn preview(&mut self, value: T) {
@@ -124,7 +103,6 @@ impl<T> Fetch<T> {
     pub fn replace(&mut self, value: T) {
         self.value = Some(value);
         self.read_at = Some(sys::now());
-        self.failed_at = None;
         self.reading = None;
     }
 
@@ -133,17 +111,7 @@ impl<T> Fetch<T> {
     pub fn forget(&mut self) {
         self.value = None;
         self.read_at = None;
-        self.failed_at = None;
         self.reading = None;
-    }
-
-    /// Changes the answer in place, and retires any read already under way: it began before
-    /// this change and would undo it.
-    pub fn edit(&mut self, f: impl FnOnce(&mut T)) {
-        if let Some(v) = &mut self.value {
-            f(v);
-            self.reading = None;
-        }
     }
 }
 
@@ -166,15 +134,12 @@ mod tests {
     }
 
     #[test]
-    fn the_last_answer_stays_while_reading_and_after_a_failure() {
+    fn the_last_answer_stays_while_reading() {
         let mut f = Fetch::default();
         let t = f.begin().unwrap();
         assert!(f.finish(t, "old"));
-        let t = f.begin().unwrap();
+        let _t = f.begin().unwrap();
         assert_eq!(f.get(), Some(&"old"));
-        f.fail(t);
-        assert_eq!(f.get(), Some(&"old"));
-        assert!(!f.is_reading());
     }
 
     #[test]
@@ -192,17 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_also_retires_the_read_under_way() {
-        let mut f = Fetch::default();
-        let t = f.begin().unwrap();
-        assert!(f.finish(t, vec!["a", "b"]));
-        let stale = f.begin().unwrap();
-        f.edit(|v| v.retain(|x| *x != "a"));
-        assert!(!f.finish(stale, vec!["a", "b"]));
-        assert_eq!(f.get(), Some(&vec!["b"]));
-    }
-
-    #[test]
     fn forgetting_drops_the_answer_and_the_read_under_way() {
         let mut f = Fetch::default();
         let t = f.begin().unwrap();
@@ -212,31 +166,6 @@ mod tests {
         assert!(f.get().is_none() && f.read_at().is_none() && !f.is_reading());
         assert!(!f.finish(stale, "old"), "a read from before can't bring it back");
         assert!(f.get().is_none());
-    }
-
-    #[test]
-    fn a_failed_read_waits_before_it_is_due_again() {
-        let mut f = Fetch::<u32>::default();
-        let t = f.begin().unwrap();
-        f.fail(t);
-        let at = f.failed_at.unwrap();
-        assert!(!f.is_due_at(at + RETRY_AFTER - 1.0, 0.0));
-        assert!(f.is_due_at(at + RETRY_AFTER, 0.0));
-        assert!(f.begin().is_some(), "a forced read still runs");
-    }
-
-    #[test]
-    fn a_finished_read_or_a_change_clears_the_backoff() {
-        let mut f = Fetch::<u32>::default();
-        let t = f.begin().unwrap();
-        f.fail(t);
-        let t = f.begin().unwrap();
-        assert!(f.finish(t, 1));
-        assert!(f.failed_at.is_none());
-        let t = f.begin().unwrap();
-        f.fail(t);
-        f.replace(2);
-        assert!(f.failed_at.is_none());
     }
 
     #[test]

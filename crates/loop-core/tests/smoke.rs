@@ -14,7 +14,7 @@ use loop_core::network::NetworkSampler;
 use loop_core::processes::{self, ProcessSampler};
 use loop_core::sampler::{Sampler, SamplerOptions};
 use loop_core::sensors::{SensorSampler, SensorScope, Smc};
-use loop_core::{gputime, mole, network, nvme, specs, sys};
+use loop_core::{gputime, network, nvme, specs, sys};
 
 fn unit(x: f64) -> bool {
     (-1e-9..=1.0 + 1e-9).contains(&x)
@@ -72,7 +72,7 @@ fn every_reader_runs_on_this_mac() {
     if let Some(mut smc) = Smc::open() {
         assert!(smc.has_key("#KEY") && smc.read_number("#KEY").is_some());
     }
-    let _ = (network::routes(), mole::locate());
+    let _ = network::routes();
     let g = GpuSampler.sample();
     assert!(g.available && g.memory_in_use <= g.memory_allocated);
     let _ = specs::gpu_wire_limit_mb();

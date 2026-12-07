@@ -19,7 +19,7 @@ pub mod sidebar;
 mod snapshot;
 
 pub use delegate::run;
-pub use dialogs::{act, ask, ask_password, confirm_then, notice, Pending};
+pub use dialogs::{act, ask, confirm_then, notice, Pending};
 pub use dispatch::{dispatch_after, mtm, job, job_then, post, post_send, run_free, with};
 pub use overlay::{choice_menu_under, dismiss_overlay, on_menu_anchor, popup_menu};
 pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, style_search_field, SearchField};

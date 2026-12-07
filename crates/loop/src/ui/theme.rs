@@ -119,8 +119,7 @@ pub mod role {
     pub const HEALTHY: Color = palette::MINT;
     pub const WARNING: Color = palette::YELLOW;
     pub const ERROR: Color = palette::RED;
-    /// Something worth knowing with no judgement in it (an informational alert, space Mole can
-    /// free): the interface's strongest ink, so it can't be read as a state.
+    /// Something worth knowing with no judgement in it (an informational alert): the interface's strongest ink, so it can't be read as a state.
     pub const INFO: Color = palette::GRAY_10;
     /// Nothing to report: idle, waiting, unknown.
     pub const QUIET: Color = palette::GRAY_6;

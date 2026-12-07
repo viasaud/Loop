@@ -8,7 +8,6 @@ pub mod developer;
 pub mod disk;
 pub mod gpu;
 pub mod memory;
-pub mod mole;
 pub mod network;
 pub mod overview;
 pub mod page;
@@ -28,7 +27,7 @@ use loop_core::link::PageId;
 
 /// Every page, in the sidebar's order. A new page is its folder, its line here, and its entry
 /// in `PageId`.
-pub const ALL: [&Page; 15] = [
+pub const ALL: [&Page; 14] = [
     &overview::PAGE,
     &apps::PAGE,
     &cpu::PAGE,
@@ -41,7 +40,6 @@ pub const ALL: [&Page; 15] = [
     &specs::PAGE,
     &developer::PAGE,
     &background::PAGE,
-    &mole::PAGE,
     &tweaks::PAGE,
     &settings::PAGE,
 ];

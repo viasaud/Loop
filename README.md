@@ -32,5 +32,5 @@ ditto --norsrc --noextattr --noacl build/Loop.app /Applications/Loop.app
 <br>
 
 <p align="center">
-  <sub>Icons by <a href="https://hugeicons.com">Hugeicons</a>&ensp;·&ensp;Cleaning by <a href="https://github.com/tw93/Mole">Mole</a></sub>
+  <sub>Icons by <a href="https://hugeicons.com">Hugeicons</a></sub>
 </p>

@@ -4,8 +4,7 @@
 # Build and behaviour: Clippy with warnings as errors on every target, and the tests.
 # Loop's own rules, which the compiler can't see:
 #   - Loop never opens Terminal;
-#   - Loop makes no network connections: a line that could is allowed only with a
-#     `// network: <why>` note on it (Mole's own installer, run when asked, is the one today);
+#   - Loop makes no network connections;
 #   - no administrator prompt, sfltool, or Terminal outside a line that says why;
 #   - UI text never ends in an ellipsis; colours come from ui::theme;
 #   - every repository path named in a comment, script or the README exists;
@@ -50,8 +49,8 @@ hits="$(sources -E 'Terminal\.app|com\.apple\.Terminal|\.command"|open -a Termin
 
 step "no network connections"
 # The tests are left out: their fixtures quote macOS's own logs, which name such things.
-hits="$(sources --exclude-dir=tests -E 'TcpStream|UdpSocket|TcpListener|NSURLSession|URLSession|NSURLConnection|CFSocket|curl |wget ' | grep -v '// network:')"
-[ -z "$hits" ] || { echo "$hits"; fail "a line that could reach the network, without a // network: note"; }
+hits="$(sources --exclude-dir=tests -E 'TcpStream|UdpSocket|TcpListener|NSURLSession|URLSession|NSURLConnection|CFSocket|curl |wget ')"
+[ -z "$hits" ] || { echo "$hits"; fail "a line that could reach the network"; }
 
 step "no administrator prompt unasked"
 hits="$(sources --exclude-dir=tests -E 'administrator privileges|AuthorizationExecuteWithPrivileges|"sudo"|Command::new\("sudo' | grep -v '// admin:')"

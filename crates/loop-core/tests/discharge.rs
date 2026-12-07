@@ -1,4 +1,4 @@
-//! Where the charge went since unplugging, the battery's capacity, and Mole's output.
+//! Where the charge went since unplugging, the battery's capacity.
 
 use loop_core::apphistory::AppUsage;
 use loop_core::battery;
@@ -6,7 +6,6 @@ use loop_core::cf::{Dict, Value};
 use loop_core::discharge::{self, DischargeSession, DrainBreakdown, Origin};
 use loop_core::history::{MetricKey, MinuteRecord};
 use loop_core::models::BatterySnapshot;
-use loop_core::mole::{self, Job, Reply, Rule, StopFlag};
 use loop_core::sleep::{PowerEvent, PowerEventKind, PowerEventKind::*, SleepSummary};
 
 const T0: f64 = 1_800_000_000.0;
@@ -167,122 +166,4 @@ fn capacity_and_a_saved_session_are_read() {
     let ended: DischargeSession = serde_json::from_str(&swift.replace(r#""ended":false"#, r#""ended":true"#)).unwrap();
     assert_eq!(ended.stage, discharge::Stage::Ended);
     assert!(ended.unchecked().is_none() && !serde_json::to_string(&ended).unwrap().contains("unchecked"));
-}
-
-// MARK: - Mole
-
-#[test]
-fn small_mole_texts_are_read() {
-    assert_eq!((mole::parse_version("\nMole version 1.75.0\nmacOS: 27.2.1\n").as_deref(), mole::parse_version("no version here")), (Some("1.75.0"), None));
-    for (text, want) in [("16.77GB", Some(16_770_000_000)), ("4.5MB", Some(4_500_000)), ("0B", Some(0)), ("74KB", Some(74_000)), ("lots", None)] {
-        assert_eq!(mole::bytes(text), want, "{text}");
-    }
-    assert_eq!(mole::plain("\u{1B}[1;32mClean\u{1B}[0m   \n\n\n⠋ Scanning\r⠙ Scanning\r  ✓ Done\n\n"), "Clean\n\n  ✓ Done");
-    assert_eq!(mole::plain("\u{1B}]0;Mole\u{07}\u{1B}[?25lReady\u{1B}[0m"), "Ready");
-    assert_eq!(mole::plain("50\u{1B}% done"), "50\u{1B}% done");
-    assert_eq!(mole::plain("done\u{1b}]7501;state=done:app=mole\u{1b}\\\n"), "done");
-    assert_eq!(mole::last_lines("⠴ Preparing summary...\n", 1), "Preparing summary");
-    assert_eq!(mole::last_lines("a\n====\nPassword:\nFreed 2GB\n\n", 2), "a\nFreed 2GB");
-    let n = "Update 1.76.0 available, run mo update";
-    for (installed, want) in [("1.75.0", Some("1.76.0")), ("1.76.0", None), ("1.100.0", None)] {
-        assert_eq!(mole::offered_update(n, Some(installed)).as_deref(), want, "{installed}");
-    }
-    assert_eq!(mole::offered_update("", Some("1.75.0")), None);
-    let j = Job::task(mole::Task::Installer, "/usr/local/bin/mole", 2);
-    assert_eq!((j.args, &j.steps[1].reply), (vec!["installer".to_string()], &Reply::ConfirmIf("Delete 2 installer".into())));
-    let j = Job::task(mole::Task::Clean, "/usr/local/bin/mole", 0);
-    assert!(j.always.iter().any(|r| r.prompt == "System caches need sudo" && r.reply == Reply::key(" ")));
-}
-
-#[test]
-fn reads_the_cleanup_log() {
-    let json = include_str!("fixtures/mole_history.json");
-    let sessions = mole::parse_history(json).unwrap();
-    assert_eq!((sessions.len(), sessions[0].bytes()), (2, 16_770_000_000));
-    assert_eq!(sessions[0].date(), Some(loop_core::time::make(2026, 11, 29, 23, 50, 6)));
-    assert_eq!(sessions[1].failed_tasks, None);
-}
-
-#[test]
-fn reads_the_app_list() {
-    let json = include_str!("fixtures/mole_apps.json");
-    let apps = mole::parse_apps(json).unwrap();
-    assert_eq!((apps.iter().map(|a| a.uninstall_name.as_str()).collect::<Vec<_>>(), apps[1].bytes()), (vec!["IINA", "T3 Code (Beta)"], 585_800_000));
-}
-
-#[test]
-fn reads_what_an_uninstall_would_remove() {
-    let home = loop_core::sys::home_dir();
-    let text = include_str!("fixtures/mole_uninstall.txt");
-    let plan = mole::parse_plan(text).unwrap();
-    assert_eq!(
-        plan.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
-        vec!["/Applications/Replacicon.app".to_string(), format!("{home}/Library/Caches/com.Replacicon.Replacicon")]
-    );
-    assert_eq!((plan.files[0].size.as_deref(), plan.personal_data.len()), (Some("8.9MB"), 2));
-    assert!(!plan.personal_data[1].selected);
-    assert_eq!((plan.removed().len(), plan.bytes()), (3, 8_900_000 + 8_400_000 + 4_000));
-    assert!(mole::parse_plan("No matching apps").is_none());
-}
-
-#[test]
-fn reads_dry_run_reports() {
-    let clean = include_str!("fixtures/mole_clean.txt");
-    let r = mole::parse_report(clean);
-    assert_eq!(r.summary, "444.6MB · 125 items");
-    assert_eq!(r.bytes, 444_600_000);
-    assert_eq!(r.list_file.as_deref(), Some("/Users/me/.config/mole/clean-list.txt"));
-    assert_eq!(r.findings.len(), 4);
-    assert_eq!(r.findings[0].group, "System");
-    assert_eq!(r.findings[0].detail, "4 items, 52.8MB");
-    assert_eq!(r.findings[0].bytes, 52_800_000);
-    assert_eq!(r.findings[2].name, "bun cache");
-    assert_eq!(r.findings[2].detail, "");
-
-    let optimize = include_str!("fixtures/mole_optimize.txt");
-    let r = mole::parse_report(optimize);
-    assert_eq!(r.changes, 2);
-    assert_eq!(r.bytes, 0);
-    assert_eq!(r.findings.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["QuickLook thumbnails refreshed"]);
-
-    let slim = include_str!("fixtures/mole_slim.txt");
-    let r = mole::parse_report(slim);
-    assert_eq!((r.bytes, r.findings.len(), (r.findings[1].name.as_str(), r.findings[1].bytes)), (87_200_000, 2, ("Loop", 4_500_000)));
-
-    let purge = "○ DRY RUN MODE, No project artifacts will be removed
-Purge Project Artifacts
-✓ No old project artifacts to clean";
-    let r = mole::parse_report(purge);
-    assert_eq!(r.summary, "Nothing to clean");
-    assert!(r.findings.is_empty());
-}
-
-#[test]
-fn reads_the_installer_picker() {
-    let text = include_str!("fixtures/mole_installer.txt");
-    let r = mole::parse_report(text);
-    assert_eq!(r.findings.len(), 2);
-    assert_eq!(r.findings[0].name, "Aside-1.0.1125.1-arm64.dmg");
-    assert_eq!(r.findings[0].group, "Downloads");
-    assert_eq!(r.findings[0].bytes, 210_700_000);
-    assert_eq!(r.bytes, 222_700_000);
-}
-
-/// A stand-in for sudo: the password prompt is answered from Loop's side, and cancelling it
-/// ends the run.
-#[test]
-fn password_prompts_are_answered_or_cancelled() {
-    let job = Job {
-        program: "/bin/bash".into(), args: vec!["-c".into(), "read -r -s -p 'Password:' p; echo; echo \"got ${#p}\"".into()], steps: vec![],
-        always: vec![Rule::new("Password:", Reply::Password)], timeout: std::time::Duration::from_secs(20),
-    };
-    let out = mole::drive(&job, &StopFlag::default(), &mut |_| {}, &mut |wrong| {
-        assert!(!wrong);
-        Some("secret".into())
-    });
-    assert!(out.ok(), "{:?}", out.ended);
-    assert_eq!(out.last_lines(1), "got 6");
-    assert!(!out.text.contains("secret"));
-    let out = mole::drive(&job, &StopFlag::default(), &mut |_| {}, &mut |_| None);
-    assert_eq!(out.ended, mole::Ended::Cancelled);
 }

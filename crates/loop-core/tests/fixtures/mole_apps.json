@@ -1,5 +1,0 @@
-
-    [
-      {"name": "IINA", "bundle_id": "com.colliderli.iina", "source": "App", "uninstall_name": "IINA", "path": "/Applications/IINA.app", "size": "205.8MB"},
-      {"name": "T3 Code (Beta)", "bundle_id": "com.t3tools.t3code", "source": "App", "uninstall_name": "T3 Code (Beta)", "path": "/Applications/T3 Code (Beta).app", "size": "585.8MB"}
-    ]

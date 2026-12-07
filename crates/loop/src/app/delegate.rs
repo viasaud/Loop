@@ -74,9 +74,6 @@ define_class!(
                 if !super::snapshot::active() {
                     crate::tweaks::apply(&app.store.settings.tweaks);
                 }
-                if app.store.page == Page::Mole && app.store.window_visible {
-                    crate::pages::mole::refresh(app);
-                }
                 app.refresh();
             });
         }
@@ -277,7 +274,6 @@ define_class!(
             post(move |app| {
                 match field {
                     SearchField::AppsSearch => app.store.apps.search = text,
-                    SearchField::MoleFilter => app.store.mole.filter = text,
                 }
                 app.refresh();
             });

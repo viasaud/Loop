@@ -77,7 +77,6 @@ fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
 impl App {
     /// The menu bar item's menu, shown flush under it.
     pub(super) fn show_status_menu(&mut self) {
-        use loop_core::mole::Task;
         let mtm = self.mtm;
         // Only one menu is ever open, so the actions remembered for the last one are let go, once:
         // its "more" submenu is built after the toggles, whose actions must stay.
@@ -105,11 +104,6 @@ impl App {
         let rest = if has_toggles { new_menu(mtm) } else { menu.clone() };
         let add = |title: &str, action: Option<Action>| rest.addItem(&menu_item(title, action));
         add("Open Loop", Some(Rc::new(|app: &mut App| app.show_window())));
-        rest.addItem(&NSMenuItem::separatorItem(mtm));
-        for t in [Task::Clean, Task::Optimize] {
-            let (title, enabled) = crate::pages::mole::menu_title(self, t);
-            add(&title, enabled.then(|| Rc::new(move |app: &mut App| crate::pages::mole::run_from_menu(app, t)) as Action));
-        }
         rest.addItem(&NSMenuItem::separatorItem(mtm));
         add(pause_title(self.store.paused), Some(Rc::new(|app: &mut App| app.toggle_pause())));
         add("Settings", Some(Rc::new(|app: &mut App| app.show_page(Page::Settings))));

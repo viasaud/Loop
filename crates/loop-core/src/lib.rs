@@ -26,7 +26,6 @@ pub mod latch;
 pub mod link;
 pub mod memory;
 pub mod models;
-pub mod mole;
 pub mod network;
 pub mod nvme;
 pub mod powerlog;

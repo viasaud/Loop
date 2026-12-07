@@ -5,7 +5,7 @@
 use super::{popover_surface, METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
-use crate::ui::widgets::{row_button, write_width, write, Tone, badge_width, badge, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
+use crate::ui::widgets::{row_button, write_width, write, Tone, badge_width, badge, button_width, button, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action, lit};
@@ -491,80 +491,11 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64
     let _ = cy;
 }
 
-/// One line of a list inside an opened row: a name, its figure at the right, quieter when `dim`,
-/// what it says on hover (after the name, when that is cut short) and its menu.
-pub struct Item {
-    pub key: String,
-    pub name: String,
-    pub figure: String,
-    pub dim: bool,
-    pub tip: Option<String>,
-    pub menu: Option<Action>,
-}
-
-impl Item {
-    pub fn new(key: impl Into<String>, name: impl Into<String>, figure: impl Into<String>) -> Item {
-        Item { key: key.into(), name: name.into(), figure: figure.into(), dim: false, tip: None, menu: None }
-    }
-}
-
-/// A list inside an opened row: a heading in small quiet words when there is one, then its items,
-/// `DETAIL_LINE` each, their names cut where `truncate` says. Returns the height.
-pub fn item_list(ui: &mut Ui, heading: Option<&str>, items: &[Item], truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
-    let mut cy = y;
-    if let Some(words) = heading {
-        write(ui, fitted(ui, text::META, words, w), words, Rect::new(x, cy, w, DETAIL_LINE), Align::Left);
-        cy += DETAIL_LINE;
-    }
-    for it in items {
-        let line = Rect::new(x, cy, w, DETAIL_LINE);
-        // A name cut short is said in full on hover, before the item's own tip.
-        let typo = Typo::LABEL_13;
-        let fw = figure_width(ui, &it.figure, typo, w);
-        let cut = ui.p.text_width(&it.name, typo) > w - fw - if fw > 0.0 { FIGURE_GAP } else { 0.0 } + 0.5;
-        let tip = match (cut, &it.tip) {
-            (true, Some(more)) => Some(format!("{}\n{more}", it.name)),
-            (true, None) => Some(it.name.clone()),
-            (false, tip) => tip.clone(),
-        };
-        if tip.is_some() || it.menu.is_some() {
-            ui.hit(id(&it.key), line, None);
-            if let Some(tip) = &tip {
-                ui.tip(tip);
-            }
-            if let Some(menu) = &it.menu {
-                ui.menu(menu.clone());
-            }
-        }
-        detail_line(ui, &it.name, if it.dim { palette::GRAY_8 } else { palette::GRAY_10 }, &it.figure, truncate, x, cy, w);
-        cy += DETAIL_LINE;
-    }
-    cy - y
-}
-
-/// A row that closes an opened row: quiet words on the left and one button at the right, under a
-/// hairline. Returns `CARD_ROW`.
-pub fn button_row(ui: &mut Ui, key: &str, words: &str, label: &str, click: Option<Action>, x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
-    let bw = button_width(ui, label);
-    let room = (w - bw - size::GAP_HALF).max(0.0);
-    write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(x, y, room, CARD_ROW), Align::Left);
-    let sh = size::TINY;
-    button(ui, key, Rect::new(x + w - bw, y + (CARD_ROW - sh) / 2.0, bw, sh), label, click.is_some(), click);
-    CARD_ROW
-}
-
 /// A line in place of a table's rows, in secondary text: what is being measured, or that there
 /// is nothing.
 pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
     ui.p.text_in(text, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
     metrics::LIST_ROW
-}
-
-/// A line of an opened row in secondary text: what is going on, or that there is nothing.
-/// Returns `DETAIL_LINE`.
-pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    detail_line(ui, text, palette::GRAY_9, "", Truncate::Tail, x, y, w)
 }
 
 /// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
@@ -588,42 +519,6 @@ pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Trun
         ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
     }
     DETAIL_LINE
-}
-
-/// A part of a `dotted_line`.
-pub enum Bit<'a> {
-    Text(&'a str),
-    /// (key, label, tip, action).
-    Link(&'a str, &'a str, Option<&'a str>, Action),
-}
-
-/// `dotted_line` across a row `r`, every piece centred on its middle as the row's other pieces
-/// centre.
-pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, r: Rect) {
-    let ink = palette::GRAY_9;
-    let piece = |ui: &Ui, text: &str, x: f64| ui.p.text_in(text, typo, ink, Rect::new(x, r.y, ui.p.text_width(text, typo), r.h), Align::Left, Truncate::Tail);
-    let mut cx = r.x;
-    if let Some(l) = lead {
-        cx += piece(ui, l, cx) + 8.0;
-    }
-    let dot_w = ui.p.text_width("·", typo) + 16.0;
-    for (i, bit) in bits.into_iter().enumerate() {
-        let label = match &bit {
-            Bit::Text(t) | Bit::Link(_, t, _, _) => *t,
-        };
-        let sep = if i > 0 { dot_w } else { 0.0 };
-        if cx + sep + ui.p.text_width(label, typo) > r.max_x() {
-            break;
-        }
-        if i > 0 {
-            piece(ui, "·", cx + 8.0);
-            cx += sep;
-        }
-        cx += match bit {
-            Bit::Text(t) => piece(ui, t, cx),
-            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, click),
-        };
-    }
 }
 
 /// How something went, on a line under its row: its state's icon and a few words, with more on

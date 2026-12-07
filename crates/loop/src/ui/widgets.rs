@@ -193,40 +193,6 @@ pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Op
     hover
 }
 
-/// The side of an `icon_button`: Geist's tiny button.
-pub const ICON_BUTTON: f64 = size::TINY;
-
-/// Geist's tertiary button, icon only: no frame, gray 4 under the pointer. Its icon is in
-/// the secondary gray until hovered, and gray 8 when there is nothing it can do. Drawn after its
-/// row, so it takes the click.
-pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, click: Option<Action>) {
-    let center = Point::new(r.mid_x(), r.mid_y());
-    if click.is_none() {
-        ui.p.symbol(symbol, icon::SIZE, palette::GRAY_8, center);
-        return;
-    }
-    let (hover, pressed) = ui.hit(id(key), r, click);
-    ui.tip(tip);
-    let lit = lit(hover);
-    if pressed {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
-    } else if lit > 0.0 {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4.alpha(lit));
-    }
-    ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9.mix(palette::GRAY_10, lit), center);
-}
-
-/// The slot for the `i`th icon button from a row's trailing edge (0 the last), centred on `mid`.
-pub fn icon_slot(x: f64, w: f64, mid: f64, i: usize) -> Rect {
-    let s = ICON_BUTTON;
-    Rect::new(x + w - s + 4.0 - fl(i) * (s + size::UNIT), mid - s / 2.0, s, s)
-}
-
-/// The room `n` icon buttons take at a row's trailing edge.
-pub fn icon_slots_width(n: usize) -> f64 {
-    if n == 0 { 0.0 } else { fl(n) * (ICON_BUTTON + size::UNIT) - size::UNIT - 4.0 }
-}
-
 // MARK: Switch
 
 /// The type of a switch's options: 14 points, medium.

@@ -1,5 +1,0 @@
-○ DRY RUN MODE, No installer files will be removed
-Select Installers to Remove · 0B, 0 selected
-➤ ○ Aside-1.0.1125.1-arm64.dmg                210.7MB | Downloads
-  ○ Tool.pkg                                    12MB | Desktop
-↑↓  |  Space Select  |  Enter Confirm  |  A All  |  I Invert  |  Q Quit
