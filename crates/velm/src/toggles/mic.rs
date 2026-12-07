@@ -7,18 +7,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use crate::audio::{read, settable, write, Address, AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectRemovePropertyListener, GLOBAL, INPUT, SYSTEM_OBJECT};
 use std::ffi::c_void;
 
-#[repr(C)]
-struct Address {
-    selector: u32,
-    scope: u32,
-    element: u32,
-}
-
-const SYSTEM_OBJECT: u32 = 1;
-const GLOBAL: u32 = 0x676C_6F62; // 'glob'
-const INPUT: u32 = 0x696E_7074; // 'inpt'
 const DEVICES: u32 = 0x6465_7623; // 'dev#'
 const STREAMS: u32 = 0x7374_6D23; // 'stm#'
 const MUTE: u32 = 0x6D75_7465; // 'mute'
@@ -28,19 +19,6 @@ const MAX_CHANNEL: u32 = 8;
 /// The volume given back to a microphone that was already at zero when unmuted, with no level
 /// remembered.
 const DEFAULT_LEVEL: f32 = 0.5;
-
-type Listener = extern "C" fn(u32, u32, *const Address, *mut c_void) -> i32;
-
-#[link(name = "CoreAudio", kind = "framework")]
-unsafe extern "C" {
-    fn AudioObjectHasProperty(object: u32, address: *const Address) -> u8;
-    fn AudioObjectIsPropertySettable(object: u32, address: *const Address, settable: *mut u8) -> i32;
-    fn AudioObjectGetPropertyDataSize(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32) -> i32;
-    fn AudioObjectGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-    fn AudioObjectSetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, data: *const c_void) -> i32;
-    fn AudioObjectAddPropertyListener(object: u32, address: *const Address, listener: Listener, client: *mut c_void) -> i32;
-    fn AudioObjectRemovePropertyListener(object: u32, address: *const Address, listener: Listener, client: *mut c_void) -> i32;
-}
 
 thread_local! {
     /// Whether Velm has the microphones muted (not whether they are, which is `is_muted`).
@@ -53,50 +31,26 @@ fn input(selector: u32, element: u32) -> Address {
     Address { selector, scope: INPUT, element }
 }
 
-fn has(device: u32, a: &Address) -> bool {
-    // SAFETY: `a` is a valid address for the call's duration.
-    unsafe { AudioObjectHasProperty(device, a) != 0 }
-}
-
-fn settable(device: u32, a: &Address) -> bool {
-    let mut yes = 0u8;
-    // SAFETY: `a` and `yes` are valid for the call's duration.
-    has(device, a) && unsafe { AudioObjectIsPropertySettable(device, a, &mut yes) } == 0 && yes != 0
-}
-
-fn read<T: Default + Copy>(object: u32, a: &Address) -> Option<T> {
-    let mut value = T::default();
-    let mut size = size_of::<T>() as u32;
-    // SAFETY: `value` is `size` bytes of writable memory, which Core Audio fills at most.
-    let status = unsafe { AudioObjectGetPropertyData(object, a, 0, std::ptr::null(), &mut size, (&raw mut value).cast()) };
-    (status == 0 && size as usize == size_of::<T>()).then_some(value)
-}
-
-fn write<T>(object: u32, a: &Address, value: T) -> bool {
-    // SAFETY: `value` is `size_of::<T>()` readable bytes, copied by the call.
-    unsafe { AudioObjectSetPropertyData(object, a, 0, std::ptr::null(), size_of::<T>() as u32, (&raw const value).cast()) == 0 }
-}
-
 /// Every audio device that has an input stream.
 fn input_devices() -> Vec<u32> {
     let a = Address { selector: DEVICES, scope: GLOBAL, element: 0 };
     let mut size = 0u32;
     // SAFETY: `a` and `size` are valid for the call.
-    if unsafe { AudioObjectGetPropertyDataSize(SYSTEM_OBJECT, &a, 0, std::ptr::null(), &mut size) } != 0 {
+    if unsafe { AudioObjectGetPropertyDataSize(SYSTEM_OBJECT, &raw const a, 0, std::ptr::null(), &raw mut size) } != 0 {
         return Vec::new();
     }
-    let mut ids = vec![0u32; size as usize / size_of::<u32>()];
+    let mut ids = vec![0u32; usize::try_from(size).unwrap_or(0) / size_of::<u32>()];
     // SAFETY: `ids` has room for `size` bytes, which the call is told.
-    let status = unsafe { AudioObjectGetPropertyData(SYSTEM_OBJECT, &a, 0, std::ptr::null(), &mut size, ids.as_mut_ptr().cast()) };
+    let status = unsafe { AudioObjectGetPropertyData(SYSTEM_OBJECT, &raw const a, 0, std::ptr::null(), &raw mut size, ids.as_mut_ptr().cast()) };
     if status != 0 {
         return Vec::new();
     }
-    ids.truncate(size as usize / size_of::<u32>());
+    ids.truncate(usize::try_from(size).unwrap_or(0) / size_of::<u32>());
     ids.retain(|&d| {
         let streams = input(STREAMS, 0);
         let mut bytes = 0u32;
         // SAFETY: valid address and out-pointer.
-        unsafe { AudioObjectGetPropertyDataSize(d, &streams, 0, std::ptr::null(), &mut bytes) == 0 && bytes > 0 }
+        unsafe { AudioObjectGetPropertyDataSize(d, &raw const streams, 0, std::ptr::null(), &raw mut bytes) == 0 && bytes > 0 }
     });
     ids
 }
@@ -109,40 +63,26 @@ fn controls(device: u32, selector: u32) -> Vec<u32> {
     (1..=MAX_CHANNEL).filter(|&c| settable(device, &input(selector, c))).collect()
 }
 
-/// Mutes `device` by its mute switch, or else by its volume, remembering the volume.
-fn mute_device(device: u32) {
+/// Mutes or unmutes `device` by its mute switch, or else by its volume. Muting remembers the
+/// volume; unmuting puts it back (to `DEFAULT_LEVEL` when it was already at zero and nothing was
+/// remembered, so unmuting always makes it hear).
+fn mute_device(device: u32, on: bool) {
     let switches = controls(device, MUTE);
     if !switches.is_empty() {
         for e in switches {
-            write(device, &input(MUTE, e), 1u32);
+            write(device, &input(MUTE, e), u32::from(on));
         }
         return;
     }
     for e in controls(device, VOLUME) {
         let a = input(VOLUME, e);
-        let Some(v) = read::<f32>(device, &a) else { continue };
-        // A volume already at zero is the person's, or ours from before: keep what was remembered.
-        if v > 0.0 {
-            VOLUMES.with(|m| m.borrow_mut().insert((device, e), v));
-            write(device, &a, 0.0f32);
-        }
-    }
-}
-
-/// Unmutes `device`: its mute switch off, or its volume put back (to `DEFAULT_LEVEL` when it was
-/// already at zero and nothing was remembered, so unmuting always makes it hear).
-fn unmute_device(device: u32) {
-    let switches = controls(device, MUTE);
-    if !switches.is_empty() {
-        for e in switches {
-            write(device, &input(MUTE, e), 0u32);
-        }
-        return;
-    }
-    for e in controls(device, VOLUME) {
-        let a = input(VOLUME, e);
-        let level = VOLUMES.with(|m| m.borrow_mut().remove(&(device, e))).or_else(|| (read::<f32>(device, &a) == Some(0.0)).then_some(DEFAULT_LEVEL));
-        if let Some(level) = level {
+        if on {
+            // A volume already at zero is the person's, or ours from before: keep what was remembered.
+            if let Some(v) = read::<f32>(device, &a).filter(|v| *v > 0.0) {
+                VOLUMES.with(|m| m.borrow_mut().insert((device, e), v));
+                write(device, &a, 0.0f32);
+            }
+        } else if let Some(level) = VOLUMES.with(|m| m.borrow_mut().remove(&(device, e))).or_else(|| (read::<f32>(device, &a) == Some(0.0)).then_some(DEFAULT_LEVEL)) {
             write(device, &a, level);
         }
     }
@@ -170,14 +110,18 @@ pub fn is_muted() -> bool {
 pub fn set_muted(on: bool) {
     let was = MUTED.with(|m| m.replace(on));
     if on {
-        input_devices().into_iter().for_each(mute_device);
+        for d in input_devices() {
+            mute_device(d, true);
+        }
         // One listener only: a repeated mute must not add another.
         if !was {
             watch(true);
         }
     } else {
         watch(false);
-        input_devices().into_iter().for_each(unmute_device);
+        for d in input_devices() {
+            mute_device(d, false);
+        }
         // A device unplugged since has nothing to restore.
         VOLUMES.with(|m| m.borrow_mut().clear());
     }
@@ -188,20 +132,16 @@ pub fn shutdown() {
     watch(false);
 }
 
-fn devices_address() -> Address {
-    Address { selector: DEVICES, scope: GLOBAL, element: 0 }
-}
-
 /// Starts or stops the listener on the device list. It exists only while muted.
 fn watch(on: bool) {
-    let a = devices_address();
+    let a = Address { selector: DEVICES, scope: GLOBAL, element: 0 };
     // SAFETY: `a` is valid for the call; `devices_changed` is a plain function that lives for the
     // whole run and takes no client data, so add and remove name the same listener.
     unsafe {
         if on {
-            AudioObjectAddPropertyListener(SYSTEM_OBJECT, &a, devices_changed, std::ptr::null_mut());
+            AudioObjectAddPropertyListener(SYSTEM_OBJECT, &raw const a, devices_changed, std::ptr::null_mut());
         } else {
-            AudioObjectRemovePropertyListener(SYSTEM_OBJECT, &a, devices_changed, std::ptr::null_mut());
+            AudioObjectRemovePropertyListener(SYSTEM_OBJECT, &raw const a, devices_changed, std::ptr::null_mut());
         }
     }
 }
@@ -211,7 +151,9 @@ fn watch(on: bool) {
 extern "C" fn devices_changed(_object: u32, _count: u32, _addresses: *const Address, _client: *mut c_void) -> i32 {
     dispatch2::DispatchQueue::main().exec_async(|| {
         if MUTED.with(Cell::get) {
-            input_devices().into_iter().for_each(mute_device);
+            for d in input_devices() {
+            mute_device(d, true);
+        }
         }
     });
     0

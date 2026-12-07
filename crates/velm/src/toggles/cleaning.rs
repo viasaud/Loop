@@ -6,6 +6,7 @@
 //! the Unlock button. Five presses of Escape in a row also end it, and so does a time limit, so
 //! the keyboard can't stay locked: with the tap down the keys work anyway.
 
+use crate::tweaks::cg::{CGEventGetIntegerValueField};
 use crate::tweaks::tap::{bit, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SCROLL_WHEEL, SYSTEM_DEFINED};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,7 +25,7 @@ pub const ESCAPE_KEYCODE: i64 = 53;
 /// Escape presses that end it, and the time they must come within.
 const ESCAPE_PRESSES: u32 = 5;
 const ESCAPE_WITHIN_MS: u64 = 3000;
-/// CGEventField: kCGKeyboardEventKeycode and kCGKeyboardEventAutorepeat.
+/// `CGEventField`: kCGKeyboardEventKeycode and kCGKeyboardEventAutorepeat.
 const KEYCODE: u32 = 9;
 const AUTOREPEAT: u32 = 8;
 
@@ -33,11 +34,6 @@ static ON: AtomicBool = AtomicBool::new(false);
 static RUN: AtomicU64 = AtomicU64::new(0);
 static ESCAPES: Mutex<EscapeCounter> = Mutex::new(EscapeCounter::new());
 static EPOCH: OnceLock<Instant> = OnceLock::new();
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
-}
 
 /// Counts Escape presses that come close together.
 pub struct EscapeCounter {
@@ -89,7 +85,7 @@ pub fn start() {
         crate::tweaks::request_trust();
         return;
     }
-    *ESCAPES.lock().unwrap_or_else(|e| e.into_inner()) = EscapeCounter::new();
+    *crate::sys::locked(&ESCAPES) = EscapeCounter::new();
     let run = RUN.fetch_add(1, Ordering::Relaxed) + 1;
     ON.store(true, Ordering::Relaxed);
     overlay::show();
@@ -130,7 +126,7 @@ pub fn escape_ends(escapes: &Mutex<EscapeCounter>, event: *mut c_void) -> bool {
     if repeat {
         return false;
     }
-    let mut escapes = escapes.lock().unwrap_or_else(|e| e.into_inner());
+    let mut escapes = crate::sys::locked(escapes);
     if keycode != ESCAPE_KEYCODE {
         escapes.other_key();
         return false;

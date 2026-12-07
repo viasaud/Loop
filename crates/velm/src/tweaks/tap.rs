@@ -1,36 +1,28 @@
 //! One event tap shared by every tweak that watches or changes input, on a thread of its own
 //! with its own run loop. With no tweak asking for events there is no tap and no thread.
 
+use crate::sys::CFRelease;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 
-/// Declares event type constants; the ones no feature uses yet are still part of the set.
-macro_rules! event_types {
-    ($($(#[$m:meta])* $name:ident = $value:literal),+ $(,)?) => {
-        $($(#[$m])* #[allow(dead_code, reason = "the full set of event types the tweaks pick from")] pub const $name: u32 = $value;)+
-    };
-}
-
-event_types! {
-    LEFT_MOUSE_DOWN = 1,
-    LEFT_MOUSE_UP = 2,
-    RIGHT_MOUSE_DOWN = 3,
-    RIGHT_MOUSE_UP = 4,
-    MOUSE_MOVED = 5,
-    LEFT_MOUSE_DRAGGED = 6,
-    RIGHT_MOUSE_DRAGGED = 7,
-    KEY_DOWN = 10,
-    KEY_UP = 11,
-    FLAGS_CHANGED = 12,
-    SYSTEM_DEFINED = 14,
-    SCROLL_WHEEL = 22,
-    OTHER_MOUSE_DOWN = 25,
-    OTHER_MOUSE_UP = 26,
-    OTHER_MOUSE_DRAGGED = 27,
-}
+pub const LEFT_MOUSE_DOWN: u32 = 1;
+pub const LEFT_MOUSE_UP: u32 = 2;
+pub const RIGHT_MOUSE_DOWN: u32 = 3;
+pub const RIGHT_MOUSE_UP: u32 = 4;
+pub const MOUSE_MOVED: u32 = 5;
+pub const LEFT_MOUSE_DRAGGED: u32 = 6;
+pub const RIGHT_MOUSE_DRAGGED: u32 = 7;
+pub const KEY_DOWN: u32 = 10;
+pub const KEY_UP: u32 = 11;
+pub const FLAGS_CHANGED: u32 = 12;
+pub const SYSTEM_DEFINED: u32 = 14;
+pub const SCROLL_WHEEL: u32 = 22;
+pub const OTHER_MOUSE_DOWN: u32 = 25;
+pub const OTHER_MOUSE_UP: u32 = 26;
+pub const OTHER_MOUSE_DRAGGED: u32 = 27;
 
 /// The mask bit that asks the tap for events of one type.
 pub const fn bit(kind: u32) -> u64 {
@@ -63,7 +55,6 @@ unsafe extern "C" {
     fn CFRunLoopStop(run_loop: *mut c_void);
     fn CFRunLoopTimerCreate(allocator: *const c_void, fire: f64, interval: f64, flags: u64, order: isize, callback: TimerCallback, context: *mut c_void) -> *mut c_void;
     fn CFAbsoluteTimeGetCurrent() -> f64;
-    fn CFRelease(object: *const c_void);
 }
 
 /// A run loop the tap's thread owns, which `CFRunLoopStop` may be called on from any thread.
@@ -89,7 +80,7 @@ static READY: Mutex<Option<Sender<()>>> = Mutex::new(None);
 /// be made, and the next call tries again. Says whether the tap is as asked: running, or not
 /// wanted.
 pub fn configure(mask: u64) -> bool {
-    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut running = crate::sys::locked(&RUNNING);
     if running.as_ref().map_or(0, |r| r.mask) == mask {
         return true;
     }
@@ -97,7 +88,7 @@ pub fn configure(mask: u64) -> bool {
         // SAFETY: the run loop belongs to a thread that is still in `CFRunLoopRun`, which is
         // only left after this stop (or, if the thread has gone, the stop does nothing).
         unsafe { CFRunLoopStop(old.run_loop.0) };
-        let _ = old.thread.join();
+        old.thread.join().ok();
     }
     if mask != 0 {
         *running = start(mask);
@@ -109,23 +100,23 @@ pub fn configure(mask: u64) -> bool {
 
 /// Presses and releases may have gone by unseen: every tweak forgets any key or button held.
 fn interrupted() {
-    super::super_key::interrupted();
-    super::middle_click::interrupted();
-    super::finder_keys::interrupted();
+    for w in &super::WATCHERS {
+        (w.interrupted)();
+    }
 }
 
 /// Starts the tap's thread, and waits until its run loop is running (or it couldn't make the tap).
 fn start(mask: u64) -> Option<Running> {
     let (found, rx_found) = channel::<Option<RunLoop>>();
     let (ready, rx_ready) = channel::<()>();
-    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(ready);
+    *crate::sys::locked(&READY) = Some(ready);
     let thread = std::thread::Builder::new().name("velm-tweaks-tap".into()).spawn(move || run(mask, found)).ok()?;
     let Some(run_loop) = rx_found.recv().ok().flatten() else {
-        let _ = thread.join();
+        thread.join().ok();
         return None;
     };
     // The run loop is stopped only once it runs: a stop before then would be lost.
-    let _ = rx_ready.recv();
+    rx_ready.recv().ok();
     Some(Running { mask, run_loop, thread })
 }
 
@@ -137,7 +128,7 @@ fn run(mask: u64, found: Sender<Option<RunLoop>>) {
         // kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault.
         let port = CGEventTapCreate(1, 0, 0, mask, callback, std::ptr::null_mut());
         if port.is_null() {
-            let _ = found.send(None);
+            found.send(None).ok();
             return;
         }
         let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
@@ -148,7 +139,7 @@ fn run(mask: u64, found: Sender<Option<RunLoop>>) {
         CFRunLoopAddTimer(run_loop, timer, kCFRunLoopCommonModes);
         PORT.store(port, Ordering::Release);
         CGEventTapEnable(port, true);
-        let _ = found.send(Some(RunLoop(run_loop)));
+        found.send(Some(RunLoop(run_loop))).ok();
         CFRunLoopRun();
         PORT.store(std::ptr::null_mut(), Ordering::Release);
         CGEventTapEnable(port, false);
@@ -161,8 +152,8 @@ fn run(mask: u64, found: Sender<Option<RunLoop>>) {
 }
 
 extern "C" fn ready(_timer: *mut c_void, _info: *mut c_void) {
-    if let Some(tx) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        let _ = tx.send(());
+    if let Some(tx) = crate::sys::locked(&READY).take() {
+        tx.send(()).ok();
     }
 }
 
@@ -184,6 +175,5 @@ extern "C" fn callback(_proxy: *mut c_void, kind: u32, event: *mut c_void, _user
         super::super_key::swallowed(kind, event);
         return std::ptr::null_mut();
     }
-    let keep = super::super_key::on_event(kind, event) && super::middle_click::on_event(kind, event) && super::dock_click::on_event(kind, event) && super::focus::on_event(kind, event) && super::finder_keys::on_event(kind, event);
-    if keep { event } else { std::ptr::null_mut() }
+    if super::WATCHERS.iter().all(|w| (w.on_event)(kind, event)) { event } else { std::ptr::null_mut() }
 }

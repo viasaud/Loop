@@ -40,7 +40,7 @@ pub fn set(on: bool) {
         let mut id = 0u32;
         // SAFETY: NSString is toll-free bridged to CFString, and both strings outlive the call,
         // which copies them; `id` is a valid out-pointer for the assertion's id.
-        let status = unsafe { IOPMAssertionCreateWithName((&raw const *kind).cast(), LEVEL_ON, (&raw const *name).cast(), &mut id) };
+        let status = unsafe { IOPMAssertionCreateWithName((&raw const *kind).cast(), LEVEL_ON, (&raw const *name).cast(), &raw mut id) };
         if status == 0 {
             ASSERTION.with(|a| a.set(id));
         }

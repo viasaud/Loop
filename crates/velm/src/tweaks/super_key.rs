@@ -6,6 +6,8 @@
 //! clicked while it is held. A crash can't leave the remap behind for good: the applied key is
 //! recorded in the defaults, and the next launch takes it away unless the tweak still wants it.
 
+use super::cg::{CFArrayGetCount, CFArrayGetValueAtIndex, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
+use crate::sys::CFRelease;
 use super::keymap;
 use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweaks};
 use super::tap::{
@@ -14,8 +16,8 @@ use super::tap::{
 };
 use crate::settings::{get_string, set_string};
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 pub const MASK: u64 = bit(KEY_DOWN)
     | bit(KEY_UP)
@@ -136,11 +138,7 @@ impl Machine {
 static MACHINE: Machine = Machine::new();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static FLAGS: AtomicU64 = AtomicU64::new(0);
-static TAP: AtomicU8 = AtomicU8::new(0);
-
-fn tap_code(t: SuperTap) -> u8 {
-    SuperTap::ALL.iter().position(|&a| a == t).unwrap_or(0) as u8
-}
+static TAP: Mutex<SuperTap> = Mutex::new(SuperTap::Nothing);
 
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if !ACTIVE.load(Ordering::Relaxed) {
@@ -194,7 +192,7 @@ pub fn on_event(kind: u32, event: *mut c_void) -> bool {
         }
         Verdict::SuperUp { tap } => {
             post_flags(0);
-            let action = SuperTap::ALL[usize::from(TAP.load(Ordering::Relaxed)).min(SuperTap::ALL.len() - 1)];
+            let action = *crate::sys::locked(&TAP);
             if tap && action != SuperTap::Nothing {
                 dispatch2::DispatchQueue::main().exec_async(move || perform(action));
             }
@@ -239,28 +237,12 @@ unsafe extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventCreate(source: *const c_void) -> *mut c_void;
-    fn CGEventCreateKeyboardEvent(source: *mut c_void, keycode: u16, down: bool) -> *mut c_void;
-    fn CGEventSetType(event: *mut c_void, kind: u32);
-    fn CGEventGetFlags(event: *mut c_void) -> u64;
-    fn CGEventSetFlags(event: *mut c_void, flags: u64);
-    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
-    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
-    fn CGEventPost(tap: u32, event: *mut c_void);
-}
-
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFBooleanTrue: *const c_void;
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
     fn CFDictionaryCreate(allocator: *const c_void, keys: *const *const c_void, values: *const *const c_void, count: isize, key_callbacks: *const u8, value_callbacks: *const u8) -> *const c_void;
-    fn CFArrayGetCount(array: *const c_void) -> isize;
-    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
-    fn CFEqual(a: *const c_void, b: *const c_void) -> bool;
-    fn CFRelease(object: *const c_void);
 }
 
 /// Posts one event of Velm's own, marked so the tap lets it by. `event` is released.
@@ -334,10 +316,10 @@ fn toggle_caps_lock() {
         }
         let mut connect = 0;
         // kIOHIDParamConnectType.
-        if IOServiceOpen(service, mach_task_self_, 1, &mut connect) == 0 {
+        if IOServiceOpen(service, mach_task_self_, 1, &raw mut connect) == 0 {
             let mut on = false;
             // kIOHIDCapsLockState.
-            if IOHIDGetModifierLockState(connect, 1, &mut on) == 0 {
+            if IOHIDGetModifierLockState(connect, 1, &raw mut on) == 0 {
                 IOHIDSetModifierLockState(connect, 1, !on);
             }
             IOServiceClose(connect);
@@ -372,10 +354,10 @@ fn next_input_source() {
         if !list.is_null() && !current.is_null() {
             let count = CFArrayGetCount(list);
             let id = TISGetInputSourceProperty(current, kTISPropertyInputSourceID);
-            let at = (0..count).position(|i| CFEqual(TISGetInputSourceProperty(CFArrayGetValueAtIndex(list, i), kTISPropertyInputSourceID), id));
+            let at = (0..count).find(|&i| CFEqual(TISGetInputSourceProperty(CFArrayGetValueAtIndex(list, i), kTISPropertyInputSourceID), id));
             if count > 1 {
-                let next = at.map_or(0, |i| (i + 1) % count as usize);
-                TISSelectInputSource(CFArrayGetValueAtIndex(list, next as isize));
+                let next = at.map_or(0, |i| (i + 1) % count);
+                TISSelectInputSource(CFArrayGetValueAtIndex(list, next));
             }
         }
         for object in [filter, list, current] {
@@ -386,13 +368,9 @@ fn next_input_source() {
     }
 }
 
-/// The key whose F18 mapping is installed, as far as this run knows; `None` before the first
-/// `set`, which reads it from the defaults.
-static APPLIED: Mutex<Option<Option<SuperSource>>> = Mutex::new(None);
-
-fn recorded() -> Option<SuperSource> {
-    get_string(APPLIED_KEY).and_then(|v| SuperSource::parse(&v))
-}
+/// The key whose F18 mapping is installed, as far as this run knows: what the defaults record
+/// until the first `set`.
+static APPLIED: LazyLock<Mutex<Option<SuperSource>>> = LazyLock::new(|| Mutex::new(get_string(APPLIED_KEY).and_then(|v| SuperSource::parse(&v))));
 
 fn record(source: Option<SuperSource>) {
     set_string(APPLIED_KEY, source.map_or("", SuperSource::raw));
@@ -402,53 +380,40 @@ fn record(source: Option<SuperSource>) {
 /// and a different key replaces the old one. The record is written before a mapping is made and
 /// cleared after one is removed, so a crash in between leaves a record the next launch acts on.
 pub fn set(t: &Tweaks, trusted: bool) {
-    let active = t.super_key && trusted;
     FLAGS.store(modifier_flags(t.super_modifiers), Ordering::Relaxed);
-    TAP.store(tap_code(t.super_tap), Ordering::Relaxed);
-    let wanted = active.then_some(t.super_source);
-    let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-    let current = *applied.get_or_insert_with(recorded);
-    if current != wanted {
-        let mut now = None;
-        let mut removed = true;
-        if let Some(old) = current {
-            removed = keymap::remove(usage(old));
-            if removed {
-                record(None);
-            } else {
-                // Still mapped: keep the record and the old key as what is applied.
-                now = Some(old);
-            }
+    *crate::sys::locked(&TAP) = t.super_tap;
+    let wanted = (t.super_key && trusted).then_some(t.super_source);
+    let mut applied = crate::sys::locked(&APPLIED);
+    if *applied != wanted {
+        // A mapping that can't be removed stays recorded and applied.
+        if let Some(old) = *applied
+            && keymap::remove(usage(old))
+        {
+            record(None);
+            *applied = None;
         }
-        if let Some(new) = wanted.filter(|_| removed) {
+        if applied.is_none()
+            && let Some(new) = wanted
+        {
             record(Some(new));
             if keymap::apply(usage(new)) {
-                now = Some(new);
+                *applied = Some(new);
             } else {
                 record(None);
             }
         }
-        *applied = Some(now);
     }
     // Events are acted on only while the remap is really in place.
-    let on = applied.flatten().is_some();
-    ACTIVE.store(on, Ordering::Relaxed);
-    if !on {
+    ACTIVE.store(applied.is_some(), Ordering::Relaxed);
+    if applied.is_none() {
         MACHINE.reset();
     }
 }
 
-/// Takes the remap away, as Velm quits.
-pub fn shutdown() {
+/// Stops acting on keys whether or not the remap could be removed, as Velm quits.
+pub fn deactivate() {
     ACTIVE.store(false, Ordering::Relaxed);
     MACHINE.reset();
-    let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(old) = *applied.get_or_insert_with(recorded)
-        && keymap::remove(usage(old))
-    {
-        record(None);
-        *applied = Some(None);
-    }
 }
 
 #[cfg(test)]

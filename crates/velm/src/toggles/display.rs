@@ -1,4 +1,4 @@
-//! Night Shift and True Tone, through CoreBrightness's clients, the framework System Settings'
+//! Night Shift and True Tone, through `CoreBrightness`'s clients, the framework System Settings'
 //! Displays pane uses. They are private: a Mac without a client (or, for True Tone, without the
 //! hardware) gets `None` from `available` and the toggle is left out of the page and the menu.
 //!
@@ -6,7 +6,7 @@
 //! them: a method whose declared types differ from what objc2 would check can't trip its
 //! debug-build verification.
 
-use super::private_symbol;
+use crate::sys::private_symbol;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{msg_send, sel};
@@ -67,7 +67,7 @@ fn set_flag(client: &AnyObject, selector: Sel, on: bool) {
 }
 
 pub mod night_shift {
-    use super::*;
+    use super::{sel, set_flag, AnyObject, BlueLightStatus, GetStatus, Retained, NIGHT_SHIFT};
 
     fn client() -> Option<Retained<AnyObject>> {
         super::client(&NIGHT_SHIFT, c"CBBlueLightClient")
@@ -82,7 +82,7 @@ pub mod night_shift {
         let mut status = BlueLightStatus::default();
         // SAFETY: `getBlueLightStatus:` takes a pointer to a `CBBlueLightStatus`, which
         // `BlueLightStatus` matches in layout, and returns BOOL.
-        let ok = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(), GetStatus>(objc2::ffi::objc_msgSend)(&*client, sel!(getBlueLightStatus:), &mut status) != 0 };
+        let ok = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(), GetStatus>(objc2::ffi::objc_msgSend)(&raw const *client, sel!(getBlueLightStatus:), &raw mut status) != 0 };
         ok && status.enabled != 0
     }
 
@@ -94,7 +94,7 @@ pub mod night_shift {
 }
 
 pub mod true_tone {
-    use super::*;
+    use super::{flag, set_flag, sel, AnyObject, Retained, TRUE_TONE};
 
     fn client() -> Option<Retained<AnyObject>> {
         super::client(&TRUE_TONE, c"CBTrueToneClient").filter(|c| flag(c, sel!(supported)))

@@ -9,6 +9,8 @@
 //! The release of a swallowed key is swallowed too, and a key held down repeats only when it was
 //! passed on, so nothing is left pressed and nothing opens twice.
 
+use super::cg::{CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
+use crate::sys::CFRelease;
 use super::ax::{self, Element};
 use super::settings::Tweaks;
 use super::tap::{bit, KEY_DOWN, KEY_UP};
@@ -107,12 +109,12 @@ struct Pending {
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending { phase: Phase::Idle, keycode: 0, flags: 0, act: Act::Open, released: false });
 static MODES: AtomicU8 = AtomicU8::new(0);
-/// The last app seen in front and whether it is Finder, so the tap asks AppKit once per switch.
+/// The last app seen in front and whether it is Finder, so the tap asks `AppKit` once per switch.
 static SEEN_PID: AtomicI32 = AtomicI32::new(0);
 static SEEN_FINDER: AtomicBool = AtomicBool::new(false);
 
 fn pending() -> std::sync::MutexGuard<'static, Pending> {
-    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+    crate::sys::locked(&PENDING)
 }
 
 /// Main thread only.
@@ -129,12 +131,6 @@ pub fn set(t: &Tweaks, trusted: bool) {
     if modes == 0 {
         pending().phase = Phase::Idle;
     }
-}
-
-pub fn shutdown() {
-    MODES.store(0, Relaxed);
-    ax::track_front(WATCHER, false);
-    pending().phase = Phase::Idle;
 }
 
 fn front_is_finder() -> bool {
@@ -273,22 +269,6 @@ fn post(keycode: i64, flags: u64, down: bool) {
 }
 
 const PRIVATE_SOURCE: i32 = -1;
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventSourceCreate(state: i32) -> *mut c_void;
-    fn CGEventCreateKeyboardEvent(source: *mut c_void, keycode: u16, down: bool) -> *mut c_void;
-    fn CGEventGetFlags(event: *mut c_void) -> u64;
-    fn CGEventSetFlags(event: *mut c_void, flags: u64);
-    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
-    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
-    fn CGEventPost(tap: u32, event: *mut c_void);
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRelease(object: *const c_void);
-}
 
 #[cfg(test)]
 mod tests {

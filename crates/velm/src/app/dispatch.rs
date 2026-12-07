@@ -1,11 +1,12 @@
 //! Getting work to the app: the one `App` lives in a main-thread slot, and everything else,
-//! from AppKit callbacks to background jobs, reaches it through here.
+//! from `AppKit` callbacks to background jobs, reaches it through here.
 //!
-//! The slot can be busy, when AppKit calls back into Velm while the app is already in use
+//! The slot can be busy, when `AppKit` calls back into Velm while the app is already in use
 //! (drawing during a resize, a nested event loop). `with` then gives up, and `post`ed work is
 //! put back and tried again shortly, so nothing borrows the app twice.
 
 use super::App;
+use objc2_foundation::MainThreadMarker;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -15,12 +16,18 @@ thread_local! {
     static FREE: RefCell<VecDeque<Box<dyn FnOnce()>>> = RefCell::new(VecDeque::new());
 }
 
+/// The main-thread marker, for code that only ever runs there (`AppKit` callbacks and what the
+/// app posts to itself).
+pub fn mtm() -> MainThreadMarker {
+    MainThreadMarker::new().unwrap_or_else(|| panic!("main thread only"))
+}
+
 /// Puts the app in its slot, once, at launch.
 pub(super) fn install(app: App) {
     APP.with(|cell| *cell.borrow_mut() = Some(app));
 }
 
-/// Runs `f` with the app, unless it is already in use (a re-entrant call from AppKit), in which
+/// Runs `f` with the app, unless it is already in use (a re-entrant call from `AppKit`), in which
 /// case `f` is dropped and None returned.
 pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
@@ -64,17 +71,14 @@ pub fn job_then<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, th
 /// Runs what `post` queued, in order, until the queue is empty or the app is busy.
 fn drain() {
     while let Some(job) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
-        let busy = APP.with(|cell| match cell.try_borrow_mut() {
-            Ok(mut guard) => {
-                if let Some(app) = guard.as_mut() {
-                    job(app);
-                }
-                false
+        let busy = APP.with(|cell| if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(app) = guard.as_mut() {
+                job(app);
             }
-            Err(_) => {
-                QUEUE.with(|q| q.borrow_mut().push_front(job));
-                true
-            }
+            false
+        } else {
+            QUEUE.with(|q| q.borrow_mut().push_front(job));
+            true
         });
         if busy {
             dispatch_after(0.03, drain);
@@ -97,5 +101,5 @@ pub fn run_free(f: impl FnOnce() + 'static) {
 /// Runs `f` on the main queue after `seconds`.
 pub fn dispatch_after(seconds: f64, f: impl FnOnce() + Send + 'static) {
     let when = dispatch2::DispatchTime::try_from(std::time::Duration::from_secs_f64(seconds.max(0.0))).unwrap_or(dispatch2::DispatchTime::NOW);
-    let _ = dispatch2::DispatchQueue::main().after(when, f);
+    dispatch2::DispatchQueue::main().after(when, f).ok();
 }

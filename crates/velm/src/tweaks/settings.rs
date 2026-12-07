@@ -1,34 +1,6 @@
 //! What the Tweaks page chooses, kept in the user defaults beside the other preferences.
 
-use crate::settings::{get_bool, get_i64, get_string, set_bool, set_i64, set_string};
-
-/// A choice among a few named values: its name in the defaults, and its label in Settings.
-macro_rules! choices {
-    ($(#[$m:meta])* $name:ident { $($v:ident => ($raw:literal, $label:literal)),+ $(,)? }) => {
-        $(#[$m])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum $name {
-            $($v),+
-        }
-
-        impl $name {
-            pub const ALL: [$name; [$($name::$v),+].len()] = [$($name::$v),+];
-            pub fn raw(self) -> &'static str {
-                match self {
-                    $($name::$v => $raw),+
-                }
-            }
-            pub fn parse(s: &str) -> Option<$name> {
-                Self::ALL.into_iter().find(|v| v.raw() == s)
-            }
-            pub fn label(self) -> &'static str {
-                match self {
-                    $($name::$v => $label),+
-                }
-            }
-        }
-    };
-}
+use crate::settings::{choices, get_bool, get_i64, get_string, set_bool, set_i64, set_string};
 
 choices! {
     /// The key that becomes the super key.
@@ -93,27 +65,50 @@ pub struct Tweaks {
 }
 
 impl Tweaks {
+    /// Every tweak off.
+    pub const OFF: Tweaks = Tweaks {
+        dock_minimize: false,
+        focus_follows_mouse: false,
+        focus_delay_ms: 250,
+        focus_wait_for_stop: true,
+        middle_click: false,
+        super_key: false,
+        super_source: SuperSource::CapsLock,
+        super_modifiers: SuperModifiers::Hyper,
+        super_tap: SuperTap::Nothing,
+        paste_plain: false,
+        url_cleaner: false,
+        dmg_installer: false,
+        dmg_trash_download: true,
+        volume_limit: false,
+        volume_max: 50,
+        finder_delete_trashes: false,
+        finder_return_opens: false,
+        finder_column_widths: false,
+    };
+
     pub fn load() -> Tweaks {
+        let d = Tweaks::OFF;
         Tweaks {
             // Stored as the choice it once was among several; only "minimize" is kept.
             dock_minimize: get_string("tweakDockClick").as_deref() == Some("minimize"),
-            focus_follows_mouse: get_bool("tweakFocusFollowsMouse", false),
-            focus_delay_ms: Some(get_i64("tweakFocusDelay", 250)).filter(|d| FOCUS_DELAYS.contains(d)).unwrap_or(250),
-            focus_wait_for_stop: get_bool("tweakFocusWaitForStop", true),
-            middle_click: get_bool("tweakMiddleClick", false),
-            super_key: get_bool("tweakSuperKey", false),
-            super_source: get_string("tweakSuperSource").and_then(|v| SuperSource::parse(&v)).unwrap_or(SuperSource::CapsLock),
-            super_modifiers: get_string("tweakSuperModifiers").and_then(|v| SuperModifiers::parse(&v)).unwrap_or(SuperModifiers::Hyper),
-            super_tap: get_string("tweakSuperTap").and_then(|v| SuperTap::parse(&v)).unwrap_or(SuperTap::Nothing),
-            paste_plain: get_bool("tweakPastePlain", false),
-            url_cleaner: get_bool("tweakURLCleaner", false),
-            dmg_installer: get_bool("tweakDiskImageInstaller", false),
-            dmg_trash_download: get_bool("tweakDiskImageTrash", true),
-            volume_limit: get_bool("tweakVolumeLimit", false),
-            volume_max: get_i64("tweakVolumeMax", 50).clamp(VOLUME_MIN, 100) / VOLUME_STEP * VOLUME_STEP,
-            finder_delete_trashes: get_bool("tweakFinderDelete", false),
-            finder_return_opens: get_bool("tweakFinderReturn", false),
-            finder_column_widths: get_bool("tweakFinderColumns", false),
+            focus_follows_mouse: get_bool("tweakFocusFollowsMouse", d.focus_follows_mouse),
+            focus_delay_ms: Some(get_i64("tweakFocusDelay", d.focus_delay_ms)).filter(|ms| FOCUS_DELAYS.contains(ms)).unwrap_or(d.focus_delay_ms),
+            focus_wait_for_stop: get_bool("tweakFocusWaitForStop", d.focus_wait_for_stop),
+            middle_click: get_bool("tweakMiddleClick", d.middle_click),
+            super_key: get_bool("tweakSuperKey", d.super_key),
+            super_source: get_string("tweakSuperSource").and_then(|v| SuperSource::parse(&v)).unwrap_or(d.super_source),
+            super_modifiers: get_string("tweakSuperModifiers").and_then(|v| SuperModifiers::parse(&v)).unwrap_or(d.super_modifiers),
+            super_tap: get_string("tweakSuperTap").and_then(|v| SuperTap::parse(&v)).unwrap_or(d.super_tap),
+            paste_plain: get_bool("tweakPastePlain", d.paste_plain),
+            url_cleaner: get_bool("tweakURLCleaner", d.url_cleaner),
+            dmg_installer: get_bool("tweakDiskImageInstaller", d.dmg_installer),
+            dmg_trash_download: get_bool("tweakDiskImageTrash", d.dmg_trash_download),
+            volume_limit: get_bool("tweakVolumeLimit", d.volume_limit),
+            volume_max: get_i64("tweakVolumeMax", d.volume_max).clamp(VOLUME_MIN, 100) / VOLUME_STEP * VOLUME_STEP,
+            finder_delete_trashes: get_bool("tweakFinderDelete", d.finder_delete_trashes),
+            finder_return_opens: get_bool("tweakFinderReturn", d.finder_return_opens),
+            finder_column_widths: get_bool("tweakFinderColumns", d.finder_column_widths),
         }
     }
 

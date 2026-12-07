@@ -9,7 +9,7 @@
 //! Usage: cargo run --bin make-icon      (needs Xcode 26 or later)
 
 // A tool run by hand that drives Xcode's own tools to the end, so it runs them itself.
-#![allow(clippy::disallowed_methods)]
+#![allow(clippy::disallowed_methods, reason = "a build tool that runs its own child processes")]
 
 use objc2::AnyThread;
 use objc2_app_kit::{NSAffineTransformNSAppKitAdditions, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSShadow};
@@ -142,6 +142,6 @@ fn main() {
     if !status.success() {
         fail(&format!("iconutil failed with status {status}"));
     }
-    let _ = std::fs::remove_dir_all(&output);
+    std::fs::remove_dir_all(&output).ok();
     println!("Wrote Resources/Assets.car, Resources/AppIcon.icns and Docs/icon.png");
 }

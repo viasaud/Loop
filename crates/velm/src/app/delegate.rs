@@ -1,4 +1,4 @@
-//! The Objective-C delegate AppKit calls back: the application's, the window's, the menus' and
+//! The Objective-C delegate `AppKit` calls back: the application's, the window's, the menus' and
 //! the search fields'. Each callback hands its work to the app, mostly with `post`, and keeps
 //! nothing of its own. Also launch: one copy at a time, then the app is built.
 
@@ -84,7 +84,7 @@ define_class!(
         /// Off to another app: an open menu closes, as AppKit's own do.
         #[unsafe(method(applicationDidResignActive:))]
         fn did_resign_active(&self, _n: &NSNotification) {
-            post(|app| app.close_overlay());
+            post(super::App::close_overlay);
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
@@ -100,7 +100,7 @@ define_class!(
 
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _a: &NSApplication, urls: &NSArray<NSURL>) {
-            for url in urls.iter() {
+            for url in urls {
                 if let Some(s) = url.absoluteString() {
                     let s = s.to_string();
                     post(move |app| app.open_link(&s, 0));
@@ -150,7 +150,7 @@ define_class!(
                     with(|app| (app.store.has_data && !app.store.is_available(page), app.store.page == page && app.store.window_visible))
                         .unwrap_or((false, false));
                 item.setHidden(hidden);
-                item.setState(if on { 1 } else { 0 });
+                item.setState(isize::from(on));
             }
             true
         }
@@ -214,7 +214,7 @@ define_class!(
         #[unsafe(method(showAbout:))]
         fn show_about(&self, _sender: Option<&AnyObject>) {
             let ns_app = NSApplication::sharedApplication(self.mtm());
-            #[allow(deprecated)]
+            #[allow(deprecated, reason = "the replacement `activate` is only polite, and Velm must come forward")]
             ns_app.activateIgnoringOtherApps(true);
             ns_app.orderFrontStandardAboutPanel(None);
         }
@@ -262,12 +262,12 @@ define_class!(
         /// A search field took or gave up the keyboard: its input's focus ring follows.
         #[unsafe(method(controlTextDidBeginEditing:))]
         fn text_began(&self, _n: &NSNotification) {
-            post(|app| app.refresh());
+            post(super::App::refresh);
         }
 
         #[unsafe(method(controlTextDidEndEditing:))]
         fn text_ended(&self, _n: &NSNotification) {
-            post(|app| app.refresh());
+            post(super::App::refresh);
         }
 
         #[unsafe(method(searchChanged:))]
@@ -294,7 +294,7 @@ impl Delegate {
 
 /// Starts the app's run loop. Never returns.
 pub fn run() {
-    let mtm = MainThreadMarker::new().expect("main thread");
+    let mtm = super::mtm();
     let ns_app = NSApplication::sharedApplication(mtm);
     let delegate = Delegate::new(mtm);
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -329,12 +329,12 @@ fn single_instance() {
     std::process::exit(0);
 }
 
-/// Builds the app once AppKit has finished launching: the store, the menus, the menu bar item,
+/// Builds the app once `AppKit` has finished launching: the store, the menus, the menu bar item,
 /// and the window unless asked to start quietly.
 fn launched() {
     crate::perf::mark("AppKit finished launching");
     crate::perf::watch_main();
-    let mtm = MainThreadMarker::new().unwrap();
+    let mtm = super::mtm();
     let settings = Settings::load();
     let ns_app = NSApplication::sharedApplication(mtm);
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -342,7 +342,7 @@ fn launched() {
         mtm,
         store: Store::new(settings),
         views: ViewState::default(),
-        sidebar_tweens: Default::default(),
+        sidebar_tweens: crate::ui::motion::Tweens::default(),
         surfaces: HashMap::new(),
         window: None,
         status_item: None,
@@ -350,7 +350,7 @@ fn launched() {
         status_drawn: None,
         last_page: None,
         page_state: crate::pages::PageState::default(),
-        overlay: Default::default(),
+        overlay: super::overlay::Overlay::default(),
     });
     // The menu bar item is light or dark as the menu bar is: told when macOS changes.
     with_delegate(|d| unsafe {

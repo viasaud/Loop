@@ -74,7 +74,7 @@ impl ToggleSettings {
             return;
         }
         self.order.retain(|o| *o != t);
-        let at = self.order.iter().position(|o| *o == target).map_or(self.order.len(), |i| i + after as usize);
+        let at = self.order.iter().position(|o| *o == target).map_or(self.order.len(), |i| i + usize::from(after));
         self.order.insert(at, t);
     }
 }
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
 
     fn names(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
+        v.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]

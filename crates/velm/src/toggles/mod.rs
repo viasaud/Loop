@@ -46,199 +46,135 @@ thread_local! {
     static STATES: std::cell::RefCell<std::collections::HashMap<Toggle, (std::time::Instant, bool)>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+/// What running a toggle does.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Done once.
+    Action(fn()),
+    /// Goes to its other state. A `slow` one (Dark Mode, Night Shift, True Tone) reports the change
+    /// late, so the page shows the expected state until the Mac says it; any other shows what the
+    /// Mac says. `available` is false on a Mac that lacks it, which leaves it out of page and menu.
+    Switch { get: fn() -> bool, set: fn(bool), slow: bool, available: fn() -> bool },
+}
+
+/// Everything about one toggle.
+struct Spec {
+    /// The name saved in the preferences.
+    raw: &'static str,
+    /// Its name, on the page and in the menu.
+    title: &'static str,
+    /// What it does, said on hover, for those whose name doesn't already say it all.
+    about: Option<&'static str>,
+    /// Its icon, by the SF Symbol name it stands in for (`ui::icons`; each has a Hugeicon).
+    symbol: &'static str,
+    kind: Kind,
+}
+
+const fn spec(raw: &'static str, title: &'static str, about: Option<&'static str>, symbol: &'static str, kind: Kind) -> Spec {
+    Spec { raw, title, about, symbol, kind }
+}
+
+const fn switch(get: fn() -> bool, set: fn(bool)) -> Kind {
+    Kind::Switch { get, set, slow: false, available: || true }
+}
+
+const fn slow(get: fn() -> bool, set: fn(bool), available: fn() -> bool) -> Kind {
+    Kind::Switch { get, set, slow: true, available }
+}
+
 impl Toggle {
     /// Every toggle, in the default order: the actions, then the switches.
     pub const ALL: [Toggle; 17] = [
-        Toggle::EmptyTrash,
-        Toggle::QuitAllApps,
-        Toggle::EjectDisks,
-        Toggle::LockScreen,
-        Toggle::CleaningMode,
-        Toggle::ClearNotifications,
-        Toggle::CaptureText,
-        Toggle::PickColor,
-        Toggle::ScanQrCode,
-        Toggle::DarkMode,
-        Toggle::MicMute,
-        Toggle::HiddenFiles,
-        Toggle::DesktopIcons,
-        Toggle::KeepAwake,
-        Toggle::CatMode,
-        Toggle::NightShift,
-        Toggle::TrueTone,
+        Toggle::EmptyTrash, Toggle::QuitAllApps, Toggle::EjectDisks, Toggle::LockScreen, Toggle::CleaningMode, Toggle::ClearNotifications, Toggle::CaptureText, Toggle::PickColor,
+        Toggle::ScanQrCode, Toggle::DarkMode, Toggle::MicMute, Toggle::HiddenFiles, Toggle::DesktopIcons, Toggle::KeepAwake, Toggle::CatMode, Toggle::NightShift, Toggle::TrueTone,
     ];
 
-    /// The name saved in the preferences.
-    pub fn raw(self) -> &'static str {
+    const fn spec(self) -> Spec {
         match self {
-            Toggle::DarkMode => "darkMode",
-            Toggle::MicMute => "micMute",
-            Toggle::EmptyTrash => "emptyTrash",
-            Toggle::QuitAllApps => "quitAllApps",
-            Toggle::EjectDisks => "ejectDisks",
-            Toggle::HiddenFiles => "hiddenFiles",
-            Toggle::DesktopIcons => "desktopIcons",
-            Toggle::LockScreen => "lockScreen",
-            Toggle::KeepAwake => "keepAwake",
-            Toggle::CleaningMode => "cleaningMode",
-            Toggle::ClearNotifications => "clearNotifications",
-            Toggle::CaptureText => "captureText",
-            Toggle::PickColor => "pickColor",
-            Toggle::ScanQrCode => "scanQrCode",
-            Toggle::CatMode => "catMode",
-            Toggle::NightShift => "nightShift",
-            Toggle::TrueTone => "trueTone",
+            Toggle::DarkMode => spec("darkMode", "Dark Mode", None, "moon", slow(dark::is_dark, dark::set, || true)),
+            Toggle::MicMute => spec("micMute", "Mute Microphone", None, "mic.slash", switch(mic::is_muted, mic::set_muted)),
+            Toggle::EmptyTrash => spec("emptyTrash", "Empty Trash", None, "trash", Kind::Action(trash::empty)),
+            Toggle::QuitAllApps => spec("quitAllApps", "Quit All Apps", Some("Ask every open app to quit, except Velm and Finder"), "xmark.circle", Kind::Action(quit::quit_all)),
+            Toggle::EjectDisks => spec("ejectDisks", "Eject All Disks", Some("Eject every external disk and disk image"), "eject", Kind::Action(eject::eject_all)),
+            Toggle::HiddenFiles => spec("hiddenFiles", "Show Hidden Files", None, "eye", switch(finder::hidden_files, finder::set_hidden_files)),
+            Toggle::DesktopIcons => spec("desktopIcons", "Hide Desktop Icons", Some("Hide the Desktop's icons; the files stay put"), "eye.slash", switch(finder::desktop_icons_hidden, finder::set_desktop_icons_hidden)),
+            Toggle::LockScreen => spec("lockScreen", "Lock Screen", None, "lock", Kind::Action(lock::lock)),
+            Toggle::KeepAwake => spec("keepAwake", "Keep Awake", Some("Keep the Mac and its display from going to sleep"), "cup.and.saucer", switch(awake::is_on, awake::set)),
+            Toggle::CleaningMode => spec("cleaningMode", "Cleaning Mode", Some("Turn the keyboard and scrolling off while you wipe them"), "keyboard", Kind::Action(cleaning::start)),
+            Toggle::ClearNotifications => spec("clearNotifications", "Clear Notifications", None, "bell.slash", Kind::Action(notifications::clear)),
+            Toggle::CaptureText => spec("captureText", "Capture Text", Some("Drag over any text on the screen to copy it"), "text.viewfinder", Kind::Action(capture::text)),
+            Toggle::PickColor => spec("pickColor", "Pick Color", Some("Pick a color anywhere on the screen and copy its hex value"), "eyedropper", Kind::Action(color::pick)),
+            Toggle::ScanQrCode => spec("scanQrCode", "Scan QR Code", Some("Drag over a QR code on the screen to copy what it holds"), "qrcode", Kind::Action(capture::qr_code)),
+            Toggle::CatMode => spec("catMode", "Cat Mode", Some("Ignore the keyboard while a cat walks on it"), "pawprint", switch(cat::is_on, cat::set)),
+            Toggle::NightShift => spec("nightShift", "Night Shift", None, "sunset", slow(display::night_shift::is_on, display::night_shift::set, display::night_shift::available)),
+            Toggle::TrueTone => spec("trueTone", "True Tone", None, "sun.max", slow(display::true_tone::is_on, display::true_tone::set, display::true_tone::available)),
         }
+    }
+
+    pub fn raw(self) -> &'static str {
+        self.spec().raw
     }
 
     pub fn parse(s: &str) -> Option<Toggle> {
         Self::ALL.into_iter().find(|t| t.raw() == s)
     }
 
-    /// Its name, on the page and in the menu.
     pub fn title(self) -> &'static str {
-        match self {
-            Toggle::DarkMode => "Dark Mode",
-            Toggle::MicMute => "Mute Microphone",
-            Toggle::EmptyTrash => "Empty Trash",
-            Toggle::QuitAllApps => "Quit All Apps",
-            Toggle::EjectDisks => "Eject All Disks",
-            Toggle::HiddenFiles => "Show Hidden Files",
-            Toggle::DesktopIcons => "Hide Desktop Icons",
-            Toggle::LockScreen => "Lock Screen",
-            Toggle::KeepAwake => "Keep Awake",
-            Toggle::CleaningMode => "Cleaning Mode",
-            Toggle::ClearNotifications => "Clear Notifications",
-            Toggle::CaptureText => "Capture Text",
-            Toggle::PickColor => "Pick Color",
-            Toggle::ScanQrCode => "Scan QR Code",
-            Toggle::CatMode => "Cat Mode",
-            Toggle::NightShift => "Night Shift",
-            Toggle::TrueTone => "True Tone",
-        }
+        self.spec().title
     }
 
-    /// What it does, said on hover, for those whose name doesn't already say it all.
     pub fn description(self) -> Option<&'static str> {
-        match self {
-            Toggle::QuitAllApps => Some("Ask every open app to quit, except Velm and Finder"),
-            Toggle::EjectDisks => Some("Eject every external disk and disk image"),
-            Toggle::DesktopIcons => Some("Hide the Desktop's icons; the files stay put"),
-            Toggle::KeepAwake => Some("Keep the Mac and its display from going to sleep"),
-            Toggle::CleaningMode => Some("Turn the keyboard and scrolling off while you wipe them"),
-            Toggle::CaptureText => Some("Drag over any text on the screen to copy it"),
-            Toggle::PickColor => Some("Pick a color anywhere on the screen and copy its hex value"),
-            Toggle::ScanQrCode => Some("Drag over a QR code on the screen to copy what it holds"),
-            Toggle::CatMode => Some("Ignore the keyboard while a cat walks on it"),
-            _ => None,
-        }
+        self.spec().about
     }
 
-    /// Its icon, by the SF Symbol name it stands in for (`ui::icons`; each has a Hugeicon).
     pub fn symbol(self) -> &'static str {
-        match self {
-            Toggle::DarkMode => "moon",
-            Toggle::MicMute => "mic.slash",
-            Toggle::EmptyTrash => "trash",
-            Toggle::QuitAllApps => "xmark.circle",
-            Toggle::EjectDisks => "eject",
-            Toggle::HiddenFiles => "eye",
-            Toggle::DesktopIcons => "eye.slash",
-            Toggle::LockScreen => "lock",
-            Toggle::KeepAwake => "cup.and.saucer",
-            Toggle::CleaningMode => "keyboard",
-            Toggle::ClearNotifications => "bell.slash",
-            Toggle::CaptureText => "text.viewfinder",
-            Toggle::PickColor => "eyedropper",
-            Toggle::ScanQrCode => "qrcode",
-            Toggle::CatMode => "pawprint",
-            Toggle::NightShift => "sunset",
-            Toggle::TrueTone => "sun.max",
-        }
+        self.spec().symbol
     }
 
     /// Whether it has a state to show, on or off, rather than being done once.
     pub fn is_switch(self) -> bool {
-        matches!(self, Toggle::DarkMode | Toggle::MicMute | Toggle::HiddenFiles | Toggle::DesktopIcons | Toggle::KeepAwake | Toggle::CatMode | Toggle::NightShift | Toggle::TrueTone)
+        matches!(self.spec().kind, Kind::Switch { .. })
     }
 
-    /// Whether this Mac can do it: Night Shift and True Tone are left out where it lacks them.
+    /// Whether this Mac can do it.
     pub fn is_available(self) -> bool {
-        match self {
-            Toggle::NightShift => display::night_shift::available(),
-            Toggle::TrueTone => display::true_tone::available(),
-            _ => true,
+        match self.spec().kind {
+            Kind::Switch { available, .. } => available(),
+            Kind::Action(_) => true,
         }
     }
 
     /// Whether a switch is on, or None for an action. Asked each time the page draws and the
-    /// menu opens, so it is read from the Mac at most once a second (asking WindowServer for
+    /// menu opens, so it is read from the Mac at most once a second (asking `WindowServer` for
     /// Dark Mode or Core Audio for the microphone takes milliseconds), and again at once after
     /// Velm runs a toggle. A change made elsewhere shows within the second. Main thread.
     pub fn state(self) -> Option<bool> {
         const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
-        if !self.is_switch() {
-            return None;
-        }
-        STATES.with(|c| {
+        let Kind::Switch { get, .. } = self.spec().kind else { return None };
+        Some(STATES.with(|c| {
             let mut c = c.borrow_mut();
-            if let Some((at, on)) = c.get(&self).copied()
-                && at.elapsed() < FRESH
-            {
-                return Some(on);
+            match c.get(&self) {
+                Some(&(at, on)) if at.elapsed() < FRESH => on,
+                _ => {
+                    let on = get();
+                    c.insert(self, (std::time::Instant::now(), on));
+                    on
+                }
             }
-            let on = self.read_state()?;
-            c.insert(self, (std::time::Instant::now(), on));
-            Some(on)
-        })
-    }
-
-    /// Whether a switch is on, asked of the Mac now.
-    fn read_state(self) -> Option<bool> {
-        match self {
-            Toggle::DarkMode => Some(dark::is_dark()),
-            Toggle::MicMute => Some(mic::is_muted()),
-            Toggle::HiddenFiles => Some(finder::hidden_files()),
-            Toggle::DesktopIcons => Some(finder::desktop_icons_hidden()),
-            Toggle::KeepAwake => Some(awake::is_on()),
-            Toggle::CatMode => Some(cat::is_on()),
-            Toggle::NightShift => Some(display::night_shift::is_on()),
-            Toggle::TrueTone => Some(display::true_tone::is_on()),
-            _ => None,
-        }
+        }))
     }
 
     /// Runs it: a switch goes to the other state. Main thread.
     pub fn run(self) {
-        let was = self.read_state();
-        match self {
-            Toggle::DarkMode => dark::set(!dark::is_dark()),
-            Toggle::MicMute => mic::set_muted(!mic::is_muted()),
-            Toggle::HiddenFiles => finder::set_hidden_files(!finder::hidden_files()),
-            Toggle::DesktopIcons => finder::set_desktop_icons_hidden(!finder::desktop_icons_hidden()),
-            Toggle::KeepAwake => awake::set(!awake::is_on()),
-            Toggle::CatMode => cat::set(!cat::is_on()),
-            Toggle::NightShift => display::night_shift::set(!display::night_shift::is_on()),
-            Toggle::TrueTone => display::true_tone::set(!display::true_tone::is_on()),
-            Toggle::EmptyTrash => trash::empty(),
-            Toggle::QuitAllApps => quit::quit_all(),
-            Toggle::EjectDisks => eject::eject_all(),
-            Toggle::LockScreen => lock::lock(),
-            Toggle::CleaningMode => cleaning::start(),
-            Toggle::ClearNotifications => notifications::clear(),
-            Toggle::CaptureText => capture::text(),
-            Toggle::PickColor => color::pick(),
-            Toggle::ScanQrCode => capture::qr_code(),
-        }
-        // A switch shows its new state at once. Dark Mode, Night Shift and True Tone report it
-        // late, so they show the expected one; for any other, what the Mac says is the truth, and
-        // an action that failed leaves the switch where it was. The Mac's answer replaces it
-        // within the second.
-        if let Some(was) = was {
-            let now = self.read_state().unwrap_or(was);
-            let slow = matches!(self, Toggle::DarkMode | Toggle::NightShift | Toggle::TrueTone);
-            let shown = if now == was && slow { !was } else { now };
-            STATES.with(|c| c.borrow_mut().insert(self, (std::time::Instant::now(), shown)));
+        match self.spec().kind {
+            Kind::Action(act) => act(),
+            Kind::Switch { get, set, slow, .. } => {
+                let was = get();
+                set(!was);
+                let now = get();
+                let shown = if now == was && slow { !was } else { now };
+                STATES.with(|c| c.borrow_mut().insert(self, (std::time::Instant::now(), shown)));
+            }
         }
     }
 }
@@ -249,27 +185,6 @@ fn copy_and_chime(text: &str) {
     crate::app::copy_to_clipboard(text);
     if let Some(sound) = objc2_app_kit::NSSound::soundNamed(objc2_foundation::ns_string!("Pop")) {
         sound.play();
-    }
-}
-
-/// Looks up `name` in the system library at `path`, for the private calls the toggles use:
-/// they are stable, but not declared anywhere, so a Mac that lacks one gets None and the
-/// toggle does nothing. The library stays loaded for good, so the address stays valid.
-fn private_symbol(path: &std::ffi::CStr, name: &std::ffi::CStr) -> Option<std::ptr::NonNull<std::ffi::c_void>> {
-    use std::ffi::{c_char, c_int, c_void};
-    unsafe extern "C" {
-        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
-    }
-    const RTLD_LAZY: c_int = 1;
-    // SAFETY: both strings are NUL-terminated and outlive the calls; dlopen and dlsym take any
-    // path and name, and return null for one they don't know, which `NonNull::new` refuses.
-    unsafe {
-        let lib = dlopen(path.as_ptr(), RTLD_LAZY);
-        if lib.is_null() {
-            return None;
-        }
-        std::ptr::NonNull::new(dlsym(lib, name.as_ptr()))
     }
 }
 

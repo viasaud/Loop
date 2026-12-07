@@ -6,56 +6,54 @@ use crate::toggles::ToggleSettings;
 use crate::tweaks::Tweaks;
 use velm_core::insights::InsightThresholds;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MenuBarReading {
-    Cpu,
-    Memory,
-    Gpu,
-    Temperature,
-    Network,
-    Power,
-    Battery,
-}
-
-impl MenuBarReading {
-    /// The order of the menu bar and of the choices in Settings.
-    pub const ALL: [MenuBarReading; 7] = [
-        MenuBarReading::Cpu,
-        MenuBarReading::Memory,
-        MenuBarReading::Gpu,
-        MenuBarReading::Temperature,
-        MenuBarReading::Network,
-        MenuBarReading::Power,
-        MenuBarReading::Battery,
-    ];
-    /// Its name in the defaults, and in Settings.
-    fn names(self) -> (&'static str, &'static str) {
-        match self {
-            MenuBarReading::Cpu => ("cpu", "CPU"),
-            MenuBarReading::Memory => ("memory", "Memory"),
-            MenuBarReading::Gpu => ("gpu", "GPU"),
-            MenuBarReading::Temperature => ("temperature", "Temperature"),
-            MenuBarReading::Network => ("network", "Network"),
-            MenuBarReading::Power => ("power", "Power"),
-            MenuBarReading::Battery => ("battery", "Battery"),
+/// A choice among a few named values: its name in the defaults, and its label in Settings.
+macro_rules! choices {
+    ($(#[$m:meta])* $name:ident { $($v:ident => ($raw:literal, $label:literal)),+ $(,)? }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $name {
+            $($v),+
         }
-    }
-    pub fn raw(self) -> &'static str {
-        self.names().0
-    }
-    pub fn parse(s: &str) -> Option<MenuBarReading> {
-        Self::ALL.iter().copied().find(|r| r.raw() == s)
-    }
-    pub fn label(self) -> &'static str {
-        self.names().1
+
+        impl $name {
+            pub const ALL: [$name; [$($name::$v),+].len()] = [$($name::$v),+];
+            pub fn raw(self) -> &'static str {
+                match self {
+                    $($name::$v => $raw),+
+                }
+            }
+            pub fn parse(s: &str) -> Option<$name> {
+                Self::ALL.into_iter().find(|v| v.raw() == s)
+            }
+            pub fn label(self) -> &'static str {
+                match self {
+                    $($name::$v => $label),+
+                }
+            }
+        }
+    };
+}
+pub(crate) use choices;
+
+choices! {
+    /// A reading the menu bar can show, in the order of the menu bar and of the choices in Settings.
+    #[derive(Hash)]
+    MenuBarReading {
+        Cpu => ("cpu", "CPU"),
+        Memory => ("memory", "Memory"),
+        Gpu => ("gpu", "GPU"),
+        Temperature => ("temperature", "Temperature"),
+        Network => ("network", "Network"),
+        Power => ("power", "Power"),
+        Battery => ("battery", "Battery"),
     }
 }
 
-/// The kinds of alert, as Settings lets notifications be chosen by: (name kept in the
-/// defaults, label).
 /// The fastest pace readings keep on battery while `slow_on_battery` is on, in seconds.
 pub const BATTERY_INTERVAL: f64 = 5.0;
 
+/// The kinds of alert, as Settings lets notifications be chosen by: (name kept in the
+/// defaults, label).
 pub const ALERT_KINDS: [(&str, &str); 5] = [("memory", "Memory"), ("cpu", "CPU"), ("heat", "Heat"), ("disk", "Disk"), ("battery", "Battery")];
 
 /// Which kind an alert is, by its id.

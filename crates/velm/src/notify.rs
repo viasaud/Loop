@@ -3,7 +3,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, MainThreadOnly};
-use objc2_foundation::{MainThreadMarker, NSArray, NSDictionary, NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSObject, NSObjectProtocol, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions,
     UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
@@ -62,7 +62,7 @@ pub fn setup() {
     if !available() {
         return;
     }
-    let mtm = MainThreadMarker::new().unwrap();
+    let mtm = crate::app::mtm();
     let d: Retained<NotifyDelegate> = unsafe { msg_send![super(NotifyDelegate::alloc(mtm).set_ivars(())), init] };
     UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(&*d)));
     DELEGATE.with(|cell| *cell.borrow_mut() = Some(d));

@@ -3,6 +3,7 @@
 //! one event tap (`tap`), which needs the Accessibility permission.
 
 pub(crate) mod ax;
+pub(crate) mod cg;
 mod disk_image;
 mod dock_click;
 mod finder_columns;
@@ -19,6 +20,7 @@ mod volume;
 
 pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweaks, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 
+use crate::sys::CFRelease;
 use std::cell::Cell;
 use std::ffi::c_void;
 
@@ -35,7 +37,6 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: u8;
     static kCFTypeDictionaryValueCallBacks: u8;
     fn CFDictionaryCreate(allocator: *const c_void, keys: *const *const c_void, values: *const *const c_void, count: isize, key_callbacks: *const u8, value_callbacks: *const u8) -> *const c_void;
-    fn CFRelease(object: *const c_void);
 }
 
 /// Whether macOS lets Velm watch and change input (System Settings, Privacy, Accessibility).
@@ -77,55 +78,54 @@ pub fn apply(t: &Tweaks) {
     if NEEDED.with(|n| n.replace(Some(needed))) == Some(false) && needed && !trusted {
         request_trust();
     }
-    dock_click::set(t, trusted);
-    focus::set(t, trusted);
-    middle_click::set(t, trusted);
-    paste_plain::set(t, trusted);
-    url_cleaner::set(t, trusted);
-    disk_image::set(t, trusted);
-    volume::set(t);
+    sync(t, trusted);
     finder_columns::set(t);
-    finder_keys::set(t, trusted);
-    let mut mask = 0;
-    if trusted {
-        if crate::toggles::cleaning::is_on() {
-            mask |= crate::toggles::cleaning::MASK;
-        }
-        if crate::toggles::cat::is_on() {
-            mask |= crate::toggles::cat::MASK;
-        }
-        if t.dock_minimize {
-            mask |= dock_click::MASK;
-        }
-        if t.focus_follows_mouse {
-            mask |= focus::MASK;
-        }
-        if t.middle_click {
-            mask |= middle_click::MASK;
-        }
-        if t.super_key {
-            mask |= super_key::MASK;
-        }
-        if t.finder_delete_trashes || t.finder_return_opens {
-            mask |= finder_keys::MASK;
-        }
-    }
-    // The super key's remap goes in only once the tap that watches it is running, so a failed
-    // tap never leaves the key typing F18 into apps.
-    let tapped = tap::configure(mask);
-    super_key::set(t, trusted && tapped);
 }
 
 /// Ends every tweak, as Velm quits.
 pub fn shutdown() {
-    tap::configure(0);
-    dock_click::shutdown();
-    focus::shutdown();
-    middle_click::shutdown();
-    super_key::shutdown();
-    paste_plain::shutdown();
-    url_cleaner::shutdown();
-    disk_image::shutdown();
-    volume::shutdown();
-    finder_keys::shutdown();
+    sync(&Tweaks::OFF, false);
+    // A remap that couldn't be removed must still stop acting on keys.
+    super_key::deactivate();
+}
+
+/// A tweak that watches input through the shared tap.
+struct Watcher {
+    /// Whether `t` asks for it.
+    enabled: fn(&Tweaks) -> bool,
+    /// The event types it needs the tap to deliver.
+    mask: u64,
+    /// Called on the tap's thread for every event: false swallows it.
+    on_event: fn(u32, *mut c_void) -> bool,
+    /// Presses and releases may have gone by unseen: it forgets any key or button held.
+    interrupted: fn(),
+    set: fn(&Tweaks, bool),
+}
+
+/// In the order the tap offers each event.
+const WATCHERS: [Watcher; 5] = [
+    Watcher { enabled: |t| t.super_key, mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
+    Watcher { enabled: |t| t.middle_click, mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
+    Watcher { enabled: |t| t.dock_minimize, mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
+    Watcher { enabled: |t| t.focus_follows_mouse, mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
+    Watcher { enabled: |t| t.finder_delete_trashes || t.finder_return_opens, mask: finder_keys::MASK, on_event: finder_keys::on_event, interrupted: finder_keys::interrupted, set: finder_keys::set },
+];
+
+fn sync(t: &Tweaks, trusted: bool) {
+    for w in &WATCHERS {
+        (w.set)(t, trusted);
+    }
+    paste_plain::set(t, trusted);
+    url_cleaner::set(t);
+    disk_image::set(t);
+    volume::set(t);
+    let mut mask = 0;
+    if trusted {
+        let always = [(crate::toggles::cleaning::is_on(), crate::toggles::cleaning::MASK), (crate::toggles::cat::is_on(), crate::toggles::cat::MASK)];
+        mask = always.into_iter().chain(WATCHERS.iter().map(|w| ((w.enabled)(t), w.mask))).filter(|(on, _)| *on).fold(0, |all, (_, bit)| all | bit);
+    }
+    // The super key's remap goes in only once the tap that watches it is running, so a failed
+    // tap never leaves the key typing F18 into apps. (Its `set` is not in the table for this.)
+    let tapped = tap::configure(mask);
+    super_key::set(t, trusted && tapped);
 }

@@ -23,7 +23,7 @@ thread_local! {
     static SEEN: Cell<isize> = const { Cell::new(0) };
 }
 
-pub fn set(t: &Tweaks, _trusted: bool) {
+pub fn set(t: &Tweaks) {
     let running = TIMER.with(|c| c.borrow().is_some());
     if t.url_cleaner == running {
         return;
@@ -37,13 +37,7 @@ pub fn set(t: &Tweaks, _trusted: bool) {
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(INTERVAL, true, &block) };
         timer.setTolerance(LEEWAY);
         TIMER.with(|c| *c.borrow_mut() = Some(timer));
-    } else {
-        shutdown();
-    }
-}
-
-pub fn shutdown() {
-    if let Some(timer) = TIMER.with(|c| c.borrow_mut().take()) {
+    } else if let Some(timer) = TIMER.with(|c| c.borrow_mut().take()) {
         timer.invalidate();
     }
 }

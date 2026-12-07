@@ -179,7 +179,7 @@ pub fn menu(target: Target, with_quit: bool) {
         let t = target.clone();
         let run = action(move |_: &mut App| match act {
             Act::Quit | Act::ForceQuit => quit(&t, act == Act::ForceQuit),
-            _ => ask(t.request(act)),
+            Act::Suspend | Act::Resume => ask(t.request(act)),
         });
         (target.label(act), Some(run))
     };

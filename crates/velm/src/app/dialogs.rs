@@ -44,7 +44,7 @@ pub fn notice(title: &str, message: &str) {
 
 /// An alert saying `title`, then `message` under it. Main thread only.
 fn alert(title: &str, message: &str) -> Retained<NSAlert> {
-    let alert = NSAlert::new(MainThreadMarker::new().unwrap());
+    let alert = NSAlert::new(super::mtm());
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(message));
     alert
@@ -77,7 +77,7 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
     let answer = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
     let slot = answer.clone();
     let ask = move || {
-        let mtm = MainThreadMarker::new().unwrap();
+        let mtm = super::mtm();
         let info = if wrong { format!("That password didn't work. {message}") } else { message };
         let alert = alert(&title, &info);
         alert.addButtonWithTitle(ns_string!("OK"));
@@ -90,7 +90,7 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
         if alert.runModal() == NSAlertFirstButtonReturn {
             let typed = field.stringValue().to_string();
             field.setStringValue(ns_string!(""));
-            *slot.lock().unwrap() = Some(typed);
+            *crate::sys::locked(&slot) = Some(typed);
         }
     };
     if MainThreadMarker::new().is_some() {
@@ -98,5 +98,5 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
     } else {
         dispatch2::DispatchQueue::main().exec_sync(ask);
     }
-    answer.lock().unwrap().take()
+    crate::sys::locked(&answer).take()
 }

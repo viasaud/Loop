@@ -6,6 +6,7 @@
 //! without one, its main or per-channel scalar. A device whose volume can't be set is left alone.
 
 use super::settings::Tweaks;
+use crate::audio::{read, settable, write, Address, GLOBAL, OUTPUT, SYSTEM_OBJECT};
 use crate::app::dispatch_after;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -14,13 +15,9 @@ use objc2::{class, msg_send};
 use objc2_app_kit::{NSWorkspace, NSWorkspaceDidWakeNotification};
 use objc2_foundation::{NSNotification, NSOperationQueue, NSString};
 use std::cell::RefCell;
-use std::ffi::c_void;
-use std::ptr::{null, null_mut, NonNull};
+use std::ptr::{null_mut, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 
-const SYSTEM_OBJECT: u32 = 1;
-const GLOBAL: u32 = 0x676C_6F62; // 'glob'
-const OUTPUT: u32 = 0x6F75_7470; // 'outp'
 const DEFAULT_OUTPUT: u32 = 0x644F_7574; // 'dOut'
 const VIRTUAL_MAIN_VOLUME: u32 = 0x766D_7663; // 'vmvc'
 const VOLUME_SCALAR: u32 = 0x766F_6C6D; // 'volm'
@@ -30,21 +27,6 @@ const LATE_CHECK: f64 = 3.0;
 /// How far above the maximum the volume must be to be turned down, so a reading that rounds
 /// to the maximum is left alone.
 const TOLERANCE: f32 = 0.004;
-
-#[repr(C)]
-struct Address {
-    selector: u32,
-    scope: u32,
-    element: u32,
-}
-
-#[link(name = "CoreAudio", kind = "framework")]
-unsafe extern "C" {
-    fn AudioObjectHasProperty(object: u32, address: *const Address) -> u8;
-    fn AudioObjectIsPropertySettable(object: u32, address: *const Address, settable: *mut u8) -> i32;
-    fn AudioObjectGetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: *mut u32, data: *mut c_void) -> i32;
-    fn AudioObjectSetPropertyData(object: u32, address: *const Address, qualifier_size: u32, qualifier: *const c_void, size: u32, data: *const c_void) -> i32;
-}
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The maximum, in percent.
@@ -66,11 +48,6 @@ pub fn set(t: &Tweaks) {
     if t.volume_limit && (turned_on || lowered) && let Some(device) = default_output() {
         limit(device);
     }
-}
-
-pub fn shutdown() {
-    ACTIVE.store(false, Relaxed);
-    unobserve();
 }
 
 fn observe() {
@@ -117,21 +94,11 @@ fn enforce() {
 }
 
 fn default_output() -> Option<u32> {
-    let address = Address { selector: DEFAULT_OUTPUT, scope: GLOBAL, element: MAIN };
-    let (mut device, mut size) = (0u32, 4u32);
-    // SAFETY: the address and the number it is read into are live for the call, which writes at most `size` bytes.
-    let status = unsafe { AudioObjectGetPropertyData(SYSTEM_OBJECT, &address, 0, null(), &mut size, (&raw mut device).cast()) };
-    (status == 0 && device != 0).then_some(device)
+    read::<u32>(SYSTEM_OBJECT, &Address { selector: DEFAULT_OUTPUT, scope: GLOBAL, element: MAIN }).filter(|d| *d != 0)
 }
 
 fn address(selector: u32, element: u32) -> Address {
     Address { selector, scope: OUTPUT, element }
-}
-
-fn settable(device: u32, a: &Address) -> bool {
-    let mut yes = 0u8;
-    // SAFETY: the address is live; the flag is a place for one byte.
-    unsafe { AudioObjectHasProperty(device, a) != 0 && AudioObjectIsPropertySettable(device, a, &mut yes) == 0 && yes != 0 }
 }
 
 /// The controls that set a device's volume: its virtual main volume, else its main scalar, else
@@ -139,17 +106,6 @@ fn settable(device: u32, a: &Address) -> bool {
 fn controls(device: u32) -> Vec<Address> {
     let sets = [vec![address(VIRTUAL_MAIN_VOLUME, MAIN)], vec![address(VOLUME_SCALAR, MAIN)], vec![address(VOLUME_SCALAR, 1), address(VOLUME_SCALAR, 2)]];
     sets.into_iter().find(|set| set.iter().all(|a| settable(device, a))).unwrap_or_default()
-}
-
-fn read(device: u32, a: &Address) -> Option<f32> {
-    let (mut value, mut size) = (0f32, 4u32);
-    // SAFETY: the address and the number are live for the call, which writes at most `size` bytes.
-    (unsafe { AudioObjectGetPropertyData(device, a, 0, null(), &mut size, (&raw mut value).cast()) } == 0).then_some(value)
-}
-
-fn write(device: u32, a: &Address, value: f32) {
-    // SAFETY: the address and the number are live for the call, which reads `size` bytes.
-    unsafe { AudioObjectSetPropertyData(device, a, 0, null(), 4, (&raw const value).cast()) };
 }
 
 /// The volume each control is to be left at: no louder than `max`, as loud as it was if quieter.
@@ -160,7 +116,7 @@ fn limited(current: f32, max: f32) -> Option<f32> {
 fn limit(device: u32) {
     let max = MAX.load(Relaxed) as f32 / 100.0;
     for a in controls(device) {
-        if let Some(to) = read(device, &a).and_then(|now| limited(now, max)) {
+        if let Some(to) = read::<f32>(device, &a).and_then(|now| limited(now, max)) {
             write(device, &a, to);
         }
     }

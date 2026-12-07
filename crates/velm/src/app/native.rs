@@ -7,7 +7,7 @@ use crate::ui::geom::Rect;
 use objc2::rc::Retained;
 use objc2::{msg_send, sel};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSSearchField, NSView, NSWorkspace};
-use objc2_foundation::{MainThreadMarker, NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 /// The native search fields a page can have, told apart by their tag when they report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,8 +28,7 @@ impl SearchField {
 /// draws Geist's input around it (`widgets::input`), so it has no bezel, background, focus ring
 /// or magnifier of its own; its clear button stays, as Geist's clearable input has one.
 pub fn make_search_field(placeholder: &str, kind: SearchField) -> Retained<NSSearchField> {
-    let mtm = MainThreadMarker::new().unwrap();
-    let field = NSSearchField::new(mtm);
+    let field = NSSearchField::new(super::mtm());
     field.setTag(kind as isize);
     field.setSendsSearchStringImmediately(true);
     field.setSendsWholeSearchString(false);

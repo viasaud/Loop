@@ -38,11 +38,6 @@ pub fn set(t: &Tweaks, trusted: bool) {
     ax::track_front(WATCHER, active);
 }
 
-pub fn shutdown() {
-    ENABLED.store(false, Relaxed);
-    ax::track_front(WATCHER, false);
-}
-
 /// Called on the tap's thread for every event: reads and writes atomics, then returns.
 pub fn on_event(kind: u32, event: *mut c_void) -> bool {
     if kind != MOUSE_MOVED || !ENABLED.load(Relaxed) {
@@ -69,7 +64,7 @@ fn schedule(ns: u64) {
     if ns == 0 {
         ax::queue().exec_async(fire);
     } else if let Ok(when) = dispatch2::DispatchTime::try_from(std::time::Duration::from_nanos(ns)) {
-        let _ = ax::queue().after(when, fire);
+        ax::queue().after(when, fire).ok();
     } else {
         PENDING.store(false, Relaxed);
     }

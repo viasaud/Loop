@@ -93,7 +93,7 @@ fn shown(r: MenuBarReading, store: &Store) -> Option<Shown> {
             // Of what the charger can give, or of a laptop's usual most when that is not known.
             (format!("power {} watts", fmt::whole(p)), "PWR", p / (s.battery.adapter_watts.unwrap_or(0).max(60) as f64), role::QUIET)
         }
-        _ => return None,
+        MenuBarReading::Gpu | MenuBarReading::Battery => return None,
     };
     Some(Shown { spoken, letters, fraction, level })
 }
