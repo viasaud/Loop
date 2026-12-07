@@ -442,20 +442,6 @@ pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, e
     toggle(ui, key, right - TOGGLE_W, mid - TOGGLE_H / 2.0, on, enabled, click)
 }
 
-/// One line of text, stepped down Geist's heading classes (as far as half its size) until it fits
-/// its width, then cut.
-pub fn fit_text(ui: &Ui, text: &str, typo: Typo, color: Color, r: Rect) {
-    let mut t = typo;
-    while ui.p.text_width(text, t) > r.w {
-        match t.smaller_heading() {
-            Some(next) if next.size >= typo.size / 2.0 => t = next,
-            _ => break,
-        }
-    }
-    let h = line_height(t);
-    ui.p.text_in(text, t, color, Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h), Align::Left, Truncate::Tail);
-}
-
 /// A row that tints under the pointer, as Geist tints a component on the page: gray 4 under the
 /// pointer, gray 5 while held. Returns whether hovered.
 pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Action>) -> bool {

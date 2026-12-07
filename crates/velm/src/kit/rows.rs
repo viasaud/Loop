@@ -9,7 +9,7 @@ use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
-use crate::ui::theme::{palette, icon, material, metrics, role, size, text, Color, Typo};
+use crate::ui::theme::{palette, icon, metrics, role, size, text, Color, Typo};
 
 /// What leads a row.
 pub enum Mark<'a> {
@@ -206,6 +206,7 @@ pub struct Line<'a> {
     pub badge: Option<(&'a str, Tone)>,
     /// A line under the name, and its ink: secondary text, or a state's colour.
     pub note: Option<String>,
+    /// The note's colour: secondary text, or a state's colour for how something went.
     pub note_ink: Color,
     pub cells: Vec<Column>,
     pub cell_typo: Typo,
@@ -465,15 +466,67 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x:
     write(ui, fitted(ui, text::META, foot, w - pad * 2.0), foot, Rect::new(x + pad, cy, w - pad * 2.0, CARD_ROW - 8.0), Align::Left);
 }
 
-/// A divider.
-pub fn rule(ui: &Ui, x: f64, y: f64, w: f64) {
-    ui.p.hline(x, y, w, material::DIVIDER);
+/// One line of a list inside an opened row: a name, its figure at the right, quieter when `dim`,
+/// what it says on hover (after the name, when that is cut short) and its menu.
+pub struct Item {
+    pub key: String,
+    pub name: String,
+    pub figure: String,
+    pub dim: bool,
+    pub tip: Option<String>,
+    pub menu: Option<Action>,
 }
 
-/// A row of a page's table: tints under the pointer, a little wider than the text it holds.
-/// Returns whether it is hovered.
-pub fn list_row(ui: &mut Ui, key: &str, x: f64, y: f64, w: f64, click: Option<Action>) -> bool {
-    row_button(ui, key, Rect::new(x - 8.0, y, w + 16.0, metrics::LIST_ROW), material::BASE_RADIUS, click)
+impl Item {
+    pub fn new(key: impl Into<String>, name: impl Into<String>, figure: impl Into<String>) -> Item {
+        Item { key: key.into(), name: name.into(), figure: figure.into(), dim: false, tip: None, menu: None }
+    }
+}
+
+/// A list inside an opened row: a heading in small quiet words when there is one, then its items,
+/// `DETAIL_LINE` each, their names cut where `truncate` says. Returns the height.
+pub fn item_list(ui: &mut Ui, heading: Option<&str>, items: &[Item], truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
+    let mut cy = y;
+    if let Some(h) = heading {
+        write(ui, fitted(ui, text::META, h, w), h, Rect::new(x, cy, w, DETAIL_LINE), Align::Left);
+        cy += DETAIL_LINE;
+    }
+    for it in items {
+        let r = Rect::new(x, cy, w, DETAIL_LINE);
+        // A name cut short is said in full on hover, before the item's own tip.
+        let typo = Typo::LABEL_13;
+        let fw = if it.figure.is_empty() { 0.0 } else { ui.p.text_width(&it.figure, typo).min(w * 0.4) + 16.0 };
+        let cut = ui.p.text_width(&it.name, typo) > w - fw + 0.5;
+        let tip = match (cut, &it.tip) {
+            (true, Some(t)) => Some(format!("{}\n{t}", it.name)),
+            (true, None) => Some(it.name.clone()),
+            (false, t) => t.clone(),
+        };
+        if tip.is_some() || it.menu.is_some() {
+            ui.hit(id(&it.key), r, None);
+            if let Some(t) = &tip {
+                ui.tip(t);
+            }
+            if let Some(m) = &it.menu {
+                ui.menu(m.clone());
+            }
+        }
+        detail_line(ui, &it.name, if it.dim { palette::GRAY_8 } else { palette::GRAY_10 }, &it.figure, truncate, x, cy, w);
+        cy += DETAIL_LINE;
+    }
+    cy - y
+}
+
+/// A row that closes an opened row: quiet words on the left and one button at the right, under a
+/// hairline. Returns `CARD_ROW`.
+pub fn button_row(ui: &mut Ui, key: &str, words: &str, label: &str, click: Option<Action>, x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    let bw = button_width(ui, label);
+    let room = (w - bw - size::GAP_HALF).max(0.0);
+    write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(x, y, room, CARD_ROW), Align::Left);
+    let sh = size::TINY;
+    button(ui, key, Rect::new(x + w - bw, y + (CARD_ROW - sh) / 2.0, bw, sh), label, click.is_some(), click);
+    CARD_ROW
 }
 
 /// A line in place of a table's rows, in secondary text: what is being measured, or that there
@@ -507,18 +560,8 @@ pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Trun
 /// A part of a `dotted_line`.
 pub enum Bit<'a> {
     Text(&'a str),
-    /// Words that say more on hover: (key, text, tip).
-    Tip(&'a str, &'a str, &'a str),
     /// (key, label, tip, action).
     Link(&'a str, &'a str, Option<&'a str>, Action),
-}
-
-/// One line of bits in secondary text, a dot between each, after an optional lead in, on a line
-/// of its own at (x, y). Bits that would run past the width are left off. Returns its height.
-pub fn dotted_line(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, x: f64, y: f64, w: f64) -> f64 {
-    let h = line_height(typo);
-    dotted_line_in(ui, typo, lead, bits, Rect::new(x, y, w, h));
-    h
 }
 
 /// `dotted_line` across a row `r`, every piece centred on its middle as the row's other pieces
@@ -533,7 +576,7 @@ pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit
     let dot_w = ui.p.text_width("·", typo) + 16.0;
     for (i, bit) in bits.into_iter().enumerate() {
         let label = match &bit {
-            Bit::Text(t) | Bit::Tip(_, t, _) | Bit::Link(_, t, _, _) => *t,
+            Bit::Text(t) | Bit::Link(_, t, _, _) => *t,
         };
         let sep = if i > 0 { dot_w } else { 0.0 };
         if cx + sep + ui.p.text_width(label, typo) > r.max_x() {
@@ -545,12 +588,6 @@ pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit
         }
         cx += match bit {
             Bit::Text(t) => piece(ui, t, cx),
-            Bit::Tip(key, t, tip) => {
-                let tw = piece(ui, t, cx);
-                ui.hit(id(key), Rect::new(cx, r.y, tw, r.h), None);
-                ui.tip(tip);
-                tw
-            }
             Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, Some(click)),
         };
     }
@@ -583,42 +620,6 @@ pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, cli
     write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(tx, y, room, CARD_ROW), Align::Left);
     allow_link(ui, key, link, x + w - lw, mid - line_height(link_typo) / 2.0, Some(tip), click);
     CARD_ROW
-}
-
-/// A row's name, then something quieter after it, both `label-14`: the aside is set apart by its
-/// gray, as Geist sets secondary text apart, not by shrinking it. In a row `LIST_ROW` tall, the
-/// name keeps most of the room; the rest goes to the aside, cut in its middle.
-pub fn name_and_aside(ui: &Ui, name: &str, name_ink: Color, aside: &str, aside_ink: Color, x: f64, y: f64, w: f64) {
-    let rh = metrics::LIST_ROW;
-    if aside.is_empty() {
-        ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, w.max(0.0), rh), Align::Left, Truncate::Middle);
-        return;
-    }
-    let nw = ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, name_room(w), rh), Align::Left, Truncate::Tail);
-    let ax = x + nw + 10.0;
-    if x + w - ax > 30.0 {
-        ui.p.text_in(aside, Typo::LABEL_14, aside_ink, Rect::new(ax, y, x + w - ax, rh), Align::Left, Truncate::Middle);
-    }
-}
-
-/// The room a name beside an aside gets in `w`.
-fn name_room(w: f64) -> f64 {
-    (w * 0.6).max(w - 140.0).min(w).max(0.0)
-}
-
-/// What `name_and_aside` cuts short in `w`, in full, a line each: what a row's tooltip says
-/// before anything else, since the rest of a tip never repeats the row.
-pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> {
-    let width = |t: &str| ui.p.text_width(t, Typo::LABEL_14);
-    let name_w = if aside.is_empty() { w.max(0.0) } else { name_room(w) };
-    let mut cut = Vec::new();
-    if width(name) > name_w {
-        cut.push(name);
-    }
-    if !aside.is_empty() && width(aside) > w - width(name).min(name_w) - 10.0 {
-        cut.push(aside);
-    }
-    (!cut.is_empty()).then(|| cut.join("\n"))
 }
 
 /// A row of readings on one scale: a name with quiet words after it, the readings as a

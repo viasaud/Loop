@@ -5,7 +5,7 @@ use crate::ui::widgets::*;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, text, Color, Typo, Width};
+use crate::ui::theme::{palette, text, Color, Width};
 use velm_core::format as fmt;
 use velm_core::models::NetworkSnapshot;
 
@@ -194,30 +194,6 @@ pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
     let mut narrow = style;
     narrow.typo.width = Width::Condensed;
     write_width(ui, narrow, words) <= room
-}
-
-/// Breaks text into at most `max_lines` lines of `w` at word boundaries; whatever is left over
-/// joins the last line, which is cut with an ellipsis when drawn.
-pub fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut words = text.split_whitespace().peekable();
-    while words.peek().is_some() {
-        if lines.len() + 1 == max_lines {
-            lines.push(words.collect::<Vec<_>>().join(" "));
-            break;
-        }
-        let mut line = String::new();
-        while let Some(word) = words.peek() {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if !line.is_empty() && ui.p.text_width(&candidate, typo) > w {
-                break;
-            }
-            line = candidate;
-            words.next();
-        }
-        lines.push(line);
-    }
-    lines
 }
 
 #[cfg(test)]

@@ -434,7 +434,4 @@ pub mod metrics {
     pub const HEADER_H: f64 = size::SMALL + size::GAP_HALF * 2.0;
     /// A row of a page's table (`--geist-space-medium`), and the step from one row to the next.
     pub const LIST_ROW: f64 = size::MEDIUM;
-    pub const LIST_PITCH: f64 = size::MEDIUM + size::UNIT;
-    /// Between one block of a page (a sentence, a table) and the next.
-    pub const SECTION_GAP: f64 = size::UNIT * 8.0;
 }

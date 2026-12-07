@@ -5,7 +5,7 @@ use super::*;
 use crate::ui::ctx::{Ui, action, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{palette, icon, metrics, Color, Typo, kind};
+use crate::ui::theme::{palette, icon, Color, Typo, kind};
 
 /// What leads a table row, before its name.
 #[derive(Clone, Copy, Debug)]
@@ -14,6 +14,9 @@ pub enum Lead<'a> {
     App(Option<&'a str>),
     /// A symbol for what the row is.
     Symbol(&'a str),
+    /// A symbol after a tick in the colour of the part of a whole the row stands for, as a
+    /// strip's key; with no colour, the tick's room is kept so the names still line up.
+    Keyed(&'a str, Option<Color>),
     /// Nothing: the name starts at the row's edge. A breakdown's rows, and readings of a
     /// condition, need no mark before their names; each row's meter, lit in its part's colour or
     /// its state's, is already its key.
@@ -30,12 +33,16 @@ impl Lead<'_> {
     /// A state dot's width.
     pub const DOT: f64 = 6.0;
 
+    /// The room a `Keyed` lead's tick takes before its symbol.
+    pub const KEY: f64 = 12.0;
+
     /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
     /// leads it, in line with the table's heading.
     pub fn name_inset(&self) -> f64 {
         match self {
             Lead::Bare => 0.0,
             Lead::Dot(_) => Self::DOT + 12.0,
+            Lead::Keyed(..) => Self::KEY + Self::BOX + 10.0,
             _ => Self::BOX + 10.0,
         }
     }
@@ -46,6 +53,12 @@ impl Lead<'_> {
         match *self {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
             Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, palette::GRAY_9, centre),
+            Lead::Keyed(s, color) => {
+                if let Some(c) = color {
+                    ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, c);
+                }
+                ui.p.symbol(s, icon::SIZE, palette::GRAY_9, Point::new(centre.x + Self::KEY, mid));
+            }
             Lead::Bare => {}
             Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
         }
@@ -115,75 +128,6 @@ pub const USAGE_MEMORY_W: f64 = 80.0;
 /// The width of `usage_cells`, side by side.
 pub const USAGE_W: f64 = USAGE_CPU_W + USAGE_MEMORY_W;
 
-/// One row of a page's table: what leads it, its name and something quieter after it, and its
-/// cells at the trailing edge, `trailing` in from it to leave room for controls the row's page
-/// draws itself.
-pub struct TableRow<'a> {
-    pub key: String,
-    pub lead: Lead<'a>,
-    pub name: &'a str,
-    pub name_ink: Color,
-    pub aside: String,
-    pub aside_ink: Color,
-    pub cells: Vec<Column>,
-    pub gap: f64,
-    pub trailing: f64,
-    pub tip: Option<String>,
-    pub click: Option<Action>,
-    pub menu: Option<Action>,
-}
-
-impl Default for TableRow<'_> {
-    fn default() -> Self {
-        TableRow {
-            key: String::new(),
-            lead: Lead::App(None),
-            name: "",
-            name_ink: palette::GRAY_10,
-            aside: String::new(),
-            aside_ink: palette::GRAY_9,
-            cells: Vec::new(),
-            gap: COLUMN_GAP,
-            trailing: 0.0,
-            tip: None,
-            click: None,
-            menu: None,
-        }
-    }
-}
-
-/// Draws a table row (see `TableRow`), `LIST_ROW` tall: it tints under the pointer when it does
-/// something. On hover the name and aside say themselves in full when cut short, then the tip,
-/// which says only what the row doesn't. Returns where its cells begin.
-pub fn table_row(ui: &mut Ui, row: TableRow, x: f64, y: f64, w: f64) -> f64 {
-    let rh = metrics::LIST_ROW;
-    let mid = y + rh / 2.0;
-    list_row(ui, &row.key, x, y, w, row.click);
-    let name_x = x + row.lead.name_inset();
-    let right = x + w - row.trailing;
-    let cells_x = right - cells_width(&row.cells, row.gap);
-    // A leading words cell is right-aligned in its column: the name and the aside may run on
-    // until its words begin, not only to the column's edge.
-    let slack = match row.cells.first() {
-        Some(Column::Text(text, _, cw)) => (cw - ui.p.text_width(text, Typo::LABEL_14)).max(0.0),
-        _ => 0.0,
-    };
-    let room = if row.cells.is_empty() && row.trailing == 0.0 { right - name_x } else { cells_x + slack - name_x - COLUMN_GAP };
-    let cut = cut_from_row(ui, row.name, &row.aside, room);
-    match (cut, row.tip.filter(|t| !t.is_empty())) {
-        (Some(c), Some(t)) => ui.tip(&format!("{c}\n{t}")),
-        (Some(t), None) | (None, Some(t)) => ui.tip(&t),
-        (None, None) => {}
-    }
-    if let Some(m) = row.menu {
-        ui.menu(m);
-    }
-    row.lead.draw(ui, x, mid);
-    name_and_aside(ui, row.name, row.name_ink, &row.aside, row.aside_ink, name_x, y, room);
-    draw_cells(ui, &row.cells, cells_x, y, rh, row.gap, Typo::LABEL_14);
-    cells_x
-}
-
 /// One row of a breakdown: what it is, how much, what that means on hover, and its share as a
 /// figure column shows it, the meter lit in the part's colour as the row's key.
 pub struct Kind {
@@ -204,28 +148,6 @@ impl Kind {
         Kind::new(name, amount, tip, MeterFigure { text: percent_text(fraction * 100.0), fraction, active: part > 0.0, color })
     }
 }
-
-/// The height of a `table_head`.
-/// Its names' middle then sits `LIST_PITCH` above the first row's, on the rows' own grid, so a
-/// head lines up with the rows of a list under it.
-pub const TABLE_HEAD_H: f64 = HEAD_ROW + 6.0 + 1.0 + 5.0;
-
-/// A table's head: quiet column names over a hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
-pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> f64 {
-    let h = HEAD_ROW;
-    let typo = Typo::LABEL_13;
-    let left_w = if right.is_some() { w - COLUMN_W - COLUMN_GAP } else { w };
-    ui.p.text_in(left, typo, palette::GRAY_9, Rect::new(x, y, left_w.max(0.0), h), Align::Left, Truncate::Tail);
-    if let Some(r) = right {
-        // Ending where the figure column's meter ends, as the Apps page's heads do.
-        ui.p.text_in(r, typo, palette::GRAY_9, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Right, Truncate::Tail);
-    }
-    rule(ui, x, y + h + 6.0, w);
-    TABLE_HEAD_H
-}
-
-/// The row a table's column names are centred in, at the top of a `table_head`.
-pub const HEAD_ROW: f64 = 20.0;
 
 /// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
 /// value comes from or what it means (nothing, when empty).

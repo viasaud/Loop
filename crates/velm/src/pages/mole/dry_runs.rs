@@ -54,6 +54,10 @@ impl DryRuns {
         }
     }
 
+    /// How many jobs are still to answer: none outside a round.
+    pub fn waiting(&self) -> usize {
+        self.left().map_or(0, HashSet::len)
+    }
 
     /// Whether this job is still being asked.
     pub fn is_asking(&self, t: Task) -> bool {
