@@ -5,6 +5,7 @@
 use crate::tweaks::ax::Element;
 use objc2_app_kit::NSRunningApplication;
 use objc2_foundation::NSString;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 const CENTER: &str = "com.apple.notificationcenterui";
@@ -24,7 +25,8 @@ pub fn clear() {
         crate::tweaks::request_trust();
         return;
     }
-    crate::app::job_then(sweep, |_, _| {});
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    super::job_once(&BUSY, sweep, |_, _| {});
 }
 
 /// Presses the buttons one at a time, since each press redraws the list. Returns how many.

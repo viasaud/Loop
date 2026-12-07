@@ -6,6 +6,7 @@ use objc2::runtime::AnyObject;
 use objc2::msg_send;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace, NSWorkspaceOpenConfiguration};
 use objc2_foundation::{ns_string, NSNumber, NSString};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const DOMAIN: &str = "com.apple.finder";
@@ -78,6 +79,10 @@ pub fn set_column_auto_sizing(on: bool) {
 /// copying files may decline, and then the change shows the next time Finder starts. Main
 /// thread; the wait is on another.
 fn relaunch_finder() {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.load(Ordering::SeqCst) {
+        return;
+    }
     let pids: Vec<i32> = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(BUNDLE))
         .iter()
         .map(|app| {
@@ -85,7 +90,8 @@ fn relaunch_finder() {
             app.processIdentifier()
         })
         .collect();
-    crate::app::job_then(
+    super::job_once(
+        &BUSY,
         move || {
             let started = Instant::now();
             while pids.iter().any(|p| NSRunningApplication::runningApplicationWithProcessIdentifier(*p).is_some_and(|a| !a.isTerminated())) {

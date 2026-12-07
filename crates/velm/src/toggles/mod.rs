@@ -185,6 +185,23 @@ fn copy_and_chime(text: &str) {
     }
 }
 
+/// `crate::app::job_then`, unless the job `busy` stands for is still going: a press while it
+/// runs does nothing. Main thread.
+fn job_once<T: Send + 'static>(
+    busy: &'static std::sync::atomic::AtomicBool,
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut crate::app::App, T) + Send + 'static,
+) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if busy.swap(true, SeqCst) {
+        return;
+    }
+    crate::app::job_then(work, move |app, value| {
+        busy.store(false, SeqCst);
+        then(app, value);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

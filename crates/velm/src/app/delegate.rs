@@ -349,6 +349,7 @@ fn launched() {
         fields: HashMap::new(),
         status_drawn: None,
         last_page: None,
+        refresh_queued: false,
         page_state: crate::pages::PageState::default(),
         overlay: super::overlay::Overlay::default(),
     });

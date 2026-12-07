@@ -90,6 +90,9 @@ pub struct Probe {
 /// at once; this only catches runs made outside Velm.
 const HISTORY_FRESH: f64 = 600.0;
 
+/// How long what looking for Mole found, and the apps it lists, stand before the page looks again.
+const PROBE_FRESH: f64 = 600.0;
+
 /// Something running with Mole now: what it is, the line Mole is on, and how to stop it.
 pub struct Run {
     pub work: Work,

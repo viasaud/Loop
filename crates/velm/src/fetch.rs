@@ -18,6 +18,9 @@
 
 use velm_core::sys::{self, Date};
 
+/// How long, in seconds, after a failed read before a read that is merely due starts again.
+const RETRY_AFTER: f64 = 300.0;
+
 /// Proof that a read was started, carried by the thread doing it.
 #[must_use = "a read that is never finished or failed stays under way"]
 #[derive(Debug)]
@@ -27,6 +30,8 @@ pub struct Ticket(u64);
 pub struct Fetch<T> {
     value: Option<T>,
     read_at: Option<Date>,
+    /// When the last read failed, until one succeeds.
+    failed_at: Option<Date>,
     /// The ticket of the read under way, if any.
     reading: Option<u64>,
     issued: u64,
@@ -34,7 +39,7 @@ pub struct Fetch<T> {
 
 impl<T> Default for Fetch<T> {
     fn default() -> Self {
-        Fetch { value: None, read_at: None, reading: None, issued: 0 }
+        Fetch { value: None, read_at: None, failed_at: None, reading: None, issued: 0 }
     }
 }
 
@@ -53,9 +58,16 @@ impl<T> Fetch<T> {
         self.reading.is_some()
     }
 
-    /// Nothing is being read, and the last answer is `max_age` seconds old or there is none.
+    /// Nothing is being read, the last answer is `max_age` seconds old or there is none, and the
+    /// last read didn't fail within `RETRY_AFTER`.
     pub fn is_due(&self, max_age: f64) -> bool {
-        self.reading.is_none() && self.read_at.is_none_or(|t| sys::now() - t >= max_age)
+        self.is_due_at(sys::now(), max_age)
+    }
+
+    fn is_due_at(&self, now: Date, max_age: f64) -> bool {
+        self.reading.is_none()
+            && self.read_at.is_none_or(|t| now - t >= max_age)
+            && self.failed_at.is_none_or(|t| now - t >= RETRY_AFTER)
     }
 
     /// Starts a read, unless one is already under way.
@@ -87,6 +99,7 @@ impl<T> Fetch<T> {
         self.reading = None;
         self.value = Some(value);
         self.read_at = Some(sys::now());
+        self.failed_at = None;
         true
     }
 
@@ -94,6 +107,7 @@ impl<T> Fetch<T> {
     pub fn fail(&mut self, ticket: Ticket) {
         if self.reading == Some(ticket.0) {
             self.reading = None;
+            self.failed_at = Some(sys::now());
         }
     }
 
@@ -110,6 +124,7 @@ impl<T> Fetch<T> {
     pub fn replace(&mut self, value: T) {
         self.value = Some(value);
         self.read_at = Some(sys::now());
+        self.failed_at = None;
         self.reading = None;
     }
 
@@ -118,6 +133,7 @@ impl<T> Fetch<T> {
     pub fn forget(&mut self) {
         self.value = None;
         self.read_at = None;
+        self.failed_at = None;
         self.reading = None;
     }
 
@@ -196,6 +212,31 @@ mod tests {
         assert!(f.get().is_none() && f.read_at().is_none() && !f.is_reading());
         assert!(!f.finish(stale, "old"), "a read from before can't bring it back");
         assert!(f.get().is_none());
+    }
+
+    #[test]
+    fn a_failed_read_waits_before_it_is_due_again() {
+        let mut f = Fetch::<u32>::default();
+        let t = f.begin().unwrap();
+        f.fail(t);
+        let at = f.failed_at.unwrap();
+        assert!(!f.is_due_at(at + RETRY_AFTER - 1.0, 0.0));
+        assert!(f.is_due_at(at + RETRY_AFTER, 0.0));
+        assert!(f.begin().is_some(), "a forced read still runs");
+    }
+
+    #[test]
+    fn a_finished_read_or_a_change_clears_the_backoff() {
+        let mut f = Fetch::<u32>::default();
+        let t = f.begin().unwrap();
+        f.fail(t);
+        let t = f.begin().unwrap();
+        assert!(f.finish(t, 1));
+        assert!(f.failed_at.is_none());
+        let t = f.begin().unwrap();
+        f.fail(t);
+        f.replace(2);
+        assert!(f.failed_at.is_none());
     }
 
     #[test]
