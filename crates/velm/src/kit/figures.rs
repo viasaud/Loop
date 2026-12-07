@@ -9,9 +9,9 @@ use crate::ui::theme::{text, Color};
 /// A figure: each number in FIGURE with its unit after it in META, as pairs of the two.
 pub type Figure = Vec<(String, String)>;
 
-/// A number and its unit from a formatted reading such as "12.0 W" or "30°C".
+/// A number and its unit from a formatted reading such as "12.0 W", "30°C" or "<1 KB/s".
 pub fn split_unit(reading: &str) -> (String, String) {
-    let at = reading.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '\u{2212}' | '-'))).unwrap_or(reading.len());
+    let at = reading.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '\u{2212}' | '-' | '<'))).unwrap_or(reading.len());
     (reading[..at].trim().to_string(), reading[at..].trim().to_string())
 }
 

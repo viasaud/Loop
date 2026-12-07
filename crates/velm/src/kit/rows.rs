@@ -39,6 +39,8 @@ pub struct Row<'a> {
     pub key: String,
     pub mark: Mark<'a>,
     pub name: &'a str,
+    /// The name's style: white as a list's item, quieter as the name of a fact beside its value.
+    pub name_style: text::Style,
     /// Quiet words after the name; left out, with the row's `cut_tip` saying them, if they don't fit.
     pub aside: Option<String>,
     pub value: String,
@@ -55,7 +57,7 @@ pub struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
-        Row { key: key.into(), mark: Mark::None, name, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
+        Row { key: key.into(), mark: Mark::None, name, name_style: text::BODY, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
         self.tip = Some(tip.into());
@@ -79,7 +81,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
         ui.hit(id(&r.key), area, None);
     }
     // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
-    let name_w = write_width(ui, text::BODY, r.name);
+    let name_w = write_width(ui, r.name_style, r.name);
     let lead = r.mark.inset();
     let room = w - lead - name_w - 16.0;
     let mut forms = vec![r.value.clone()];
@@ -102,7 +104,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     }
     let nx = x + lead;
     let name_room = (w - lead - vw - 12.0).max(0.0);
-    let nstyle = fitted(ui, text::BODY, r.name, name_room);
+    let nstyle = fitted(ui, r.name_style, r.name, name_room);
     let nw = ui.p.text_in(r.name, nstyle.typo, nstyle.ink, Rect::new(nx, y, name_room, CARD_ROW), Align::Left, Truncate::Tail);
     if let Some(aside) = &r.aside {
         let ax = nx + nw + 10.0;
@@ -146,6 +148,30 @@ pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
         ui.p.vline(x + w / 2.0, y, per_column as f64 * CARD_ROW, palette::GRAY_4);
     }
     per_column as f64 * CARD_ROW
+}
+
+/// Facts as card rows in two columns under a hairline, each its name in quiet words and its value
+/// in white, saying more on hover; a value too long for its row gives way to its short form,
+/// and the tip then ends with the whole value.
+/// Nothing, for no facts. Returns the height.
+pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+    if facts.is_empty() {
+        return 0.0;
+    }
+    let rows = facts
+        .iter()
+        .map(|f| {
+            let mut row = Row::new(format!("{key}.{}", f.name), &f.name, f.value.clone());
+            row.name_style = text::MUTED;
+            row.value_style = text::BODY;
+            row.fallback = f.short.clone();
+            row.tip = (!f.tip.is_empty()).then(|| f.tip.clone());
+            row.cut_tip = Some(if f.tip.is_empty() { f.value.clone() } else { format!("{}: {}", f.tip, f.value) });
+            row
+        })
+        .collect();
+    hairline(ui, x, y, w);
+    row_columns(ui, rows, x, y, w)
 }
 
 /// A column's name at a card head's right, ending where its column ends; with `click`, it sorts
