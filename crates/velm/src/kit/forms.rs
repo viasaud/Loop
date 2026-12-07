@@ -5,8 +5,8 @@
 //! indented under it, in muted text. Switches can also stand in two columns, each an icon, mint
 //! while on, a name and its switch.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{CARD_PAD, CARD_ROW, card_frame, card_head, tint_rect, TINT_RADIUS, hairline};
+use crate::ui::widgets::{TOGGLE_W, row_button, write, toggle_at_right, write_width, segments_at_right, select_at_right, sunken};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::ui::ctx::{Ui, action, id, Action};
@@ -21,7 +21,7 @@ const INDENT: f64 = size::UNIT * 4.0;
 pub const CONTROL_ROOM: f64 = TOGGLE_W + size::GAP_HALF;
 
 pub fn strings(labels: &[&str]) -> Vec<String> {
-    labels.iter().map(|s| s.to_string()).collect()
+    labels.iter().map(std::string::ToString::to_string).collect()
 }
 
 /// A `Settings` field named once: its value now, and the function that sets it.

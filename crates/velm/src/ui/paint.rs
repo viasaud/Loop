@@ -1,4 +1,4 @@
-//! Drawing primitives over AppKit: filled and stroked shapes, lines, gradients, text and
+//! Drawing primitives over `AppKit`: filled and stroked shapes, lines, gradients, text and
 //! images, in a flipped space. A painter in measuring mode draws nothing and only answers sizes,
 //! so a layout can be worked out with the same code that draws it.
 
@@ -518,14 +518,11 @@ impl Painter {
         use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
         let opts = NSStringDrawingOptions::UsesLineFragmentOrigin;
         let key = (text.to_string(), typo.key(), w.to_bits());
-        let full = match with_text_cache(|c| c.paragraphs.get(&key).copied()) {
-            Some(h) => h,
-            None => {
-                let s = attributed_as(text, typo, color, None, Align::Left, true);
-                let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100000.0), opts, None).size.height.ceil();
-                with_text_cache(|c| c.paragraphs.insert(key, h));
-                h
-            }
+        let full = if let Some(h) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { h } else {
+            let s = attributed_as(text, typo, color, None, Align::Left, true);
+            let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100000.0), opts, None).size.height.ceil();
+            with_text_cache(|c| c.paragraphs.insert(key, h));
+            h
         };
         let lh = line_height(typo);
         let mut h = full;
@@ -566,7 +563,7 @@ impl Painter {
 
 /// A new bitmap `width` × `height` pixels, drawn into by `draw` with it as the current context.
 /// Given a size in `points`, the drawing is in points, scaled to the pixels; without one, it is
-/// in pixels. None when AppKit can't make one.
+/// in pixels. None when `AppKit` can't make one.
 pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSize>, draw: impl FnOnce(&objc2_app_kit::NSGraphicsContext)) -> Option<Retained<objc2_app_kit::NSBitmapImageRep>> {
     use objc2_app_kit::{NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext};
     let rep = unsafe {

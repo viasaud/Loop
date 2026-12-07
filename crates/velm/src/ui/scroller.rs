@@ -1,5 +1,5 @@
 //! The page's scroll knob: a thin rounded bar along the panel's trailing edge, drawn in place of
-//! AppKit's overlay scroller, whose width, gap from the edge and ends it keeps to itself. It shows
+//! `AppKit`'s overlay scroller, whose width, gap from the edge and ends it keeps to itself. It shows
 //! while the page scrolls or the pointer is over it, fades a moment after, and can be dragged.
 
 use super::theme::{palette, material};

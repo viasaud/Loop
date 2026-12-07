@@ -1,7 +1,7 @@
 //! Tables: a titled list on the app list's grid, its head, rows with what leads them and columns at
 //! their trailing edge, breakdowns by kind, and tables of facts.
 
-use super::*;
+use super::{app_icon, TICK_H, MeterFigure, COLUMN_W, COLUMN_GAP, figure_cell, percent_text};
 use crate::ui::ctx::{Ui, action, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Truncate};

@@ -2,8 +2,8 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, app_icon, TICK_H, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, tick_spread, SPREAD_H};
+use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action};
@@ -337,7 +337,7 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
     }
     let lh = style.typo.line;
     let note_h = text::META.typo.line;
-    let top = if note.is_some() { mid - (lh + note_h) / 2.0 } else { mid - lh / 2.0 };
+    let top = if note.is_some() { mid - f64::midpoint(lh, note_h) } else { mid - lh / 2.0 };
     let line_r = Rect::new(name_x, top, name_room, lh);
     let nw = ui.p.text_in(l.name, style.typo, style.ink, line_r, Align::Left, Truncate::Middle);
     // What was cut short where it is drawn is said in full on hover, then the row's own tip.

@@ -1,7 +1,7 @@
 //! Meters: a row of ticks lit to a share, a strip of ticks split into parts, a stack of shares, a
 //! ladder, and a figure with its meter.
 
-use super::*;
+use super::{is_idle, tick_count, Figure, figure_width, draw_figure};
 use crate::ui::chart::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -120,7 +120,7 @@ pub fn segments(ui: &Ui, n: usize, done: usize, ink: Color, right: f64, mid: f64
     w.max(0.0)
 }
 
-/// A ladder of ten steps, 8 by 2 points with two between, climbing from y_bottom, `filled` of them
+/// A ladder of ten steps, 8 by 2 points with two between, climbing from `y_bottom`, `filled` of them
 /// in `ink` and the rest in gray 5. Its height is `LADDER_H`.
 pub fn ladder(ui: &Ui, x: f64, y_bottom: f64, filled: usize, ink: Color) {
     for i in 0..10 {

@@ -209,7 +209,7 @@ pub enum Kind {
     Copy,
 }
 
-/// One of Geist's type classes: a size, line height and weight, all set in OpenMono (`font`).
+/// One of Geist's type classes: a size, line height and weight, all set in `OpenMono` (`font`).
 /// Geist's negative letter spacing on headings is left out: it is drawn for Geist Sans, and a
 /// monospaced face's letters and digits run into each other under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,11 +220,11 @@ pub struct Typo {
     pub line: f64,
     /// Geist's weight for the class: 400, 500, 550, 600 or 700.
     pub weight: u16,
-    /// The width of OpenMono it is drawn in.
+    /// The width of `OpenMono` it is drawn in.
     pub width: Width,
 }
 
-/// How wide OpenMono's letters are drawn: its Normal width, or one of the narrower files.
+/// How wide `OpenMono`'s letters are drawn: its Normal width, or one of the narrower files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Width {
     Normal,

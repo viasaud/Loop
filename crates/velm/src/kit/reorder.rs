@@ -150,7 +150,7 @@ fn reorder_row(ui: &mut Ui, list: &str, row: &ReorderRow, live: bool, x: f64, y:
 /// Six dots in two columns, `GRIP` wide from x, centred on `mid`: the place a row is dragged by.
 fn grip(ui: &Ui, x: f64, mid: f64) {
     for (c, r) in (0..2).flat_map(|c| (0..3).map(move |r| (c, r))) {
-        let center = Point::new(x + 1.5 + c as f64 * 5.0, mid - 5.0 + r as f64 * 5.0);
+        let center = Point::new(x + 1.5 + f64::from(c) * 5.0, mid - 5.0 + f64::from(r) * 5.0);
         ui.p.circle(center, 1.25, palette::GRAY_8);
     }
 }

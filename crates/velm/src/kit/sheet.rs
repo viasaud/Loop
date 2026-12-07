@@ -1,8 +1,8 @@
 //! A sheet of readings: cells in even columns, each a name over a figure, and words set beside a
 //! figure.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
+use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;

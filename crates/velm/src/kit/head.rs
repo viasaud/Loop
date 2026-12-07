@@ -1,7 +1,7 @@
 //! A page's head: its title row, the header with a summary line, a section heading, and the verdict
 //! sentence.
 
-use crate::ui::widgets::*;
+use crate::ui::widgets::write;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};

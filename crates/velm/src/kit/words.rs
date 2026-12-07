@@ -1,7 +1,7 @@
 //! How figures are worded, in one place, so the sidebar, the Overview and the pages always say the
 //! same thing; and words fitted to their room.
 
-use crate::ui::widgets::*;
+use crate::ui::widgets::{write_width, write};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -105,7 +105,7 @@ pub fn count128(n: u128) -> String {
 
 /// A size the drive keeps in 128 bits, in the unit a person reads.
 pub fn big(b: u128) -> String {
-    fmt::storage(b.min(u64::MAX as u128) as u64)
+    fmt::storage(b.min(u128::from(u64::MAX)) as u64)
 }
 
 /// Bytes to the byte.
@@ -183,7 +183,7 @@ pub fn fitted_path(ui: &Ui, style: text::Style, path: &str, room: f64) -> String
     (1..parts.len()).map(|i| format!("…/{}", parts[i..].join("/"))).find(|p| fits(ui, style, p, room)).unwrap_or_else(|| parts.last().copied().unwrap_or(path).to_string())
 }
 
-/// `style` stepped down OpenMono's widths until `words` fit `room`, so a long text is never cut.
+/// `style` stepped down `OpenMono`'s widths until `words` fit `room`, so a long text is never cut.
 pub fn fitted(ui: &Ui, mut style: text::Style, words: &str, room: f64) -> text::Style {
     for width in [Width::SemiCondensed, Width::Condensed] {
         if write_width(ui, style, words) <= room {

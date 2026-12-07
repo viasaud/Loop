@@ -1,4 +1,4 @@
-//! The one custom view everything is drawn in: a flipped NSView that hands its drawing, mouse and
+//! The one custom view everything is drawn in: a flipped `NSView` that hands its drawing, mouse and
 //! key events to the app, tagged with which surface it is.
 
 use super::geom::{Point, Rect};
@@ -310,7 +310,7 @@ impl CanvasView {
         unsafe {
             let _: () = msg_send![layer, setContentsScale: scale];
             let _: () = msg_send![layer, setOpaque: !overlay];
-            let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
+            let _: () = msg_send![layer, setContents: buffer.surface.cast::<AnyObject>()];
             if let Some(from_y) = self.ivars().appear.take() {
                 super::motion::appear(layer, from_y);
             }
@@ -431,7 +431,7 @@ impl CatcherView {
     }
 }
 
-/// A view's pixels: an IOSurface, which Core Animation shows as it is, without copying, painted
+/// A view's pixels: an `IOSurface`, which Core Animation shows as it is, without copying, painted
 /// through Core Graphics as 8-bit premultiplied BGRA in Display P3, the format the display takes
 /// as it is.
 mod bitmap {
@@ -498,12 +498,12 @@ mod bitmap {
             let values = [n(width), n(height), n(4), n(row), n(u32::from_be_bytes(*b"BGRA") as usize)];
             let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
             let properties = NSDictionary::from_retained_objects(&keys, &values);
-            let surface = unsafe { IOSurfaceCreate(&*properties as *const _ as *const c_void) };
+            let surface = unsafe { IOSurfaceCreate((&raw const *properties).cast::<c_void>()) };
             if surface.is_null() {
                 return None;
             }
             // Tagged, so the pixels are colour-matched to the display like everything else.
-            unsafe { IOSurfaceSetValue(surface, &*NSString::from_str("IOSurfaceColorSpace") as *const _ as *const c_void, kCGColorSpaceDisplayP3) };
+            unsafe { IOSurfaceSetValue(surface, (&raw const *NSString::from_str("IOSurfaceColorSpace")).cast::<c_void>(), kCGColorSpaceDisplayP3) };
             Some(Buffer { surface, width, height })
         }
 
@@ -512,7 +512,7 @@ mod bitmap {
         }
 
         pub fn set_volatile(&self, volatile: bool) {
-            unsafe { IOSurfaceSetPurgeable(self.surface, if volatile { 1 } else { 0 }, std::ptr::null_mut()) };
+            unsafe { IOSurfaceSetPurgeable(self.surface, u32::from(volatile), std::ptr::null_mut()) };
         }
 
         /// Paints the buffer, clearing it first when asked.

@@ -1,7 +1,7 @@
 //! The figures a hardware card's foot carries: a reading's peak and average over the range, the
 //! words for the stretch they cover, and the range tabs.
 
-use super::*;
+use super::percent_text;
 use crate::app::App;
 use crate::store::{ChartRange, Store};
 use crate::ui::chart::time_weighted;

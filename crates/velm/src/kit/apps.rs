@@ -1,7 +1,7 @@
 //! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
 //! of them.
 
-use super::*;
+use super::{MeterFigure, percent_text};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id};

@@ -1,6 +1,6 @@
 //! A big figure set in pieces, its number and its unit, and its width.
 
-use crate::ui::widgets::*;
+use crate::ui::widgets::{write_width, write};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, baseline};

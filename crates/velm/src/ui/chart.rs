@@ -70,7 +70,7 @@ pub fn time_weighted(points: &[TimedValue]) -> Option<(f64, f64)> {
         if s <= 0.0 || s > gap {
             continue;
         }
-        area += (w[0].value + w[1].value) / 2.0 * s;
+        area += f64::midpoint(w[0].value, w[1].value) * s;
         covered += s;
     }
     if covered > 0.0 { Some((area / covered, area)) } else { None }
@@ -101,7 +101,7 @@ pub fn spark_target(values: &[f64], min_span: f64) -> Option<(f64, f64)> {
     let low = values.iter().copied().fold(f64::INFINITY, f64::min);
     let high = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let span = (high - low).max(min_span);
-    let middle = (high + low) / 2.0;
+    let middle = f64::midpoint(high, low);
     let bottom = (middle - span * 0.7).max(0.0);
     Some((bottom, bottom + span * 1.4))
 }

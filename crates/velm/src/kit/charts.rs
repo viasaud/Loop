@@ -1,8 +1,8 @@
 //! Charts: a chart of tick columns, a strip of trends, and the series a flow chart (two directions,
 //! as disk and network) is drawn from.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{fitted, TICK_H, TRACK, COLUMN_W, COLUMN_GAP};
+use crate::ui::widgets::write;
 use crate::ui::chart::step_chart;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
@@ -39,7 +39,7 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
     let (hovered, _) = ui.hit(id(key), area, None);
     let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "chart");
     let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
-    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
+    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(std::option::Option::is_some));
     let tick = |i: usize, from: f64, to: f64| Rect::new(left + i as f64 * 4.0, ty + th - to, 2.0, to - from);
     ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, TRACK);
     if let Some(i) = pointed {
@@ -91,7 +91,7 @@ pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColum
     let area = Rect::new(x, ty, w, th);
     let (hovered, _) = ui.hit(id(key), area, None);
     let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, half * 2.0 + SPLIT), "chart");
-    let read = |i: usize| up.get(i).is_some_and(|c| c.is_some()) || down.get(i).is_some_and(|c| c.is_some());
+    let read = |i: usize| up.get(i).is_some_and(std::option::Option::is_some) || down.get(i).is_some_and(std::option::Option::is_some);
     let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
     let pointed = pointed.filter(|&i| read(i));
     if ui.dry() {
@@ -286,10 +286,10 @@ pub fn buckets(points: &[velm_core::history::TimedValue], start: f64, end: f64, 
             next += 1;
         }
         let inside = &points[from..next];
-        out.push(if !inside.is_empty() {
-            Some(inside.iter().map(|p| p.value).sum::<f64>() / inside.len() as f64)
-        } else {
+        out.push(if inside.is_empty() {
             from.checked_sub(1).map(|j| &points[j]).filter(|p| a - p.date <= gap).map(|p| p.value)
+        } else {
+            Some(inside.iter().map(|p| p.value).sum::<f64>() / inside.len() as f64)
         });
     }
     out

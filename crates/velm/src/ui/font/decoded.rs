@@ -51,7 +51,7 @@ pub fn truetype(name: &str, woff2: &Path) -> Option<PathBuf> {
 
 const META: u32 = u32::from_be_bytes(*b"meta");
 
-/// The scripts OpenMono is drawn for, every family and style alike: what its characters cover,
+/// The scripts `OpenMono` is drawn for, every family and style alike: what its characters cover,
 /// less the ones shared between scripts (punctuation, figures, marks).
 const SCRIPTS: &str = "Latn,Grek,Cyrl,Armn";
 

@@ -2,7 +2,7 @@
 //! range under them, the axis, and the range's average and peak in the foot. Pointed at, the
 //! chart's moment fills the figures, and the card hands that moment back for the page's apps.
 
-use super::*;
+use super::{TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, card, tick_count, even_columns, sheet, tick_chart, past};
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use std::cell::Cell as Slot;

@@ -1,8 +1,8 @@
 //! A card: the surface every page section stands on, its head row, hairlines, a foot, the hover
 //! tint of a row inside it, and two cards side by side.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{fitted, rich};
+use crate::ui::widgets::{write, write_width, chevron, button_width, button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
@@ -106,7 +106,7 @@ impl<'a> Card<'a> {
     pub fn plain(name: &'a str) -> Card<'a> {
         Card::new("", name)
     }
-    /// A plain head's name stepped down OpenMono's widths to fit `room`, so it never runs into
+    /// A plain head's name stepped down `OpenMono`'s widths to fit `room`, so it never runs into
     /// what the head says at its right.
     pub fn fitted(mut self, ui: &Ui, room: f64) -> Card<'a> {
         self.fit = Some((fitted(ui, text::TITLE, self.name, room), room));

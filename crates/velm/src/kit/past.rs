@@ -2,7 +2,7 @@
 //! chart named under it, and the apps that used the most over the range or in the minute under the
 //! pointer.
 
-use super::*;
+use super::{aside, Card, card, note, Row, Mark, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
 use crate::ui::chart::{time_label, AXIS};
@@ -172,17 +172,14 @@ fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64
         .store
         .apps_at(moment)
         .into_iter()
-        .map(|a| match metric {
-            AppMetric::Disk => {
-                let v = finite(a.disk);
-                let text = fmt::rate(v);
-                (a, v, text)
-            }
-            _ => {
-                let share = (finite(if metric == AppMetric::Memory { a.memory } else { a.cpu }) / whole).min(1.0);
-                let share = if share < 0.00005 { 0.0 } else { share };
-                (a, share, percent_text(share * 100.0))
-            }
+        .map(|a| if metric == AppMetric::Disk {
+            let v = finite(a.disk);
+            let text = fmt::rate(v);
+            (a, v, text)
+        } else {
+            let share = (finite(if metric == AppMetric::Memory { a.memory } else { a.cpu }) / whole).min(1.0);
+            let share = if share < 0.00005 { 0.0 } else { share };
+            (a, share, percent_text(share * 100.0))
         })
         .filter(|(_, v, _)| *v > 0.0)
         .collect();
