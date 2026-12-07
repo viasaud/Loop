@@ -1,8 +1,8 @@
 //! The drives: what is moving through each when there is more than one, and the startup drive's
 //! own health log as a sheet of gauges, with any trouble it reports under it.
 
-use super::{latency, reading};
-use crate::kit::{card, count, even_columns, flow_parts, flow_total, hairline, per_second, sheet, status_note, words, Card, Fact, SheetCell};
+use super::latency;
+use crate::kit::{card, count, even_columns, flow_parts, flow_total, hairline, per_second, sheet, split_reading, status_note, words, Card, Fact, SheetCell};
 use crate::kit::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, Color};
@@ -104,7 +104,7 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
 
 /// A fact as a cell of a sheet: its figure split from its unit, its tip, a gauge and an ink.
 fn cell(f: &Fact, ladder: Option<(usize, Color)>, ink: Option<Color>) -> SheetCell {
-    let mut c = SheetCell::new(&f.name, vec![reading(&f.value)]);
+    let mut c = SheetCell::new(&f.name, vec![split_reading(&f.value)]);
     c.tip = Some(f.tip.clone());
     c.ladder = ladder;
     if let Some(ink) = ink {

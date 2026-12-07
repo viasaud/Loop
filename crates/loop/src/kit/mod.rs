@@ -4,35 +4,27 @@
 pub mod apps;
 pub mod card;
 pub mod charts;
-pub mod fader;
 pub mod figures;
 pub mod forms;
-pub mod head;
-pub mod lead;
 pub mod load;
 pub mod meters;
 pub mod past;
 pub mod reorder;
 pub mod rows;
 pub mod sheet;
-pub mod tables;
 pub mod tiles;
 pub mod words;
 
 pub use apps::*;
 pub use card::*;
 pub use charts::*;
-pub use fader::*;
 pub use figures::*;
 pub use forms::*;
-pub use head::*;
-pub use lead::*;
 pub use load::*;
 pub use meters::*;
 pub use reorder::*;
 pub use rows::*;
 pub use sheet::*;
-pub use tables::*;
 pub use tiles::*;
 pub use words::*;
 

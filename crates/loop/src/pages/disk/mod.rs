@@ -22,7 +22,7 @@ mod drive;
 pub mod fake;
 
 use crate::kit::{
-    aside, breakdown, exact_bytes, buckets, card, even_columns, foot_ends, held_peak, mirror_chart, nothing, hairline, page_title, past, range_tabs, sheet, split_unit, stack, sum_series, tick_count, Card,
+    aside, breakdown, exact_bytes, buckets, card, even_columns, foot_ends, held_peak, mirror_chart, nothing, hairline, page_title, past, range_tabs, sheet, split_reading, stack, sum_series, tick_count, Card,
     SheetCell, Space, TickColumn, GUTTER, TICK_H, TRACK,
 };
 use crate::app::App;
@@ -183,7 +183,7 @@ fn activity_cells(m: &Moment, top: f64) -> Vec<SheetCell> {
     }
     let took = |label: &str, what: &str, of: fn(&IoRates) -> (f64, f64)| {
         let (value, tip) = if m.live { takes(m.rates, what, of) } else { ("—".to_string(), None) };
-        let mut c = SheetCell::new(label, vec![reading(&value)]);
+        let mut c = SheetCell::new(label, vec![split_reading(&value)]);
         c.tip = tip;
         c
     };
@@ -199,14 +199,6 @@ fn takes(rates: Option<IoRates>, what: &str, of: fn(&IoRates) -> (f64, f64)) -> 
         return ("Idle".into(), Some(format!("No {what} since the previous reading")));
     }
     (latency(queue / ops), Some("Average time from a request reaching the drive until it completes, since the previous reading".into()))
-}
-
-/// A reading as a cell's figure: its number and its unit, or words alone, set as a number.
-pub(super) fn reading(text: &str) -> (String, String) {
-    match split_unit(text) {
-        (n, _) if n.is_empty() => (text.to_string(), String::new()),
-        split => split,
-    }
 }
 
 /// How long a request took: in microseconds below a millisecond, with as many decimals as a
@@ -247,7 +239,7 @@ fn storage_card(ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f64) -> f64 {
             .iter()
             .enumerate()
             .map(|(i, k)| {
-                let mut c = SheetCell::new(&k.name, vec![split_unit(&k.amount)]);
+                let mut c = SheetCell::new(&k.name, vec![split_reading(&k.amount)]);
                 c.swatch = Some(parts.get(i).map_or(TRACK, |p| p.1));
                 c.tip = Some(format!("{} of the disk. {}", k.figure.text, k.tip));
                 c

@@ -2,16 +2,161 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::{popover_surface, METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
+use super::{app_icon, bold, fits, fitted, figure_cell, hairline, percent_text, popover_surface, rich, tint_rect, MeterFigure, Ticks, CARD_PAD, CARD_ROW, CARD_TINT_OUT, COLUMNS, COLUMN_GAP, COLUMN_W, GUTTER, METER_GAP, METER_W, SPREAD_H, TICK_H, TINT_INSET, TINT_RADIUS, TRACK, VALUE_W};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
-use crate::ui::widgets::{row_button, write_width, write, Tone, badge_width, badge, button_width, button, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
+use crate::ui::widgets::{row_button, write_width, write, badge_width, badge, button_width, button, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
-use crate::ui::ctx::{Ui, id, Action, lit};
+use crate::ui::ctx::{action, Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, metrics, role, size, text, Color, Typo};
+
+/// What leads a table row, before its name.
+#[derive(Clone, Copy, Debug)]
+pub enum Lead<'a> {
+    /// An app's icon, from its bundle; a quiet glyph when it has none.
+    App(Option<&'a str>),
+    /// A symbol for what the row is.
+    Symbol(&'a str),
+    /// Nothing: the name starts at the row's edge. A breakdown's rows, and readings of a
+    /// condition, need no mark before their names; each row's meter, lit in its part's colour or
+    /// its state's, is already its key.
+    Bare,
+    /// A dot in a colour: the state of something running (live, idle, open to others).
+    Dot(Color),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+    /// A tick in a colour alone, for a part of a whole drawn in that colour.
+    Swatch(Color),
+}
+
+impl Lead<'_> {
+    /// The box an icon or symbol is centred in at a row's leading edge: an app icon's 20 points,
+    /// so a table mixing icons and symbols keeps one edge for its names.
+    pub const BOX: f64 = 20.0;
+
+    /// A state dot's width.
+    pub const DOT: f64 = 6.0;
+
+    /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
+    /// leads it, in line with the table's heading.
+    pub fn name_inset(&self) -> f64 {
+        match self {
+            Lead::Bare => 0.0,
+            Lead::Dot(_) => Self::DOT + 12.0,
+            Lead::Share(..) => 12.0 + Self::BOX + 10.0,
+            Lead::Swatch(_) => 12.0,
+            Lead::App(_) | Lead::Symbol(_) => Self::BOX + 10.0,
+        }
+    }
+
+    /// Draws the lead in its box at the row's edge, centred on `mid`.
+    pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
+        let centre = Point::new(x + Self::BOX / 2.0, mid);
+        match *self {
+            Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
+            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, palette::GRAY_9, centre),
+            Lead::Bare => {}
+            Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
+            Lead::Share(bundle, color) => {
+                ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+                app_icon(ui, bundle, x + 12.0, mid, Self::BOX);
+            }
+            Lead::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
+        }
+    }
+}
+
+/// A column at a row's trailing edge.
+#[derive(Clone, Debug)]
+pub enum Column {
+    /// A figure column: its tick meter, then the figure.
+    Figure(MeterFigure),
+    /// Words or a figure on their own, right-aligned in a column this wide.
+    Text(String, Color, f64),
+    /// Words in two inks, right-aligned in a column this wide: quiet words, then the part that
+    /// matters set strong in its colour (an address's host, then its port).
+    Split(String, String, Color, f64),
+}
+
+impl Column {
+    pub fn width(&self) -> f64 {
+        match self {
+            Column::Figure(_) => COLUMN_W,
+            Column::Text(_, _, w) | Column::Split(_, _, _, w) => *w,
+        }
+    }
+}
+
+/// The room cells take, `gap` between each.
+pub fn cells_width(cells: &[Column], gap: f64) -> f64 {
+    cells.iter().map(Column::width).sum::<f64>() + gap * fl(cells.len().saturating_sub(1))
+}
+
+/// Where `n` figure columns begin, ending at the right edge of `x + w`.
+pub fn figures_x(x: f64, w: f64, n: usize) -> f64 {
+    x + w - (fl(n) * COLUMN_W + fl(n.saturating_sub(1)) * COLUMN_GAP)
+}
+
+/// Cells left to right from `x`, `gap` apart, in a row `h` tall at `y`, their figures in `typo`.
+pub fn draw_cells(ui: &Ui, cells: &[Column], x: f64, y: f64, h: f64, gap: f64, typo: Typo) {
+    let mut cx = x;
+    for c in cells {
+        match c {
+            Column::Figure(f) => figure_cell(ui, f, cx, y + h / 2.0, typo),
+            Column::Text(text, _, _) if text.is_empty() => {}
+            Column::Text(text, ink, w) => {
+                ui.p.text_in(text, typo, *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
+            }
+            Column::Split(quiet, strong, ink, w) => {
+                let sw = ui.p.text_in(strong, typo.strong(), *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
+                ui.p.text_in(quiet, typo, palette::GRAY_9, Rect::new(cx, y, (*w - sw).max(0.0), h), Align::Right, Truncate::Middle);
+            }
+        }
+        cx += c.width() + gap;
+    }
+}
+
+/// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
+/// value comes from or what it means (nothing, when empty).
+pub struct Fact {
+    pub name: String,
+    pub value: String,
+    pub tip: String,
+    /// A shorter value, shown where the whole one doesn't fit (its tip then says the whole).
+    pub short: Option<String>,
+}
+
+impl Fact {
+    pub fn new(name: impl Into<String>, value: impl Into<String>, tip: impl Into<String>) -> Fact {
+        Fact { name: name.into(), value: value.into(), tip: tip.into(), short: None }
+    }
+    pub fn short(mut self, short: impl Into<String>) -> Fact {
+        self.short = Some(short.into());
+        self
+    }
+}
+
+/// What something running costs, as two cells: its share of the whole processor, then its memory.
+pub fn usage_cells(cpu_share: f64, memory: u64, ink: Color) -> Vec<Column> {
+    vec![Column::Text(percent_text(cpu_share * 100.0), ink, USAGE_CPU_W), Column::Text(loop_core::format::bytes(memory), ink, USAGE_MEMORY_W)]
+}
+
+const USAGE_CPU_W: f64 = 56.0;
+
+/// The width of `usage_cells`' memory figure, the last of them.
+pub const USAGE_MEMORY_W: f64 = 80.0;
+
+/// The width of `usage_cells`, side by side.
+pub const USAGE_W: f64 = USAGE_CPU_W + USAGE_MEMORY_W;
+
+/// A menu entry that shows `path` in Finder.
+pub fn reveal_entry(label: &str, path: &str) -> (String, Option<Action>) {
+    let path = path.to_string();
+    (label.into(), Some(action(move |_| crate::app::reveal_in_finder(&path))))
+}
 
 /// A row of a card: a name, perhaps something quieter after it, and a value at the right.
 pub struct Row<'a> {
@@ -54,11 +199,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
         return CARD_ROW;
     }
     // The hover tint first, so the row's own content is drawn over it.
-    if r.click.is_some() {
-        row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
-    } else {
-        ui.hit(id(&r.key), area, None);
-    }
+    row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
     // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
     let name_w = write_width(ui, r.name_style, r.name);
     let lead = r.mark.name_inset();
@@ -185,7 +326,7 @@ pub struct Line<'a> {
     pub aside: Option<String>,
     /// What the aside is, said on hover when it gives way to the name: "Process 812".
     pub aside_tip: Option<String>,
-    pub badge: Option<(&'a str, Tone)>,
+    pub badge: Option<&'a str>,
     /// A line under the name, and its ink: secondary text, or a state's colour.
     pub note: Option<String>,
     /// The note's colour: secondary text, or a state's colour for how something went.
@@ -279,11 +420,7 @@ pub fn line(ui: &mut Ui, spec: Line, x: f64, y: f64, w: f64) -> f64 {
     if !ui.visible(area) {
         return spec.h;
     }
-    if spec.click.is_some() {
-        row_button(ui, &spec.key, area, TINT_RADIUS, spec.click.clone());
-    } else {
-        ui.hit(id(&spec.key), area, None);
-    }
+    row_button(ui, &spec.key, area, TINT_RADIUS, spec.click.clone());
     if spec.chosen && !ui.dry() {
         ui.p.fill_round(area, TINT_RADIUS, palette::GRAY_3);
     }
@@ -297,13 +434,13 @@ pub fn line(ui: &mut Ui, spec: Line, x: f64, y: f64, w: f64) -> f64 {
     // A name that would be cut beside its quiet words keeps the room: they are said on hover.
     let aside = spec.aside.as_ref().filter(|words| whole(room - 8.0 - write_width(ui, text::META, words)));
     let aside_w = aside.map_or(0.0, |words| 8.0 + write_width(ui, text::META, words));
-    let badge_w = spec.badge.map_or(0.0, |(label, _)| 8.0 + badge_width(ui, label));
+    let badge_w = spec.badge.map_or(0.0, |label| 8.0 + badge_width(ui, label));
     // A name that would be cut beside its badge keeps the room, and the badge's words take the
     // line under it instead.
     let badge_below = spec.badge.is_some() && spec.note.is_none() && !whole(room - aside_w - badge_w) ;
     let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
     let note = match (badge_below, spec.badge) {
-        (true, Some((label, tone))) => Some((label.to_string(), tone.ink())),
+        (true, Some(label)) => Some((label.to_string(), role::WARNING)),
         _ => spec.note.clone().map(|words| (words, spec.note_ink)),
     };
     let style = fitted(ui, spec.name_style, spec.name, name_room);
@@ -340,8 +477,8 @@ pub fn line(ui: &mut Ui, spec: Line, x: f64, y: f64, w: f64) -> f64 {
         ui.p.text_at_baseline(words, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
         ax += aw + 8.0;
     }
-    if let Some((label, tone)) = spec.badge.filter(|_| !badge_below) {
-        badge(ui, label, tone, ax, top + (lh - size::TINY) / 2.0);
+    if let Some(label) = spec.badge.filter(|_| !badge_below) {
+        badge(ui, label, ax, top + (lh - size::TINY) / 2.0);
     }
     if let Some((words, ink)) = &note {
         write(ui, fitted(ui, text::META.ink(*ink), words, room), words, Rect::new(name_x, top + lh, room, note_h), Align::Left);
@@ -501,26 +638,6 @@ pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
 /// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
 pub const DETAIL_LINE: f64 = size::TINY;
 
-/// The room between a detail line's name and its figure.
-const FIGURE_GAP: f64 = 16.0;
-
-/// How wide a detail line's figure runs: its text, at most two fifths of the line.
-fn figure_width(ui: &Ui, figure: &str, typo: Typo, w: f64) -> f64 {
-    if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) }
-}
-
-/// A small line of an opened row (`label-13`): a name on the left in `ink`, its figure on the
-/// right in secondary text. Returns `DETAIL_LINE`.
-pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
-    let typo = Typo::LABEL_13;
-    let fw = figure_width(ui, figure, typo, w);
-    ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { FIGURE_GAP } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
-    if fw > 0.0 {
-        ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
-    }
-    DETAIL_LINE
-}
-
 /// How something went, on a line under its row: its state's icon and a few words, with more on
 /// hover when `tip` says more. Returns `DETAIL_LINE`.
 pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
@@ -595,7 +712,7 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64
     if !ui.visible(area) {
         return CARD_ROW;
     }
-    let hover = if r.click.is_some() { row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone()) } else { ui.hit(id(&r.key), area, None).0 };
+    let hover = row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
     if let Some(t) = &r.tip {
         ui.tip(t);
     }
@@ -652,7 +769,7 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64
     CARD_ROW
 }
 
-/// Small lines (`detail_line`s: a name in its ink and a figure) down as many columns as fit, up
+/// Small lines (`label-13`: a name on the left in its ink, a figure at the right in secondary text) down as many columns as fit, up
 /// to `cols`: fewer when a line would be cut short. Each column fills before the next, a gap
 /// between them, at x, y across w. Returns the height.
 pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x: f64, y: f64, w: f64) -> f64 {
@@ -665,7 +782,12 @@ pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x
     let cw = width(cols);
     for (i, (name, ink, figure)) in lines.iter().enumerate() {
         let (col, row) = (i / per.max(1), i % per.max(1));
-        detail_line(ui, name, *ink, figure, Truncate::Tail, x + fl(col) * (cw + gap), y + fl(row) * DETAIL_LINE, cw);
+        let (lx, ly) = (x + fl(col) * (cw + gap), y + fl(row) * DETAIL_LINE);
+        let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(cw * 0.4) };
+        ui.p.text_in(name, typo, *ink, Rect::new(lx, ly, cw - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, Truncate::Tail);
+        if fw > 0.0 {
+            ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(lx + cw - fw, ly, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
+        }
     }
     fl(per) * DETAIL_LINE
 }

@@ -13,15 +13,22 @@ use crate::ui::widgets::{raised, sunken, write, write_width};
 pub const TILE_RADIUS: f64 = 10.0;
 pub const TILE_PAD: f64 = 12.0;
 
-/// The surface of a tile at `r`, with the pointer's light on it (0 to 1) and whether it is held.
-/// `outlined` plates are gray 3 under a hairline ring; the others are gray 4, as the keys of a
-/// list of actions are.
-pub fn plate(ui: &Ui, r: Rect, radius: f64, outlined: bool, lit: f64, pressed: bool) {
+/// A tile that answers the pointer: its region, its tooltip, and its surface lit while the pointer
+/// is on it and a click can run (`click` is None for one that can't), sunk while held. `outlined`
+/// tiles are gray 3 under a hairline ring; the others are gray 4, as the keys of a list of actions
+/// are.
+fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, outlined: bool, tip: Option<&str>, click: Option<Action>) {
+    let live = click.is_some();
+    let (hover, pressed) = ui.hit(id(key), r, click);
+    if let Some(tip) = tip {
+        ui.tip(tip);
+    }
     if ui.dry() {
         return;
     }
+    let lit = lit(hover && live);
     let (base, up) = if outlined { (palette::GRAY_3, palette::GRAY_4) } else { (palette::GRAY_4, palette::GRAY_5) };
-    if pressed {
+    if pressed && live {
         sunken(ui, r, radius, palette::GRAY_3);
     } else {
         raised(ui, r, radius, base.mix(up, lit));
@@ -29,20 +36,6 @@ pub fn plate(ui: &Ui, r: Rect, radius: f64, outlined: bool, lit: f64, pressed: b
     if outlined {
         ui.p.stroke_round(r.inset(0.5, 0.5), radius - 0.5, palette::GRAY_4.mix(palette::GRAY_5, lit), 1.0);
     }
-}
-
-/// A plate that answers the pointer: its region, its tooltip, and its surface lit while the
-/// pointer is on it and a click can run (`click` is None for one that can't). Returns the plate's
-/// region's light, for what is drawn on it.
-pub fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, outlined: bool, tip: Option<&str>, click: Option<Action>) -> f64 {
-    let live = click.is_some();
-    let (hover, pressed) = ui.hit(id(key), r, click);
-    if let Some(tip) = tip {
-        ui.tip(tip);
-    }
-    let lit = lit(hover && live);
-    plate(ui, r, radius, outlined, lit, pressed && live);
-    lit
 }
 
 // MARK: Keys

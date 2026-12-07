@@ -14,7 +14,7 @@ use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{metrics, palette, role, size, text, Typo};
-use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, show_more, write, Tone};
+use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, show_more, write};
 use crate::control::{self, Target};
 use std::collections::{HashMap, HashSet};
 use loop_core::format as fmt;
@@ -389,7 +389,7 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, r
             control::menu(Target::app(&app.store, a), true);
         }
     }));
-    l.badge = a.is_suspended.then_some(("Suspended", Tone::Warning));
+    l.badge = a.is_suspended.then_some("Suspended");
     l.note = matches_note(&matches.iter().map(|m| (short_name(&m.name, &a.name), m.pid)).collect::<Vec<_>>());
     l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, &app.store.snapshot))).collect();
     l.chosen = is_open;
@@ -540,7 +540,7 @@ fn process_line<'a>(app: &App, a: &AppGroup, p: &'a ProcessSample, m: AppMetric,
     l.chosen = selected;
     l.aside = Some(p.pid.to_string());
     l.aside_tip = Some(format!("Process {}", p.pid));
-    l.badge = p.is_suspended.then_some(("Suspended", Tone::Warning));
+    l.badge = p.is_suspended.then_some("Suspended");
     let (pid, aid) = (p.pid, a.id.clone());
     l.click = Some(action(move |app: &mut App| {
         app.store.apps.selection = if app.store.apps.selection == Some(Selection::Process(pid)) { Some(Selection::App(aid.clone())) } else { Some(Selection::Process(pid)) };

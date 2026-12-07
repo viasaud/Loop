@@ -12,7 +12,7 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, TICK_H, TRACK};
+use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, TICK_H, TRACK};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -191,7 +191,7 @@ fn lists_card(ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> f64 {
     let cells: Vec<SheetCell> = lists(m)
         .into_iter()
         .map(|k| {
-            let mut c = SheetCell::new(k.name, vec![split_unit(&k.amount)]);
+            let mut c = SheetCell::new(k.name, vec![split_reading(&k.amount)]);
             c.meter = Some(vec![(k.figure.fraction * 100.0, k.figure.color)]);
             c.tip = Some(format!("{} of RAM. {}", k.figure.text, k.tip));
             c

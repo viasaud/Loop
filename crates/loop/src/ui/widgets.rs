@@ -84,39 +84,20 @@ pub fn chevron(ui: &Ui, open: bool, x: f64, cy: f64, ink: Color) {
     ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, icon::SMALL, ink, Point::new(x, cy));
 }
 
-/// The hues a Geist badge comes in, each in its subtle variant: an accent's tint behind text in
-/// the accent. The colour is the meaning; a badge carries no icon to repeat it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Warning,
-}
-
-impl Tone {
-    /// The colour of the badge's words, for saying them without the badge.
-    pub fn ink(self) -> Color {
-        self.colors().1
-    }
-    /// (background, text): Geist's subtle badge (`theme::badge`).
-    fn colors(self) -> (Color, Color) {
-        match self {
-            Tone::Warning => (badge::WARNING_FILL, role::WARNING),
-        }
-    }
-}
-
 /// A badge's type: 12 points, medium, tabular (`text-[12px]/[24px] font-medium`).
 const BADGE_TYPO: Typo = Typo::LABEL_12.strong();
 
 /// A badge's padding either side (`px-3`).
 const BADGE_PAD: f64 = 12.0;
 
-/// Geist's badge: short metadata on a pill `h-6` tall. Returns its width.
-pub fn badge(ui: &Ui, text: &str, tone: Tone, x: f64, y: f64) -> f64 {
+/// Geist's subtle warning badge (`theme::badge`): short metadata on a pill `h-6` tall, the warning
+/// accent's tint behind words in the accent; the colour is the meaning, so it carries no icon.
+/// Returns its width.
+pub fn badge(ui: &Ui, text: &str, x: f64, y: f64) -> f64 {
     let w = badge_width(ui, text);
-    let (bg, ink) = tone.colors();
     let r = Rect::new(x, y, w, size::TINY);
-    ui.p.fill_round(r, r.h / 2.0, bg);
-    ui.p.text_in(text, BADGE_TYPO, ink, r, Align::Center, Truncate::Tail);
+    ui.p.fill_round(r, r.h / 2.0, badge::WARNING_FILL);
+    ui.p.text_in(text, BADGE_TYPO, role::WARNING, r, Align::Center, Truncate::Tail);
     w
 }
 
@@ -405,15 +386,6 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     hover
 }
 
-/// A quiet `link` as a piece of a row: starting at `r`'s leading edge and centred on its middle,
-/// as the row's icons, controls and other text centre. Returns its width.
-pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Action) -> f64 {
-    let lw = ui.p.text_width(label, typo);
-    let lh = line_height(typo);
-    let ink = link_ink(ui, key, Rect::new(r.x, r.mid_y() - lh / 2.0, lw, lh), palette::GRAY_9, tip, click);
-    ui.p.text_in(label, typo, ink, Rect::new(r.x, r.y, lw, r.h), Align::Left, Truncate::Tail)
-}
-
 /// A link's region (its line, a little taller to be easy to hit) and tip; returns its ink:
 /// `ink` at rest, primary under the pointer, gray 8 when it does nothing.
 fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Action) -> Color {
@@ -437,15 +409,12 @@ pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Opti
 /// The way to the rest of a long list, or back to fewer, on a line of its own at (x, y). Returns
 /// its height.
 pub fn show_more(ui: &mut Ui, key: &str, total: usize, all_shown: bool, x: f64, y: f64, click: Action) -> f64 {
-    let h = line_height(Typo::LABEL_14);
-    show_more_in(ui, key, total, all_shown, Rect::new(x, y, 0.0, h), click);
-    h
-}
-
-/// `show_more` as a piece of a row `r`, centred on its middle (`link_at`).
-pub fn show_more_in(ui: &mut Ui, key: &str, total: usize, all_shown: bool, r: Rect, click: Action) {
+    let typo = Typo::LABEL_14;
     let label = if all_shown { "Show fewer".to_string() } else { format!("Show all {total}") };
-    link_at(ui, key, &label, Typo::LABEL_14, r, None, click);
+    let line = Rect::new(x, y, ui.p.text_width(&label, typo), line_height(typo));
+    let ink = link_ink(ui, key, line, palette::GRAY_9, None, click);
+    ui.p.text_in(&label, typo, ink, line, Align::Left, Truncate::Tail);
+    line.h
 }
 
 /// A heading that opens and closes what is under it: `label-14` Strong and a chevron that lights
