@@ -147,12 +147,14 @@ impl Entry {
     }
     pub fn switch(&self) -> Switch {
         let item = &self.item;
+        // Allowed by macOS but switched off in System Settings: only it can switch it back.
+        if item.state == ItemState::OffInSettings {
+            return Switch::Settings;
+        }
         match item.kind {
-            // Allowed by macOS but switched off in System Settings: only it can switch it back.
-            _ if item.state == ItemState::OffInSettings => Switch::Settings,
             ItemKind::LoginItem if item.url.as_deref().is_some_and(|u| u.starts_with('/')) => Switch::LoginItem,
             ItemKind::Agent | ItemKind::Daemon if item.label.is_some() => Switch::Launchd,
-            _ => Switch::Settings,
+            ItemKind::LoginItem | ItemKind::Agent | ItemKind::Daemon | ItemKind::BackgroundTask => Switch::Settings,
         }
     }
     pub fn removal(&self) -> Option<Removal> {
@@ -167,10 +169,10 @@ impl Entry {
         match self.switch() {
             Switch::Settings if self.item.state == ItemState::OffInSettings => "Turned off in System Settings. Click to open it.",
             Switch::Settings => "Only System Settings can change this. Click to open it.",
-            _ if bg::needs_admin(&self.item, false) && on => "Turn off. macOS will ask for an administrator's password.",
-            _ if bg::needs_admin(&self.item, false) => "Turn on. macOS will ask for an administrator's password.",
-            _ if on => "Turn off",
-            _ => "Turn on",
+            Switch::LoginItem | Switch::Launchd if bg::needs_admin(&self.item, false) && on => "Turn off. macOS will ask for an administrator's password.",
+            Switch::LoginItem | Switch::Launchd if bg::needs_admin(&self.item, false) => "Turn on. macOS will ask for an administrator's password.",
+            Switch::LoginItem | Switch::Launchd if on => "Turn off",
+            Switch::LoginItem | Switch::Launchd => "Turn on",
         }
     }
     /// The file it is, as a person finds it: the app or property list, and the program it runs

@@ -12,14 +12,14 @@ use loop_core::models::ProcessSnapshot;
 static CASE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn enable(name: &str) {
-    *CASE.lock().unwrap() = Some(name.to_string());
+    *loop_core::sys::lock(&CASE) = Some(name.to_string());
 }
 
 fn case() -> Option<String> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    CASE.lock().unwrap().clone()
+    loop_core::sys::lock(&CASE).clone()
 }
 
 /// Sets the page up for the case, once the first apps are in.

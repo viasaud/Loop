@@ -31,6 +31,7 @@ impl Group {
 
 /// What a page needs read while it is on show, beyond what every page gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch per optional read, each set by the page on show")]
 pub struct Reads {
     /// Developer tools' processes (language servers, build daemons and the like).
     pub developer: bool,

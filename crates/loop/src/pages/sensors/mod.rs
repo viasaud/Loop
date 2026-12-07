@@ -113,7 +113,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
             Some((heat[i]?, time_label(date, window)))
         });
         let cells = match shown {
-            Some((v, when)) => temperature_cells(s, f, Some(v), Some(when)),
+            Some((v, when)) => temperature_cells(s, f, Some(v), Some(&when)),
             None => now,
         };
         sheet(ui, &cells, cols, x, y, w);
@@ -123,9 +123,9 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
 
 /// The heat card's figures: the chip's hottest reading (or, pointed at, the chart's moment
 /// with its label saying when), macOS's thermal pressure, and the fastest fan.
-fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Option<String>) -> Vec<SheetCell> {
+fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Option<&str>) -> Vec<SheetCell> {
     let live = when.is_none();
-    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| fmt::temperature_tenths_reading(c, f))]);
+    let mut hot = SheetCell::new(when.unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| fmt::temperature_tenths_reading(c, f))]);
     if let Some(c) = celsius {
         hot.ink = heat_color(c);
         hot.meter = Some(vec![(heat_fraction(c) * 100.0, heat_color(c))]);
@@ -140,9 +140,10 @@ fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Op
     state.ink = ink;
     // A meter like its neighbours', lit by the state's steps of ten.
     state.meter = Some(vec![(steps as f64 * 10.0, ink)]);
-    state.tip = Some(match s.pressure {
-        Some(_) => "How hard macOS is slowing the Mac down to cool it".into(),
-        None => "How hot macOS considers the Mac to be".into(),
+    state.tip = Some(if s.pressure.is_some() {
+        "How hard macOS is slowing the Mac down to cool it".into()
+    } else {
+        "How hot macOS considers the Mac to be".into()
     });
     let mut cells = vec![hot, state];
     if let Some(fast) = s.fans.iter().max_by(|a, b| a.rpm.total_cmp(&b.rpm)) {
@@ -160,25 +161,22 @@ fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Op
 /// thermal state; the word, how many of its meter's ten steps it lights, and its colour.
 fn pressure(s: &SensorSnapshot) -> (&'static str, &'static str, usize, Color) {
     // Each state's lit steps of ten, and its level: mint, warning or error.
-    let (label, word, steps, level) = match s.pressure {
-        Some(p) => {
-            let (steps, level) = match p {
-                ThermalPressure::Nominal => (2, 0),
-                ThermalPressure::Moderate => (5, 1),
-                ThermalPressure::Heavy => (8, 2),
-                ThermalPressure::Trapping | ThermalPressure::Sleeping => (10, 2),
-            };
-            ("Thermal pressure", p.label(), steps, level)
-        }
-        None => {
-            let (steps, level) = match s.thermal {
-                ThermalLevel::Nominal => (2, 0),
-                ThermalLevel::Fair => (5, 1),
-                ThermalLevel::Serious => (8, 2),
-                ThermalLevel::Critical => (10, 2),
-            };
-            ("Thermal state", s.thermal.label(), steps, level)
-        }
+    let (label, word, steps, level) = if let Some(p) = s.pressure {
+        let (steps, level) = match p {
+            ThermalPressure::Nominal => (2, 0),
+            ThermalPressure::Moderate => (5, 1),
+            ThermalPressure::Heavy => (8, 2),
+            ThermalPressure::Trapping | ThermalPressure::Sleeping => (10, 2),
+        };
+        ("Thermal pressure", p.label(), steps, level)
+    } else {
+        let (steps, level) = match s.thermal {
+            ThermalLevel::Nominal => (2, 0),
+            ThermalLevel::Fair => (5, 1),
+            ThermalLevel::Serious => (8, 2),
+            ThermalLevel::Critical => (10, 2),
+        };
+        ("Thermal state", s.thermal.label(), steps, level)
     };
     (label, word, steps, [role::HEALTHY, role::WARNING, role::ERROR][level])
 }
@@ -219,7 +217,7 @@ fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, opened: &HashSet<Sensor
         for (i, (group, readings)) in groups.iter().enumerate() {
             let g = *group;
             let open = fake::all_open() || opened.contains(&g);
-            let row = group_row(g, readings, f, open);
+            let row = SpreadRow { open: Some(open), ..group_row(g, readings, f) };
             let top = cy;
             let key = format!("sensors.group.{}", g.label());
             let (h, _) = unfold(ui, &key, open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
@@ -243,7 +241,7 @@ fn scale_marks(scale: (f64, f64), f: bool) -> Vec<(f64, String)> {
 }
 
 /// A group's row: its name, its count, its readings and its temperature, and what opens it.
-fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool, open: bool) -> SpreadRow<'a> {
+fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool) -> SpreadRow<'a> {
     let name = g.label();
     let (amount, tip, celsius) = group_summary(name, readings, &|c| fmt::temperature_tenths(c, f));
     let click = action(move |app: &mut App| flip(&mut app.page_state.sensors_open, g));
@@ -254,7 +252,7 @@ fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool, open
         values: readings.iter().map(|r| r.celsius).collect(),
         needle: Some(celsius),
         value: fmt::temperature_tenths(celsius, f),
-        open: Some(open),
+        open: None,
         click: Some(click),
         tip: (!tip.is_empty()).then_some(tip),
     }

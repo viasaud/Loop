@@ -66,10 +66,10 @@ fn percent_cpu_time_temperature_and_counts_read_naturally() {
         (fmt::clock(0.0), "—"),
     ]);
     assert_eq!(fmt::whole(f64::NAN), 0);
-    let now = time::make(2026, 12, 1, 15, 0, 0);
-    assert_eq!(fmt::when(time::make(2026, 12, 1, 9, 5, 7), now), "09:05:07");
-    assert_eq!(fmt::when(time::make(2026, 11, 30, 23, 10, 5), now), "2026-11-30 23:10:05");
-    assert_eq!(fmt::when_minute(time::make(2026, 11, 2, 8, 0, 0), now), "2026-11-02 08:00");
+    let now = time::make(time::Civil { year: 2026, month: 12, day: 1, hour: 15, minute: 0, second: 0 });
+    assert_eq!(fmt::when(time::make(time::Civil { year: 2026, month: 12, day: 1, hour: 9, minute: 5, second: 7 }), now), "09:05:07");
+    assert_eq!(fmt::when(time::make(time::Civil { year: 2026, month: 11, day: 30, hour: 23, minute: 10, second: 5 }), now), "2026-11-30 23:10:05");
+    assert_eq!(fmt::when_minute(time::make(time::Civil { year: 2026, month: 11, day: 2, hour: 8, minute: 0, second: 0 }), now), "2026-11-02 08:00");
 }
 
 #[test]
@@ -255,7 +255,7 @@ fn addresses_paths_and_names_are_read_as_the_system_writes_them() {
     assert!(!is_system_path("/System/Applications/Mail.app/Contents/MacOS/Mail") && !is_system_path("/opt/homebrew/bin/node"));
 }
 
-pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, cpu: f64, memory: u64) -> ProcessSample {
+pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, (cpu, memory): (f64, u64)) -> ProcessSample {
     let mut p = ProcessSample::blank(pid, name, path);
     p.responsible_pid = responsible.unwrap_or(pid);
     p.user = "saud".into();
@@ -270,14 +270,14 @@ pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, cpu: 
 fn processes_group_by_responsible_app_and_daemon_copies_share_a_row() {
     let web = "/System/Library/Frameworks/WebKit.framework";
     let groups = processes::group(&[
-        process(10, None, "Safari", "/Applications/Safari.app/Contents/MacOS/Safari", 5.0, 100),
-        process(11, Some(10), "com.apple.WebKit.WebContent", &format!("{web}/WebContent"), 20.0, 300),
-        process(12, Some(10), "com.apple.WebKit.Networking", &format!("{web}/Networking"), 1.0, 50),
-        process(20, None, "logd", "/usr/libexec/logd", 2.0, 10),
-        process(30, None, "mdworker_shared", "/System/Library/mdworker_shared", 1.0, 0),
-        process(31, None, "mdworker_shared", "/System/Library/mdworker_shared", 2.0, 0),
-        process(60, None, "worker", "/usr/local/bin/worker", 0.0, 0),
-        ProcessSample { is_suspended: true, ..process(61, None, "worker", "/usr/local/bin/worker", 0.0, 0) },
+        process(10, None, "Safari", "/Applications/Safari.app/Contents/MacOS/Safari", (5.0, 100)),
+        process(11, Some(10), "com.apple.WebKit.WebContent", &format!("{web}/WebContent"), (20.0, 300)),
+        process(12, Some(10), "com.apple.WebKit.Networking", &format!("{web}/Networking"), (1.0, 50)),
+        process(20, None, "logd", "/usr/libexec/logd", (2.0, 10)),
+        process(30, None, "mdworker_shared", "/System/Library/mdworker_shared", (1.0, 0)),
+        process(31, None, "mdworker_shared", "/System/Library/mdworker_shared", (2.0, 0)),
+        process(60, None, "worker", "/usr/local/bin/worker", (0.0, 0)),
+        ProcessSample { is_suspended: true, ..process(61, None, "worker", "/usr/local/bin/worker", (0.0, 0)) },
     ]);
     assert_eq!(groups.len(), 4);
     let find = |n: &str| groups.iter().find(|g| g.name == n).unwrap();
@@ -306,7 +306,7 @@ fn with_apps(at: f64, apps: Vec<ProcessSample>) -> Snapshot {
 }
 
 fn hog(cpu: f64) -> Vec<ProcessSample> {
-    vec![process(40, None, "Renderer", "/Applications/Render.app/Contents/MacOS/Render", cpu, 1 << 30)]
+    vec![process(40, None, "Renderer", "/Applications/Render.app/Contents/MacOS/Render", (cpu, 1 << 30))]
 }
 
 fn hot_chip(at: f64, celsius: f64) -> Snapshot {
@@ -347,7 +347,7 @@ fn a_busy_app_is_only_flagged_once_it_persists_and_its_text_does_not_go_stale() 
 fn fast_memory_growth_is_flagged_and_clears() {
     let mut engine = InsightEngine::new();
     let start = sys::now();
-    let app = |memory: u64| vec![process(50, None, "Leaky", "/Applications/Leaky.app/Contents/MacOS/Leaky", 1.0, memory)];
+    let app = |memory: u64| vec![process(50, None, "Leaky", "/Applications/Leaky.app/Contents/MacOS/Leaky", (1.0, memory))];
     engine.evaluate(&with_apps(start, app(GB)));
     engine.evaluate(&with_apps(start + 61.0, app((1.2 * GB as f64) as u64)));
     assert!(engine.evaluate(&with_apps(start + 300.0, app(3 * GB))).1.is_empty());

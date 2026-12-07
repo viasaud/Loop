@@ -13,7 +13,7 @@ use crate::store::ChartRange;
 use crate::ui::canvas::{CanvasView, Surface};
 use crate::ui::geom::Point;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSView};
 use objc2_foundation::{NSDictionary, NSSize};
 use std::cell::{Cell, RefCell};
 use loop_core::link::PageId as Page;
@@ -104,7 +104,7 @@ impl App {
         for (state, severity, keep_awake) in [("", real, awake), ("-warning", Severity::Warning, false), ("-error", Severity::Critical, false), ("-awake", Severity::Good, true)] {
             self.store.health.severity = severity;
             for (shade, dark) in [("dark", true), ("light", false)] {
-                let img = crate::status::image(&crate::status::look(&self.store, dark, keep_awake));
+                let img = crate::status::image(&crate::status::look(&self.store, crate::status::Bar { dark, awake: keep_awake }));
                 if let Some(rep) = img.TIFFRepresentation().and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff)) {
                     write_png(&rep, &format!("{dir}/status-{shade}{state}.png"));
                 }
@@ -147,30 +147,7 @@ impl App {
             // The whole window too, sidebar and all, on the last page saved.
             let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
             if let Some(view) = content {
-                view.displayIfNeeded();
-                if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
-                    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-                    write_png(&rep, &window_path);
-                }
-                if let Some(report) = crate::ui::guides::report("sidebar") {
-                    std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report).ok();
-                }
-                if let Some(tips) = crate::ui::guides::report_tips("sidebar") {
-                    std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips).ok();
-                }
-                // The window again under a menu, and under a tooltip, as Loop draws them.
-                for (name, open) in overlay_samples() {
-                    with(|app| {
-                        app.overlay = open();
-                        app.place_overlay();
-                    });
-                    view.setNeedsDisplay(true);
-                    view.displayIfNeeded();
-                    if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
-                        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-                        write_png(&rep, &window_path.replace("window.png", &format!("{name}.png")));
-                    }
-                }
+                save_window(&view, &window_path);
             }
             std::process::exit(0);
         });
@@ -220,6 +197,34 @@ fn overlay_samples() -> Vec<(&'static str, Box<dyn Fn() -> super::overlay::Overl
         ),
         ("tooltip", Box::new(|| Overlay::Tip { text: "Bytes read from all disks".into(), anchor: Rect::new(560.0, 220.0, 120.0, 36.0), region: 0 })),
     ]
+}
+
+/// The whole window as a picture, then again under each menu and tooltip Loop draws.
+fn save_window(view: &NSView, window_path: &str) {
+    view.displayIfNeeded();
+    if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+        write_png(&rep, window_path);
+    }
+    if let Some(report) = crate::ui::guides::report("sidebar") {
+        std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report).ok();
+    }
+    if let Some(tips) = crate::ui::guides::report_tips("sidebar") {
+        std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips).ok();
+    }
+    // The window again under a menu, and under a tooltip, as Loop draws them.
+    for (name, open) in overlay_samples() {
+        with(|app| {
+            app.overlay = open();
+            app.place_overlay();
+        });
+        view.setNeedsDisplay(true);
+        view.displayIfNeeded();
+        if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+            view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+            write_png(&rep, &window_path.replace("window.png", &format!("{name}.png")));
+        }
+    }
 }
 
 fn write_png(rep: &NSBitmapImageRep, path: &str) {

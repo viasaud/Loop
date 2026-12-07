@@ -111,20 +111,21 @@ impl Store {
         let mut withdraw = Vec::new();
         let mut renotify = Vec::new();
         for e in self.events.iter_mut().filter(|e| e.is_open()) {
-            if let Some(latest) = by_id.get(e.insight.id.as_str()) {
-                // Getting worse is news in its own right.
-                if latest.severity > e.insight.severity {
-                    if latest.severity >= Severity::Serious {
-                        renotify.push((*latest).clone());
-                    }
-                    e.insight = (*latest).clone();
-                    self.events_dirty = true;
-                }
-            } else {
+            let Some(latest) = by_id.get(e.insight.id.as_str()) else {
                 e.status = Status::Cleared(date);
                 self.events_dirty = true;
                 withdraw.push(e.insight.id.clone());
+                continue;
+            };
+            // Getting worse is news in its own right.
+            if latest.severity <= e.insight.severity {
+                continue;
             }
+            if latest.severity >= Severity::Serious {
+                renotify.push((*latest).clone());
+            }
+            e.insight = (*latest).clone();
+            self.events_dirty = true;
         }
         for i in renotify {
             self.notified.remove(&i.id);

@@ -281,36 +281,12 @@ fn displays(app: &App) -> Vec<Screen> {
                 .objectForKey(&objc2_foundation::NSString::from_str("NSScreenNumber"))
                 .and_then(|n| n.downcast::<NSNumber>().ok())
                 .map(|n| n.unsignedIntValue());
-            let pair = |a: usize, b: usize| count_figure(format!("{a}\u{d7}{b}"));
-            let mut facts: Vec<SheetCell> = Vec::new();
-            match id.and_then(loop_core::display::panel) {
-                Some(p) => {
-                    if let Some(inches) = p.inches() {
-                        facts.push(SheetCell::new("Size", vec![(format!("{inches:.1}"), "in".to_string())]));
-                    }
-                    let fastest = p.max_hz.max(screen.maximumFramesPerSecond() as f64);
-                    if fastest > 0.0 {
-                        // A ProMotion panel left to adapt slows to its slowest interval when
-                        // nothing moves.
-                        let slowest = screen.maximumRefreshInterval();
-                        let adaptive = slowest > screen.minimumRefreshInterval() + 1e-4 && slowest > 0.0;
-                        let figure = if p.hz > 0.0 && p.hz.round() < fastest.round() {
-                            vec![(format!("{fastest:.0}"), format!("Hz, set to {:.0}", p.hz))]
-                        } else if adaptive {
-                            vec![(format!("{:.0}\u{2013}{fastest:.0}", 1.0 / slowest), "Hz".to_string())]
-                        } else {
-                            vec![(format!("{fastest:.0}"), "Hz".to_string())]
-                        };
-                        facts.push(SheetCell::new("Refresh", figure));
-                    }
-                    facts.push(SheetCell::new("Pixels", pair(p.native.0, p.native.1)));
-                    facts.push(SheetCell::new("Looks like", pair(p.looks_like.0, p.looks_like.1)));
-                }
-                None => {
-                    let size = screen.frame().size;
-                    facts.push(SheetCell::new("Looks like", pair(size.width as usize, size.height as usize)));
-                }
-            }
+            let facts = if let Some(p) = id.and_then(loop_core::display::panel) {
+                panel_facts(&p, &screen)
+            } else {
+                let size = screen.frame().size;
+                vec![SheetCell::new("Looks like", dimensions(size.width as usize, size.height as usize))]
+            };
             let mut tag = vec![if screen.canRepresentDisplayGamut(NSDisplayGamut::P3) { "P3" } else { "sRGB" }];
             if screen.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0 {
                 tag.push("HDR");
@@ -318,6 +294,37 @@ fn displays(app: &App) -> Vec<Screen> {
             Screen { name, tag: tag.join(" \u{b7} "), facts }
         })
         .collect()
+}
+
+/// A screen's size, refresh rate and resolution, from what the panel reports.
+fn panel_facts(p: &loop_core::display::Panel, screen: &objc2_app_kit::NSScreen) -> Vec<SheetCell> {
+    let mut facts: Vec<SheetCell> = Vec::new();
+    if let Some(inches) = p.inches() {
+        facts.push(SheetCell::new("Size", vec![(format!("{inches:.1}"), "in".to_string())]));
+    }
+    let fastest = p.max_hz.max(screen.maximumFramesPerSecond() as f64);
+    if fastest > 0.0 {
+        // A ProMotion panel left to adapt slows to its slowest interval when
+        // nothing moves.
+        let slowest = screen.maximumRefreshInterval();
+        let adaptive = slowest > screen.minimumRefreshInterval() + 1e-4 && slowest > 0.0;
+        let figure = if p.hz > 0.0 && p.hz.round() < fastest.round() {
+            vec![(format!("{fastest:.0}"), format!("Hz, set to {:.0}", p.hz))]
+        } else if adaptive {
+            vec![(format!("{:.0}\u{2013}{fastest:.0}", 1.0 / slowest), "Hz".to_string())]
+        } else {
+            vec![(format!("{fastest:.0}"), "Hz".to_string())]
+        };
+        facts.push(SheetCell::new("Refresh", figure));
+    }
+    facts.push(SheetCell::new("Pixels", dimensions(p.native.0, p.native.1)));
+    facts.push(SheetCell::new("Looks like", dimensions(p.looks_like.0, p.looks_like.1)));
+    facts
+}
+
+/// A width and height as "w×h".
+fn dimensions(a: usize, b: usize) -> Figure {
+    count_figure(format!("{a}\u{d7}{b}"))
 }
 
 #[cfg(test)]

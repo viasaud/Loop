@@ -21,6 +21,13 @@ use loop_core::sys::{self, Date};
 #[derive(Debug)]
 pub struct Ticket(u64);
 
+impl Ticket {
+    /// The read this ticket was handed out for; a ticket is spent once it is checked.
+    fn spend(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug)]
 pub struct Fetch<T> {
     value: Option<T>,
@@ -80,7 +87,7 @@ impl<T> Fetch<T> {
     /// Takes in what a read found. False, and nothing changes, when a change made here since the
     /// read began has retired its ticket.
     pub fn finish(&mut self, ticket: Ticket, value: T) -> bool {
-        if self.reading != Some(ticket.0) {
+        if self.reading != Some(ticket.spend()) {
             return false;
         }
         self.reading = None;

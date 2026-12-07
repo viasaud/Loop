@@ -82,7 +82,7 @@ impl Latch {
     pub fn raised(&self) -> Option<Date> {
         match *self {
             Latch::Raised { since, .. } => Some(since),
-            _ => None,
+            Latch::Idle | Latch::Pending { .. } => None,
         }
     }
 

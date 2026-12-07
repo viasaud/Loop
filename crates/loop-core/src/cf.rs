@@ -3,7 +3,7 @@
 //! `IOKit`, the power-source API and a few system calls hand back CF objects. Everything Loop
 //! reads from them is turned into [`Value`] straight away, so no CF object outlives the call.
 
-#![allow(non_upper_case_globals, non_snake_case)]
+#![allow(non_upper_case_globals, non_snake_case, reason = "names follow the C headers")]
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CString};
@@ -220,7 +220,7 @@ impl Value {
             Value::Int(i) => Some(i),
             Value::Float(f) if f.is_finite() => Some(f as i64),
             Value::Bool(b) => Some(i64::from(b)),
-            _ => None,
+            Value::Float(_) | Value::Str(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
     /// The number as unsigned, reading the 64 bits as they are (as `NSNumber.uint64Value` does).
@@ -228,7 +228,7 @@ impl Value {
         match *self {
             Value::Int(i) => Some(i as u64),
             Value::Float(f) if f.is_finite() => Some(f.max(0.0) as u64),
-            _ => None,
+            Value::Float(_) | Value::Str(_) | Value::Bool(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
     pub fn as_f64(&self) -> Option<f64> {
@@ -236,14 +236,14 @@ impl Value {
             Value::Int(i) => Some(i as f64),
             Value::Float(f) => Some(f),
             Value::Bool(b) => Some(i64::from(b) as f64),
-            _ => None,
+            Value::Str(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
     pub fn as_bool(&self) -> Option<bool> {
         match *self {
             Value::Bool(b) => Some(b),
             Value::Int(i @ (0 | 1)) => Some(i == 1),
-            _ => None,
+            Value::Int(_) | Value::Str(_) | Value::Float(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
     /// A device-tree string, which is stored as NUL-terminated data.
@@ -251,7 +251,7 @@ impl Value {
         match self {
             Value::Str(s) => Some(s.clone()),
             Value::Data(d) => std::str::from_utf8(d.split(|&b| b == 0).next()?).ok().map(str::to_owned),
-            _ => None,
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
 }

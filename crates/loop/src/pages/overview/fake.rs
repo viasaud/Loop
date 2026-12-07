@@ -9,7 +9,7 @@ use loop_core::insights::{Insight, Severity};
 static CASE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn enable(name: &str) {
-    *CASE.lock().unwrap() = Some(name.to_string());
+    *loop_core::sys::lock(&CASE) = Some(name.to_string());
 }
 
 /// What the page is drawn from in place of the store's.
@@ -25,7 +25,7 @@ pub fn case(now: f64) -> Option<Case> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    let name = CASE.lock().unwrap().clone()?;
+    let name = loop_core::sys::lock(&CASE).clone()?;
     match name.as_str() {
         "alerts" => Some(alerts(now, false)),
         "long" => Some(alerts(now, true)),

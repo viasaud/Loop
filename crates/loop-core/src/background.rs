@@ -288,10 +288,8 @@ struct Archive {
 
 impl Archive {
     fn class_of(&self, d: &Dict) -> Option<&str> {
-        match d.get("$class")? {
-            Value::Uid(i) => self.objects.get(*i as usize).and_then(Value::as_dict).and_then(|c| c.str("$classname")),
-            _ => None,
-        }
+        let Value::Uid(i) = d.get("$class")? else { return None };
+        self.objects.get(*i as usize).and_then(Value::as_dict).and_then(|c| c.str("$classname"))
     }
 
     /// A value with every reference followed and Foundation's own classes turned back into
@@ -322,7 +320,7 @@ impl Archive {
                     _ => Value::Dict(d.iter().filter(|(k, _)| k.as_str() != "$class").map(|(k, v)| (k.clone(), self.resolve(v, depth + 1))).collect()),
                 }
             }
-            other => other.clone(),
+            Value::Str(_) | Value::Int(_) | Value::Float(_) | Value::Bool(_) | Value::Data(_) | Value::Date(_) | Value::Other => v.clone(),
         }
     }
 }
@@ -501,7 +499,7 @@ pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
     match item.kind {
         ItemKind::Daemon => Some("system".into()),
         ItemKind::Agent => Some(format!("gui/{uid}")),
-        _ => None,
+        ItemKind::LoginItem | ItemKind::BackgroundTask => None,
     }
 }
 

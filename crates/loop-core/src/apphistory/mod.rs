@@ -155,6 +155,20 @@ pub fn default_directory() -> Option<PathBuf> {
 }
 
 /// The running totals for the app on name line `ni`, started the first time it is met.
+/// Adds one finished hour's per-app totals into `totals`.
+fn add_hour(totals: &mut [Option<AppUsage>], names: &[(String, String)], hour: &[HourTotal]) {
+    for h in hour {
+        let Some(t) = entry(totals, names, h.name) else { continue };
+        t.cpu_seconds += h.cpu / 100.0 * 60.0;
+        t.energy += h.energy;
+        t.has_energy = t.has_energy || h.has_energy;
+        t.disk_bytes += h.disk;
+        t.peak_memory = t.peak_memory.max(h.peak);
+        t.memory_sum += h.memory;
+        t.minutes += h.minutes;
+    }
+}
+
 fn entry<'a>(totals: &'a mut [Option<AppUsage>], names: &[(String, String)], ni: u32) -> Option<&'a mut AppUsage> {
     let (id, name) = names.get(ni as usize)?;
     Some(totals.get_mut(ni as usize)?.get_or_insert_with(|| AppUsage::new(id, name)))
@@ -446,9 +460,9 @@ impl Inner {
 }
 
 impl AppHistoryStore {
-    pub fn new(directory: Option<PathBuf>, retention_days: i64, read_only: bool) -> AppHistoryStore {
-        let records_path = directory.as_ref().map(|d| d.join("apps.loop"));
-        let names_path = directory.as_ref().map(|d| d.join("apps-names.txt"));
+    pub fn new(directory: Option<&Path>, retention_days: i64, read_only: bool) -> AppHistoryStore {
+        let records_path = directory.map(|d| d.join("apps.loop"));
+        let names_path = directory.map(|d| d.join("apps-names.txt"));
         let lock = records_path.as_ref().filter(|_| !read_only).and_then(|p| sys::FileLock::take(p));
         let store = AppHistoryStore {
             inner: Mutex::new(Inner {
@@ -472,7 +486,7 @@ impl AppHistoryStore {
             _lock: lock,
         };
         {
-            let mut inner = store.inner.lock().unwrap();
+            let mut inner = crate::sys::lock(&store.inner);
             store.load_names(&mut inner);
             inner.last_checked = sys::now();
             store.remap(&mut inner);
@@ -610,7 +624,7 @@ impl AppHistoryStore {
 
     /// Changes how long minutes are kept. A shorter period drops the older ones now.
     pub fn set_retention(&self, days: i64) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         inner.retention = crate::history::seconds(days);
         let cutoff = sys::now() - inner.retention;
         if inner.record_count() > 0 && inner.timestamp(0) < cutoff {
@@ -620,7 +634,7 @@ impl AppHistoryStore {
 
     /// Deletes every saved minute, here and on disk.
     pub fn clear(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         if inner.record_count() > 0 {
             self.prune(&mut inner, f64::INFINITY);
         }
@@ -628,7 +642,7 @@ impl AppHistoryStore {
 
     /// Feeds one sample of the running apps. A finished minute is saved.
     pub fn add(&self, date: Date, apps: &[AppGroup]) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         let minute = (date / 60.0).floor() * 60.0;
         // A clock set back must not put an older minute after a newer one.
         if minute <= inner.last_minute && inner.samples == 0 {
@@ -730,13 +744,13 @@ impl AppHistoryStore {
     }
 
     pub fn flush(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         self.flush_locked(&mut inner);
     }
 
     /// The apps saved for the minute nearest `date`, within a minute and a half of it.
     pub fn apps_at(&self, date: Date) -> Vec<AppMinute> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         self.refresh(&mut inner);
         let target = date - 30.0;
         let index = inner.first_index(target);
@@ -756,7 +770,7 @@ impl AppHistoryStore {
 
     /// Every app's totals between two moments, busiest by processor time first.
     pub fn usage(&self, start: Date, end: Date) -> Vec<AppUsage> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         self.refresh(&mut inner);
         let names = inner.names.clone();
         // Indexed by name line, so a long range is added up without a map lookup each.
@@ -775,16 +789,7 @@ impl AppHistoryStore {
         if last_hour - first_hour >= 3 {
             inner.for_each_minute(start, first_hour as f64 * 3600.0, &mut |ni, v| add_minute(&mut totals, ni, v));
             for hour in first_hour..last_hour {
-                for h in inner.hour_totals(hour) {
-                    let Some(t) = entry(&mut totals, &names, h.name) else { continue };
-                    t.cpu_seconds += h.cpu / 100.0 * 60.0;
-                    t.energy += h.energy;
-                    t.has_energy = t.has_energy || h.has_energy;
-                    t.disk_bytes += h.disk;
-                    t.peak_memory = t.peak_memory.max(h.peak);
-                    t.memory_sum += h.memory;
-                    t.minutes += h.minutes;
-                }
+                add_hour(&mut totals, &names, &inner.hour_totals(hour));
             }
             inner.for_each_minute(last_hour as f64 * 3600.0, end, &mut |ni, v| add_minute(&mut totals, ni, v));
         } else {
@@ -806,7 +811,7 @@ impl AppHistoryStore {
     pub fn usage_awake(&self, start: Date, end: Date, asleep: &[(Date, Date)], all_apps: &dyn Fn(Date) -> f64) -> Vec<AppUsage> {
         // Only the range asked for is copied under the lock; adding it up can take a while.
         let inner = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = crate::sys::lock(&self.inner);
             self.refresh(&mut inner);
             inner.view(start, end)
         };
@@ -852,7 +857,7 @@ impl AppHistoryStore {
 
     /// How far back the saved minutes reach. None before the first.
     pub fn first_minute(&self) -> Option<Date> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         self.refresh(&mut inner);
         if inner.record_count() > 0 { Some(inner.timestamp(0)) } else { None }
     }

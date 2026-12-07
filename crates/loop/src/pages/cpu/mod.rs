@@ -122,7 +122,7 @@ const CORE_CELL_MIN: f64 = 96.0;
 ///
 /// A cluster's clock comes from the chip's own counts (`CoreResidency`), which lag behind a core
 /// that changes no state, so they are never used for how busy it was.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
 fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreLoad)], top: Option<&ClusterClock>, of_kind: usize, x: f64, y: f64, w: f64) -> f64 {
     let cores: Vec<&CoreLoad> = members.iter().map(|m| m.1).collect();
     let mhz = cluster_mhz(&cores, top, of_kind);

@@ -39,7 +39,7 @@ use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization,
     NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSEvent, NSEventMask,
     NSScrollView, NSSearchField, NSStatusBar, NSStatusItem,
-    NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+    NSView, NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{ns_string, MainThreadMarker, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use std::collections::HashMap;
@@ -396,7 +396,7 @@ impl App {
         let Some(button) = item.button(self.mtm) else { return };
         let label = crate::status::accessibility_label(&self.store);
         let dark = button.effectiveAppearance().name().to_string().contains("Dark");
-        let look = crate::status::look(&self.store, dark, crate::toggles::awake::is_on());
+        let look = crate::status::look(&self.store, crate::status::Bar { dark, awake: crate::toggles::awake::is_on() });
         let key = look.key();
         // A new image is drawn only when it would look different: macOS then redraws the item
         // in every display's menu bar. The spoken label follows every reading by itself.
@@ -528,7 +528,11 @@ impl App {
         }
         with_delegate_class(|d| window.setDelegate(Some(ProtocolObject::from_ref(d))));
 
-        let content = window.contentView().unwrap();
+        let content = window.contentView().unwrap_or_else(|| {
+            let view = NSView::new(mtm);
+            window.setContentView(Some(&view));
+            view
+        });
         let bounds = content.bounds();
         let backdrop = frame_box(mtm, bounds, 0.0, 0.0);
         content.addSubview(&backdrop);

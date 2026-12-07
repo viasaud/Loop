@@ -366,7 +366,7 @@ pub fn boot_time() -> Date {
     if ok { tv.tv_sec as f64 + f64::from(tv.tv_usec) / 1e6 } else { DISTANT_PAST }
 }
 
-#[allow(non_upper_case_globals)]
+#[allow(non_upper_case_globals, reason = "names follow the C header")]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFURLCopyResourcePropertyForKey(url: CFTypeRef, key: CFTypeRef, value: *mut CFTypeRef, error: *mut CFTypeRef) -> u8;

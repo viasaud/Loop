@@ -50,9 +50,11 @@ impl Store {
             battery,
             snapshot.date,
             self.last_on_ac == Some(true),
-            if fresh { self.sleep_events() } else { &[] },
-            if fresh { log_read } else { None },
-            if fresh { Some(&records) } else { None },
+            if fresh {
+                discharge::Evidence { events: self.sleep_events(), log_read, records: Some(&records) }
+            } else {
+                discharge::Evidence::default()
+            },
         );
         if battery.present {
             self.last_on_ac = Some(battery.on_ac);

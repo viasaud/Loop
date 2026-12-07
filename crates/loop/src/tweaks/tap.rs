@@ -158,7 +158,7 @@ fn start(mask: u64) -> Option<Running> {
     let (found, rx_found) = channel::<Option<RunLoop>>();
     let (ready, rx_ready) = channel::<()>();
     *crate::sys::locked(&READY) = Some(ready);
-    let thread = std::thread::Builder::new().name("loop-tweaks-tap".into()).spawn(move || run(mask, found)).ok()?;
+    let thread = std::thread::Builder::new().name("loop-tweaks-tap".into()).spawn(move || run(mask, &found)).ok()?;
     let Some(run_loop) = rx_found.recv().ok().flatten() else {
         thread.join().ok();
         return None;
@@ -169,7 +169,7 @@ fn start(mask: u64) -> Option<Running> {
 }
 
 /// The tap's thread: makes the tap, runs until stopped, then takes the tap down.
-fn run(mask: u64, found: Sender<Option<RunLoop>>) {
+fn run(mask: u64, found: &Sender<Option<RunLoop>>) {
     // SAFETY: every call below is on this thread's own run loop and on the tap made here, which
     // is released before the thread ends; `callback` and `ready` outlive the run loop's use of them.
     unsafe {

@@ -64,19 +64,30 @@ pub fn weekday(date: Date) -> i32 {
     tm(date).tm_wday + 1
 }
 
+/// A calendar date and time of day, as written on a clock.
+#[derive(Clone, Copy, Debug)]
+pub struct Civil {
+    pub year: i32,
+    pub month: i32,
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+}
+
 /// A date from local components.
-pub fn make(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
-    let mut t = components(year, month, day, hour, minute, second);
+pub fn make(civil: Civil) -> Date {
+    let mut t = components(civil);
     t.tm_isdst = -1;
     unsafe { libc::mktime(&raw mut t) as f64 }
 }
 
 /// A date in UTC from components, for parsing stamps that carry their own offset.
-pub fn make_utc(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
-    unsafe { libc::timegm(&mut components(year, month, day, hour, minute, second)) as f64 }
+pub fn make_utc(civil: Civil) -> Date {
+    unsafe { libc::timegm(&mut components(civil)) as f64 }
 }
 
-fn components(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> libc::tm {
+fn components(Civil { year, month, day, hour, minute, second }: Civil) -> libc::tm {
     let mut t: libc::tm = unsafe { std::mem::zeroed() };
     (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec) = (year - 1900, month - 1, day, hour, minute, second);
     t

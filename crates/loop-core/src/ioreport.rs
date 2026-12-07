@@ -329,7 +329,7 @@ impl ChipSampler {
             }
         }
         if let Some(table) = gpu_table {
-            reading.gpu = crate::gpu::states(seconds, gpu_ticks, &gpu_performance, &table, &gpu_controller, &gpu_thermal);
+            reading.gpu = crate::gpu::states(seconds, gpu_ticks, crate::gpu::GpuTables { performance: &gpu_performance, speeds: &table, controller: &gpu_controller, thermal: &gpu_thermal });
             // The energy was counted over the same stretch as the states, which time it to the
             // tick; `seconds` is from the sampler's pass, which can start tens of milliseconds
             // before this reading.

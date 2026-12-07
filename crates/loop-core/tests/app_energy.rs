@@ -9,7 +9,8 @@ const T0: f64 = 1_800_000_000.0 - 1_800_000_000.0 % CHUNK;
 
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("loop-energy-{}-{}", name, sys::new_uuid()));
-    std::fs::create_dir_all(&d).unwrap();
+    // A directory that cannot be made fails the test at its first write.
+    let _ = std::fs::create_dir_all(&d);
     d
 }
 

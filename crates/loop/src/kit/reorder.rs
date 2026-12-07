@@ -128,7 +128,7 @@ fn taken_row(ui: &mut Ui, drag_id: u64, top: f64, count: usize) -> Option<(usize
 fn reorder_row(ui: &mut Ui, list: &str, row: &ReorderRow, live: bool, x: f64, y: f64, w: f64) {
     let mid = y + CARD_ROW / 2.0;
     let before = ui.hits.len();
-    checkbox(ui, &format!("{list}.tick.{}", row.key), x, mid - size::TINY / 2.0, "", row.ticked, true, row.tick.clone());
+    checkbox(ui, &format!("{list}.tick.{}", row.key), x, mid - size::TINY / 2.0, "", row.ticked, Some(row.tick.clone()));
     if !live {
         // Carried, its tick would sit under the pointer and take the drop: it is only drawn.
         ui.hits.truncate(before);

@@ -375,6 +375,7 @@ impl GpuStates {
 // MARK: - Disk
 
 #[derive(Clone, Debug, PartialEq, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts macOS reports about a volume")]
 pub struct VolumeInfo {
     pub name: String,
     pub total: u64,
@@ -620,6 +621,7 @@ pub use crate::network::{LinkCounters, LinkRates, NetworkDetail, NetworkInterfac
 // MARK: - Battery
 
 #[derive(Clone, Debug, PartialEq, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts macOS reports about the battery")]
 pub struct BatterySnapshot {
     pub present: bool,
     pub percent: i64,

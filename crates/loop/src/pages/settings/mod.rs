@@ -70,7 +70,7 @@ fn available(app: &App, r: MenuBarReading) -> bool {
         MenuBarReading::Battery => s.battery.present,
         MenuBarReading::Power => s.battery.system_power.is_some(),
         MenuBarReading::Temperature => s.sensors.hottest().is_some(),
-        _ => true,
+        MenuBarReading::Cpu | MenuBarReading::Memory | MenuBarReading::Network => true,
     }
 }
 
@@ -132,7 +132,7 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             }
         });
         r.row("set.login", "Open at login", None, false, Some(flip.clone()), |ui, right, mid| {
-            let t = toggle_at_right(ui, "set.login", right, mid, enabled, true, flip);
+            let t = toggle_at_right(ui, "set.login", right, mid, enabled, Some(flip));
             if approval {
                 allow(ui, "set.login.allow", t.x - 14.0, mid, action(|_| open_login_settings()));
             }
@@ -177,7 +177,7 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// The menu bar item as a dark menu bar shows it, centred on a strip sunk into the card.
 /// Returns the height.
 fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let img = crate::status::image(&crate::status::look(&app.store, true, crate::toggles::awake::is_on()));
+    let img = crate::status::image(&crate::status::look(&app.store, crate::status::Bar { dark: true, awake: crate::toggles::awake::is_on() }));
     image_strip(ui, &img, x, y, w)
 }
 
@@ -212,7 +212,7 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         });
         let click = (!denied).then(|| flip.clone());
         r.row("set.notify", "Send notifications", Some("Alerts always show in Loop; this also notifies you"), false, click, |ui, right, mid| {
-            let t = toggle_at_right(ui, "set.notify", right, mid, notify_on, !denied, flip);
+            let t = toggle_at_right(ui, "set.notify", right, mid, notify_on, (!denied).then_some(flip));
             if denied {
                 allow(ui, "set.notify.allow", t.x - 14.0, mid, action(|_| {
                     let id = crate::app::bundle_identifier().unwrap_or_default();

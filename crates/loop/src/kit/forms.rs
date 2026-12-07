@@ -91,7 +91,7 @@ pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
         let nx = cx + icon::SIZE + size::UNIT * 2.0;
         let style = if switch.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
         write(ui, style, switch.name, Rect::new(nx, row_y, cx + col_w - CONTROL_ROOM - nx, CARD_ROW), Align::Left);
-        toggle_at_right(ui, &switch.key, cx + col_w, mid, switch.on, switch.enabled, switch.click.clone());
+        toggle_at_right(ui, &switch.key, cx + col_w, mid, switch.on, switch.enabled.then(|| switch.click.clone()));
     }
     if lines > 0 {
         ui.p.vline(x + col_w + CARD_PAD, y, fl(lines) * CARD_ROW, palette::GRAY_4);
@@ -145,7 +145,7 @@ impl Rows<'_, '_> {
     pub fn switch(&mut self, name: &str, tip: Option<&str>, key: &str, (on, set): (bool, fn(&mut Settings, bool)), sub: bool) {
         let flip = change(move |s| set(s, !on));
         self.row(key, name, tip, sub, Some(flip.clone()), |ui, right, mid| {
-            toggle_at_right(ui, key, right, mid, on, true, flip);
+            toggle_at_right(ui, key, right, mid, on, Some(flip));
         });
     }
 
@@ -153,7 +153,7 @@ impl Rows<'_, '_> {
     /// and `tip` saying why.
     pub fn idle_switch(&mut self, name: &str, tip: &str, key: &str, on: bool) {
         self.styled_row(key, name, text::BODY.ink(palette::GRAY_8), Some(tip), false, None, |ui, right, mid| {
-            toggle_at_right(ui, key, right, mid, on, false, action(|_| {}));
+            toggle_at_right(ui, key, right, mid, on, None);
         });
     }
 
