@@ -16,7 +16,7 @@
 use crate::kit::{card, even_columns, load_card, page_title, past, share_text, share_top, sheet, split_reading, split_unit, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, MAX_W, RULER_ENDS, TICK_CHART_LABEL};
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::chart::{load_color, time_label};
+use crate::kit::{load_color, time_label};
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::palette::PARTS;

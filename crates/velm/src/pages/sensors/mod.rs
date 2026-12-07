@@ -16,7 +16,7 @@ use crate::app::App;
 use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
-use crate::ui::chart::{heat_color, load_color, temperature_bounds, time_label};
+use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, Color};

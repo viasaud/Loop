@@ -3,7 +3,7 @@
 
 use super::latency;
 use crate::kit::{card, count, count128, even_columns, flow_parts, flow_total, hairline, per_second, sheet, split_unit, status_note, words, Card, Fact, SheetCell};
-use crate::ui::chart::load_color;
+use crate::kit::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, Color};
 use velm_core::format as fmt;

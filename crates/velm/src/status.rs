@@ -8,7 +8,7 @@ use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
-use crate::ui::chart::{charge_color, load_color, sensors_dot};
+use crate::kit::{charge_color, load_color, sensors_dot};
 use crate::ui::theme::{palette, pressure_color, role, severity_color, HEALTHY_HUE, Color, Typo};
 use velm_core::insights::Severity;
 use objc2::rc::Retained;

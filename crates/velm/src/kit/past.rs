@@ -6,7 +6,7 @@ use crate::ui::num::{fl, whole};
 use super::{aside, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
-use crate::ui::chart::{time_label, AXIS};
+use crate::kit::{time_label, AXIS};
 use crate::ui::ctx::Ui;
 use crate::ui::theme::palette;
 use velm_core::{format as fmt, time};

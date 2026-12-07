@@ -155,14 +155,14 @@ fn agent_cells(agents: &[AgentSession], capacity: f64, ram: u64) -> Vec<SheetCel
     let mut busy = SheetCell::new("Busy", vec![(working.to_string(), format!("of {}", agents.len()))]);
     busy.tip = Some("Agents that used at least 1% of a core in the last 15 seconds".into());
     let cpu = agents.iter().map(|a| a.cpu).sum::<f64>() / capacity.max(1.0);
-    let ink = crate::ui::chart::load_color(HEALTHY_HUE.main, cpu);
+    let ink = crate::kit::load_color(HEALTHY_HUE.main, cpu);
     let mut c = SheetCell::new("CPU", vec![split_reading(&percent_text(cpu * 100.0))]);
     c.meter = Some(vec![(cpu * 100.0, ink)]);
     c.tip = Some("The agents and their subprocesses, as a share of the whole processor".into());
     let bytes: u64 = agents.iter().map(|a| a.memory).sum();
     let share = bytes as f64 / ram.max(1) as f64;
     let mut m = SheetCell::new("Memory", vec![split_unit(&fmt::bytes(bytes))]);
-    m.meter = Some(vec![(share * 100.0, crate::ui::chart::load_color(HEALTHY_HUE.main, share))]);
+    m.meter = Some(vec![(share * 100.0, crate::kit::load_color(HEALTHY_HUE.main, share))]);
     m.tip = (ram > 0).then(|| format!("{} of RAM, the agents and their subprocesses together", share_text(share)));
     vec![busy, c, m]
 }

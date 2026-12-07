@@ -28,7 +28,7 @@ use crate::kit::{
 use crate::app::App;
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::AppMetric;
-use crate::ui::chart::{nice_ceiling, time_label};
+use crate::kit::{nice_ceiling, time_label};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::theme::palette::PARTS;
@@ -321,7 +321,7 @@ fn volume_cell(v: &VolumeInfo) -> SheetCell {
     let (n, unit) = split_unit(&fmt::storage(v.available));
     let mut c = SheetCell::new(&v.name, vec![(n, format!("{unit} free"))]);
     // Nothing can be written to a read-only volume, so how full it is is no warning.
-    let ink = if v.read_only { crate::ui::theme::palette::GRAY_8 } else { crate::ui::chart::load_color(role::HEALTHY, used) };
+    let ink = if v.read_only { crate::ui::theme::palette::GRAY_8 } else { crate::kit::load_color(role::HEALTHY, used) };
     c.meter = Some(vec![(used * 100.0, ink)]);
     let mut traits = vec![if v.internal { "Internal" } else { "External" }];
     if v.ejectable {

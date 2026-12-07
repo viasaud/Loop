@@ -4,7 +4,7 @@
 use super::percent_text;
 use crate::app::App;
 use crate::store::{ChartRange, Store};
-use crate::ui::chart::time_weighted;
+use crate::kit::time_weighted;
 use crate::ui::ctx::{Ui, action};
 use crate::ui::theme::size;
 use crate::ui::widgets::segments_at_right;

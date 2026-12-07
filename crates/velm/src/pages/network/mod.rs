@@ -30,7 +30,7 @@ pub mod fake;
 use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, split_unit, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::chart::time_label;
+use crate::kit::time_label;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};

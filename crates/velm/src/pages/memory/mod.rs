@@ -15,7 +15,7 @@
 use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, MAX_W, TICK_H, TRACK};
 use crate::app::App;
 use crate::store::AppMetric;
-use crate::ui::chart::time_label;
+use crate::kit::time_label;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{pressure_color, text, Color};

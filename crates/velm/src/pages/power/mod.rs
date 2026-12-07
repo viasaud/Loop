@@ -19,7 +19,7 @@ pub mod fake;
 use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, split_unit, Figure, page_title};
 use crate::app::App;
 use crate::store::ChartRange;
-use crate::ui::chart::{time_label, time_weighted};
+use crate::kit::{time_label, time_weighted};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;

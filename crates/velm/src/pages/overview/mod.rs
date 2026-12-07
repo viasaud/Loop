@@ -16,7 +16,7 @@ use crate::kit::{
 };
 use crate::pages::page::{Group, Page};
 use crate::store::{AppMetric, ChartRange, InsightEvent};
-use crate::ui::chart::{heat_color, load_color, time_label};
+use crate::kit::{heat_color, load_color, time_label};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, pressure_color, severity_text, text, Color, HEALTHY_HUE};
