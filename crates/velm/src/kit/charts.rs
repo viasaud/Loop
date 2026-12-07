@@ -64,6 +64,75 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
     pointed
 }
 
+/// One column of a mirrored tick chart: how far it reaches above its middle line and below it,
+/// each a share of the chart's half (0 to 1); None where nothing was read.
+pub type MirrorColumn = Option<(f64, f64)>;
+
+/// A chart of ticks for something with two directions (in and out): a column of Velm's ticks for
+/// each of `columns`, each a track the chart's height split at a middle line, lit from the line
+/// up in `inks.0` and down in `inks.1`. `top` says what either half's full height stands for,
+/// at the right over the ticks, and `empty` stands in the middle while no column was read. Pointed at, it behaves as `tick_chart` does and returns the
+/// column under the pointer, when it was read. At x, y, w across and h tall, the label's row
+/// included.
+#[allow(clippy::too_many_arguments)]
+pub fn mirror_chart(ui: &mut Ui, key: &str, columns: &[MirrorColumn], inks: (Color, Color), top: &str, empty: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    const TRACK: Color = palette::GRAY_3;
+    /// The gap between the halves, where the middle line runs.
+    const SPLIT: f64 = 4.0;
+    let n = columns.len().max(1);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let ty = y + TICK_CHART_LABEL;
+    let half = ((h - TICK_CHART_LABEL - SPLIT) / 2.0).max(1.0);
+    let mid = ty + half + SPLIT / 2.0;
+    let area = Rect::new(x, ty, w, h - TICK_CHART_LABEL);
+    if columns.iter().all(Option::is_none) {
+        write(ui, fitted(ui, text::MUTED, empty, w), empty, Rect::new(x, mid - 10.0, w, 20.0), Align::Center);
+        return None;
+    }
+    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
+    let (hovered, _) = ui.hit(id(key), area, None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, h - TICK_CHART_LABEL), "chart");
+    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
+    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
+    // A tick from the middle line out to `reach` of its half, upward or downward.
+    let tick = |i: usize, reach: f64, up: bool| {
+        let len = reach * half;
+        let cx = left + i as f64 * 4.0;
+        if up { Rect::new(cx, mid - SPLIT / 2.0 - len, 2.0, len) } else { Rect::new(cx, mid + SPLIT / 2.0, 2.0, len) }
+    };
+    let read = |i: &usize| columns[*i].is_some() && Some(*i) != pointed;
+    ui.p.fill_rounds((0..n).filter(read).flat_map(|i| [tick(i, 1.0, true), tick(i, 1.0, false)]), 1.0, TRACK);
+    if let Some(i) = pointed {
+        ui.p.fill_rounds([tick(i, 1.0, true), tick(i, 1.0, false)], 1.0, palette::GRAY_6);
+    }
+    for (i, c) in columns.iter().enumerate() {
+        let Some((above, below)) = c else { continue };
+        let dim = pointed.is_some_and(|p| p != i);
+        for (share, up, ink) in [(*above, true, inks.0), (*below, false, inks.1)] {
+            if share > 0.0 {
+                // Anything at all reaches one tick's height, so a trickle still shows.
+                let reach = share.clamp((2.0 / half).min(1.0), 1.0);
+                ui.p.fill_round(tick(i, reach, up), 1.0, if dim { ink.alpha(0.4) } else { ink });
+            }
+        }
+    }
+    pointed
+}
+
+/// The top a chart of rates goes to, so its label reads round in the unit it is shown in: the
+/// first 1, 2 or 5 of a unit's tens at or over `peak` (bytes a second), and never under `floor`.
+/// `factor` and `base` give the unit, as bytes (1, 1024) or bits (8, 1000).
+pub fn rate_top(peak: f64, floor: f64, factor: f64, base: f64) -> f64 {
+    let value = peak.max(floor) * factor;
+    let mut unit = 1.0;
+    while value / unit >= 1000.0 {
+        unit *= base;
+    }
+    let n = value / unit;
+    let step = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0].into_iter().find(|s| n <= *s + 1e-9).unwrap_or(1000.0);
+    step * unit / factor
+}
+
 /// A stepped series (each point holding until the next, the last until `end`) as `n` equal
 /// columns from `start` to `end`: each the mean of the readings that fall in it, or the reading
 /// held over it, and None where nothing was read for longer than the readings' usual gap.

@@ -172,7 +172,8 @@ pub fn card(ui: &mut Ui, c: &Card, x: f64, y: f64, w: f64, min_h: f64, body: imp
     if shut {
         return h;
     }
-    if !c.headless {
+    // A head with nothing under it is the whole card: no line under it at the card's edge.
+    if !c.headless && body_h + foot_h > 0.0 {
         hairline(ui, ix, top, iw);
     }
     body(ui, ix, top, iw);

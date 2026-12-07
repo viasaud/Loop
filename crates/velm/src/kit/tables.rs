@@ -304,11 +304,17 @@ pub struct Fact {
     pub name: String,
     pub value: String,
     pub tip: String,
+    /// A shorter value, shown where the whole one doesn't fit (its tip then says the whole).
+    pub short: Option<String>,
 }
 
 impl Fact {
     pub fn new(name: impl Into<String>, value: impl Into<String>, tip: impl Into<String>) -> Fact {
-        Fact { name: name.into(), value: value.into(), tip: tip.into() }
+        Fact { name: name.into(), value: value.into(), tip: tip.into(), short: None }
+    }
+    pub fn short(mut self, short: impl Into<String>) -> Fact {
+        self.short = Some(short.into());
+        self
     }
 }
 
