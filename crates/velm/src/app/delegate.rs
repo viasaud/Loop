@@ -214,7 +214,7 @@ define_class!(
         #[unsafe(method(showAbout:))]
         fn show_about(&self, _sender: Option<&AnyObject>) {
             let ns_app = NSApplication::sharedApplication(self.mtm());
-            #[allow(deprecated)]
+            #[allow(deprecated, reason = "the replacement `activate` is only polite, and Velm must come forward")]
             ns_app.activateIgnoringOtherApps(true);
             ns_app.orderFrontStandardAboutPanel(None);
         }

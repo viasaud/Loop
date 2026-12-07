@@ -441,7 +441,7 @@ impl App {
             w.window.makeKeyAndOrderFront(None);
             w.window.makeFirstResponder(Some(&*w.sidebar));
         }
-        #[allow(deprecated)]
+        #[allow(deprecated, reason = "the replacement `activate` is only polite, and Velm must come forward")]
         ns_app.activateIgnoringOtherApps(true);
         self.refresh();
     }
@@ -699,14 +699,14 @@ pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
             }
             MouseKind::Up => {
                 if let (Some(pid), Some(h)) = (state.pressed, &hit) && h.id == pid {
-                    run = h.click.clone();
+                    run.clone_from(&h.click);
                 }
                 state.pressed = None;
             }
             MouseKind::Right => {
                 run = hit.as_ref().and_then(|h| h.menu.clone());
             }
-            _ => {}
+            MouseKind::Drag | MouseKind::Move | MouseKind::Exit => {}
         }
         let moved_top = before_top != state.top;
         let live = hit.as_ref().is_some_and(|h| h.click.is_none() && h.menu.is_none());

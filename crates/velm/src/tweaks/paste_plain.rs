@@ -3,6 +3,7 @@
 //! The shortcut swaps the clipboard for its text alone, presses ⌘V (which needs Accessibility),
 //! and half a second later puts the original contents back, unless something was copied since.
 
+use super::cg::{CGEventCreateKeyboardEvent, CGEventPost, CGEventSetFlags, CGEventSourceCreate};
 use crate::sys::CFRelease;
 use super::settings::Tweaks;
 use crate::{app::dispatch_after, hotkey};
@@ -11,7 +12,6 @@ use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting};
 use objc2_foundation::NSArray;
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
 
 const HOTKEY_ID: u32 = 2;
 const V_KEY: u32 = 9;
@@ -22,14 +22,6 @@ const PRIVATE_SOURCE: i32 = -1;
 /// kCGSessionEventTap: posted as the session sees it, past the hardware's own modifier state.
 const SESSION_TAP: u32 = 1;
 const RESTORE_AFTER: f64 = 0.5;
-
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventSourceCreate(state: i32) -> *mut c_void;
-    fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
-    fn CGEventSetFlags(event: *mut c_void, flags: u64);
-    fn CGEventPost(tap: u32, event: *mut c_void);
-}
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {

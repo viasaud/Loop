@@ -90,7 +90,7 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
         if alert.runModal() == NSAlertFirstButtonReturn {
             let typed = field.stringValue().to_string();
             field.setStringValue(ns_string!(""));
-            *slot.lock().unwrap() = Some(typed);
+            *crate::sys::locked(&slot) = Some(typed);
         }
     };
     if MainThreadMarker::new().is_some() {
@@ -98,5 +98,5 @@ pub fn ask_password(title: &str, message: &str, wrong: bool) -> Option<String> {
     } else {
         dispatch2::DispatchQueue::main().exec_sync(ask);
     }
-    answer.lock().unwrap().take()
+    crate::sys::locked(&answer).take()
 }

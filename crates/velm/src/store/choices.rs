@@ -102,7 +102,7 @@ impl AppMetric {
         match self {
             AppMetric::Gpu => "gpu",
             AppMetric::Memory => "memory",
-            _ => "cpu",
+            AppMetric::Cpu | AppMetric::Disk | AppMetric::Network => "cpu",
         }
     }
     /// The one a setting kept (`saved`); CPU when it kept nothing or something unknown.

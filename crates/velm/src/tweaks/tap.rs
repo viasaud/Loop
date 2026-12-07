@@ -100,7 +100,9 @@ pub fn configure(mask: u64) -> bool {
 
 /// Presses and releases may have gone by unseen: every tweak forgets any key or button held.
 fn interrupted() {
-    super::WATCHERS.iter().for_each(|w| (w.interrupted)());
+    for w in &super::WATCHERS {
+        (w.interrupted)();
+    }
 }
 
 /// Starts the tap's thread, and waits until its run loop is running (or it couldn't make the tap).

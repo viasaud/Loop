@@ -110,14 +110,18 @@ pub fn is_muted() -> bool {
 pub fn set_muted(on: bool) {
     let was = MUTED.with(|m| m.replace(on));
     if on {
-        input_devices().into_iter().for_each(|d| mute_device(d, true));
+        for d in input_devices() {
+            mute_device(d, true);
+        }
         // One listener only: a repeated mute must not add another.
         if !was {
             watch(true);
         }
     } else {
         watch(false);
-        input_devices().into_iter().for_each(|d| mute_device(d, false));
+        for d in input_devices() {
+            mute_device(d, false);
+        }
         // A device unplugged since has nothing to restore.
         VOLUMES.with(|m| m.borrow_mut().clear());
     }
@@ -147,7 +151,9 @@ fn watch(on: bool) {
 extern "C" fn devices_changed(_object: u32, _count: u32, _addresses: *const Address, _client: *mut c_void) -> i32 {
     dispatch2::DispatchQueue::main().exec_async(|| {
         if MUTED.with(Cell::get) {
-            input_devices().into_iter().for_each(|d| mute_device(d, true));
+            for d in input_devices() {
+            mute_device(d, true);
+        }
         }
     });
     0

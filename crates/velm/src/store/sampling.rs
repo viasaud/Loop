@@ -62,7 +62,7 @@ impl Shared {
     /// and 0.4 s (plus the priming reading's own tenth of a second) is enough for them while the
     /// window waits on nothing.
     fn next_turn(&self, first: bool) -> Option<(SamplerOptions, InsightThresholds)> {
-        let mut cfg = self.config.lock().unwrap();
+        let mut cfg = crate::sys::locked(&self.config);
         let started = cfg.generation;
         let mut deadline = Instant::now() + Duration::from_secs_f64(if first { 0.4 } else { cfg.interval });
         loop {
@@ -81,7 +81,7 @@ impl Shared {
                     deadline.saturating_duration_since(now)
                 }
             };
-            cfg = self.wake.wait_timeout(cfg, wait).unwrap().0;
+            cfg = self.wake.wait_timeout(cfg, wait).unwrap_or_else(std::sync::PoisonError::into_inner).0;
         }
     }
 }
@@ -91,7 +91,7 @@ pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<Hist
     sys::spawn("velm.sampler", move || {
         let mut engine = InsightEngine::new();
         // Prime the delta-based readings so the first visible sample already has rates.
-        let options = shared.config.lock().unwrap().options.clone();
+        let options = crate::sys::locked(&shared.config).options.clone();
         sampler.sample(&options);
         crate::perf::mark("sampler primed");
         let mut first = true;
@@ -163,7 +163,7 @@ impl Store {
         let options = self.sampler_options();
         let interval = self.interval();
         let mode = if self.paused { SamplerMode::Paused } else { SamplerMode::Sampling };
-        let mut cfg = self.shared.config.lock().unwrap();
+        let mut cfg = crate::sys::locked(&self.shared.config);
         let pace_changed = cfg.interval != interval || cfg.mode != mode;
         cfg.options = options;
         cfg.thresholds = self.settings.thresholds();
@@ -181,12 +181,12 @@ impl Store {
 
     /// Tells the sampling thread to return at its next look.
     pub(super) fn stop_sampler(&self) {
-        self.shared.config.lock().unwrap().mode = SamplerMode::Stopping;
+        crate::sys::locked(&self.shared.config).mode = SamplerMode::Stopping;
         self.shared.wake.notify_all();
     }
 
     /// Whether per-app traffic was asked for in the instructions last handed over.
     pub(super) fn per_app_network_on(&self) -> bool {
-        self.shared.config.lock().unwrap().options.per_app_network
+        crate::sys::locked(&self.shared.config).options.per_app_network
     }
 }

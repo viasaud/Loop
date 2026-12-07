@@ -11,6 +11,7 @@
 //! a Magic Trackpad connected later is picked up at the next wake (or by switching the tweak off
 //! and on), not the moment it connects.
 
+use super::cg::{CFArrayGetCount, CFArrayGetValueAtIndex, CGEventCreate, CGEventPost, CGEventSetIntegerValueField, CGEventSetType};
 use crate::sys::{private_fn, CFRelease};
 use super::settings::Tweaks;
 use super::tap::{bit, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP};
@@ -86,11 +87,7 @@ pub fn interrupted() {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGEventSetType(event: *mut c_void, kind: u32);
-    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
-    fn CGEventCreate(source: *const c_void) -> *mut c_void;
     fn CGEventCreateMouseEvent(source: *const c_void, kind: u32, at: CGPoint, button: u32) -> *mut c_void;
-    fn CGEventPost(tap: u32, event: *mut c_void);
 }
 
 #[repr(C)]
@@ -124,12 +121,6 @@ fn post_middle_click() {
             }
         }
     }
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFArrayGetCount(array: *const c_void) -> isize;
-    fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
 }
 
 /// kCGMouseEventButtonNumber.

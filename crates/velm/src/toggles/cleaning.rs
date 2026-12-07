@@ -6,6 +6,7 @@
 //! the Unlock button. Five presses of Escape in a row also end it, and so does a time limit, so
 //! the keyboard can't stay locked: with the tap down the keys work anyway.
 
+use crate::tweaks::cg::{CGEventGetIntegerValueField};
 use crate::tweaks::tap::{bit, FLAGS_CHANGED, KEY_DOWN, KEY_UP, SCROLL_WHEEL, SYSTEM_DEFINED};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,11 +34,6 @@ static ON: AtomicBool = AtomicBool::new(false);
 static RUN: AtomicU64 = AtomicU64::new(0);
 static ESCAPES: Mutex<EscapeCounter> = Mutex::new(EscapeCounter::new());
 static EPOCH: OnceLock<Instant> = OnceLock::new();
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
-}
 
 /// Counts Escape presses that come close together.
 pub struct EscapeCounter {

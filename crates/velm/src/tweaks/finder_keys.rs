@@ -9,6 +9,7 @@
 //! The release of a swallowed key is swallowed too, and a key held down repeats only when it was
 //! passed on, so nothing is left pressed and nothing opens twice.
 
+use super::cg::{CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventPost, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSourceCreate};
 use crate::sys::CFRelease;
 use super::ax::{self, Element};
 use super::settings::Tweaks;
@@ -268,17 +269,6 @@ fn post(keycode: i64, flags: u64, down: bool) {
 }
 
 const PRIVATE_SOURCE: i32 = -1;
-
-#[link(name = "CoreGraphics", kind = "framework")]
-unsafe extern "C" {
-    fn CGEventSourceCreate(state: i32) -> *mut c_void;
-    fn CGEventCreateKeyboardEvent(source: *mut c_void, keycode: u16, down: bool) -> *mut c_void;
-    fn CGEventGetFlags(event: *mut c_void) -> u64;
-    fn CGEventSetFlags(event: *mut c_void, flags: u64);
-    fn CGEventGetIntegerValueField(event: *mut c_void, field: u32) -> i64;
-    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
-    fn CGEventPost(tap: u32, event: *mut c_void);
-}
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,7 @@
 //! one event tap (`tap`), which needs the Accessibility permission.
 
 pub(crate) mod ax;
+pub(crate) mod cg;
 mod disk_image;
 mod dock_click;
 mod finder_columns;
