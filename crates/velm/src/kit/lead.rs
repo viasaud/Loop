@@ -9,7 +9,7 @@ use crate::ui::chart::{TimeChart, time_weighted};
 use crate::ui::ctx::{Ui, action, id};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, baseline, cap_height, line_height, Truncate, self};
-use crate::ui::theme::{palette, metrics, role, size, Color, Typo};
+use crate::ui::theme::{palette, role, size, Color, Typo};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -60,19 +60,6 @@ pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
         Some(rest) => format!("{preposition} {rest}"),
         None => label,
     }
-}
-
-/// The top of a hardware page: the page's name and the range tabs, then one
-/// big figure, in its reading's colour, over a caption, a few supporting figures on the right, and the
-/// figure's stepped line over the range. `read` turns the reading under the pointer (its time
-/// and each series' value), or the latest when nothing is pointed at, into the figure, its colour
-/// and the caption. Its ranges run from the last minute to as far back as the history is
-/// kept.
-/// Returns the height, with the gap under it, and the moment under the pointer when the line is
-/// pointed at.
-pub fn lead(ui: &mut Ui, st: &Store, page: Page, chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
-    let (h, moment) = lead_over(ui, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w);
-    (h + metrics::LEAD_GAP, moment)
 }
 
 /// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
@@ -147,14 +134,6 @@ pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &s
 const FIGURE: Typo = Typo::HEADING_48;
 
 const CAPTION: Typo = Typo::LABEL_14;
-
-/// A table with a list under it: the list's `TOP_ROWS` rows. `left` and `right` each get their x,
-/// y and width and return their height (`left` none, for no table). Returns the height.
-pub fn list_under(ui: &mut Ui, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64, right: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let left_h = left(ui, x, y, w);
-    let ry = if left_h > 0.0 { y + left_h + metrics::SECTION_GAP } else { y };
-    ry + right(ui, x, ry, w) - y
-}
 
 /// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure
 /// (`heading-24`), right-aligned to `x_right`, the figure standing on `baseline` and the name on

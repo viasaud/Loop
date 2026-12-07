@@ -2,7 +2,7 @@
 //! their trailing edge, breakdowns by kind, and tables of facts.
 
 use super::*;
-use crate::ui::ctx::{Ui, action, id, Action};
+use crate::ui::ctx::{Ui, action, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{palette, icon, metrics, Color, Typo, kind};
@@ -191,30 +191,6 @@ impl Kind {
     }
 }
 
-/// A breakdown as a table: its head, then each kind as a row, or `empty`
-/// quietly when there are none. Given `whole`, the parts follow as one long tick meter in a row
-/// of their own (see `tick_strip`). Returns the height.
-pub fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empty: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
-    let head = table_head(ui, title, right, x, y, w);
-    head + if kinds.is_empty() && !empty.is_empty() { quiet_row(ui, empty, x, y + head, w) } else { kind_rows(ui, key, kinds, whole, x, y + head, w) }
-}
-
-/// `kind_table` without its head.
-pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
-    // Each kind: its dot (hollow when it has none), the name, the amount, then its share.
-    let mut h = rows(ui, kinds, y, |ui, k, ry| {
-        let cells = vec![Column::Text(k.amount.clone(), palette::GRAY_9, 110.0), Column::Figure(k.figure.clone())];
-        table_row(ui, TableRow { key: format!("{key}.{}", k.name), lead: Lead::Bare, name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
-    });
-    if let Some(parts) = whole {
-        // Level with the next row of the app list.
-        let top = y + h + if kinds.is_empty() { 0.0 } else { metrics::LIST_PITCH - metrics::LIST_ROW };
-        tick_strip(ui, parts, x, top + metrics::LIST_ROW / 2.0, w);
-        h = top + metrics::LIST_ROW - y;
-    }
-    h
-}
-
 /// The height of a `table_head`.
 /// Its names' middle then sits `LIST_PITCH` above the first row's, on the rows' own grid, so a
 /// head lines up with the rows of a list under it.
@@ -256,19 +232,6 @@ pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, item
     head + if body > 0.0 || empty.is_empty() { body } else { quiet_row(ui, empty, x, y + head, w) }
 }
 
-/// Blocks one under another, `SECTION_GAP` apart, an empty one leaving no gap. Returns the height.
-pub fn table_stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64 {
-    let mut cy = y;
-    for block in blocks {
-        let top = if cy > y { cy + metrics::SECTION_GAP } else { cy };
-        let h = block(ui, x, top, w);
-        if h > 0.0 {
-            cy = top + h;
-        }
-    }
-    cy - y
-}
-
 /// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
 /// value comes from or what it means (nothing, when empty).
 pub struct Fact {
@@ -293,29 +256,6 @@ impl Fact {
 pub fn reveal_entry(label: &str, path: &str) -> (String, Option<Action>) {
     let path = path.to_string();
     (label.into(), Some(action(move |_| crate::app::reveal_in_finder(&path))))
-}
-
-/// `fact_rows` whose rows each say on hover where their value comes from. Nothing, for no facts.
-pub fn fact_table(ui: &mut Ui, key: &str, title: &str, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
-    if facts.is_empty() {
-        return 0.0;
-    }
-    table(ui, title, None, "", facts, x, y, w, |ui, f, cy| {
-        fact_row(ui, &f.name, &f.value, x, cy, w);
-        if !f.tip.is_empty() {
-            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(x, cy, w, metrics::LIST_ROW), None);
-            ui.tip(&f.tip);
-        }
-    })
-}
-
-/// A fact's row: its name quiet on the left, its value on the right.
-fn fact_row(ui: &mut Ui, name: &str, value: &str, x: f64, cy: f64, w: f64) {
-    let rh = metrics::LIST_ROW;
-    let nw = ui.p.text_width(name, Typo::LABEL_14).min(w * 0.4);
-    ui.p.text_in(name, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
-    let vx = x + nw + 16.0;
-    ui.p.text_in(value, Typo::LABEL_14, palette::GRAY_10, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
 }
 
 /// One kind of a breakdown: its name, its bytes, its colour and what it means on hover.
@@ -353,6 +293,3 @@ pub fn breakdown(kinds: impl IntoIterator<Item = Space>, total: f64, amount: fn(
     }
     (rows, parts)
 }
-
-/// A block of a page: given its x, y and width, it draws itself and returns its height.
-pub type Block<'a> = &'a dyn Fn(&mut Ui, f64, f64, f64) -> f64;

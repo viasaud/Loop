@@ -437,6 +437,4 @@ pub mod metrics {
     pub const LIST_PITCH: f64 = size::MEDIUM + size::UNIT;
     /// Between one block of a page (a sentence, a table) and the next.
     pub const SECTION_GAP: f64 = size::UNIT * 8.0;
-    /// Under a page's headline chart, before the tables.
-    pub const LEAD_GAP: f64 = size::UNIT * 12.0;
 }

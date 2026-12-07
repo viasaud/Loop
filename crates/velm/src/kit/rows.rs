@@ -577,3 +577,78 @@ pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> 
     }
     (!cut.is_empty()).then(|| cut.join("\n"))
 }
+
+/// A row of readings on one scale: a name with quiet words after it, the readings as a
+/// `tick_spread`, and a figure at the right; it opens in place when it has a `click`.
+pub struct SpreadRow<'a> {
+    pub key: String,
+    pub name: &'a str,
+    pub aside: String,
+    pub values: Vec<f64>,
+    /// The reading the row's figure stands for, drawn as the spread's needle.
+    pub needle: Option<f64>,
+    pub value: String,
+    /// Whether it is open, when it opens: a chevron then follows the name.
+    pub open: Option<bool>,
+    pub click: Option<Action>,
+    pub tip: Option<String>,
+}
+
+/// Where a spread row's spread starts in from the row's left, and how wide it is, across w.
+pub fn spread_span(w: f64) -> (f64, f64) {
+    let lead = (w * 0.36).clamp(150.0, 220.0);
+    (lead, (w - lead - VALUE_W - 16.0).max(40.0))
+}
+
+/// Draws `r` in a row `CARD_ROW` tall at x, y across w, under a hairline unless it is the first,
+/// its spread on `scale` with `ink` and `tip` as `tick_spread` takes them. Returns its height.
+#[allow(clippy::too_many_arguments)]
+pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f64) -> Color, tip: &dyn Fn(f64, f64) -> String, first: bool, x: f64, y: f64, w: f64) -> f64 {
+    if !first {
+        hairline(ui, x, y, w);
+    }
+    let area = tint_rect(x, y, w);
+    if !ui.visible(area) {
+        return CARD_ROW;
+    }
+    let hover = if r.click.is_some() { row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone()) } else { ui.hit(id(&r.key), area, None).0 };
+    if let Some(t) = &r.tip {
+        ui.tip(t);
+    }
+    let (lead, span) = spread_span(w);
+    let mid = y + CARD_ROW / 2.0;
+    let chevron_w = if r.open.is_some() { 18.0 } else { 0.0 };
+    let name_room = lead - 16.0 - chevron_w;
+    let nstyle = fitted(ui, text::BODY, r.name, name_room);
+    let nw = write(ui, nstyle, r.name, Rect::new(x, y, name_room, CARD_ROW), Align::Left);
+    let mut ax = x + nw + 8.0;
+    if let Some(open) = r.open {
+        chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, ui.lit(hover)));
+        ax += chevron_w;
+    }
+    let aroom = x + lead - 16.0 - ax;
+    if !r.aside.is_empty() && fits(ui, text::META, &r.aside, aroom) {
+        write(ui, text::META, &r.aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
+    }
+    tick_spread(ui, &format!("{}.spread", r.key), &r.values, scale, r.needle, ink, tip, r.click.clone(), hover && r.click.is_some(), x + lead, mid + SPREAD_H / 2.0, span);
+    write(ui, text::BODY, &r.value, Rect::new(x + w - VALUE_W, y, VALUE_W, CARD_ROW), Align::Right);
+    CARD_ROW
+}
+
+/// Small lines (`detail_line`s: a name in its ink and a figure) down as many columns as fit, up
+/// to `cols`: fewer when a line would be cut short. Each column fills before the next, a gap
+/// between them, at x, y across w. Returns the height.
+pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x: f64, y: f64, w: f64) -> f64 {
+    let gap = 28.0;
+    let width = |cols: usize| (w - gap * (cols - 1) as f64) / cols as f64;
+    let typo = Typo::LABEL_13;
+    let fits = |cw: f64| lines.iter().all(|(n, _, f)| ui.p.text_width(n, typo) + 16.0 + ui.p.text_width(f, typo) <= cw);
+    let cols = (1..=cols.max(1)).rev().find(|&c| fits(width(c))).unwrap_or(1);
+    let per = lines.len().div_ceil(cols);
+    let cw = width(cols);
+    for (i, (name, ink, figure)) in lines.iter().enumerate() {
+        let (col, row) = (i / per.max(1), i % per.max(1));
+        detail_line(ui, name, *ink, figure, Truncate::Tail, x + col as f64 * (cw + gap), y + row as f64 * DETAIL_LINE, cw);
+    }
+    per as f64 * DETAIL_LINE
+}
