@@ -5,8 +5,8 @@ use crate::kit::{draw_figure, hairline, stack, Figure, GUTTER};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::Align;
-use crate::ui::theme::{icon, palette, role, text, Color};
-use crate::ui::widgets::{raised, sunken, write};
+use crate::ui::theme::{icon, palette, role, size, text, Color, Width};
+use crate::ui::widgets::{raised, sunken, write, write_width};
 
 /// A tile's corners and the room inside them.
 pub const TILE_RADIUS: f64 = 10.0;
@@ -133,4 +133,79 @@ pub fn readouts(ui: &mut Ui, items: &[Readout], x: f64, y: f64, w: f64) -> f64 {
         stack(ui, ix, my, room, 2.0, &[(t.meter.clamp(0.0, 1.0) * 100.0, t.meter_ink)]);
     }
     READOUT_H
+}
+
+// MARK: Actions
+
+/// An action as a key in a grid: its icon and its name, and whether its icon is a mint check
+/// (it just ran) in place of its own.
+pub struct ActionKey<'a> {
+    pub key: String,
+    pub symbol: &'a str,
+    pub done: bool,
+    pub name: &'a str,
+    pub tip: Option<&'a str>,
+    pub click: Action,
+}
+
+/// The grid's columns, an action key's height, the room inside it at either end, its corners, and
+/// the room above and below the grid.
+const ACTION_COLS: usize = 3;
+const ACTION_H: f64 = 36.0;
+const ACTION_INSET: f64 = 12.0;
+const ACTION_RADIUS: f64 = 8.0;
+const ACTION_PAD: f64 = 12.0;
+
+/// Action keys in even columns across w, `GUTTER` apart, from x, y. Every name is set in the one
+/// style: body text, in the narrower widths of the face if the longest needs them to fit, so no
+/// name is cut and none is set apart. Returns the grid's height, none without keys.
+pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> f64 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    let key_w = (w - GUTTER * (ACTION_COLS - 1) as f64) / ACTION_COLS as f64;
+    let room = key_w - ACTION_INSET * 2.0 - icon::SIZE - size::UNIT * 2.0;
+    let fits = |style| items.iter().all(|t| write_width(ui, style, t.name) <= room);
+    let mut style = text::BODY;
+    for width in [Width::SemiCondensed, Width::Condensed] {
+        if fits(style) {
+            break;
+        }
+        style.typo.width = width;
+    }
+    for (i, t) in items.iter().enumerate() {
+        let (c, r) = (i % ACTION_COLS, i / ACTION_COLS);
+        action_key(ui, t, style, Rect::new(x + c as f64 * (key_w + GUTTER), y + ACTION_PAD + r as f64 * (ACTION_H + GUTTER), key_w, ACTION_H));
+    }
+    action_keys_height(items.len())
+}
+
+/// The height `action_keys` takes for `count` keys.
+pub fn action_keys_height(count: usize) -> f64 {
+    if count == 0 {
+        return 0.0;
+    }
+    ACTION_PAD + count.div_ceil(ACTION_COLS) as f64 * (ACTION_H + GUTTER) - GUTTER + ACTION_PAD
+}
+
+/// An action as a key: its icon and its name on a raised surface, lighter under the pointer, sunk
+/// while held. Once it has run, a mint check stands in for its icon a moment.
+fn action_key(ui: &mut Ui, t: &ActionKey, style: text::Style, r: Rect) {
+    press_plate(ui, &t.key, r, ACTION_RADIUS, false, t.tip, Some(t.click.clone()));
+    let center = Point::new(r.x + ACTION_INSET + icon::SIZE / 2.0, r.mid_y());
+    if t.done {
+        ui.p.symbol("checkmark", icon::SIZE, role::ACCENT, center);
+    } else {
+        ui.p.symbol(t.symbol, icon::SIZE, palette::GRAY_10, center);
+    }
+    let nx = r.x + ACTION_INSET + icon::SIZE + size::UNIT * 2.0;
+    let room = r.max_x() - ACTION_INSET - nx;
+    write(ui, style, t.name, Rect::new(nx, r.y, room, r.h), Align::Left);
+}
+
+/// A round key holding one icon, `r` across: raised, lighter under the pointer, sunk while held.
+/// `symbol` is drawn in `ink`.
+pub fn icon_key(ui: &mut Ui, key: &str, r: Rect, symbol: &str, ink: Color, tip: &str, click: Action) {
+    press_plate(ui, key, r, r.w / 2.0, true, Some(tip), Some(click));
+    ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.mid_x(), r.mid_y()));
 }

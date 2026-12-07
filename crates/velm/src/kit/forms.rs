@@ -179,3 +179,19 @@ impl Rows<'_, '_> {
 }
 pub(crate) use field;
 
+
+/// A strip sunk into a card with `image` centred on it, under a hairline, at x, y across w.
+/// Returns the height, the room round the strip included.
+pub fn image_strip(ui: &mut Ui, image: &objc2_app_kit::NSImage, x: f64, y: f64, w: f64) -> f64 {
+    const STRIP_H: f64 = 44.0;
+    const STRIP_PAD: f64 = 12.0;
+    const STRIP_RADIUS: f64 = 10.0;
+    hairline(ui, x, y, w);
+    let strip = Rect::new(x, y + STRIP_PAD, w, STRIP_H);
+    if !ui.dry() {
+        sunken(ui, strip, STRIP_RADIUS, palette::GRAY_1);
+    }
+    let size = image.size();
+    ui.p.image(image, Rect::new(strip.x + (strip.w - size.width) / 2.0, strip.y + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);
+    STRIP_PAD + STRIP_H + STRIP_PAD
+}

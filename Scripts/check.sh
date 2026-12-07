@@ -113,9 +113,7 @@ hits="$(grep -rn 'crate::pages' "$app/kit" | grep -vE '^[^:]+:[0-9]+:\s*//')"
 [ -z "$hits" ] || { echo "$hits"; fail "the kit never uses a page: a component holds nothing of one page"; }
 # Painting (ui.p) is the kit's job. These pages still paint a little of their own; each may only
 # paint less, and a page not listed paints nothing. Lower a number as its page sheds painting.
-allowance="settings 2
-specs 9
-tweaks 17"
+allowance="specs 9"
 for page in $pages; do
   allowed="$(echo "$allowance" | awk -v p="$page" '$1 == p { print $2 }')"
   count="$(grep -rho 'ui\.p\.' "$app/pages/$page" | wc -l | tr -d ' ')"

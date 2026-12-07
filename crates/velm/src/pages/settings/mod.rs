@@ -2,14 +2,14 @@
 //! (`pages::form`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Velm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use crate::kit::{key_tiles, KeyTile, change, field, hairline, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, flow_network, status_note};
+use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, flow_network, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{baseline, centred_baseline, Align};
-use crate::ui::theme::{palette, role, size, text, Typo};
-use crate::ui::widgets::{allow_link, button, button_width, select_at_right, sunken, toggle_at_right, write};
+use crate::ui::theme::{role, size, text, Typo};
+use crate::ui::widgets::{allow_link, button, button_width, select_at_right, toggle_at_right, write};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
 use crate::pages::page::{Group, Page};
@@ -65,7 +65,7 @@ fn set_login(enabled: bool) -> Option<String> {
 fn allow(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     let label = "Allow in System Settings";
     let typo = Typo::LABEL_14.strong();
-    let lw = ui.p.text_width(label, typo);
+    let lw = typo_width(ui, label, typo);
     // Its capitals centred on the row's middle, as the name and the control are.
     let top = centred_baseline(Rect::new(right - lw, mid - CARD_ROW / 2.0, lw, CARD_ROW), typo) - baseline(typo);
     allow_link(ui, key, label, right - lw, top, None, click);
@@ -184,24 +184,12 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-/// The strip the menu bar item is shown on, and how far it sits in from its row.
-const STRIP_H: f64 = 44.0;
-const STRIP_PAD: f64 = 12.0;
-const STRIP_RADIUS: f64 = 10.0;
-
 /// The menu bar item as a dark menu bar shows it, centred on a strip sunk into the card, and a
 /// warning under it when it is wide enough for macOS to hide. Returns the height.
 fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
-    let strip = Rect::new(x, y + STRIP_PAD, w, STRIP_H);
-    if !ui.dry() {
-        sunken(ui, strip, STRIP_RADIUS, palette::GRAY_1);
-    }
     let img = crate::status::image(&crate::status::look(&app.store, true, crate::toggles::awake::is_on()));
     let size = img.size();
-    let ix = strip.x + (strip.w - size.width) / 2.0;
-    ui.p.image(&img, Rect::new(ix, strip.y + (strip.h - size.height) / 2.0, size.width, size.height), 1.0);
-    let mut h = STRIP_PAD + STRIP_H + STRIP_PAD;
+    let mut h = image_strip(ui, &img, x, y, w);
     if size.width > 240.0 {
         let warn = "On a Mac with a notch, macOS may hide an item this wide";
         write(ui, text::META.ink(role::WARNING), warn, Rect::new(x, y + h - 4.0, w, SUMMARY_H), Align::Left);

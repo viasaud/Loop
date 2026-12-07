@@ -5,7 +5,7 @@ use crate::ui::widgets::*;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, text, Color, Width};
+use crate::ui::theme::{palette, text, Color, Typo, Width};
 use velm_core::format as fmt;
 use velm_core::models::NetworkSnapshot;
 
@@ -151,6 +151,11 @@ pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f6
         cx += write(ui, piece_style(*b, narrow), p, Rect::new(cx, y, (start + room - cx).max(0.0), h), Align::Left);
     }
     total(narrow)
+}
+
+/// How wide `words` set in `typo` draw.
+pub fn typo_width(ui: &Ui, words: &str, typo: Typo) -> f64 {
+    ui.p.text_width(words, typo)
 }
 
 /// A key to colours in a line: for each of `items`, a short upright mark in its colour, then its
