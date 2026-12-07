@@ -13,11 +13,12 @@
 //! person can act on: how hot each part runs, and how hard the fans work.
 
 use crate::app::App;
-use crate::kit::{dials, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
 use crate::ui::chart::{heat_color, load_color, temperature_bounds, time_label};
 use crate::ui::ctx::{action, Ui};
+use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, Color};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -128,7 +129,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
         let now = temperature_cells(s, f, hottest, None);
         let cols = even_columns(now.len(), w, CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let pointed = tick_chart(ui, "sensors.chart", &columns, &fmt::temperature(top, f), x, chart_y, w, CHART_H);
+        let pointed = tick_chart(ui, "sensors.chart", &columns, &fmt::temperature(top, f), Rect::new(x, chart_y, w, CHART_H));
         past::axis(ui, window, end, x, chart_y + CHART_H, w);
         let shown = pointed.and_then(|i| {
             let column_end = start + (i + 1) as f64 * window / n as f64;
@@ -250,7 +251,7 @@ fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64)
             let key = format!("sensors.group.{}", g.label());
             let (h, _) = unfold(ui, &key, open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
                 let tip = |from: f64, to: f64| tick_tip(readings, from, to, f);
-                let mut hy = top + spread_row(ui, &row, scale, &heat_color, &tip, i == 0, x, top, w);
+                let mut hy = top + spread_row(ui, &row, &Scale { range: scale, ink: &heat_color, tip: &tip }, i == 0, x, top, w);
                 if full {
                     hy += detail_columns(ui, &sensor_lines(readings, f), 2, x, hy, w) + 10.0;
                 }

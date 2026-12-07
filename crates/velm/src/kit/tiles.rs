@@ -1,6 +1,7 @@
 //! Tiles: raised plates that stand in a row, each a reading or a key. One surface serves them
 //! all: lighter under the pointer and sunk while held when a click does something.
 
+use crate::ui::num::fl;
 use crate::kit::{hairline, GUTTER};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
@@ -69,10 +70,10 @@ const KEY_LINES: f64 = 42.0;
 /// Keys in one line across a card's row, all the same width, under a hairline. Returns the height.
 pub fn key_tiles(ui: &mut Ui, items: &[KeyTile], x: f64, y: f64, w: f64) -> f64 {
     hairline(ui, x, y, w);
-    let n = items.len().max(1) as f64;
+    let n = fl(items.len().max(1));
     let tw = (w - KEY_GAP * (n - 1.0)) / n;
     for (i, t) in items.iter().enumerate() {
-        key_tile(ui, t, Rect::new(x + i as f64 * (tw + KEY_GAP), y + KEY_ROW_PAD, tw, KEY_TILE_H));
+        key_tile(ui, t, Rect::new(x + fl(i) * (tw + KEY_GAP), y + KEY_ROW_PAD, tw, KEY_TILE_H));
     }
     KEY_ROW_PAD + KEY_TILE_H + KEY_ROW_PAD
 }
@@ -122,7 +123,7 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> 
     if items.is_empty() {
         return 0.0;
     }
-    let key_w = (w - GUTTER * (ACTION_COLS - 1) as f64) / ACTION_COLS as f64;
+    let key_w = (w - GUTTER * fl(ACTION_COLS - 1)) / ACTION_COLS as f64;
     let room = key_w - ACTION_INSET * 2.0 - icon::SIZE - size::UNIT * 2.0;
     let fits = |style| items.iter().all(|t| write_width(ui, style, t.name) <= room);
     let mut style = text::BODY;
@@ -134,7 +135,7 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> 
     }
     for (i, t) in items.iter().enumerate() {
         let (c, r) = (i % ACTION_COLS, i / ACTION_COLS);
-        action_key(ui, t, style, Rect::new(x + c as f64 * (key_w + GUTTER), y + ACTION_PAD + r as f64 * (ACTION_H + GUTTER), key_w, ACTION_H));
+        action_key(ui, t, style, Rect::new(x + fl(c) * (key_w + GUTTER), y + ACTION_PAD + fl(r) * (ACTION_H + GUTTER), key_w, ACTION_H));
     }
     action_keys_height(items.len())
 }
@@ -144,7 +145,7 @@ pub fn action_keys_height(count: usize) -> f64 {
     if count == 0 {
         return 0.0;
     }
-    ACTION_PAD + count.div_ceil(ACTION_COLS) as f64 * (ACTION_H + GUTTER) - GUTTER + ACTION_PAD
+    ACTION_PAD + fl(count.div_ceil(ACTION_COLS)) * (ACTION_H + GUTTER) - GUTTER + ACTION_PAD
 }
 
 /// An action as a key: its icon and its name on a raised surface, lighter under the pointer, sunk

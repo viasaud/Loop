@@ -2,6 +2,7 @@
 //! component (see `theme`): raised and sunken surfaces, the state mark, the badge, buttons, the
 //! switch, the select, the input, checkboxes, the toggle, links and sortable heads.
 
+use super::num::fl;
 use super::ctx::{id, Action, Ui};
 
 use super::geom::{Point, Rect};
@@ -230,12 +231,12 @@ pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, cli
 /// The slot for the `i`th icon button from a row's trailing edge (0 the last), centred on `mid`.
 pub fn icon_slot(x: f64, w: f64, mid: f64, i: usize) -> Rect {
     let s = ICON_BUTTON;
-    Rect::new(x + w - s + 4.0 - i as f64 * (s + size::UNIT), mid - s / 2.0, s, s)
+    Rect::new(x + w - s + 4.0 - fl(i) * (s + size::UNIT), mid - s / 2.0, s, s)
 }
 
 /// The room `n` icon buttons take at a row's trailing edge.
-pub const fn icon_slots_width(n: usize) -> f64 {
-    if n == 0 { 0.0 } else { n as f64 * (ICON_BUTTON + size::UNIT) - size::UNIT - 4.0 }
+pub fn icon_slots_width(n: usize) -> f64 {
+    if n == 0 { 0.0 } else { fl(n) * (ICON_BUTTON + size::UNIT) - size::UNIT - 4.0 }
 }
 
 // MARK: Switch
@@ -270,7 +271,7 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
     }
     // The chosen option's ground slides to an option clicked: where it is, as a fraction of the
     // way through the options, between two of them.
-    let at = ui.glide(super::motion::key(id(key), "choice"), selected as f64, super::motion::CONTROL);
+    let at = ui.glide(super::motion::key(id(key), "choice"), fl(selected), super::motion::CONTROL);
     let (lo, hi) = (at.floor() as usize, at.ceil() as usize);
     if let (Some(a), Some(b)) = (options.get(lo.min(options.len().saturating_sub(1))), options.get(hi.min(options.len().saturating_sub(1)))) {
         let t = at - at.floor();
@@ -281,7 +282,7 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
         let (hover, _) = ui.hit(id(&format!("{key}.{i}")), r, Some(pick(i)));
         let lit = ui.lit(hover);
         // Primary as the ground arrives, and under the pointer.
-        let chosen = (1.0 - (at - i as f64).abs()).max(0.0);
+        let chosen = (1.0 - (at - fl(i)).abs()).max(0.0);
         // The chosen one in the accent; another lights to primary under the pointer.
         let ink = palette::GRAY_9.mix(palette::GRAY_10, lit).mix(role::ACCENT, chosen);
         ui.p.text_in(label, SWITCH_TYPO, ink, r, Align::Center, Truncate::Tail);

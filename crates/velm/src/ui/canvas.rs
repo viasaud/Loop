@@ -1,6 +1,7 @@
 //! The one custom view everything is drawn in: a flipped `NSView` that hands its drawing, mouse and
 //! key events to the app, tagged with which surface it is.
 
+use super::num::fl;
 use super::geom::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
@@ -295,7 +296,7 @@ impl CanvasView {
         let overlay = self.ivars().surface.get() == Surface::Overlay;
         buffer.paint(overlay, |ctx| unsafe {
             // Flipped, in points: the top-left of the view's bounds at the top-left pixel.
-            bitmap::CGContextTranslateCTM(ctx, 0.0, h as f64);
+            bitmap::CGContextTranslateCTM(ctx, 0.0, fl(h));
             bitmap::CGContextScaleCTM(ctx, scale, -scale);
             bitmap::CGContextTranslateCTM(ctx, -bounds.origin.x, -bounds.origin.y);
             let ns: Option<Retained<NSGraphicsContext>> =
@@ -537,7 +538,7 @@ mod bitmap {
                 });
                 if !ctx.is_null() {
                     if clear {
-                        CGContextClearRect(ctx, objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, objc2_foundation::NSSize::new(self.width as f64, self.height as f64)));
+                        CGContextClearRect(ctx, objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, objc2_foundation::NSSize::new(crate::ui::num::fl(self.width), crate::ui::num::fl(self.height))));
                     }
                     f(ctx);
                     CGContextRelease(ctx);

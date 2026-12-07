@@ -1,6 +1,7 @@
 //! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
 //! of them.
 
+use crate::ui::num::fl;
 use super::{MeterFigure, percent_text};
 use crate::app::App;
 use crate::store::AppMetric;
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 use velm_core::models::{AppGroup, Snapshot};
 
 pub fn cpu_capacity(s: &Snapshot) -> f64 {
-    s.cpu.core_count() as f64 * 100.0
+    fl(s.cpu.core_count()) * 100.0
 }
 
 /// What a full meter of an app's figure stands for.
@@ -36,7 +37,7 @@ fn spec(metric: AppMetric) -> (Hue, Scale) {
     match metric {
         AppMetric::Cpu => (HEALTHY_HUE, Scale::Share(cpu_capacity)),
         AppMetric::Gpu => (HEALTHY_HUE, Scale::Share(|_| 100.0)),
-        AppMetric::Memory => (HEALTHY_HUE, Scale::Share(|s| s.memory.total.max(1) as f64)),
+        AppMetric::Memory => (HEALTHY_HUE, Scale::Share(|s| fl(s.memory.total.max(1)))),
         AppMetric::Disk => (HEALTHY_HUE, Scale::Busiest(64.0 * 1024.0)),
         AppMetric::Network => (HEALTHY_HUE, Scale::Busiest(16.0 * 1024.0)),
     }

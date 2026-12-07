@@ -30,6 +30,7 @@ use crate::pages::page::{Group, Page, Reads};
 use crate::store::AppMetric;
 use crate::ui::chart::{nice_ceiling, time_label};
 use crate::ui::ctx::Ui;
+use crate::ui::geom::Rect;
 use crate::ui::theme::palette::PARTS;
 
 /// What a disk reads, in the colour Network gives what comes in.
@@ -134,7 +135,7 @@ fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f6
         let now = Moment { when: None, read: d.read_rate, write: d.write_rate, rates: d.rates, live: true };
         let cols = even_columns(4, w, CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &activity_cells(&now, top), cols, x, y, w)) + 16.0;
-        let pointed = mirror_chart(ui, "disk.chart", &half(&reads, READ), &half(&writes, WRITE), "Read", &fmt::rate(top), "", x, chart_y, w, CHART_H);
+        let pointed = mirror_chart(ui, "disk.chart", &half(&reads, READ), &half(&writes, WRITE), ["Read", &fmt::rate(top), ""], Rect::new(x, chart_y, w, CHART_H));
         // The moment a column stands for is its last reading, so the apps of that minute are found.
         let at = pointed.and_then(|i| {
             let column_end = start + (i + 1) as f64 * window / n as f64;

@@ -2,6 +2,7 @@
 //! chart named under it, and the apps that used the most over the range or in the minute under the
 //! pointer.
 
+use crate::ui::num::fl;
 use super::{aside, Card, card, note, Row, Mark, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
@@ -138,7 +139,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
 /// The apps now, by their share of the Mac, in an order held while the pointer is over them.
 fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
-    let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * (1 + CARD_APPS.div_ceil(2)) as f64);
+    let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * fl(1 + CARD_APPS.div_ceil(2)));
     let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area, true);
     let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text }).collect();
     (listed, String::new(), empty_text(app, metric))
@@ -163,7 +164,7 @@ fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, t
 fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
     let whole = match metric {
-        AppMetric::Memory => s.memory.total.max(1) as f64,
+        AppMetric::Memory => fl(s.memory.total.max(1)),
         _ => cpu_capacity(s),
     };
     let finite = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };

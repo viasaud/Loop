@@ -1,5 +1,6 @@
 //! A big figure set in pieces, its number and its unit, and its width.
 
+use crate::ui::num::fl;
 use crate::ui::widgets::{write_width, write};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -27,7 +28,7 @@ pub fn split_reading(reading: &str) -> (String, String) {
 /// How wide `figure` draws.
 pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
     let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { 3.0 + write_width(ui, text::META, u) }).collect();
-    parts.iter().sum::<f64>() + 6.0 * figure.len().saturating_sub(1) as f64
+    parts.iter().sum::<f64>() + 6.0 * fl(figure.len().saturating_sub(1))
 }
 
 /// Draws `figure` with the top of its 28 point line at y, from x. Returns its width.

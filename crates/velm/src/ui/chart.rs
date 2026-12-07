@@ -1,6 +1,7 @@
 //! Charts: time series with a hover readout, and the stepped lines of an app's open row, with the
 //! zones that colour a reading by how high it runs.
 
+use super::num::fl;
 use super::ctx::{id, Ui};
 use super::geom::{Point, Rect};
 use super::paint::{Align, Path, Truncate};
@@ -191,7 +192,7 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Colo
     let plot_top = r.y + label_h + 4.0;
     let plot_h = (r.max_y() - plot_top - 1.0).max(1.0);
     let marker_x = r.x + (r.w * 0.86).round();
-    let step = (marker_x - r.x) / (slots.max(2) - 1) as f64;
+    let step = (marker_x - r.x) / fl(slots.max(2) - 1);
     let fy = |v: f64| match bounds {
         Some((b, t)) => (plot_top + plot_h - (v - b) / (t - b).max(f64::EPSILON) * plot_h).round() + 0.5,
         None => plot_top + plot_h,
@@ -199,9 +200,9 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Colo
     ui.p.hline(r.x, r.max_y() - 1.0, r.w, material::DIVIDER);
     let last_y = values.last().map_or(plot_top + plot_h, |v| fy(*v));
     if values.len() > 1 {
-        let origin = marker_x - (values.len() - 1) as f64 * step;
+        let origin = marker_x - fl(values.len() - 1) * step;
         for i in 1..values.len() {
-            let (x0, x1) = (origin + (i - 1) as f64 * step, origin + i as f64 * step);
+            let (x0, x1) = (origin + fl(i - 1) * step, origin + fl(i) * step);
             let (held, next) = (fy(values[i - 1]), fy(values[i]));
             let ink = load_color(hue, values[i - 1] / full);
             ui.p.fill_gradient(&Path::rect(Rect::new(x0, held, x1 - x0, r.max_y() - held)), ink.alpha(WASH), ink.alpha(0.0), plot_top, r.max_y());

@@ -5,6 +5,7 @@
 //! indented under it, in muted text. Switches can also stand in two columns, each an icon, mint
 //! while on, a name and its switch.
 
+use crate::ui::num::fl;
 use super::{CARD_PAD, CARD_ROW, card_frame, card_head, tint_rect, TINT_RADIUS, hairline};
 use crate::ui::widgets::{TOGGLE_W, row_button, write, toggle_at_right, write_width, segments_at_right, select_at_right, sunken};
 use crate::app::App;
@@ -90,16 +91,16 @@ pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
     let col_w = (w - CARD_PAD * 2.0) / 2.0;
     for (i, c) in items.iter().enumerate() {
         let (col, line) = (i % 2, i / 2);
-        let ry = y + line as f64 * CARD_ROW;
+        let ry = y + fl(line) * CARD_ROW;
         if col == 0 {
             hairline(ui, x, ry, w);
         }
-        cell(ui, c, x + col as f64 * (col_w + CARD_PAD * 2.0), ry, col_w);
+        cell(ui, c, x + fl(col) * (col_w + CARD_PAD * 2.0), ry, col_w);
     }
     if lines > 0 {
-        ui.p.vline(x + col_w + CARD_PAD, y, lines as f64 * CARD_ROW, palette::GRAY_4);
+        ui.p.vline(x + col_w + CARD_PAD, y, fl(lines) * CARD_ROW, palette::GRAY_4);
     }
-    lines as f64 * CARD_ROW
+    fl(lines) * CARD_ROW
 }
 
 /// The rows of a settings card, each added under the last: `y` is where the next one goes.

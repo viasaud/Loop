@@ -2,6 +2,7 @@
 //! images, in a flipped space. A painter in measuring mode draws nothing and only answers sizes,
 //! so a layout can be worked out with the same code that draws it.
 
+use super::num::fl;
 use super::font::font;
 use super::guides;
 use super::geom::{Point, Rect};
@@ -527,7 +528,7 @@ impl Painter {
         let lh = line_height(typo);
         let mut h = full;
         if max_lines > 0 {
-            h = h.min(lh * max_lines as f64);
+            h = h.min(lh * fl(max_lines));
         }
         if !self.dry {
             let opts = if max_lines > 0 {

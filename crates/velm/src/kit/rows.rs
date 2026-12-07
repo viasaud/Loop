@@ -2,7 +2,9 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, app_icon, TICK_H, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, tick_spread, SPREAD_H};
+use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, app_icon, TICK_H, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
+use crate::ui::guides::note_whole;
+use crate::ui::num::{fl, index};
 use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
@@ -137,17 +139,17 @@ pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
     let per_column = rows.len().div_ceil(2);
     let cw = w / 2.0 - 14.0;
     for r in 1..per_column {
-        hairline(ui, x, y + r as f64 * CARD_ROW, w);
+        hairline(ui, x, y + fl(r) * CARD_ROW, w);
     }
     for (i, mut line) in rows.into_iter().enumerate() {
         let (col, r) = (i / per_column, i % per_column);
         line.rule = false;
-        row(ui, line, x + col as f64 * (w / 2.0 + 14.0), y + r as f64 * CARD_ROW, cw);
+        row(ui, line, x + fl(col) * (w / 2.0 + 14.0), y + fl(r) * CARD_ROW, cw);
     }
     if per_column > 0 {
-        ui.p.vline(x + w / 2.0, y, per_column as f64 * CARD_ROW, palette::GRAY_4);
+        ui.p.vline(x + w / 2.0, y, fl(per_column) * CARD_ROW, palette::GRAY_4);
     }
-    per_column as f64 * CARD_ROW
+    fl(per_column) * CARD_ROW
 }
 
 /// Facts as card rows in two columns under a hairline, each its name in quiet words and its value
@@ -274,7 +276,7 @@ pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
 /// The right edge of each of `n` figure columns' numbers, where its head ends, in a card's inner x and width.
 pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
     let cols_x = columns_x(x, w, n);
-    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
+    (0..n).map(|i| cols_x + fl(i) * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
 }
 
 /// Words set where figure columns set their figures, one column each: under a list's figures, in
@@ -412,15 +414,15 @@ const FACT_W: f64 = 120.0;
 pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64, h: f64) -> f64 {
     let per_row = if w >= FACT_W * 2.0 + GUTTER { 2 } else { 1 };
     let rows = items.len().div_ceil(per_row);
-    let need = rows as f64 * FACT_ROW;
+    let need = fl(rows) * FACT_ROW;
     let full = h.max(need + 24.0);
     let top = y + ((full - need) / 2.0).round();
     // Kept near each other in a wide space, to be read as one group.
-    let cw = ((w - GUTTER * (per_row - 1) as f64) / per_row as f64).min(FACT_W * 1.75);
+    let cw = ((w - GUTTER * fl(per_row - 1)) / fl(per_row)).min(FACT_W * 1.75);
     let label_w = |col: usize| items.iter().skip(col).step_by(per_row).map(|f| write_width(ui, text::META, &f.name)).fold(0.0, f64::max);
     let value_at: Vec<f64> = (0..per_row).map(|c| label_w(c) + 8.0).collect();
     for (i, f) in items.iter().enumerate() {
-        let (cx, cy) = (x + (i % per_row) as f64 * (cw + GUTTER), top + (i / per_row) as f64 * FACT_ROW);
+        let (cx, cy) = (x + fl(i % per_row) * (cw + GUTTER), top + fl(i / per_row) * FACT_ROW);
         let vx = value_at[i % per_row];
         write(ui, text::META, &f.name, Rect::new(cx, cy, vx, FACT_ROW), Align::Left);
         let value = bold(palette::GRAY_10);
@@ -441,9 +443,9 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
     }
     hairline(ui, x, y, w);
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
-    let cw = full / items.len() as f64;
+    let cw = full / fl(items.len());
     for (i, f) in items.iter().enumerate() {
-        let cx = left + i as f64 * cw;
+        let cx = left + fl(i) * cw;
         if i > 0 {
             ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
         }
@@ -479,7 +481,7 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
 pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
     let row_h = size::SMALL;
     let pad = CARD_PAD;
-    let h = pad + rows.len() as f64 * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
+    let h = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
     ui.hit(id(&format!("{key}.outside")), Rect::new(page.0 - 30.0, -10000.0, page.1 + 60.0, 30000.0), Some(close));
     let r = Rect::new(x, y, w, h);
     popover_surface(ui, r);
@@ -679,10 +681,22 @@ pub fn spread_span(w: f64) -> (f64, f64) {
     (lead, (w - lead - VALUE_W - 16.0).max(40.0))
 }
 
+/// How a spread row's ticks are read: the scale they stand on, from its left end to its right, the
+/// ink of a tick given the highest reading on it, and what a tick says on hover given the span of
+/// the scale it covers.
+pub struct Scale<'a> {
+    pub range: (f64, f64),
+    pub ink: &'a dyn Fn(f64) -> Color,
+    pub tip: &'a dyn Fn(f64, f64) -> String,
+}
+
 /// Draws `r` in a row `CARD_ROW` tall at x, y across w, under a hairline unless it is the first,
-/// its spread on `scale` with `ink` and `tip` as `tick_spread` takes them. Returns its height.
-#[allow(clippy::too_many_arguments)]
-pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f64) -> Color, tip: &dyn Fn(f64, f64) -> String, first: bool, x: f64, y: f64, w: f64) -> f64 {
+/// its readings as a ruler of Velm's ticks on `scale`, rising from a baseline: a tick a reading
+/// falls on stands up, taller the more readings share it, lit in the ink of the highest of them;
+/// the needle's tick stands the full `SPREAD_H`. Pointed at, the nearest lit tick stays lit, the
+/// others step back, and the scale's `tip` says what is on it; a click does the row's. Returns
+/// the row's height.
+pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64, y: f64, w: f64) -> f64 {
     if !first {
         hairline(ui, x, y, w);
     }
@@ -709,7 +723,40 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f6
     if !r.aside.is_empty() && fits(ui, text::META, &r.aside, aroom) {
         write(ui, text::META, &r.aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
     }
-    tick_spread(ui, &format!("{}.spread", r.key), &r.values, scale, r.needle, ink, tip, r.click.clone(), hover && r.click.is_some(), x + lead, mid + SPREAD_H / 2.0, span);
+    let ticks = Ticks::across(x + lead, span);
+    let bottom = mid + SPREAD_H / 2.0;
+    let (lo, hi) = (scale.range.0, scale.range.1.max(scale.range.0 + 1e-9));
+    let step = (hi - lo) / fl(ticks.n);
+    let bin = |v: f64| index((v - lo) / step).min(ticks.n - 1);
+    // Each tick's count and the highest reading on it.
+    let mut standing: Vec<(usize, f64)> = vec![(0, f64::NEG_INFINITY); ticks.n];
+    for &v in r.values.iter().filter(|v| v.is_finite()) {
+        if let Some(t) = standing.get_mut(bin(v)) {
+            *t = (t.0 + 1, t.1.max(v));
+        }
+    }
+    let needle = r.needle.filter(|v| v.is_finite()).map(bin);
+    let spread = Rect::new(ticks.left - 2.0, bottom - SPREAD_H - 4.0, fl(ticks.n) * 4.0 + 2.0, SPREAD_H + 8.0);
+    let _whole = note_whole(Rect::new(ticks.left, bottom - SPREAD_H, ticks.span(), SPREAD_H), "spread");
+    let (spread_hover, _) = ui.hit(id(&format!("{}.spread", r.key)), spread, r.click.clone());
+    // The lit tick nearest the pointer, within a few ticks of it.
+    let pointed = ui.mouse.filter(|_| spread_hover).and_then(|m| {
+        let at = ticks.place(m.x);
+        let near = |i: usize| (fl(i) - at).abs();
+        standing.iter().enumerate().filter(|(_, t)| t.0 > 0).map(|(i, _)| i).min_by(|&a, &b| near(a).total_cmp(&near(b))).filter(|&i| near(i) <= 3.0)
+    });
+    // On a row's hover tint, the track a step lighter, so it stays in sight.
+    let track = if hover && r.click.is_some() { palette::GRAY_5 } else { TRACK };
+    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, t)| t.0 == 0).map(|(i, _)| ticks.rect(i, bottom, 4.0)), 1.0, track);
+    for (i, &(count, top)) in standing.iter().enumerate().filter(|(_, t)| t.0 > 0) {
+        let tall = if needle == Some(i) { SPREAD_H } else { (6.0 + 2.0 * fl(count)).min(SPREAD_H - 4.0) };
+        let color = (scale.ink)(top);
+        ui.p.fill_round(ticks.rect(i, bottom, tall), 1.0, if pointed.is_some_and(|p| p != i) { color.alpha(0.4) } else { color });
+    }
+    if let Some(i) = pointed {
+        let from = lo + fl(i) * step;
+        ui.tip(&(scale.tip)(from, from + step));
+    }
     write(ui, text::BODY, &r.value, Rect::new(x + w - VALUE_W, y, VALUE_W, CARD_ROW), Align::Right);
     CARD_ROW
 }
@@ -719,7 +766,7 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f6
 /// between them, at x, y across w. Returns the height.
 pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x: f64, y: f64, w: f64) -> f64 {
     let gap = 28.0;
-    let width = |cols: usize| (w - gap * (cols - 1) as f64) / cols as f64;
+    let width = |cols: usize| (w - gap * fl(cols - 1)) / fl(cols);
     let typo = Typo::LABEL_13;
     let fits = |cw: f64| lines.iter().all(|(n, _, f)| ui.p.text_width(n, typo) + 16.0 + ui.p.text_width(f, typo) <= cw);
     let cols = (1..=cols.max(1)).rev().find(|&c| fits(width(c))).unwrap_or(1);
@@ -727,9 +774,9 @@ pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x
     let cw = width(cols);
     for (i, (name, ink, figure)) in lines.iter().enumerate() {
         let (col, row) = (i / per.max(1), i % per.max(1));
-        detail_line(ui, name, *ink, figure, Truncate::Tail, x + col as f64 * (cw + gap), y + row as f64 * DETAIL_LINE, cw);
+        detail_line(ui, name, *ink, figure, Truncate::Tail, x + fl(col) * (cw + gap), y + fl(row) * DETAIL_LINE, cw);
     }
-    per as f64 * DETAIL_LINE
+    fl(per) * DETAIL_LINE
 }
 
 /// One button of an `action_row`: its icon, its label (the icon alone when it has none), what it

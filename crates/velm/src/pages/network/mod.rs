@@ -138,7 +138,7 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
         let figure_cols = even_columns(4, w, FIGURE_CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &traffic_cells(n, &live, top), figure_cols, x, y, w)) + 16.0;
         let empty = if n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
-        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, "", &fmt::net_rate(top), empty, x, chart_y, w, CHART_H);
+        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, ["", &fmt::net_rate(top), empty], Rect::new(x, chart_y, w, CHART_H));
         crate::kit::past::axis(ui, window, end, x, chart_y + CHART_H, w);
         let shown = match pointed {
             Some(i) => {

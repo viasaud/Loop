@@ -1,6 +1,7 @@
 //! A card that is a list to put in order: a tick for each row, its icon, its name and a grip to
 //! drag it by.
 
+use crate::ui::num::fl;
 use crate::kit::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, CARD_TINT_OUT, TINT_RADIUS};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
@@ -52,7 +53,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     let rows = &list.rows;
     let n = rows.len();
     let (x, w, top) = (cx + CARD_PAD, cw - CARD_PAD * 2.0, cy + CARD_ROW);
-    let h = CARD_ROW + n as f64 * CARD_ROW;
+    let h = CARD_ROW + fl(n) * CARD_ROW;
     card_frame(ui, Rect::new(cx, cy, cw, h), true);
     card_head(ui, list.symbol, list.title, None, cx, cy, cw);
     let nw = write_width(ui, text::META, list.note);
@@ -61,7 +62,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
         return CARD_ROW;
     }
     for k in 0..n {
-        hairline(ui, x, top + k as f64 * CARD_ROW, w);
+        hairline(ui, x, top + fl(k) * CARD_ROW, w);
     }
     let drag_id = id(&format!("{}.drag", list.key));
     let taken = taken_row(ui, drag_id, top, n);
@@ -80,7 +81,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
             Some(f) if f != k => place(f, target, k > f),
             _ => row.tick.clone(),
         };
-        ui.hit(drag_id, Rect::new(x - CARD_TINT_OUT, top + k as f64 * CARD_ROW, w + CARD_TINT_OUT * 2.0, CARD_ROW), Some(click));
+        ui.hit(drag_id, Rect::new(x - CARD_TINT_OUT, top + fl(k) * CARD_ROW, w + CARD_TINT_OUT * 2.0, CARD_ROW), Some(click));
     }
 
     // Where each row is drawn: in order, or with the one taken moved to where it would drop.
@@ -93,7 +94,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
         if from == Some(i) {
             continue;
         }
-        let slot_y = top + slot as f64 * CARD_ROW;
+        let slot_y = top + fl(slot) * CARD_ROW;
         let ry = ui.glide(id(&format!("{}.y.{}", list.key, rows[i].key)), slot_y, motion::CONTROL);
         let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= x - CARD_TINT_OUT && m.x <= x + w + CARD_TINT_OUT);
         let lit = ui.lit(hovered);
@@ -104,7 +105,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     }
     // The row taken, over the rest, kept within the list.
     if let (Some((f, grab)), Some(m)) = (taken, ui.mouse) {
-        let ry = (m.y - grab).clamp(top, top + (n - 1) as f64 * CARD_ROW);
+        let ry = (m.y - grab).clamp(top, top + fl(n - 1) * CARD_ROW);
         // Placed at once when it is let go, rather than gliding back from where it was.
         let _ = ui.glide(id(&format!("{}.y.{}", list.key, rows[f].key)), ry, 0.0);
         raised(ui, tint_rect(x, ry, w), TINT_RADIUS, palette::GRAY_4);
@@ -122,7 +123,7 @@ fn slot_at(py: f64, top: f64, n: usize) -> usize {
 fn taken_row(ui: &Ui, drag_id: u64, top: f64, n: usize) -> Option<(usize, f64)> {
     let held = ui.pressed == Some(drag_id);
     let taken = if held {
-        DRAG.with(Cell::get).or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, n), m.y - top - slot_at(m.y, top, n) as f64 * CARD_ROW)))
+        DRAG.with(Cell::get).or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, n), m.y - top - fl(slot_at(m.y, top, n)) * CARD_ROW)))
     } else {
         None
     };

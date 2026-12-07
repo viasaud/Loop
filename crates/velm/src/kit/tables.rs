@@ -1,6 +1,7 @@
 //! Tables: a titled list on the app list's grid, its head, rows with what leads them and columns at
 //! their trailing edge, breakdowns by kind, and tables of facts.
 
+use crate::ui::num::fl;
 use super::{app_icon, TICK_H, MeterFigure, COLUMN_W, COLUMN_GAP, figure_cell, percent_text};
 use crate::ui::ctx::{Ui, action, Action};
 use crate::ui::geom::{Rect, Point};
@@ -88,12 +89,12 @@ impl Column {
 
 /// The room cells take, `gap` between each.
 pub fn cells_width(cells: &[Column], gap: f64) -> f64 {
-    cells.iter().map(Column::width).sum::<f64>() + gap * cells.len().saturating_sub(1) as f64
+    cells.iter().map(Column::width).sum::<f64>() + gap * fl(cells.len().saturating_sub(1))
 }
 
 /// Where `n` figure columns begin, ending at the right edge of `x + w`.
 pub fn figures_x(x: f64, w: f64, n: usize) -> f64 {
-    x + w - (n as f64 * COLUMN_W + n.saturating_sub(1) as f64 * COLUMN_GAP)
+    x + w - (fl(n) * COLUMN_W + fl(n.saturating_sub(1)) * COLUMN_GAP)
 }
 
 /// Cells left to right from `x`, `gap` apart, in a row `h` tall at `y`, their figures in `typo`.
@@ -204,9 +205,9 @@ pub fn breakdown(kinds: impl IntoIterator<Item = Space>, total: f64, amount: fn(
     let mut parts = Vec::new();
     for Space { name, bytes, color, tip, free } in kinds {
         if !free {
-            parts.push((bytes as f64 / total, color));
+            parts.push((fl(bytes) / total, color));
         }
-        rows.push(Kind::share(name, amount(bytes), tip, color, bytes as f64, total));
+        rows.push(Kind::share(name, amount(bytes), tip, color, fl(bytes), total));
     }
     (rows, parts)
 }
