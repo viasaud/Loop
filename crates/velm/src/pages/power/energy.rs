@@ -3,12 +3,11 @@
 //! battery is shown, over that stretch. The ten that used the most are listed, and the rest are one
 //! row that opens the whole list. Read only while the page is drawn.
 
-use super::parts::{row, Mark, Row};
-use crate::pages::kit::{card, stack, Card};
+use crate::pages::kit::{card, row_columns, stack, Card, Mark, Row};
 use super::ChargeApp;
 use crate::app::App;
 use crate::pages::common::flip;
-use crate::pages::form::{hairline, CARD_ROW};
+use crate::pages::form::CARD_ROW;
 use crate::pages::text::plural;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::Rect;
@@ -109,27 +108,21 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     }
     let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if measuring {
-            return super::parts::note(ui, "Measuring. Each app's energy appears here after the first readings", x, y, w);
+            return crate::pages::kit::note(ui, "Measuring. Each app's energy appears here after the first readings", x, y, w);
         }
         share_bar(ui, &lines, x, y + 16.0, w);
         let rows_y = y + BAR_ROOM + 6.0;
-        let per_column = lines.len().div_ceil(2);
-        let cw = w / 2.0 - 14.0;
-        for r in 1..per_column {
-            hairline(ui, x, rows_y + r as f64 * CARD_ROW, w);
-        }
-        for (i, l) in lines.iter().enumerate() {
-            let (col, r) = (i / per_column, i % per_column);
-            let mut line = Row::new(l.key.clone(), &l.name, l.value.clone()).tip(l.tip.clone());
-            line.mark = Mark::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i));
-            line.click = l.id.as_ref().filter(|i| app.store.app(i).is_some()).cloned().map(|i| action(move |app: &mut App| app.store.reveal_app(&i)));
-            line.rule = false;
-            row(ui, line, x + col as f64 * (w / 2.0 + 14.0), rows_y + r as f64 * CARD_ROW, cw);
-        }
-        if per_column > 0 {
-            ui.p.vline(x + w / 2.0, rows_y, per_column as f64 * CARD_ROW, palette::GRAY_4);
-        }
-        rows_y + per_column as f64 * CARD_ROW - y
+        let rows = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let mut line = Row::new(l.key.clone(), &l.name, l.value.clone()).tip(l.tip.clone());
+                line.mark = Mark::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i));
+                line.click = l.id.as_ref().filter(|i| app.store.app(i).is_some()).cloned().map(|i| action(move |app: &mut App| app.store.reveal_app(&i)));
+                line
+            })
+            .collect();
+        rows_y + row_columns(ui, rows, x, rows_y, w) - y
     });
     // What the week covers, on hover over the card's name.
     if let Some(tip) = tip {

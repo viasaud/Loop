@@ -283,17 +283,8 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
     events.retain(|(t, _)| *t > start && *t < end);
     // The foot: what the Mac drew over the range, on average and at most.
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        let row = crate::pages::form::CARD_ROW;
-        let half = w / 2.0;
-        let sides = [(&average, "Average ", x, false, "power.average"), (&peak, "Peak ", x + w, true, "power.peak")];
-        for (stat, name, at, right, key) in sides {
-            let words = [(name.to_string(), false), (stat.value.clone(), true)];
-            kit::rich(ui, &words, at, y, row, half, right);
-            if let Some(tip) = &stat.tip {
-                ui.hit(crate::ui::ctx::id(key), Rect::new(if right { x + half } else { x }, y, half, row), None);
-                ui.tip(tip);
-            }
-        }
+        let ends = [("power.average", "Average", average.value.as_str(), average.tip.as_deref()), ("power.peak", "Peak", peak.value.as_str(), peak.tip.as_deref())];
+        kit::foot_ends(ui, ends, x, y, w);
     };
     let (symbol, name) = ("bolt", if has_battery { "Charge" } else { "Power" });
     let mut head = kit::Card::new(symbol, name).badge();
