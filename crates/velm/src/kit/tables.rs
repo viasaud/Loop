@@ -2,8 +2,6 @@
 //! their trailing edge, breakdowns by kind, and tables of facts.
 
 use super::*;
-use crate::ui::widgets::*;
-use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, action, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Truncate};
@@ -172,27 +170,6 @@ pub fn table_row(ui: &mut Ui, row: TableRow, x: f64, y: f64, w: f64) -> f64 {
     cells_x
 }
 
-/// The head of a table of apps by their figures: "Name" over the names (at `name_x`), and each
-/// figure's name over its column, sorting the table by it when clicked. With `name`, the names
-/// sort it too: whether they do now, and how to make them. Returns `TABLE_HEAD_H`.
-pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Action)>, sorted: Option<AppMetric>, pick: impl Fn(AppMetric) -> Action, x: f64, y: f64, w: f64) -> f64 {
-    let cols_x = figures_x(x, w, COLUMNS.len());
-    match name {
-        Some((by_name, click)) => {
-            sort_head(ui, &format!("{key}.name"), "Name", by_name, true, name_x, y, click);
-        }
-        None => {
-            ui.p.text_in("Name", Typo::LABEL_13, palette::GRAY_9, Rect::new(name_x, y, (cols_x - COLUMN_GAP - name_x).max(0.0), HEAD_ROW), Align::Left, Truncate::Tail);
-        }
-    }
-    for (i, c) in COLUMNS.iter().enumerate() {
-        // Ending where the column's meter ends, its one straight edge.
-        sort_head_right(ui, &format!("{key}.{i}"), column_title(*c), sorted == Some(*c), false, cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + COLUMN_W, y, pick(*c));
-    }
-    rule(ui, x, y + 20.0 + 6.0, w);
-    TABLE_HEAD_H
-}
-
 /// One row of a breakdown: what it is, how much, what that means on hover, and its share as a
 /// figure column shows it, the meter lit in the part's colour as the row's key.
 pub struct Kind {
@@ -243,8 +220,7 @@ pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, C
 /// head lines up with the rows of a list under it.
 pub const TABLE_HEAD_H: f64 = HEAD_ROW + 6.0 + 1.0 + 5.0;
 
-/// A table's head, as the Apps page and the Overview draw it: quiet column names over a
-/// hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
+/// A table's head: quiet column names over a hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
 pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f64) -> f64 {
     let h = HEAD_ROW;
     let typo = Typo::LABEL_13;

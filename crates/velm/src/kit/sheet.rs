@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::ui::widgets::*;
-use crate::ui::ctx::{Ui, id};
+use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color};
@@ -25,11 +25,13 @@ pub struct SheetCell {
     /// A tick meter under the figure, of parts as `stack` takes them.
     pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
+    /// What a click on the cell does: the whole cell is then a button, tinted under the pointer.
+    pub click: Option<Action>,
 }
 
 impl SheetCell {
     pub fn new(label: impl Into<String>, figure: Figure) -> SheetCell {
-        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None }
+        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None, click: None }
     }
 }
 
@@ -55,6 +57,12 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         if col > 0 {
             ui.p.vline(cx, cy, cell_h, palette::GRAY_4);
         }
+        let key = format!("kit.cell.{}", c.label);
+        if c.click.is_some() {
+            // The tint keeps off the hairlines, its corners those of a row's tint in a card.
+            let tint = Rect::new(cx, cy, cw, cell_h).inset(TINT_INSET, TINT_INSET);
+            row_button(ui, &key, tint, TINT_RADIUS, c.click.clone());
+        }
         let room = cw - CELL_PAD * 2.0;
         let label_room = if c.ladder.is_some() { room - 14.0 } else { room };
         write(ui, fitted(ui, text::META, &c.label, label_room), &c.label, Rect::new(cx + CELL_PAD, cy + 12.0, label_room, 16.0), Align::Left);
@@ -79,7 +87,9 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
             stack(ui, cx + CELL_PAD, cy + 62.0, room, TICK_H, parts);
         }
         if let Some(tip) = &c.tip {
-            ui.hit(id(&format!("kit.cell.{}", c.label)), Rect::new(cx, cy, cw, cell_h), None);
+            if c.click.is_none() {
+                ui.hit(id(&key), Rect::new(cx, cy, cw, cell_h), None);
+            }
             ui.tip(tip);
         }
     }

@@ -37,7 +37,3 @@ pub fn flip<T: Eq + std::hash::Hash>(set: &mut std::collections::HashSet<T>, ite
     }
 }
 
-/// Two trails added reading by reading, for a line of a total such as both directions of traffic.
-pub fn sum(a: Vec<f64>, b: Vec<f64>) -> Vec<f64> {
-    a.iter().zip(b.iter()).map(|(x, y)| x + y).collect()
-}

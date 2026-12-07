@@ -61,10 +61,4 @@ impl Rect {
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.x && p.x < self.max_x() && p.y >= self.y && p.y < self.max_y()
     }
-    /// Splits the width into `n` equal columns with `gap` between them.
-    pub fn columns(&self, n: usize, gap: f64) -> Vec<Rect> {
-        let n = n.max(1);
-        let w = ((self.w - gap * (n - 1) as f64) / n as f64).max(0.0);
-        (0..n).map(|i| Rect::new(self.x + i as f64 * (w + gap), self.y, w, self.h)).collect()
-    }
 }

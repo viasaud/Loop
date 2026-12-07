@@ -116,7 +116,6 @@ hits="$(grep -rn 'crate::pages' "$app/kit" | grep -vE '^[^:]+:[0-9]+:\s*//')"
 allowance="background 2
 developer 2
 mole 4
-overview 24
 power 17
 settings 4
 specs 9

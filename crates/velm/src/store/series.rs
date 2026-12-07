@@ -137,11 +137,6 @@ impl Store {
         points
     }
 
-    /// The most recent `count` live values, for sparklines.
-    pub fn recent(&self, key: MetricKey, count: usize) -> Vec<f64> {
-        self.live.get(&key).map(|l| l.suffix(count).iter().map(|p| p.value).collect()).unwrap_or_default()
-    }
-
     /// Highest reading in a live range: the tallest point its chart draws.
     pub fn peak(&self, key: MetricKey, range: ChartRange) -> Option<TimedValue> {
         self.series(key, range, usize::MAX).into_iter().max_by(|a, b| a.value.total_cmp(&b.value))

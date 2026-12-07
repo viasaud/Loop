@@ -525,25 +525,10 @@ pub fn show_more_in(ui: &mut Ui, key: &str, total: usize, all_shown: bool, r: Re
     link_at(ui, key, &label, Typo::LABEL_14, r, None, Some(click));
 }
 
-/// A table's column head that sorts it: `label-13` in secondary text, primary while the table is
-/// sorted by it or under the pointer, with an arrow for the direction. Sits in a row 20 tall at
-/// `y`. Returns its width.
-pub fn sort_head(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, x: f64, y: f64, click: Action) -> f64 {
-    let typo = Typo::LABEL_13;
-    let tw = ui.p.text_width(title, typo);
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y, tw + 16.0, 20.0), Some(click));
-    let lit = ui.lit(hover);
-    let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
-    // The name and its arrow are pieces of the head's row: both centred on its middle.
-    ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Left, Truncate::Tail);
-    if sorted {
-        ui.p.symbol(if ascending { "chevron.up" } else { "chevron.down" }, icon::SMALL, ink, Point::new(x + tw + 10.0, y + 10.0));
-    }
-    tw
-}
-
-/// `sort_head` for a column whose figures are right-aligned: the name ends at `right`, and the
-/// arrow goes before it, so the name stays put whichever way the table is sorted.
+/// A table's column head that sorts it, over figures that are right-aligned: `label-13` in
+/// secondary text, primary while the table is sorted by it or under the pointer. The name ends at
+/// `right` and the arrow for the direction goes before it, so the name stays put whichever way
+/// the table is sorted. Sits in a row 20 tall at `y`.
 pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, right: f64, y: f64, click: Action) {
     let typo = Typo::LABEL_13;
     let tw = ui.p.text_width(title, typo);

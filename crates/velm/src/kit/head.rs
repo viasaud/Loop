@@ -36,17 +36,6 @@ pub fn page_title(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64) -> f64 {
     page_header(ui, title, x, y, w, |_, _, _| {})
 }
 
-/// A section's heading (`heading-16`), and a count after it in secondary text. Returns its height.
-pub fn heading(ui: &Ui, title: &str, count: Option<&str>, x: f64, y: f64) -> f64 {
-    let tw = ui.p.text(title, Typo::HEADING_16, palette::GRAY_10, x, y);
-    if let Some(c) = count {
-        // Read on from the title in a smaller size: on the title's baseline.
-        let at = Rect::new(x + tw + 8.0, y, ui.p.text_width(c, Typo::LABEL_14), 0.0);
-        ui.p.text_at_baseline(c, Typo::LABEL_14, palette::GRAY_9, at, y + baseline(Typo::HEADING_16), Align::Left, Truncate::Tail);
-    }
-    line_height(Typo::HEADING_16)
-}
-
 /// The page's sentence: the headline, in its state's colour (`heading-32`, stepping down to fit), and
 /// under it up to two lines (`copy-14`, the size of a hardware page's line under its figure) in
 /// `ink` saying why. With `link`, the block is a way to

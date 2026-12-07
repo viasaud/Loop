@@ -78,7 +78,7 @@ pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
     }
 }
 
-/// The top of a hardware page, the Overview's way: the page's name and the range tabs, then one
+/// The top of a hardware page: the page's name and the range tabs, then one
 /// big figure, in its reading's colour, over a caption, a few supporting figures on the right, and the
 /// figure's stepped line over the range. `read` turns the reading under the pointer (its time
 /// and each series' value), or the latest when nothing is pointed at, into the figure, its colour
@@ -221,7 +221,7 @@ pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_rig
     w
 }
 
-/// A supporting figure's name and value: the same pair as an Overview tile's.
+/// A supporting figure's name and value.
 const STAT_LABEL: Typo = Typo::LABEL_14;
 
 const STAT_VALUE: Typo = Typo::HEADING_24;

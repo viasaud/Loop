@@ -428,10 +428,6 @@ pub mod size {
 /// How Velm lays out a page, in Geist's units.
 pub mod metrics {
     use super::size;
-    /// Inside a card (`p-6` on Geist's own cards).
-    pub const CARD_PADDING: f64 = size::GAP;
-    /// Between cards.
-    pub const GAP: f64 = size::GAP_HALF;
     /// The page's left and right margin, shared by titles and cards.
     pub const PAGE_MARGIN: f64 = size::GAP;
     /// From the top of a page to its first block: the title row and the space under it.
