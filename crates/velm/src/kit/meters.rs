@@ -78,12 +78,6 @@ impl MeterFigure {
         let idle = is_idle(fraction * 100.0);
         MeterFigure { text, fraction: if idle { 0.0 } else { fraction }, active: !idle, color: load_color(normal, fraction) }
     }
-
-    /// A reading with a meter in one colour: lit to `fraction` of the whole, at least a tick and
-    /// at most the whole, while `active`; dark otherwise.
-    pub fn steady(text: String, fraction: f64, active: bool, color: Color) -> MeterFigure {
-        MeterFigure { text, fraction: if active { fraction.clamp(0.01, 1.0) } else { 0.0 }, active, color }
-    }
 }
 
 /// A figure's column: its share, then its tick meter. The share is right-aligned against the
@@ -131,3 +125,150 @@ pub fn ladder(ui: &Ui, x: f64, y_bottom: f64, filled: usize, ink: Color) {
 }
 
 pub const LADDER_H: f64 = 38.0;
+
+// MARK: Spread
+
+/// A spread's height: its tallest tick, the needle's.
+pub const SPREAD_H: f64 = 18.0;
+
+/// Readings on one scale, as a ruler of Velm's ticks (2 points wide on a 4 point pitch) from
+/// `scale.0` at the left to `scale.1` at the right, rising from a baseline at `bottom`. Every
+/// tick is a short track; a tick a reading falls on stands up, taller the more readings share it,
+/// lit in `ink` of the highest of them; the `needle` reading's tick stands the full `SPREAD_H`.
+/// Pointed at, the nearest lit tick stays lit, the others step back, and `tip` (given the span
+/// of the scale that tick covers) says what is on it; a click does `click`. `tinted` lightens the
+/// track for a spread on a row's hover tint. Returns the tick
+/// pointed at.
+#[allow(clippy::too_many_arguments)]
+pub fn tick_spread(ui: &mut Ui, key: &str, values: &[f64], scale: (f64, f64), needle: Option<f64>, ink: &dyn Fn(f64) -> Color, tip: &dyn Fn(f64, f64) -> String, click: Option<crate::ui::ctx::Action>, tinted: bool, x: f64, bottom: f64, w: f64) -> Option<usize> {
+    let n = tick_count(w);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (lo, hi) = (scale.0, scale.1.max(scale.0 + 1e-9));
+    let step = (hi - lo) / n as f64;
+    let bin = |v: f64| (((v - lo) / step).floor().max(0.0) as usize).min(n - 1);
+    // Each tick's count and the highest reading on it.
+    let mut ticks: Vec<(usize, f64)> = vec![(0, f64::NEG_INFINITY); n];
+    for &v in values.iter().filter(|v| v.is_finite()) {
+        let t = &mut ticks[bin(v)];
+        *t = (t.0 + 1, t.1.max(v));
+    }
+    let lead = needle.filter(|v| v.is_finite()).map(bin);
+    let area = Rect::new(left - 2.0, bottom - SPREAD_H - 4.0, n as f64 * 4.0 + 2.0, SPREAD_H + 8.0);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, bottom - SPREAD_H, n as f64 * 4.0 - 2.0, SPREAD_H), "spread");
+    let (hovered, _) = ui.hit(crate::ui::ctx::id(key), area, click);
+    // The lit tick nearest the pointer, within a few ticks of it.
+    let pointed = hovered
+        .then_some(ui.mouse)
+        .flatten()
+        .and_then(|m| {
+            let at = ((m.x - left + 1.0) / 4.0).floor();
+            (0..n).filter(|&i| ticks[i].0 > 0).min_by(|a, b| (*a as f64 - at).abs().total_cmp(&(*b as f64 - at).abs())).filter(|&i| (i as f64 - at).abs() <= 3.0)
+        });
+    let tick = |i: usize, h: f64| Rect::new(left + i as f64 * 4.0, bottom - h, 2.0, h);
+    // On a row's hover tint, the track a step lighter, so it stays in sight.
+    ui.p.fill_rounds((0..n).filter(|&i| ticks[i].0 == 0).map(|i| tick(i, 4.0)), 1.0, if tinted { palette::GRAY_5 } else { TRACK });
+    for (i, &(count, top)) in ticks.iter().enumerate().filter(|(_, t)| t.0 > 0) {
+        let h = if lead == Some(i) { SPREAD_H } else { (6.0 + 2.0 * count as f64).min(SPREAD_H - 4.0) };
+        let dim = pointed.is_some_and(|p| p != i);
+        let color = ink(top);
+        ui.p.fill_round(tick(i, h), 1.0, if dim { color.alpha(0.4) } else { color });
+    }
+    if let Some(i) = pointed {
+        let from = lo + i as f64 * step;
+        ui.tip(&tip(from, from + step));
+    }
+    pointed
+}
+
+/// Names along a spread's scale, under its baseline at `y`: each at its share of the way across
+/// (0 to 1), the first set from the left edge, the last ending at the right, the rest centred.
+pub fn spread_scale(ui: &Ui, marks: &[(f64, String)], x: f64, y: f64, w: f64) {
+    let n = tick_count(w);
+    let (left, span) = (x + (w - (n as f64 * 4.0 - 2.0)) / 2.0, n as f64 * 4.0 - 2.0);
+    let _mute = crate::ui::guides::mute();
+    for (i, (at, label)) in marks.iter().enumerate() {
+        let mx = left + at.clamp(0.0, 1.0) * span;
+        let lw = ui.p.text_width(label, crate::ui::theme::text::META.typo);
+        let lx = match i {
+            0 => mx,
+            _ if i + 1 == marks.len() => mx - lw,
+            _ => mx - lw / 2.0,
+        };
+        crate::ui::widgets::write(ui, crate::ui::theme::text::META, label, Rect::new(lx, y, lw + 1.0, 16.0), Align::Left);
+    }
+}
+
+// MARK: Dial
+
+/// A dial's reading: how far round it is lit (0 to 1, None for no scale to light), its ink, the
+/// figure in its middle and the name under it, the words at the two ends of its arc, and what it
+/// says on hover.
+pub struct Dial {
+    pub fraction: Option<f64>,
+    pub ink: Color,
+    pub figure: Figure,
+    pub name: String,
+    pub ends: (String, String),
+    pub tip: Option<String>,
+}
+
+/// A dial's height: its arc, the figure and name inside it, and the ends' row under it.
+pub const DIAL_H: f64 = 132.0;
+/// The widest a dial's arc gets, and the narrowest a dial's column.
+const DIAL_D: f64 = 136.0;
+const DIAL_MIN_W: f64 = 120.0;
+/// How many ticks go round a dial.
+const DIAL_TICKS: usize = 41;
+/// How far round a dial's arc runs, in degrees: open at the bottom.
+const DIAL_SWEEP: f64 = 240.0;
+
+/// An arc of fine ticks open at the bottom, lit in `d.ink` from its left end round to its share,
+/// the tick at the share standing longer than the rest; the figure and the name in the middle,
+/// and the ends' words in the opening, under the arc's two ends. At x, y in a column w wide, centred in it.
+/// Returns `DIAL_H`.
+pub fn tick_dial(ui: &mut Ui, key: &str, d: &Dial, x: f64, y: f64, w: f64) -> f64 {
+    use crate::ui::geom::Point;
+    use crate::ui::theme::text;
+    let r = (DIAL_D.min(w - 16.0) / 2.0).floor();
+    let c = Point::new((x + w / 2.0).round(), y + r + 4.0);
+    let _whole = crate::ui::guides::note_whole(Rect::new(c.x - r, c.y - r, r * 2.0, r * 2.0), "dial");
+    if let Some(tip) = &d.tip {
+        ui.hit(crate::ui::ctx::id(key), Rect::new(c.x - r - 8.0, y, r * 2.0 + 16.0, DIAL_H), None);
+        ui.tip(tip);
+    }
+    let lit = d.fraction.map(|f| f.clamp(0.0, 1.0));
+    let at = lit.map(|f| (f * (DIAL_TICKS - 1) as f64).round() as usize);
+    if !ui.dry() {
+        for i in 0..DIAL_TICKS {
+            // From the lower left, clockwise over the top, to the lower right.
+            let deg = 90.0 + (360.0 - DIAL_SWEEP) / 2.0 + i as f64 * DIAL_SWEEP / (DIAL_TICKS - 1) as f64;
+            let (s, k) = deg.to_radians().sin_cos();
+            let on = at.is_some_and(|a| i <= a) && lit.is_some_and(|f| f > 0.0);
+            let (inner, outer) = if on && at == Some(i) { (r - 14.0, r + 2.0) } else { (r - 9.0, r) };
+            let color = if on { d.ink } else { TRACK };
+            ui.p.line(Point::new(c.x + k * inner, c.y + s * inner), Point::new(c.x + k * outer, c.y + s * outer), color, 2.0);
+        }
+    }
+    let fw = figure_width(ui, &d.figure);
+    draw_figure(ui, &d.figure, d.ink, c.x - fw / 2.0, c.y - 20.0);
+    crate::ui::widgets::write(ui, text::META, &d.name, Rect::new(c.x - r, c.y + 10.0, r * 2.0, 16.0), Align::Center);
+    // The ends' words sit in the arc's opening, each from under its end inwards.
+    let open = ((360.0 - DIAL_SWEEP) / 2.0).to_radians();
+    let (half, end_y) = (r * open.sin(), c.y + r * open.cos() + 2.0);
+    crate::ui::widgets::write(ui, text::META, &d.ends.0, Rect::new(c.x - half, end_y, half - 4.0, 16.0), Align::Left);
+    crate::ui::widgets::write(ui, text::META, &d.ends.1, Rect::new(c.x + 4.0, end_y, half - 4.0, 16.0), Align::Right);
+    DIAL_H
+}
+
+/// Dials side by side in even columns across w, from y. Returns the height.
+pub fn dials(ui: &mut Ui, key: &str, items: &[Dial], x: f64, y: f64, w: f64) -> f64 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    let cols = items.len().min(((w / DIAL_MIN_W).floor() as usize).max(1));
+    let cw = w / cols as f64;
+    for (i, d) in items.iter().enumerate() {
+        tick_dial(ui, &format!("{key}.{i}"), d, x + (i % cols) as f64 * cw, y + (i / cols) as f64 * DIAL_H, cw);
+    }
+    items.len().div_ceil(cols) as f64 * DIAL_H
+}

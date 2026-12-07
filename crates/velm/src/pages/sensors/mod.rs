@@ -1,18 +1,32 @@
-//! The Sensors page: the hottest part of the chip over time, then each group of sensors by its
-//! hottest reading, then the fans. Every sensor is read on its own; the
-//! page shows what a person can act on: how hot each part runs, and how hard the fans work.
+//! The Sensors page, in the shared kit's cards. Top to bottom:
+//!
+//! - the heat: the chip's hottest reading, macOS's thermal pressure and the fans as a sheet
+//!   of figures, then a chart of ticks over the range, each column in the colour of its heat, the
+//!   range's average and peak in the foot. Pointed at, the chart's moment fills the first figure;
+//! - every sensor, by the part it is on: a row for each group with all its readings as ticks on
+//!   one ruler of heat, its hottest standing tallest, and the part's temperature. A row opens to
+//!   list each sensor;
+//! - the fans, each a dial from its slowest to its top speed, beside the lid's angle and the light
+//!   around the Mac.
+//!
+//! Every sensor is read on its own (the SMC's keys and the HID services); the page shows what a
+//! person can act on: how hot each part runs, and how hard the fans work.
 
-use crate::kit::{fact_table, kind_table, table_stack, Fact, MeterFigure, Kind, list_under, lead, Stat};
 use crate::app::App;
-use crate::ui::chart::{heat_color, heat_zones, load_color, sensors_dot, temperature_bounds, time_label, Scale, Series, TimeChart};
-use crate::ui::ctx::Ui;
-use crate::ui::theme::role;
+use crate::kit::{dials, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, split_unit, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
+use crate::pages::page::{Group, Page, Reads};
+use crate::store::ChartRange;
+use crate::ui::chart::{heat_color, load_color, temperature_bounds, time_label};
+use crate::ui::ctx::{action, Ui};
+use crate::ui::theme::{palette, role, Color};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading};
-use crate::pages::page::{Group, Page, Reads};
 use velm_core::link::PageId;
-use crate::store::ChartRange;
+use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalLevel, ThermalPressure};
+
+pub mod fake;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
@@ -24,15 +38,171 @@ pub const PAGE: Page = Page {
     ..Page::new(PageId::Sensors, "Sensors", "thermometer.medium", Group::Hardware, render)
 };
 
+thread_local! {
+    /// The groups opened to list their sensors.
+    static OPEN: RefCell<HashSet<SensorGroup>> = RefCell::new(HashSet::new());
+}
+
+fn is_open(g: SensorGroup) -> bool {
+    fake::all_open() || OPEN.with(|o| o.borrow().contains(&g))
+}
+
+pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    let app = &*app;
+    let st = &app.store;
+    let made_up = fake::sensors(&st.snapshot.sensors);
+    let s = made_up.as_ref().unwrap_or(&st.snapshot.sensors);
+    let f = st.settings.fahrenheit;
+    let w = w.min(MAX_W);
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
+    cy += temperature_card(app, ui, s, x, cy, w) + GUTTER;
+    cy += groups_card(ui, s, f, x, cy, w);
+    let mut halves: Vec<Half> = Vec::new();
+    if !s.fans.is_empty() {
+        halves.push(Box::new(|ui: &mut Ui, x, y, w, h| fans_card(ui, s, x, y, w, h)));
+    }
+    let around = surroundings(s);
+    if !around.is_empty() {
+        let one_column = !s.fans.is_empty();
+        halves.push(Box::new(move |ui: &mut Ui, x, y, w, h| {
+            let cols = if one_column { 1 } else { even_columns(around.len(), w - CARD_PAD * 2.0, 128.0) };
+            card(ui, &Card::plain("Lid and light"), x, y, w, h, |ui, x, y, w| sheet(ui, &cells(&around), cols, x, y, w))
+        }));
+    }
+    if !halves.is_empty() {
+        cy += GUTTER + pair(ui, &halves, x, cy, w);
+    }
+    cy - y
+}
+
+// MARK: Temperature
+
+/// The chart's height, the row for its top's figure included.
+const CHART_H: f64 = 96.0;
+/// The narrowest a figure's cell gets before the sheet takes another row.
+const CELL_MIN: f64 = 128.0;
+
 /// How far along a temperature is, from room temperature to as hot as a Mac's chip runs.
 fn heat_fraction(celsius: f64) -> f64 {
     ((celsius - 20.0) / (105.0 - 20.0)).clamp(0.0, 1.0)
 }
 
-/// A temperature's figure: to a tenth, its meter and ink by its heat.
-fn heat_figure(celsius: f64, f: bool) -> MeterFigure {
-    MeterFigure { text: fmt::temperature_tenths(celsius, f), fraction: heat_fraction(celsius), active: true, color: heat_color(celsius) }
+/// The heat card: its figures, the chart of the hottest reading and the foot. Returns its
+/// height.
+fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
+    let st = &app.store;
+    let f = st.settings.fahrenheit;
+    let tenths = |c: f64| fmt::temperature_tenths(c, f);
+    let range = st.chart_range(PageId::Sensors);
+    let ranges = st.page_ranges(PageId::Sensors);
+    let (window, end) = (range.seconds(), st.snapshot.date);
+    let [peak, average] = Stat::peak_average(st, MetricKey::Temperature, range, tenths);
+    let (peak, average) = match fake::no_history() {
+        true => (Stat::new("Peak", "—".into(), ""), Stat::new("Average", "—".into(), "")),
+        false => (peak, average),
+    };
+    let average_tip = format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"));
+    let control = |ui: &mut Ui, right: f64, mid: f64| {
+        range_tabs(ui, PageId::Sensors, &ranges, right, mid - 16.0, range);
+    };
+    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+        foot_ends(ui, [("sensors.average", "Average", &average.value, Some(&average_tip)), ("sensors.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
+    };
+    let mut head = Card::new(PAGE.symbol, "Heat").badge().foot(&foot);
+    if ranges.len() > 1 {
+        head = head.control(&control);
+    }
+    let hottest = s.hottest().map(|h| h.celsius);
+    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+        let n = tick_count(w);
+        let start = end - window;
+        let points = if fake::no_history() { Vec::new() } else { st.series_steps(MetricKey::Temperature, range, n * 4) };
+        let heat = buckets(&points, start, end, n);
+        let highest = heat.iter().flatten().copied().chain(hottest).reduce(f64::max);
+        let (lo, top) = temperature_bounds(f, highest);
+        let columns: Vec<TickColumn> = heat.iter().map(|v| v.map(|v| vec![(((v - lo) / (top - lo)).clamp(0.0, 1.0), heat_color(v))])).collect();
+        // The figures' height is the same at any moment, so the chart under them is drawn first
+        // and they can show the moment it is pointed at.
+        let now = temperature_cells(s, f, hottest, None);
+        let cols = even_columns(now.len(), w, CELL_MIN);
+        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
+        let pointed = tick_chart(ui, "sensors.chart", &columns, &fmt::temperature(top, f), x, chart_y, w, CHART_H);
+        past::axis(ui, window, end, x, chart_y + CHART_H, w);
+        let shown = pointed.and_then(|i| {
+            let column_end = start + (i + 1) as f64 * window / n as f64;
+            let date = points.iter().rev().find(|p| p.date < column_end)?.date;
+            Some((heat[i]?, time_label(date, window)))
+        });
+        let cells = match shown {
+            Some((v, when)) => temperature_cells(s, f, Some(v), Some(when)),
+            None => now,
+        };
+        sheet(ui, &cells, cols, x, y, w);
+        chart_y + CHART_H + 26.0 - y
+    })
 }
+
+/// The heat card's figures: the chip's hottest reading (or, pointed at, the chart's moment
+/// with its label saying when), macOS's thermal pressure, and the fastest fan.
+fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Option<String>) -> Vec<SheetCell> {
+    let live = when.is_none();
+    let mut hot = SheetCell::new(when.as_deref().unwrap_or("Hottest"), vec![celsius.map_or(("—".into(), String::new()), |c| split_unit(&fmt::temperature_tenths(c, f)))]);
+    if let Some(c) = celsius {
+        hot.ink = heat_color(c);
+        hot.meter = Some(vec![(heat_fraction(c) * 100.0, heat_color(c))]);
+    }
+    hot.tip = match (live, s.hottest()) {
+        (true, Some(h)) => Some(format!("The hottest of {} sensors, on the {}", s.chip_count(), h.group.label())),
+        (false, Some(_)) => Some("The hottest sensor at that moment".into()),
+        _ => None,
+    };
+    let (label, word, steps, ink) = pressure(s);
+    let mut state = SheetCell::new(label, vec![(word.to_string(), String::new())]);
+    state.ink = ink;
+    state.ladder = Some((steps, ink));
+    state.tip = Some(match s.pressure {
+        Some(_) => "How hard macOS is slowing the Mac down to cool it".into(),
+        None => "How hot macOS considers the Mac to be".into(),
+    });
+    let mut cells = vec![hot, state];
+    if let Some(fast) = s.fans.iter().max_by(|a, b| a.rpm.total_cmp(&b.rpm)) {
+        let on = fast.rpm >= 1.0;
+        let mut fans = SheetCell::new(if s.fans.len() == 1 { "Fan" } else { "Fans" }, vec![if on { (fmt::count(fmt::whole(fast.rpm)), "rpm".into()) } else { ("Off".into(), String::new()) }]);
+        let share = top_share(fast);
+        fans.meter = Some(vec![(share * 100.0, load_color(role::HEALTHY, share))]);
+        fans.tip = (s.fans.len() > 1 && on).then(|| fastest_of(s.fans.len()));
+        cells.push(fans);
+    }
+    cells
+}
+
+/// What the sheet says of the heat: macOS's thermal pressure when it publishes one, else its
+/// thermal state; the word, how many of a ladder's ten steps it lights, and its colour.
+fn pressure(s: &SensorSnapshot) -> (&'static str, &'static str, usize, Color) {
+    let state_ink = |level: usize| [role::HEALTHY, role::WARNING, role::ERROR][level.min(2)];
+    match s.pressure {
+        Some(p) => {
+            let (steps, level) = match p {
+                ThermalPressure::Nominal => (2, 0),
+                ThermalPressure::Moderate => (5, 1),
+                ThermalPressure::Heavy => (8, 2),
+                ThermalPressure::Trapping | ThermalPressure::Sleeping => (10, 2),
+            };
+            ("Thermal pressure", p.label(), steps, state_ink(level))
+        }
+        None => {
+            let (steps, level) = match s.thermal {
+                ThermalLevel::Nominal => (2, 0),
+                ThermalLevel::Fair => (5, 1),
+                ThermalLevel::Serious => (8, 2),
+                ThermalLevel::Critical => (10, 2),
+            };
+            ("Thermal state", s.thermal.label(), steps, state_ink(level))
+        }
+    }
+}
+
+// MARK: Groups
 
 /// The sensors, gathered into what a person would recognise, each group's readings in order.
 fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReading>)> {
@@ -43,102 +213,75 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
         .collect()
 }
 
-/// The sensors page, laid out as the other hardware pages are: the hottest reading as one big
-/// figure over its line, then the groups of sensors and the fans.
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let app = &*app;
-    let st = &app.store;
-    let range = st.chart_range(PageId::Sensors);
-    let s = &st.snapshot.sensors;
-    let f = st.settings.fahrenheit;
-    let t = |c: f64| fmt::temperature(c, f);
-    let tenths = |c: f64| fmt::temperature_tenths(c, f);
-    let thermal = s.thermal;
-    // The system's own finer word for it when it gives one, else ProcessInfo's.
-    let state = match s.pressure {
-        Some(p) => format!("thermal pressure is {}", p.label().to_lowercase()),
-        None => format!("thermal state is {}", thermal.label().to_lowercase()),
+/// The ruler's scale: from room temperature to past the hottest reading, as the chart's.
+fn ruler_scale(s: &SensorSnapshot, f: bool) -> (f64, f64) {
+    let hottest = s.temperatures.iter().map(|t| t.celsius).fold(90.0, f64::max);
+    temperature_bounds(f, Some(hottest))
+}
+
+/// Every group of sensors as a row: its name, how many sensors it has, all of them on one ruler
+/// of heat, and its temperature; a row opens to list its sensors, hottest first. The scale's
+/// names are in the foot.
+fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64) -> f64 {
+    let groups = sensor_groups(s);
+    let count = s.temperatures.len().to_string();
+    let scale = ruler_scale(s, f);
+    let marks = scale_marks(scale, f);
+    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+        let (lead, span) = spread_span(w);
+        spread_scale(ui, &marks, x + lead, y + (CARD_ROW - 16.0) / 2.0, span);
     };
-    let hottest = s.hottest();
-    let now = hottest.map_or(f64::NAN, |r| r.celsius);
-
-    let points = st.series_steps(MetricKey::Temperature, range, 360);
-    let all = st.series(MetricKey::Temperature, range, usize::MAX);
-    let axis = temperature_bounds(f, all.iter().map(|p| p.value).chain(hottest.map(|h| h.celsius)).reduce(f64::max));
-    let mut chart = TimeChart::new("sensors.chart", vec![Series::new("Hottest", heat_color(now), points)], range.seconds(), st.snapshot.date);
-    chart.zones = heat_zones();
-    chart.scale = Scale::Fixed(axis.1);
-    chart.baseline = axis.0;
-    chart.format = &t;
-    chart.empty_text = "No temperature readings";
-
-    let stats = [
-        Stat::peak(st, MetricKey::Temperature, range, tenths),
-        Stat { tip: Some(format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"))), ..Stat::average(st, MetricKey::Temperature, range, tenths) },
-    ];
-    let dot = sensors_dot(now, thermal);
-    // Where the heat is, by the part a person knows ("on the GPU"), not by a sensor's key.
-    let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => (tenths(v[0]), heat_color(v[0]), time_label(date, range.seconds())),
-        None => match hottest {
-            None => (thermal.label().into(), dot, format!("No temperature readings · {state}")),
-            Some(h) => (tenths(now), dot, format!("Hottest: {} · {state}", h.group.label())),
-        },
-    };
-    let (lead_h, _) = lead(ui, st, PageId::Sensors, chart, &stats, read, x, y, w);
-    // The groups, then the lid and the light, then the fans. macOS's word for the heat is in the caption.
-    let facts = surroundings(s);
-    let groups = |ui: &mut Ui, x, y, w| group_table(ui, s, f, x, y, w);
-    let surroundings = |ui: &mut Ui, x, y, w| fact_table(ui, "sensors.fact", "Lid and light", &facts, x, y, w);
-    let fans = |ui: &mut Ui, x, y, w| fan_table(ui, s, x, y, w);
-    lead_h + list_under(ui, x, y + lead_h, w, |ui, x, y, w| table_stack(ui, x, y, w, &[&groups, &surroundings]), fans)
-}
-
-/// The lid's angle and the light around the Mac, as facts.
-fn surroundings(s: &SensorSnapshot) -> Vec<Fact> {
-    let mut facts = Vec::new();
-    if let Some(a) = s.lid_angle {
-        facts.push(Fact::new("Lid angle", format!("{}°", a.round() as i64), "Reported by the hinge sensor in whole degrees"));
+    let mut head = Card::plain("Temperatures");
+    if !groups.is_empty() {
+        head = head.count(&count).foot(&foot);
     }
-    if let Some(lux) = s.ambient_lux {
-        facts.push(Fact::new("Ambient light", light_text(lux, s.light_kelvin), light_tip(lux, s.light_kelvin)));
+    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+        if groups.is_empty() {
+            return quiet_row(ui, "No temperature readings", x, y, w);
+        }
+        let mut cy = y;
+        for (i, (group, readings)) in groups.iter().enumerate() {
+            let g = *group;
+            let open = is_open(g);
+            let row = group_row(g, readings, f, open);
+            let top = cy;
+            let key = format!("sensors.group.{}", g.label());
+            let (h, _) = unfold(ui, &key, open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
+                let tip = |from: f64, to: f64| tick_tip(readings, from, to, f);
+                let mut hy = top + spread_row(ui, &row, scale, &heat_color, &tip, i == 0, x, top, w);
+                if full {
+                    hy += detail_columns(ui, &sensor_lines(readings, f), 2, x, hy, w) + 10.0;
+                }
+                hy - top
+            });
+            cy += h;
+        }
+        cy - y
+    })
+}
+
+/// The names under the ruler: its two ends and where the heat turns to a warning.
+fn scale_marks(scale: (f64, f64), f: bool) -> Vec<(f64, String)> {
+    let at = |c: f64| (c - scale.0) / (scale.1 - scale.0);
+    vec![(0.0, fmt::temperature(scale.0, f)), (at(70.0), fmt::temperature(70.0, f)), (1.0, fmt::temperature(scale.1, f))]
+}
+
+/// A group's row: its name, its count, its readings and its temperature, and what opens it.
+fn group_row<'a>(g: SensorGroup, readings: &[&TemperatureReading], f: bool, open: bool) -> SpreadRow<'a> {
+    let name = g.label();
+    let (amount, tip, celsius) = group_summary(name, readings, &|c| fmt::temperature_tenths(c, f));
+    let click = action(move |_| OPEN.with(|o| flip(&mut o.borrow_mut(), g)));
+    SpreadRow {
+        key: format!("sensors.row.{name}"),
+        name,
+        aside: amount,
+        values: readings.iter().map(|r| r.celsius).collect(),
+        needle: Some(celsius),
+        value: fmt::temperature_tenths(celsius, f),
+        open: Some(open),
+        click: Some(click),
+        tip: (!tip.is_empty()).then_some(tip),
     }
-    facts
-}
-
-/// What the light's row rounds away: tenths of a lux in a bright room, and the colour to the
-/// kelvin; nothing when the row already says it all.
-fn light_tip(lux: f64, kelvin: Option<f64>) -> String {
-    let k = kelvin.map(|k| fmt::count(fmt::whole(k)));
-    match (lux >= 10.0, k) {
-        (true, Some(k)) => format!("{lux:.1} lux, with a colour temperature of {k} K"),
-        (true, None) => format!("{lux:.1} lux"),
-        (false, Some(k)) => format!("Colour temperature: {k} K"),
-        (false, None) => String::new(),
-    }
-}
-
-/// The light around the Mac as the page writes it: a dim room told apart by tenths of a lux, a
-/// bright one in whole lux, and its colour to the nearest 10 K when the sensor gives one.
-fn light_text(lux: f64, kelvin: Option<f64>) -> String {
-    let lux_text = if lux < 10.0 { format!("{lux:.1} lux") } else { format!("{} lux", fmt::count(fmt::whole(lux))) };
-    let kelvin = kelvin.map_or_else(String::new, |k| format!(" · {} K", fmt::count(fmt::whole(k / 10.0) * 10)));
-    format!("{lux_text}{kelvin}")
-}
-
-/// Each group of sensors as the memory page lists its kinds: how many sensors it has, then its
-/// hottest reading as a tick meter and a figure, in the colour of its heat.
-fn group_table(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64) -> f64 {
-    let t = |c: f64| fmt::temperature_tenths(c, f);
-    let kinds: Vec<Kind> = sensor_groups(s)
-        .iter()
-        .map(|(group, readings)| {
-            let name = group.label();
-            let (amount, tip, hottest) = group_summary(name, readings, &t);
-            Kind::new(name, amount, tip, heat_figure(hottest, f))
-        })
-        .collect();
-    kind_table(ui, "sensors.group", "Temperatures", Some("Hottest"), "No temperature readings", &kinds, None, x, y, w)
 }
 
 /// A group's row: how many sensors it has, the tip describing the ones besides its own reading,
@@ -147,14 +290,40 @@ fn group_summary(name: &str, readings: &[&TemperatureReading], t: &dyn Fn(f64) -
     let rest: Vec<&TemperatureReading> = readings.iter().copied().filter(|r| !r.own).collect();
     let g = Spread::of(&rest);
     let hottest = readings.iter().find(|r| r.own).map_or_else(|| Spread::of(readings).hottest, |r| r.celsius);
-    let amount = if readings.len() == 1 { "1 sensor".to_string() } else { format!("{} sensors", readings.len()) };
+    let amount = crate::kit::plural(readings.len(), "sensor");
     let tip = match rest.as_slice() {
         [] => String::new(),
         [one] if one.name.starts_with(name) => String::new(),
         [one] => one.name.clone(),
+        _ if t(g.coolest) == t(g.hottest) => format!("All {} read the same", crate::kit::plural(rest.len(), "sensor")),
+        // The average is left out where it reads as the row's own figure.
+        _ if t(g.mean) == t(hottest) => format!("Coolest {}", t(g.coolest)),
         _ => format!("Coolest {}, average {}", t(g.coolest), t(g.mean)),
     };
     (amount, tip, hottest)
+}
+
+/// What a tick of a group's ruler says: the sensors on it, hottest first, the first few named.
+fn tick_tip(readings: &[&TemperatureReading], from: f64, to: f64, f: bool) -> String {
+    let mut on: Vec<&&TemperatureReading> = readings.iter().filter(|r| r.celsius >= from && r.celsius < to).collect();
+    if on.is_empty() {
+        // The top tick also holds what is past the scale, and the first what is under it.
+        on = readings.iter().filter(|r| (r.celsius >= to) == (from > 50.0)).collect();
+    }
+    on.sort_by(|a, b| b.celsius.total_cmp(&a.celsius));
+    let named: Vec<String> = on.iter().take(3).map(|r| format!("{} at {}", r.name, fmt::temperature_tenths(r.celsius, f))).collect();
+    match on.len().saturating_sub(named.len()) {
+        0 => crate::kit::and_list(&named),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
+/// An opened group's lines: each sensor and its temperature, hottest first, the part's own
+/// reading in its heat's colour.
+fn sensor_lines(readings: &[&TemperatureReading], f: bool) -> Vec<(String, Color, String)> {
+    let mut sorted = readings.to_vec();
+    sorted.sort_by(|a, b| b.celsius.total_cmp(&a.celsius));
+    sorted.iter().map(|r| (r.name.clone(), palette::GRAY_10, fmt::temperature_tenths(r.celsius, f))).collect()
 }
 
 /// How a group's sensors read now: its coolest, its mean and its hottest.
@@ -180,148 +349,107 @@ impl Spread {
     }
 }
 
-/// A fan's figure: its speed as a whole percent of its top speed (the rpm beside it is exact),
-/// its meter lit
-/// that far while it turns and healthy mint until it nears the top; a stopped fan is 0%, and a
-/// fan whose top speed is unknown shows a dash.
-fn fan_figure(fan: &FanReading) -> MeterFigure {
-    let on = fan.rpm >= 1.0;
-    let share = if fan.max_rpm > 0.0 { (fan.rpm / fan.max_rpm).clamp(0.0, 1.0) } else { 0.0 };
-    let text = match (fan.max_rpm > 0.0, on) {
-        (false, _) => "—".into(),
-        (true, false) => "0%".into(),
-        (true, true) => format!("{}%", (share * 100.0).round() as i64),
-    };
-    let figure = MeterFigure::steady(text, share, on, role::HEALTHY);
-    MeterFigure { color: load_color(role::HEALTHY, figure.fraction), ..figure }
+// MARK: Fans
+
+/// A fan's share of its top speed, 0 to 1; 0 stopped or with no top speed.
+fn top_share(fan: &FanReading) -> f64 {
+    if fan.max_rpm > 0.0 && fan.rpm >= 1.0 { (fan.rpm / fan.max_rpm).clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// The fans, each at its speed and what share of its top speed that is.
-fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let kinds: Vec<Kind> = s
-        .fans
+fn rpm(v: f64) -> String {
+    format!("{} rpm", fmt::count(fmt::whole(v)))
+}
+
+/// The fans, each a dial.
+fn fans_card(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64, min_h: f64) -> f64 {
+    let items: Vec<Dial> = s.fans.iter().map(fan_dial).collect();
+    card(ui, &Card::plain(if s.fans.len() == 1 { "Fan" } else { "Fans" }), x, y, w, min_h, |ui, x, y, w| dials(ui, "sensors.fan", &items, x, y + 6.0, w) + 6.0)
+}
+
+/// A fan's dial: lit from its slowest running speed round to its top speed, as far as it turns,
+/// mint until it is past the load warning; its speed in the middle, or Off; unlit with no top speed.
+fn fan_dial(fan: &FanReading) -> Dial {
+    let on = fan.rpm >= 1.0;
+    let known = fan.max_rpm > fan.min_rpm;
+    let share = top_share(fan);
+    let figure: Figure = vec![if on { (fmt::count(fmt::whole(fan.rpm)), "rpm".into()) } else { ("Off".into(), String::new()) }];
+    let fraction = known.then(|| if on { ((fan.rpm - fan.min_rpm) / (fan.max_rpm - fan.min_rpm)).clamp(0.0, 1.0).max(0.01) } else { 0.0 });
+    let mut parts = Vec::new();
+    if known && on {
+        parts.push(format!("{}% of its top speed", (share * 100.0).round() as i64));
+    }
+    if let Some(target) = fan.target_rpm {
+        parts.push(format!("Target speed {}", rpm(target)));
+    }
+    if !known {
+        parts.push("Its speed range isn't reported".into());
+    }
+    if fan.manual {
+        parts.push("Under manual control".into());
+    }
+    Dial {
+        fraction,
+        ink: if on { load_color(role::HEALTHY, share) } else { palette::GRAY_8 },
+        figure,
+        // The SMC numbers its fans from 0 (F0Ac, F1Ac); people count from 1.
+        name: format!("Fan {}", fan.id + 1),
+        ends: if known { (fmt::count(fmt::whole(fan.min_rpm)), fmt::count(fmt::whole(fan.max_rpm))) } else { Default::default() },
+        tip: (!parts.is_empty()).then(|| parts.join(". ")),
+    }
+}
+
+/// What the sheet's fan figure is, with more than one fan.
+fn fastest_of(n: usize) -> String {
+    if n == 2 { "The faster of the two fans".into() } else { format!("The fastest of {n} fans") }
+}
+
+// MARK: Lid and light
+
+/// One of the lid and light's figures: its name, its reading and what it says on hover.
+struct Around {
+    name: &'static str,
+    figure: Figure,
+    tip: String,
+}
+
+/// The lid's angle and the light around the Mac, where this Mac reads them.
+fn surroundings(s: &SensorSnapshot) -> Vec<Around> {
+    let mut out = Vec::new();
+    if let Some(a) = s.lid_angle {
+        out.push(Around { name: "Lid angle", figure: vec![(format!("{}°", a.round() as i64), String::new())], tip: "Reported by the hinge sensor in whole degrees".into() });
+    }
+    if let Some(lux) = s.ambient_lux {
+        out.push(Around { name: "Ambient light", figure: light_figure(lux, s.light_kelvin), tip: light_tip(s.light_kelvin) });
+    }
+    out
+}
+
+fn cells(around: &[Around]) -> Vec<SheetCell> {
+    around
         .iter()
-        .map(|fan| {
-            let on = fan.rpm >= 1.0;
-            let fig = fan_figure(fan);
-            let rpm = |v: f64| format!("{} rpm", fmt::count(fmt::whole(v)));
-            let amount = if on { rpm(fan.rpm) } else { "Off".to_string() };
-            // The row gives the fan, its speed and its share of the top: the tip, the rest.
-            let mut parts = Vec::new();
-            if let Some(target) = fan.target_rpm {
-                parts.push(format!("Target speed {}", rpm(target)));
-            }
-            if fan.max_rpm > 0.0 {
-                parts.push(format!("Spins between {} and {} when running", fmt::count(fmt::whole(fan.min_rpm)), rpm(fan.max_rpm)));
-            } else {
-                parts.push("Top speed not reported".to_string());
-            }
-            if fan.manual {
-                parts.push("Under manual control".to_string());
-            }
-            let tip = parts.join(". ");
-            // The SMC numbers its fans from 0 (F0Ac, F1Ac); people count from 1.
-            Kind::new(format!("Fan {}", fan.id + 1), amount, tip, fig)
+        .map(|a| {
+            let mut c = SheetCell::new(a.name, a.figure.clone());
+            c.tip = (!a.tip.is_empty()).then(|| a.tip.clone());
+            c
         })
-        .collect();
-    kind_table(ui, "sensors.fan", "Fans", Some("% of max"), "No fans found", &kinds, None, x, y, w)
+        .collect()
+}
+
+/// What the light's figure rounds away: its colour to the kelvin, when the sensor gives one.
+fn light_tip(kelvin: Option<f64>) -> String {
+    kelvin.map_or_else(String::new, |k| format!("Colour temperature: {} K", fmt::count(fmt::whole(k))))
+}
+
+/// The light around the Mac as the page writes it: a dim room told apart by tenths of a lux, a
+/// bright one in whole lux, and its colour to the nearest 10 K when the sensor gives one.
+fn light_figure(lux: f64, kelvin: Option<f64>) -> Figure {
+    let lux_text = if lux < 10.0 { format!("{lux:.1}") } else { fmt::count(fmt::whole(lux)) };
+    let mut figure = vec![(lux_text, "lux".to_string())];
+    if let Some(k) = kelvin {
+        figure.push((fmt::count(fmt::whole(k / 10.0) * 10), "K".into()));
+    }
+    figure
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn reading(name: &str, celsius: f64) -> TemperatureReading {
-        TemperatureReading::new(name, SensorGroup::Cpu, celsius)
-    }
-
-    /// The meter runs from room temperature to as hot as a chip runs.
-    #[test]
-    fn the_meter_runs_from_room_temperature_to_a_hot_chip() {
-        assert_eq!(heat_fraction(20.0), 0.0);
-        assert_eq!(heat_fraction(105.0), 1.0);
-        assert_eq!(heat_fraction(62.5), 0.5);
-        assert_eq!((heat_fraction(5.0), heat_fraction(130.0)), (0.0, 1.0));
-    }
-
-    #[test]
-    fn a_reading_shows_tenths_its_meter_and_heat() {
-        let fig = heat_figure(71.04, false);
-        assert_eq!(fig.text, "71.0°C");
-        assert_eq!(fig.color, role::WARNING);
-        assert!(fig.active && (fig.fraction - (51.04 / 85.0)).abs() < 1e-12);
-        assert_eq!(heat_figure(37.0, true).text, "98.6°F");
-    }
-
-    /// A group's figures: its coolest, mean and hottest now.
-    #[test]
-    fn a_group_spreads_from_its_coolest_to_its_hottest() {
-        let (a, b, c) = (reading("a", 40.0), reading("b", 50.0), reading("c", 45.0));
-        assert_eq!(Spread::of(&[&a, &b, &c]), Spread { coolest: 40.0, mean: 45.0, hottest: 50.0 });
-        assert_eq!(Spread::of(&[&b]), Spread { coolest: 50.0, mean: 50.0, hottest: 50.0 });
-        assert!(Spread::of(&[]).hottest.is_nan());
-    }
-
-    /// Every group with readings, in the page's order, each sensor once.
-    #[test]
-    fn groups_keep_every_sensor_once_in_order() {
-        let mut s = SensorSnapshot::default();
-        for (name, group) in [("Charger", SensorGroup::Charger), ("Chip die 1", SensorGroup::Cpu), ("SSD", SensorGroup::Storage), ("Chip die 2", SensorGroup::Cpu)] {
-            s.temperatures.push(TemperatureReading::new(name, group, 40.0));
-        }
-        s.temperatures.push(TemperatureReading::own("SSD", SensorGroup::Storage, 35.0));
-        let groups = sensor_groups(&s);
-        let shape: Vec<(SensorGroup, Vec<&str>)> = groups.iter().map(|(g, r)| (*g, r.iter().map(|t| t.name.as_str()).collect())).collect();
-        assert_eq!(shape, [(SensorGroup::Cpu, vec!["Chip die 1", "Chip die 2"]), (SensorGroup::Storage, vec!["SSD", "SSD"]), (SensorGroup::Charger, vec!["Charger"])]);
-        assert!(sensor_groups(&SensorSnapshot::default()).is_empty());
-    }
-
-    /// A part's own reading is the row's figure, beside the group's sensors, which still count.
-    #[test]
-    fn a_groups_own_reading_is_its_figure() {
-        let t = |c: f64| format!("{c}");
-        let (a, b) = (TemperatureReading::new("NAND CH0", SensorGroup::Storage, 50.0), TemperatureReading::new("NAND CH1", SensorGroup::Storage, 40.0));
-        let own = TemperatureReading::own("SSD", SensorGroup::Storage, 35.0);
-        assert_eq!(group_summary("SSD", &[&a, &b, &own], &t), ("3 sensors".into(), "Coolest 40, average 45".into(), 35.0));
-        assert_eq!(group_summary("SSD", &[&a, &b], &t), ("2 sensors".into(), "Coolest 40, average 45".into(), 50.0));
-        assert_eq!(group_summary("SSD", &[&a, &own], &t), ("2 sensors".into(), "NAND CH0".into(), 35.0));
-        assert_eq!(group_summary("SSD", &[&own], &t), ("1 sensor".into(), String::new(), 35.0));
-    }
-
-    /// A fan's figure: a whole percent of its top speed while it turns, 0% stopped, a dash
-    /// with no top speed; its meter mint until the top of its range.
-    #[test]
-    fn fans_show_their_share_of_top_speed() {
-        let fan = |rpm: f64, max: f64| FanReading { id: 0, rpm, min_rpm: 2317.0, max_rpm: max, target_rpm: None, manual: false };
-        let turning = fan_figure(&fan(2316.0, 7826.0));
-        assert_eq!((turning.text.as_str(), turning.active), ("30%", true));
-        assert!((turning.fraction - 2316.0 / 7826.0).abs() < 1e-12);
-        assert_eq!(turning.color, role::HEALTHY);
-        let stopped = fan_figure(&fan(0.0, 7826.0));
-        assert_eq!((stopped.text.as_str(), stopped.fraction, stopped.active), ("0%", 0.0, false));
-        assert_eq!(fan_figure(&fan(2316.0, 0.0)).text, "—");
-        assert_eq!(fan_figure(&fan(9000.0, 7826.0)).text, "100%");
-        assert_ne!(fan_figure(&fan(7800.0, 7826.0)).color, role::HEALTHY);
-        // A fan barely turning still lights a tick.
-        assert_eq!(fan_figure(&fan(5.0, 7826.0)).fraction, 0.01);
-    }
-
-    #[test]
-    fn light_is_written_as_finely_as_it_matters() {
-        assert_eq!(light_text(264.4, Some(4304.0)), "264 lux · 4,300 K");
-        assert_eq!(light_text(0.0, None), "0.0 lux");
-        assert_eq!(light_text(9.94, None), "9.9 lux");
-        assert_eq!(light_text(12_345.6, Some(6505.0)), "12,346 lux · 6,510 K");
-    }
-
-    /// The lid and light are facts only when read.
-    #[test]
-    fn facts_appear_only_when_read() {
-        let mut s = SensorSnapshot::default();
-        assert!(surroundings(&s).is_empty());
-        s.lid_angle = Some(112.4);
-        s.ambient_lux = Some(264.4);
-        let facts: Vec<(String, String)> = surroundings(&s).into_iter().map(|f| (f.name, f.value)).collect();
-        assert_eq!(facts, [("Lid angle".to_string(), "112°".to_string()), ("Ambient light".to_string(), "264 lux".to_string())]);
-    }
-}
+mod tests;
