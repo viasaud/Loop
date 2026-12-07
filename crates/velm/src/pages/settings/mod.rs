@@ -2,17 +2,21 @@
 //! (`pages::form`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Velm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use super::form::{change, field, hairline, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H};
+use crate::kit::{change, field, hairline, header, section, strings, CARD_ROW, GUTTER, MAX_W, SUMMARY_H, flow_network, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
-use super::text::flow_network;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{baseline, centred_baseline, Align};
 use crate::ui::theme::{icon, palette, role, size, text, Typo};
-use crate::ui::widgets::{allow_link, button, button_width, raised, select_at_right, status_note, sunken, toggle_at_right, write};
+use crate::ui::widgets::{allow_link, button, button_width, raised, select_at_right, sunken, toggle_at_right, write};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use velm_core::format as fmt;
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page::new(PageId::Settings, "Settings", "gearshape", Group::Foot, render);
 
 #[derive(Default)]
 pub struct SettingsState {
@@ -108,7 +112,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let w = w.min(MAX_W);
     let summary = format!("Velm {}", velm_core::VERSION);
-    let mut cy = y + header(ui, "Settings", &summary, x, y, w, 0.0);
+    let mut cy = y + header(ui, PAGE.title, &summary, x, y, w, 0.0);
     if let Some(note) = &app.page_state.settings.login_note {
         cy += size::GAP_HALF;
         cy += status_note(ui, "set.login.note", role::ERROR, note, "Velm can open at login only from the Applications folder", x, cy, w);

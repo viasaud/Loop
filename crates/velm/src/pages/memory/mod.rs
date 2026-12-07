@@ -5,10 +5,7 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each row's tip gives its exact count.
 
-use super::common::{kind_table, tables_below, Fact, Kind};
-use super::hardware::{breakdown, nearest, Space};
-use super::lead::{top_apps_under, lead, share_read, share_text, Stat};
-use super::text::{self, exact_bytes};
+use crate::kit::{kind_table, tables_below, Fact, Kind, breakdown, nearest, Space, top_apps_under, lead, share_read, share_text, Stat, words, exact_bytes};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{time_label, Scale, Series, TimeChart};
@@ -17,13 +14,22 @@ use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{pressure_color, Color};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{MemorySnapshot, VmEvents};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| velm_core::format::percent(st.snapshot.memory.used_fraction()),
+    reads: Reads { memory_detail: true, ..Reads::NONE },
+    explains: |alert| alert.starts_with("growth.") || alert.starts_with("memory"),
+    ..Page::new(PageId::Memory, "Memory", "memorychip", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Memory);
+    let range = st.chart_range(PageId::Memory);
     let m = &st.snapshot.memory;
     let total = m.total.max(1) as f64;
     // The line and the figure say the pressure: memory's hue while it is normal, yellow or red
@@ -48,7 +54,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         m.used_fraction(),
         || now_caption(m),
     );
-    let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Memory, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     cy += top_apps_under(app, ui, AppMetric::Memory, "Memory", range, moment, x, cy, w, |ui, x, y, w| composition(ui, m, x, y, w));
 
@@ -132,7 +138,7 @@ fn compressor(m: &MemorySnapshot) -> Vec<Fact> {
     }
     f.push(Fact::new("RAM used", fmt::bytes(m.compressed), format!("Space the compressed memory takes up: {}", pages(m, p.compressor))));
     if p.revision >= 1 && p.compressor > 0 {
-        f.push(Fact::new("Compression ratio", ratio(p.in_compressor as f64, p.compressor as f64), format!("{} compressed into {}", text::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
+        f.push(Fact::new("Compression ratio", ratio(p.in_compressor as f64, p.compressor as f64), format!("{} compressed into {}", words::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
         f.push(Fact::new("RAM saved", fmt::bytes(m.bytes(p.in_compressor.saturating_sub(p.compressor))), "How much RAM compression frees up"));
     }
     f.push(page_rate(m, "Compressing", |e| e.compressions, |e| e.compressions, "compressed"));
@@ -147,7 +153,7 @@ fn swap(m: &MemorySnapshot) -> Vec<Fact> {
     let used = if m.swap_total == 0 { "None".to_string() } else { format!("{} of {}", fmt::bytes(m.swap_used), fmt::bytes(m.swap_total)) };
     let mut f = vec![Fact::new("In use", used, swap_use(m))];
     if p.revision >= 2 {
-        let into = if p.revision >= 5 { format!(", compressed to {} on disk ({})", fmt::bytes(m.bytes(p.in_swap_files)), text::counted(p.in_swap_files, "page")) } else { String::new() };
+        let into = if p.revision >= 5 { format!(", compressed to {} on disk ({})", fmt::bytes(m.bytes(p.in_swap_files)), words::counted(p.in_swap_files, "page")) } else { String::new() };
         f.push(Fact::new("App memory in swap", fmt::bytes(m.bytes(p.swapped)), format!("App memory moved to swap, at its original size: {}{into}", pages(m, p.swapped))));
     }
     if let Some(peak) = m.detail.as_ref().and_then(|d| d.swap_peak) {
@@ -179,7 +185,7 @@ fn page_rate(m: &MemorySnapshot, name: &str, rate: fn(&VmEvents<f64>) -> f64, co
 
 /// A count of pages, then what it comes to in bytes, exactly.
 fn pages(m: &MemorySnapshot, n: u64) -> String {
-    format!("{} of {} ({})", text::counted(n, "page"), fmt::bytes(m.page_size), exact_bytes(m.bytes(n)))
+    format!("{} of {} ({})", words::counted(n, "page"), fmt::bytes(m.page_size), exact_bytes(m.bytes(n)))
 }
 
 /// The swap in use out of what is allocated, to the byte.
@@ -195,7 +201,7 @@ fn ratio(a: f64, b: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::common::percent_text;
+    use crate::kit::percent_text;
     use velm_core::memory::add_kinds;
     use velm_core::models::{MemoryDetail, MemoryPressure, VmPages};
 

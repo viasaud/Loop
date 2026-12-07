@@ -2,17 +2,15 @@
 //! the battery's figures, and what keeps the Mac awake. A pair stands equally high, each drawn at
 //! x, y across w and at least `min_h` tall; each returns its height.
 
+use crate::kit::{card, note, row, Mark, Row, draw_figure, figure_width, fitted, fits, ladder, rich, stack, Card, Figure, LADDER_H, Fact, Lead, CARD_ROW};
 use super::parts::{battery_glyph, day_ticks, DAY_TICK_H};
-use crate::pages::kit::{card, note, row, Mark, Row, draw_figure, figure_width, fitted, fits, ladder, rich, stack, Card, Figure, LADDER_H};
 use super::{ChargePart, Holder};
 use crate::app::App;
-use crate::pages::common::{Fact, Lead};
-use crate::pages::form::CARD_ROW;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color};
-use crate::ui::widgets::write;
+use crate::ui::widgets::{write};
 use velm_core::format as fmt;
 
 /// What the stretch on battery says.
@@ -96,10 +94,10 @@ pub fn sleep(ui: &mut Ui, v: &Sleep, x: f64, y: f64, w: f64, min_h: f64) -> f64 
     card(ui, &head, x, y, w, min_h, |ui, x, y, w| {
         let top = y + 18.0;
         let (left, span) = day_ticks(ui, x, top, w, &v.asleep_slots);
-        let axis = crate::pages::past::axis(ui, 86400.0, v.now, left, top + DAY_TICK_H - 2.0, span);
+        let axis = crate::kit::past::axis(ui, 86400.0, v.now, left, top + DAY_TICK_H - 2.0, span);
         let ly = top + DAY_TICK_H - 2.0 + axis + 6.0;
         let mut lx = x;
-        for (name, value, ink) in [("Asleep ", &v.asleep, palette::MINT), ("Awake ", &v.awake, crate::pages::common::TRACK)] {
+        for (name, value, ink) in [("Asleep ", &v.asleep, palette::MINT), ("Awake ", &v.awake, crate::kit::TRACK)] {
             ui.p.fill_round(Rect::new(lx, ly + 3.0, 2.0, 10.0), 1.0, ink);
             let pieces = [(name.to_string(), false), (value.clone(), true)];
             lx += 8.0 + rich(ui, &pieces, lx + 8.0, ly, 16.0, w, false) + 16.0;
@@ -134,7 +132,7 @@ pub fn battery(ui: &mut Ui, v: &Battery, x: f64, y: f64, w: f64, min_h: f64) -> 
         draw_figure(ui, &health, palette::GRAY_10, x, top + 16.0);
         battery_glyph(ui, x + w - 52.0, top + 17.0, v.health.map_or(1.0, |h| h as f64 / 100.0));
         let rule = top + 44.0 + 14.0;
-        crate::pages::form::hairline(ui, x, rule, w);
+        crate::kit::hairline(ui, x, rule, w);
         let (col, gap) = ((w - 20.0) / 2.0, 14.0);
         let mut ry = rule + 14.0;
         for pair in v.readings.chunks(2) {

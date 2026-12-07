@@ -1,0 +1,244 @@
+//! Charts: a chart of tick columns, a strip of trends, and the series a flow chart (two directions,
+//! as disk and network) is drawn from.
+
+use super::*;
+use crate::ui::widgets::*;
+use crate::store::ChartRange;
+use crate::ui::chart::{step_chart, time_label, Scale, Series, TimeChart};
+use crate::ui::ctx::{Ui, id};
+use crate::ui::geom::Rect;
+use crate::ui::paint::Align;
+use crate::ui::theme::{palette, role, text, Color, Hue};
+use velm_core::history::TimedValue;
+
+/// How many of Velm's ticks, 2 points wide on a 4 point pitch, fit across w.
+pub fn tick_count(w: f64) -> usize {
+    ((w + 2.0) / 4.0).floor().max(1.0) as usize
+}
+
+/// One column of a tick chart: its parts from the bottom up, each a share of the chart's top
+/// (0 to 1) and a colour; None where nothing was read.
+pub type TickColumn = Option<Vec<(f64, Color)>>;
+
+/// The room over a tick chart's ticks for the figure its top stands for.
+pub const TICK_CHART_LABEL: f64 = 18.0;
+
+/// A chart of ticks: a column of Velm's ticks for each of `columns` (as many as `tick_count`
+/// gives for w), each a track as tall as the chart, lit from the bottom by its parts. `top` says
+/// what the full height stands for, at the right over the ticks. Pointed at, the column under the
+/// pointer stays lit and the others step back; returns that column, when it was read. At x, y,
+/// w across and h tall, the label's row included.
+#[allow(clippy::too_many_arguments)]
+pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
+    // Fainter than a meter's track: a chart is mostly track, and the readings must stand out of it.
+    const TRACK: Color = palette::GRAY_3;
+    let n = columns.len().max(1);
+    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
+    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
+    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
+    let area = Rect::new(x, ty, w, th);
+    let (hovered, _) = ui.hit(id(key), area, None);
+    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "chart");
+    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
+    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
+    let tick = |i: usize, from: f64, to: f64| Rect::new(left + i as f64 * 4.0, ty + th - to, 2.0, to - from);
+    ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, TRACK);
+    if let Some(i) = pointed {
+        ui.p.fill_round(tick(i, 0.0, th), 1.0, palette::GRAY_6);
+    }
+    for (i, parts) in columns.iter().enumerate() {
+        let Some(parts) = parts else { continue };
+        let dim = pointed.is_some_and(|p| p != i);
+        let mut at = 0.0;
+        for (share, color) in parts {
+            if *share <= 0.0 {
+                continue;
+            }
+            let to = (at + (share * th).max(2.0)).min(th);
+            if to > at {
+                ui.p.fill_round(tick(i, at, to), 1.0, if dim { color.alpha(0.4) } else { *color });
+            }
+            at = to;
+        }
+    }
+    pointed
+}
+
+/// A stepped series (each point holding until the next, the last until `end`) as `n` equal
+/// columns from `start` to `end`: each the mean of the readings that fall in it, or the reading
+/// held over it, and None where nothing was read for longer than the readings' usual gap.
+pub fn buckets(points: &[velm_core::history::TimedValue], start: f64, end: f64, n: usize) -> Vec<Option<f64>> {
+    let gap = crate::ui::chart::gap_after(points);
+    let span = (end - start) / n.max(1) as f64;
+    let mut out = Vec::with_capacity(n);
+    let mut next = points.partition_point(|p| p.date < start);
+    for i in 0..n {
+        let (a, b) = (start + i as f64 * span, start + (i + 1) as f64 * span);
+        let from = next;
+        while next < points.len() && points[next].date < b {
+            next += 1;
+        }
+        let inside = &points[from..next];
+        out.push(if !inside.is_empty() {
+            Some(inside.iter().map(|p| p.value).sum::<f64>() / inside.len() as f64)
+        } else {
+            from.checked_sub(1).map(|j| &points[j]).filter(|p| a - p.date <= gap).map(|p| p.value)
+        });
+    }
+    out
+}
+
+/// One trend of a strip: its name, its figure now, and the readings it has moved through.
+pub struct Trend {
+    pub label: String,
+    pub value: String,
+    pub values: Vec<f64>,
+    pub hue: Color,
+    /// What fills the chart's height, and the least span it shows.
+    pub full: f64,
+    pub min_span: f64,
+}
+
+pub const TRENDS_H: f64 = 84.0;
+
+/// Trends side by side, edge to edge across a card (inner x and width given) between hairlines,
+/// each its name and a step chart that sets its figure at its marker. Returns the height.
+pub fn trends(ui: &mut Ui, key: &str, items: &[Trend], x: f64, y: f64, w: f64) -> f64 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
+    let cw = full / items.len() as f64;
+    for (i, t) in items.iter().enumerate() {
+        let cx = left + i as f64 * cw;
+        if i > 0 {
+            ui.p.vline(cx, y, TRENDS_H, palette::GRAY_4);
+        }
+        let r = Rect::new(cx + CARD_PAD, y + 10.0, cw - CARD_PAD * 2.0, TRENDS_H - 20.0);
+        step_chart(ui, &format!("{key}.{}", t.label), &t.values, &t.value, t.hue, t.full, t.min_span, 60, r);
+        write(ui, text::META, &t.label, Rect::new(r.x, r.y, r.w * 0.6, 20.0), Align::Left);
+    }
+    TRENDS_H
+}
+
+/// The line of the Disk and Network pages: everything moving in the hue's first colour, with
+/// `over` (what was read, or downloaded) drawn over it in the second, so the band of the first
+/// left showing above is `rest` (written, or uploaded). `names` are the two series' names, the
+/// total's first. The caller sets the text said over an empty or resting line.
+pub fn flow_chart<'a>(key: &'a str, hue: Hue, names: (&str, &str), over: Vec<TimedValue>, rest: &[TimedValue], floor: f64, format: &'a dyn Fn(f64) -> String, range: ChartRange, now: f64) -> TimeChart<'a> {
+    let total = sum_series(&over, rest);
+    let mut chart = TimeChart::new(key, vec![Series::new(names.0, hue.main, total), Series::new(names.1, hue.over, over)], range.seconds(), now);
+    chart.layered = true;
+    chart.scale = Scale::Auto { floor, cap: f64::INFINITY };
+    chart.binary = true;
+    chart.format = format;
+    chart
+}
+
+/// What a traffic page reads out for a moment on its line: the total, a dot that is quiet while
+/// both directions are, and the time with each direction's rate, the one drawn over first
+/// (`words`, as "read" and "write"). `v` is the line's values at that moment: the total, then
+/// the one drawn over.
+pub fn flow_at(hue: Hue, words: (&str, &str), total: fn(f64, f64) -> String, rate: fn(f64) -> String, range: ChartRange, date: f64, v: &[f64]) -> (String, Color, String) {
+    let first = v.get(1).copied().unwrap_or(0.0);
+    let second = (v[0] - first).max(0.0);
+    (total(first, second), flow_color(hue, first, second), format!("{} · {} {}, {} {}", time_label(date, range.seconds()), words.0, rate(first), words.1, rate(second)))
+}
+
+/// The dot of a traffic page: the hue's, or quiet while both directions are idle.
+pub fn flow_color(hue: Hue, a: f64, b: f64) -> Color {
+    if words::flow_idle(a, b) { role::QUIET } else { hue.main }
+}
+
+/// The steps of a stepped line that show after `start`: each point holds until the next, so one
+/// before `start` shows when the next comes after it.
+pub fn shown_steps(points: &[TimedValue], start: f64) -> impl Iterator<Item = (usize, &TimedValue)> {
+    points.iter().enumerate().filter(move |(i, p)| p.date >= start || points.get(i + 1).is_some_and(|n| n.date > start))
+}
+
+/// A stepped line's tallest step on show.
+pub fn held_peak(points: &[TimedValue], start: f64) -> Option<TimedValue> {
+    shown_steps(points, start).map(|(_, p)| *p).max_by(|a, b| a.value.total_cmp(&b.value))
+}
+
+/// The value of a series at a moment: the reading nearest it, if it has any.
+pub fn nearest(points: &[TimedValue], date: f64) -> Option<f64> {
+    points.iter().min_by(|a, b| (a.date - date).abs().total_cmp(&(b.date - date).abs())).map(|p| p.value)
+}
+
+/// Two series added reading by reading, each of the first's readings matched with the second's
+/// nearest.
+pub fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> {
+    a.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let other = b.get(i).filter(|q| q.date == p.date).map_or_else(|| nearest(b, p.date).unwrap_or(0.0), |q| q.value);
+            TimedValue { date: p.date, value: p.value + other }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use velm_core::history::TimedValue;
+
+    fn at(date: f64, value: f64) -> TimedValue {
+        TimedValue { date, value }
+    }
+
+    #[test]
+    fn a_column_is_the_mean_of_its_readings_or_the_one_held_over_it() {
+        // Readings every 10 s; columns of 20 s from 0 to 100.
+        let points: Vec<TimedValue> = (0..10).map(|i| at(i as f64 * 10.0, i as f64)).collect();
+        let b = buckets(&points, 0.0, 100.0, 5);
+        assert_eq!(b, vec![Some(0.5), Some(2.5), Some(4.5), Some(6.5), Some(8.5)]);
+        // Finer columns than readings: one with none in it holds the reading before.
+        let fine = buckets(&points, 0.0, 20.0, 4);
+        assert_eq!(fine, vec![Some(0.0), Some(0.0), Some(1.0), Some(1.0)]);
+    }
+
+    #[test]
+    fn a_long_silence_is_a_gap_not_a_held_reading() {
+        // Minutes, then an hour with nothing, then minutes again.
+        let mut points: Vec<TimedValue> = (0..5).map(|i| at(i as f64 * 60.0, 0.5)).collect();
+        points.extend((0..5).map(|i| at(4000.0 + i as f64 * 60.0, 0.2)));
+        let b = buckets(&points, 0.0, 4300.0, 43);
+        assert_eq!(b[1], Some(0.5));
+        assert_eq!(b[20], None);
+        assert_eq!(b[41], Some(0.2));
+        // Before the first reading there is nothing to hold.
+        assert_eq!(buckets(&points, -1000.0, 0.0, 2), vec![None, None]);
+    }
+
+    #[test]
+    fn an_even_grid_fills_its_rows_alike() {
+        assert_eq!(even_columns(5, 612.0, 96.0), 5);
+        assert_eq!(even_columns(8, 612.0, 96.0), 4);
+        assert_eq!(even_columns(12, 612.0, 96.0), 6);
+        assert_eq!(even_columns(5, 300.0, 96.0), 3);
+        assert_eq!(even_columns(0, 300.0, 96.0), 1);
+    }
+
+    #[test]
+    fn ticks_fit_on_their_pitch() {
+        assert_eq!(tick_count(2.0), 1);
+        assert_eq!(tick_count(6.0), 2);
+        assert_eq!(tick_count(612.0), 153);
+    }
+}
+
+#[cfg(test)]
+mod flow_tests {
+    use super::*;
+
+    #[test]
+    fn the_reading_nearest_a_moment_is_taken() {
+        let points = [TimedValue { date: 10.0, value: 1.0 }, TimedValue { date: 20.0, value: 2.0 }, TimedValue { date: 30.0, value: 3.0 }];
+        assert_eq!(nearest(&[], 15.0), None);
+        assert_eq!(nearest(&points, 14.0), Some(1.0));
+        assert_eq!(nearest(&points, 16.0), Some(2.0));
+        assert_eq!(nearest(&points, -100.0), Some(1.0));
+        assert_eq!(nearest(&points, 100.0), Some(3.0));
+    }
+}

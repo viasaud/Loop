@@ -11,6 +11,9 @@
 #   - every repository path named in a comment, script or the README exists;
 #   - known traps in macOS's APIs (each with what to use instead) stay out of the code;
 #   - a counter is never subtracted with wrapping_sub unless the line says why it wraps;
+#   - a page never uses another page, and the kit (crate::kit) never uses a page; every page
+#     folder declares its PAGE and is listed in pages::ALL; pages paint (ui.p) no more than
+#     the allowance each has here, so drawing moves into the kit;
 #   - the version is 1.x, bumped whenever the code differs from the last commit, and is the one
 #     Cargo.lock was built with;
 #   - no source file grows past 1,500 lines (past 800 is pointed out).
@@ -94,6 +97,35 @@ if git rev-parse -q --verify HEAD >/dev/null && ! git diff --quiet HEAD -- crate
   last="$(git show HEAD:Cargo.toml | awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { print $2; exit }')"
   [ "$toml" != "$last" ] || fail "the code differs from the last commit but the version is still $last: a feature or page bumps the middle number, anything else the last"
 fi
+
+step "pages are laid out from the kit"
+app=crates/velm/src
+pages=$(cd "$app/pages" && ls -d */ | tr -d /)
+for page in $pages; do
+  dir="$app/pages/$page"
+  others="$(echo "$pages" | grep -vx "$page" | paste -sd'|' -)"
+  hits="$(grep -rnE "crate::pages::($others)\b|super::super::" "$dir" | grep -vE '^[^:]+:[0-9]+:\s*//')"
+  [ -z "$hits" ] || { echo "$hits"; fail "a page never uses another page: what two pages share goes in crate::kit or the store"; }
+  grep -q '^pub const PAGE: Page' "$dir/mod.rs" || fail "$dir/mod.rs declares no PAGE (see pages/page.rs)"
+  grep -q "&$page::PAGE," "$app/pages/mod.rs" || fail "pages/$page is missing from pages::ALL"
+done
+hits="$(grep -rn 'crate::pages' "$app/kit" | grep -vE '^[^:]+:[0-9]+:\s*//')"
+[ -z "$hits" ] || { echo "$hits"; fail "the kit never uses a page: a component holds nothing of one page"; }
+# Painting (ui.p) is the kit's job. These pages still paint a little of their own; each may only
+# paint less, and a page not listed paints nothing. Lower a number as its page sheds painting.
+allowance="background 2
+developer 2
+mole 4
+overview 24
+power 17
+settings 4
+specs 9
+tweaks 17"
+for page in $pages; do
+  allowed="$(echo "$allowance" | awk -v p="$page" '$1 == p { print $2 }')"
+  count="$(grep -rho 'ui\.p\.' "$app/pages/$page" | wc -l | tr -d ' ')"
+  [ "$count" -le "${allowed:-0}" ] || fail "pages/$page paints $count times (ui.p), past its ${allowed:-0}: draw with crate::kit, adding the component there"
+done
 
 step "file sizes"
 while read -r lines file; do

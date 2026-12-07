@@ -1,6 +1,11 @@
-//! How figures are worded, in one place, so the sidebar, the Overview and the pages
-//! always say the same thing.
+//! How figures are worded, in one place, so the sidebar, the Overview and the pages always say the
+//! same thing; and words fitted to their room.
 
+use crate::ui::widgets::*;
+use crate::ui::ctx::Ui;
+use crate::ui::geom::Rect;
+use crate::ui::paint::Align;
+use crate::ui::theme::{palette, text, Color, Typo, Width};
 use velm_core::format as fmt;
 use velm_core::models::NetworkSnapshot;
 
@@ -12,6 +17,7 @@ pub fn flow_idle(a: f64, b: f64) -> bool {
 }
 
 type Rate = fn(f64) -> String;
+
 type Parts = fn(f64, f64) -> (String, String, String);
 
 /// The headline: the combined rate. Under a kilobyte a second it reads "<1 KB/s", never a word.
@@ -88,33 +94,118 @@ pub fn and_list(items: &[String]) -> String {
 }
 
 /// A count to the unit, its thousands separated.
-pub(super) fn count(n: u64) -> String {
+pub fn count(n: u64) -> String {
     fmt::count(n.min(i64::MAX as u64) as i64)
 }
 
 /// A count to the unit, as `count` writes it, of one the drive keeps in 128 bits.
-pub(super) fn count128(n: u128) -> String {
+pub fn count128(n: u128) -> String {
     fmt::count(n.min(i64::MAX as u128) as i64)
 }
 
 /// A size the drive keeps in 128 bits, in the unit a person reads.
-pub(super) fn big(b: u128) -> String {
+pub fn big(b: u128) -> String {
     fmt::storage(b.min(u64::MAX as u128) as u64)
 }
 
 /// Bytes to the byte.
-pub(super) fn exact_bytes(n: u64) -> String {
+pub fn exact_bytes(n: u64) -> String {
     format!("{} bytes", count(n))
 }
 
 /// Events a second: a tenth under ten, whole numbers above. Judged after rounding, so 9.96 is
 /// "10", never "10.0".
-pub(super) fn per_second(v: f64) -> String {
+pub fn per_second(v: f64) -> String {
     if !v.is_finite() || v <= 0.0 {
         return "0".into();
     }
     let tenths = (v * 10.0).round() / 10.0;
     if tenths < 10.0 { format!("{tenths:.1}") } else { fmt::count(fmt::whole(v)) }
+}
+
+/// A share of the Mac, always with two decimals.
+pub fn percent_text(share: f64) -> String {
+    format!("{:.2}%", if share.is_finite() { share.max(0.0) } else { 0.0 })
+}
+
+/// Too small to show, or not known.
+pub fn is_idle(share: f64) -> bool {
+    share.is_nan() || share < 0.005
+}
+
+/// A foot's words: each piece in META, the ones marked in white at weight 500. Stepped down the
+/// face's widths if they don't fit `room`. `right`: x is the right edge, not the left.
+pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f64, right: bool) -> f64 {
+    let total = |narrow: Option<Width>| -> f64 { pieces.iter().map(|(p, b)| write_width(ui, piece_style(*b, narrow), p)).sum() };
+    let narrow = if total(None) <= room {
+        None
+    } else if total(Some(Width::SemiCondensed)) <= room {
+        Some(Width::SemiCondensed)
+    } else {
+        Some(Width::Condensed)
+    };
+    let mut cx = if right { x - total(narrow) } else { x };
+    for (p, b) in pieces {
+        cx += write(ui, piece_style(*b, narrow), p, Rect::new(cx, y, room, h), Align::Left);
+    }
+    total(narrow)
+}
+
+/// META at weight 500 in `ink`: a figure in a line of quiet words.
+pub fn bold(ink: Color) -> text::Style {
+    let mut s = text::META.ink(ink);
+    s.typo.weight = 500;
+    s
+}
+
+fn piece_style(bold_piece: bool, width: Option<Width>) -> text::Style {
+    let mut s = if bold_piece { bold(palette::GRAY_10) } else { text::META };
+    if let Some(w) = width {
+        s.typo.width = w;
+    }
+    s
+}
+
+/// `style` stepped down OpenMono's widths until `words` fit `room`, so a long text is never cut.
+pub fn fitted(ui: &Ui, mut style: text::Style, words: &str, room: f64) -> text::Style {
+    for width in [Width::SemiCondensed, Width::Condensed] {
+        if write_width(ui, style, words) <= room {
+            break;
+        }
+        style.typo.width = width;
+    }
+    style
+}
+
+/// Whether `words` fit `room` in `style` once stepped down as far as they can.
+pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
+    let mut narrow = style;
+    narrow.typo.width = Width::Condensed;
+    write_width(ui, narrow, words) <= room
+}
+
+/// Breaks text into at most `max_lines` lines of `w` at word boundaries; whatever is left over
+/// joins the last line, which is cut with an ellipsis when drawn.
+pub fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut words = text.split_whitespace().peekable();
+    while words.peek().is_some() {
+        if lines.len() + 1 == max_lines {
+            lines.push(words.collect::<Vec<_>>().join(" "));
+            break;
+        }
+        let mut line = String::new();
+        while let Some(word) = words.peek() {
+            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if !line.is_empty() && ui.p.text_width(&candidate, typo) > w {
+                break;
+            }
+            line = candidate;
+            words.next();
+        }
+        lines.push(line);
+    }
+    lines
 }
 
 #[cfg(test)]

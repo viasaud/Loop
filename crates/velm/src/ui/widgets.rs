@@ -1,11 +1,14 @@
-//! The controls and surfaces every page is built from, each one a Geist component (see
-//! `theme`): material surfaces, the status dot, the badge, buttons, the switch, the select,
-//! the input, checkboxes, the toggle, and the rows, heads and lines tables are made of.
+//! The low-level controls the kit (`crate::kit`) and the window are built from, each one a Geist
+//! component (see `theme`): raised and sunken surfaces, the state mark, the badge, buttons, the
+//! switch, the select, the input, checkboxes, the toggle, links and sortable heads.
 
 use super::ctx::{id, Action, Ui};
+
 use super::geom::{Point, Rect};
-use super::paint::{baseline, line_height, Align, Truncate};
-use super::theme::{badge, depth, palette, icon, material, metrics, role, size, text, Color, Typo};
+
+use super::paint::{line_height, Align, Truncate};
+
+use super::theme::{badge, depth, palette, icon, material, role, size, text, Color, Typo};
 
 /// A one-point ring just outside a rounded rectangle, as Geist draws a control's edge
 /// (`box-shadow: 0 0 0 1px`).
@@ -21,31 +24,6 @@ pub fn material_border(ui: &Ui, r: Rect, radius: f64) {
     let _mute = super::guides::mute();
     ring(ui, r, radius, material::BORDER);
     ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
-}
-
-/// A card's shadow on the page, drawn before its face.
-pub fn card_shadow(ui: &Ui, r: Rect, radius: f64) {
-    ui.p.shadow_round(r, radius, &depth::CARD_SHADOW);
-}
-
-/// `material-base`: a surface for everyday use, the page's own background inside its border.
-pub fn card_surface(ui: &Ui, r: Rect) {
-    card_shadow(ui, r, material::BASE_RADIUS);
-    ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2);
-    material_border(ui, r, material::BASE_RADIUS);
-}
-
-/// A card whose height is its content's: measured, then drawn. `content` gets the inner
-/// rectangle's x, y and width and returns the height it used.
-pub fn card(ui: &mut Ui, x: f64, y: f64, w: f64, min_h: f64, content: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let pad = metrics::CARD_PADDING;
-    let inner = ui.measure(|ui| content(ui, x + pad, y + pad, w - pad * 2.0));
-    let h = (inner + pad * 2.0).max(min_h);
-    if !ui.dry() {
-        card_surface(ui, Rect::new(x, y, w, h));
-        content(ui, x + pad, y + pad, w - pad * 2.0);
-    }
-    h
 }
 
 /// Words in one of the type system's roles (`theme::text`), in `r`: centred on its middle, cut at
@@ -90,11 +68,6 @@ fn edged(ui: &Ui, r: Rect, radius: f64, fill: Color, edge: Color) {
     ui.p.clip_path(&super::paint::Path::round(r, radius));
     ui.p.fill_round(Rect::new(r.x, r.y + 1.0, r.w, r.h), radius, fill);
     ui.p.restore();
-}
-
-/// A divider.
-pub fn rule(ui: &Ui, x: f64, y: f64, w: f64) {
-    ui.p.hline(x, y, w, material::DIVIDER);
 }
 
 // MARK: Marks
@@ -144,6 +117,7 @@ impl Tone {
 
 /// A badge's type: 12 points, medium, tabular (`text-[12px]/[24px] font-medium`).
 const BADGE_TYPO: Typo = Typo::LABEL_12.strong();
+
 /// A badge's padding either side (`px-3`).
 const BADGE_PAD: f64 = 12.0;
 
@@ -268,9 +242,12 @@ pub const fn icon_slots_width(n: usize) -> f64 {
 
 /// The type of a switch's options: 14 points, medium.
 const SWITCH_TYPO: Typo = Typo::BUTTON_14;
+
 /// An option's padding either side (`p-[0_12px]`), and the track's own padding (`p-1`).
 const SWITCH_PAD: f64 = 12.0;
+
 const SWITCH_INSET: f64 = 4.0;
+
 /// The tray's corners, a key's; the chosen option's sit inside them.
 const SEGMENTS_RADIUS: f64 = 8.0;
 
@@ -316,6 +293,7 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
 
 /// The least width of a select: room for a short value such as "30 days".
 const SELECT_W: f64 = 104.0;
+
 /// A select's corners, those of a key.
 const SELECT_RADIUS: f64 = 8.0;
 
@@ -430,7 +408,9 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
 
 /// Geist's toggle, its middle size: a track 36 by 20 and a thumb 17 across.
 pub const TOGGLE_W: f64 = 36.0;
+
 const TOGGLE_H: f64 = 20.0;
+
 const THUMB: f64 = 17.0;
 
 /// Geist's toggle: a gray 5 track, the accent (mint) when on, and a thumb in white at 84% with a gray 6
@@ -599,141 +579,6 @@ pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open
     w
 }
 
-/// A section's heading (`heading-16`), and a count after it in secondary text. Returns its height.
-pub fn heading(ui: &Ui, title: &str, count: Option<&str>, x: f64, y: f64) -> f64 {
-    let tw = ui.p.text(title, Typo::HEADING_16, palette::GRAY_10, x, y);
-    if let Some(c) = count {
-        // Read on from the title in a smaller size: on the title's baseline.
-        let at = Rect::new(x + tw + 8.0, y, ui.p.text_width(c, Typo::LABEL_14), 0.0);
-        ui.p.text_at_baseline(c, Typo::LABEL_14, palette::GRAY_9, at, y + baseline(Typo::HEADING_16), Align::Left, Truncate::Tail);
-    }
-    line_height(Typo::HEADING_16)
-}
-
-/// A part of a `dotted_line`.
-pub enum Bit<'a> {
-    Text(&'a str),
-    /// Words that say more on hover: (key, text, tip).
-    Tip(&'a str, &'a str, &'a str),
-    /// (key, label, tip, action).
-    Link(&'a str, &'a str, Option<&'a str>, Action),
-}
-
-/// One line of bits in secondary text, a dot between each, after an optional lead in, on a line
-/// of its own at (x, y). Bits that would run past the width are left off. Returns its height.
-pub fn dotted_line(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, x: f64, y: f64, w: f64) -> f64 {
-    let h = line_height(typo);
-    dotted_line_in(ui, typo, lead, bits, Rect::new(x, y, w, h));
-    h
-}
-
-/// `dotted_line` across a row `r`, every piece centred on its middle as the row's other pieces
-/// centre.
-pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, r: Rect) {
-    let ink = palette::GRAY_9;
-    let piece = |ui: &Ui, text: &str, x: f64| ui.p.text_in(text, typo, ink, Rect::new(x, r.y, ui.p.text_width(text, typo), r.h), Align::Left, Truncate::Tail);
-    let mut cx = r.x;
-    if let Some(l) = lead {
-        cx += piece(ui, l, cx) + 8.0;
-    }
-    let dot_w = ui.p.text_width("·", typo) + 16.0;
-    for (i, bit) in bits.into_iter().enumerate() {
-        let label = match &bit {
-            Bit::Text(t) | Bit::Tip(_, t, _) | Bit::Link(_, t, _, _) => *t,
-        };
-        let sep = if i > 0 { dot_w } else { 0.0 };
-        if cx + sep + ui.p.text_width(label, typo) > r.max_x() {
-            break;
-        }
-        if i > 0 {
-            piece(ui, "·", cx + 8.0);
-            cx += sep;
-        }
-        cx += match bit {
-            Bit::Text(t) => piece(ui, t, cx),
-            Bit::Tip(key, t, tip) => {
-                let tw = piece(ui, t, cx);
-                ui.hit(id(key), Rect::new(cx, r.y, tw, r.h), None);
-                ui.tip(tip);
-                tw
-            }
-            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, Some(click)),
-        };
-    }
-}
-
-// MARK: Lines
-
-/// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
-pub const DETAIL_LINE: f64 = size::TINY;
-
-/// A small line of an opened row (`label-13`): a name on the left in `ink`, its figure on the
-/// right in secondary text. Returns `DETAIL_LINE`.
-pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
-    let typo = Typo::LABEL_13;
-    let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) };
-    ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
-    if fw > 0.0 {
-        ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
-    }
-    DETAIL_LINE
-}
-
-/// A line of an opened row in secondary text: what is going on, or that there is nothing.
-/// Returns `DETAIL_LINE`.
-pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    detail_line(ui, text, palette::GRAY_9, "", Truncate::Tail, x, y, w)
-}
-
-/// How something went, on a line under its row: its state's icon and a few words, with more on
-/// hover when `tip` says more. Returns `DETAIL_LINE`.
-pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
-    state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
-    let tx = icon::SMALL + 6.0;
-    let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
-    if !tip.is_empty() && tip != text {
-        ui.hit(id(key), Rect::new(x, y, tx + tw, DETAIL_LINE), None);
-        ui.tip(tip);
-    }
-    DETAIL_LINE
-}
-
-/// A row's name, then something quieter after it, both `label-14`: the aside is set apart by its
-/// gray, as Geist sets secondary text apart, not by shrinking it. In a row `LIST_ROW` tall, the
-/// name keeps most of the room; the rest goes to the aside, cut in its middle.
-pub fn name_and_aside(ui: &Ui, name: &str, name_ink: Color, aside: &str, aside_ink: Color, x: f64, y: f64, w: f64) {
-    let rh = metrics::LIST_ROW;
-    if aside.is_empty() {
-        ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, w.max(0.0), rh), Align::Left, Truncate::Middle);
-        return;
-    }
-    let nw = ui.p.text_in(name, Typo::LABEL_14, name_ink, Rect::new(x, y, name_room(w), rh), Align::Left, Truncate::Tail);
-    let ax = x + nw + 10.0;
-    if x + w - ax > 30.0 {
-        ui.p.text_in(aside, Typo::LABEL_14, aside_ink, Rect::new(ax, y, x + w - ax, rh), Align::Left, Truncate::Middle);
-    }
-}
-
-/// The room a name beside an aside gets in `w`.
-fn name_room(w: f64) -> f64 {
-    (w * 0.6).max(w - 140.0).min(w).max(0.0)
-}
-
-/// What `name_and_aside` cuts short in `w`, in full, a line each: what a row's tooltip says
-/// before anything else, since the rest of a tip never repeats the row.
-pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> {
-    let width = |t: &str| ui.p.text_width(t, Typo::LABEL_14);
-    let name_w = if aside.is_empty() { w.max(0.0) } else { name_room(w) };
-    let mut cut = Vec::new();
-    if width(name) > name_w {
-        cut.push(name);
-    }
-    if !aside.is_empty() && width(aside) > w - width(name).min(name_w) - 10.0 {
-        cut.push(aside);
-    }
-    (!cut.is_empty()).then(|| cut.join("\n"))
-}
-
 // MARK: Surfaces
 
 /// `material-menu`: a panel floating over the page, with the menu's radius, the material border
@@ -744,110 +589,3 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
     ui.p.fill_round(r, radius, palette::GRAY_3);
     material_border(ui, r, radius);
 }
-
-// MARK: Forms
-
-// MARK: Page
-
-/// A row of a page's table: tints under the pointer, a little wider than the text it holds.
-/// Returns whether it is hovered.
-pub fn list_row(ui: &mut Ui, key: &str, x: f64, y: f64, w: f64, click: Option<Action>) -> bool {
-    row_button(ui, key, Rect::new(x - 8.0, y, w + 16.0, metrics::LIST_ROW), material::BASE_RADIUS, click)
-}
-
-/// The title block at the top of every page: the page's name (`heading-24`), and its controls on
-/// the trailing edge, drawn by `trailing`, which gets the right edge and the row's y; a small
-/// control drawn there sits level with the title. Returns `HEADER_H`.
-pub fn page_header(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64, trailing: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
-    // The title and the controls are pieces of one row, centred on its middle.
-    ui.p.text_in(title, Typo::HEADING_24, palette::GRAY_10, Rect::new(x, y, w, size::SMALL), Align::Left, Truncate::Tail);
-    trailing(ui, x + w, y);
-    metrics::HEADER_H
-}
-
-/// `page_header` with nothing on the trailing edge.
-pub fn page_title(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64) -> f64 {
-    page_header(ui, title, x, y, w, |_, _, _| {})
-}
-
-/// The page's sentence: the headline, in its state's colour (`heading-32`, stepping down to fit), and
-/// under it up to two lines (`copy-14`, the size of a hardware page's line under its figure) in
-/// `ink` saying why. With `link`, the block is a way to
-/// what it is about: the detail lights up under the pointer and a chevron follows its last word.
-/// Returns the height.
-pub fn verdict(ui: &mut Ui, headline: &str, detail: &str, state: Color, ink: Color, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    // Nothing before it: the headline says the state in its colour, as a page's figure does.
-    // Medium, not the class's semibold: a sentence of OpenMono at 32 points in semibold is a
-    // block of heavy strokes louder than anything it says. Figures keep semibold (`lead`).
-    verdict_in(ui, Typo { weight: 500, ..Typo::HEADING_32 }, headline, detail, state, ink, link, x, y, w)
-}
-
-/// `verdict` with the headline in `head`: a smaller class for a headline that names a thing
-/// rather than says a state.
-pub fn verdict_in(ui: &mut Ui, head: Typo, headline: &str, detail: &str, state: Color, ink: Color, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    let body = Typo::COPY_14;
-    let hh = line_height(head);
-    let dh = line_height(body);
-    let linked = link.is_some();
-    let chevron_room = if linked { 22.0 } else { 0.0 };
-    // The detail often names the app to blame at its end: it gets a second line rather than
-    // losing that end.
-    let lines = if detail.is_empty() { Vec::new() } else { wrap(ui, detail, body, w - chevron_room, 2) };
-    let gap = size::UNIT;
-    let h = if lines.is_empty() { hh } else { hh + gap + lines.len() as f64 * dh };
-    let hover = link.is_some_and(|(key, click)| ui.hit(id(key), Rect::new(x, y, w, h), Some(click)).0);
-    // Idle, waiting or only worth knowing, it is plain text: the quiet gray is too faint for a
-    // headline, and a note's ink is the text's own.
-    let head_ink = if state == role::QUIET || state == role::INFO { palette::GRAY_10 } else { state };
-    // A headline naming an app can be long: it steps down Geist's headings before it is cut.
-    fit_text(ui, headline, head, head_ink, Rect::new(x, y, w, hh));
-    let ink = if hover { palette::GRAY_10 } else { ink };
-    // The lines under the headline stack on their baselines, a line's height apart.
-    let (mut ly, mut lw) = (y + hh + gap, 0.0);
-    for line in &lines {
-        lw = ui.p.text_at_baseline(line, body, ink, Rect::new(x, ly, w - chevron_room, dh), ly + baseline(body), Align::Left, Truncate::Tail);
-        ly += dh;
-    }
-    if linked && !lines.is_empty() {
-        // After the last word, on the middle of its capitals.
-        let mid = ly - dh + baseline(body) - super::paint::cap_height(body) / 2.0;
-        ui.p.symbol("chevron.right", icon::SIZE, ink, Point::new(x + lw + 10.0 + if hover { 2.0 } else { 0.0 }, mid));
-    }
-    h
-}
-
-/// Breaks text into at most `max_lines` lines of `w` at word boundaries; whatever is left over
-/// joins the last line, which is cut with an ellipsis when drawn.
-pub fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut words = text.split_whitespace().peekable();
-    while words.peek().is_some() {
-        if lines.len() + 1 == max_lines {
-            lines.push(words.collect::<Vec<_>>().join(" "));
-            break;
-        }
-        let mut line = String::new();
-        while let Some(word) = words.peek() {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
-            if !line.is_empty() && ui.p.text_width(&candidate, typo) > w {
-                break;
-            }
-            line = candidate;
-            words.next();
-        }
-        lines.push(line);
-    }
-    lines
-}
-
-/// A line in place of a table's rows, in secondary text: what is being measured, or that there
-/// is nothing.
-pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    ui.p.text_in(text, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
-    metrics::LIST_ROW
-}
-
-// MARK: Layout
-
-/// A block of a page: given its x, y and width, it draws itself and returns its height.
-pub type Block<'a> = &'a dyn Fn(&mut Ui, f64, f64, f64) -> f64;

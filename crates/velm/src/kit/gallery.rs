@@ -2,19 +2,19 @@
 //! from made-up readings, so the colours can be checked without loading the Mac. A debug build
 //! launched with `--snapshot <folder> --gallery` saves it in place of the pages.
 
-use super::hardware::flow_chart;
-use super::lead::{lead_over, Stat};
+use super::flow_chart;
+use super::{lead_over, Stat};
 use crate::app::App;
-use crate::store::{ChartRange, Store};
-use crate::ui::chart::{charge_color, charge_zones, heat_color, heat_zones, load_color, load_zones, sensors_dot, zone_color, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::paint::line_height;
-use crate::ui::theme::{palette, pressure_color, role, HEALTHY_HUE, Color, Typo};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use velm_core::format as fmt;
 use velm_core::history::TimedValue;
 use velm_core::link::PageId as Page;
+use crate::store::{ChartRange, Store};
+use crate::ui::chart::{charge_color, charge_zones, heat_color, heat_zones, load_color, load_zones, sensors_dot, zone_color, Scale, Series, TimeChart};
+use crate::ui::theme::{palette, pressure_color, role, HEALTHY_HUE, Color, Typo};
+use std::sync::atomic::{AtomicBool, Ordering};
 use velm_core::models::{MemoryPressure, ThermalLevel};
 
 static ON: AtomicBool = AtomicBool::new(false);

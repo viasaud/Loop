@@ -18,11 +18,7 @@ mod cards;
 mod energy;
 mod parts;
 
-use super::common::Fact;
-use super::form::{header, GUTTER, MAX_W};
-use super::lead::Stat;
-use super::past;
-use super::text::{capitalized, plural};
+use crate::kit::{self, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::chart::{time_label, time_weighted, Scale, Series, TimeChart};
@@ -31,17 +27,41 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
-use crate::ui::widgets::write;
-use crate::pages::kit::{self, pair, split_unit, Figure, Half};
+use crate::ui::widgets::{write};
 use parts::{Port, Readout};
 use std::cell::RefCell;
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{BatterySnapshot, PortReading};
 use velm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// What the page reads for itself while it is on show.
+#[derive(Default)]
+pub struct PowerState {
+    /// What is keeping the Mac awake, read every few seconds.
+    pub blockers: crate::fetch::Fetch<Vec<velm_core::sleep::SleepBlocker>>,
+}
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    opened: |app| app.store.refresh_sleep_log(false),
+    // Without a battery the page is still worth having for the power draw.
+    available: |st| st.snapshot.battery.present || st.snapshot.battery.system_power.is_some(),
+    figure: |st| {
+        let b = &st.snapshot.battery;
+        if b.present { format!("{}%", b.percent) } else { b.system_power.map(velm_core::format::power).unwrap_or_default() }
+    },
+    // The USB-C ports are listed, which only a full reading takes.
+    reads: Reads { all_sensors: true, battery_detail: true, ..Reads::NONE },
+    explains: |alert| alert.starts_with("battery"),
+    // A battery's charge moves too slowly for the shortest ranges.
+    live_ranges: |st| if st.snapshot.battery.present { &[ChartRange::Hour] } else { &ChartRange::LIVE },
+    ..Page::new(PageId::Battery, "Power", "powerplug", Group::Hardware, render)
+};
 
 /// The colours of where the charge went, as the memory page colours its kinds.
 const APPS: Color = PARTS[0];
@@ -50,12 +70,12 @@ const UNTRACKED: Color = PARTS[2];
 const ASLEEP: Color = PARTS[3];
 
 fn charge_ranges(app: &App) -> Vec<ChartRange> {
-    app.store.page_ranges(Page::Battery)
+    app.store.page_ranges(PageId::Battery)
 }
 
 fn charge_range(app: &App) -> ChartRange {
     let ranges = charge_ranges(app);
-    let chosen = app.store.ranges.get(&Page::Battery).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
+    let chosen = app.store.ranges.get(&PageId::Battery).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
 
@@ -178,18 +198,18 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let has_battery = b.present;
 
     // The header: the name, and under it a condition macOS isn't happy with.
-    let mut cy = y + header(ui, "Power", "", x, y, w, 0.0) - crate::pages::form::SUMMARY_H;
+    let mut cy = y + header(ui, PAGE.title, "", x, y, w, 0.0) - crate::kit::SUMMARY_H;
     if let Some(c) = b.condition.as_ref().filter(|_| has_battery && !condition_is_good(&b)) {
         let l = c.to_lowercase();
         let color = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
         write(ui, text::META.ink(color), &capitalized(&l), Rect::new(x, cy, w, 16.0), Align::Left);
-        cy += crate::pages::form::SUMMARY_H;
+        cy += crate::kit::SUMMARY_H;
     }
     cy += GUTTER + 4.0;
 
     // The chart card is drawn before the tiles above it, so they can show the moment under the pointer.
-    let range = if has_battery { charge_range(app) } else { st.chart_range(Page::Battery) };
-    let ranges = st.page_ranges(Page::Battery);
+    let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Battery) };
+    let ranges = st.page_ranges(PageId::Battery);
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
     let tiles_y = cy;
     let chart_y = tiles_y + parts::READOUT_H + GUTTER;
@@ -220,7 +240,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1), x, cy, w) + GUTTER;
 
     // The battery's figures and what keeps the Mac awake.
-    let held = app.page_state.blockers.get().map(|l| holders(l)).unwrap_or_default();
+    let held = app.page_state.power.blockers.get().map(|l| holders(l)).unwrap_or_default();
     let view = has_battery.then(|| battery_view(&b, st.settings.fahrenheit));
     let mut halves: Vec<Half> = Vec::new();
     if let Some(v) = &view {
@@ -269,7 +289,7 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
     }
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
-        super::common::range_tabs(ui, Page::Battery, ranges, right, mid - 16.0, range);
+        crate::kit::range_tabs(ui, PageId::Battery, ranges, right, mid - 16.0, range);
     };
     // The moments in view the Mac was unplugged, and plugged in again.
     let start = end - window;
@@ -605,9 +625,9 @@ fn charge_apps(b: &DrainBreakdown, count: usize) -> Vec<ChargeApp> {
 // MARK: Keeping the Mac awake
 
 fn refresh_blockers(app: &mut App) {
-    let Some(ticket) = app.page_state.blockers.begin_if_due(5.0) else { return };
+    let Some(ticket) = app.page_state.power.blockers.begin_if_due(5.0) else { return };
     crate::app::job_then(sleep::current_blockers, move |app, current| {
-        app.page_state.blockers.finish(ticket, current);
+        app.page_state.power.blockers.finish(ticket, current);
     });
 }
 

@@ -2,8 +2,8 @@
 //! can be checked on hardware we don't have. `--snapshot <folder> --only specs --specs-case
 //! <m1|max|ultra|bare>`.
 
+use crate::kit::{Figure};
 use super::{count_figure, Screen};
-use crate::pages::kit::Figure;
 use std::sync::Mutex;
 use velm_core::models::{DiskSnapshot, DriveInfo, MemorySnapshot, VolumeInfo};
 use velm_core::specs::{BatterySpecs, CoreKindSpec, MacSpecs};

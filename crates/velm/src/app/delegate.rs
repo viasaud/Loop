@@ -198,7 +198,7 @@ define_class!(
         fn find_app(&self, _sender: Option<&AnyObject>) {
             post(|app| {
                 app.show_page(Page::Apps);
-                app.store.apps_requests.focus_search = true;
+                app.store.apps.requests.focus_search = true;
                 crate::pages::place_native(app);
             });
         }
@@ -206,7 +206,7 @@ define_class!(
         #[unsafe(method(showHelp:))]
         fn show_help(&self, _sender: Option<&AnyObject>) {
             post(|app| {
-                app.store.show_filter_help = true;
+                app.store.apps.show_filter_help = true;
                 app.show_page(Page::Apps);
             });
         }
@@ -276,7 +276,7 @@ define_class!(
             let Some(field) = SearchField::from_tag(sender.tag()) else { return };
             post(move |app| {
                 match field {
-                    SearchField::AppsSearch => app.store.search = text,
+                    SearchField::AppsSearch => app.store.apps.search = text,
                     SearchField::MoleFilter => app.store.mole.filter = text,
                 }
                 app.refresh();

@@ -2,16 +2,27 @@
 //! hottest reading, then the fans. Every sensor is read on its own; the
 //! page shows what a person can act on: how hot each part runs, and how hard the fans work.
 
-use super::common::{fact_table, kind_table, table_stack, Fact, Figure, Kind};
-use super::lead::{list_under, lead, Stat};
+use crate::kit::{fact_table, kind_table, table_stack, Fact, MeterFigure, Kind, list_under, lead, Stat};
 use crate::app::App;
 use crate::ui::chart::{heat_color, heat_zones, load_color, sensors_dot, temperature_bounds, time_label, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::theme::role;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+use crate::store::ChartRange;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| st.snapshot.sensors.hottest().map(|h| velm_core::format::temperature(h.celsius, st.settings.fahrenheit)).unwrap_or_default(),
+    // The SSD's and the battery pack's temperatures are shown here too.
+    reads: Reads { temperatures: true, all_sensors: true, drive_health: true, battery_detail: true, ..Reads::NONE },
+    explains: |alert| alert == "thermal",
+    first_range: ChartRange::Fifteen,
+    ..Page::new(PageId::Sensors, "Sensors", "thermometer.medium", Group::Hardware, render)
+};
 
 /// How far along a temperature is, from room temperature to as hot as a Mac's chip runs.
 fn heat_fraction(celsius: f64) -> f64 {
@@ -19,8 +30,8 @@ fn heat_fraction(celsius: f64) -> f64 {
 }
 
 /// A temperature's figure: to a tenth, its meter and ink by its heat.
-fn heat_figure(celsius: f64, f: bool) -> Figure {
-    Figure { text: fmt::temperature_tenths(celsius, f), fraction: heat_fraction(celsius), active: true, color: heat_color(celsius) }
+fn heat_figure(celsius: f64, f: bool) -> MeterFigure {
+    MeterFigure { text: fmt::temperature_tenths(celsius, f), fraction: heat_fraction(celsius), active: true, color: heat_color(celsius) }
 }
 
 /// The sensors, gathered into what a person would recognise, each group's readings in order.
@@ -34,10 +45,10 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
 
 /// The sensors page, laid out as the other hardware pages are: the hottest reading as one big
 /// figure over its line, then the groups of sensors and the fans.
-pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Sensors);
+    let range = st.chart_range(PageId::Sensors);
     let s = &st.snapshot.sensors;
     let f = st.settings.fahrenheit;
     let t = |c: f64| fmt::temperature(c, f);
@@ -63,7 +74,7 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let stats = [
         Stat::peak(st, MetricKey::Temperature, range, tenths),
-        Stat { tip: Some(format!("The hottest sensor {}, weighted by time", super::lead::span(st, range, "over"))), ..Stat::average(st, MetricKey::Temperature, range, tenths) },
+        Stat { tip: Some(format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"))), ..Stat::average(st, MetricKey::Temperature, range, tenths) },
     ];
     let dot = sensors_dot(now, thermal);
     // Where the heat is, by the part a person knows ("on the GPU"), not by a sensor's key.
@@ -74,7 +85,7 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             Some(h) => (tenths(now), dot, format!("Hottest: {} · {state}", h.group.label())),
         },
     };
-    let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
+    let (lead_h, _) = lead(ui, st, PageId::Sensors, chart, &stats, read, x, y, w);
     // The groups, then the lid and the light, then the fans. macOS's word for the heat is in the caption.
     let facts = surroundings(s);
     let groups = |ui: &mut Ui, x, y, w| group_table(ui, s, f, x, y, w);
@@ -173,7 +184,7 @@ impl Spread {
 /// its meter lit
 /// that far while it turns and healthy mint until it nears the top; a stopped fan is 0%, and a
 /// fan whose top speed is unknown shows a dash.
-fn fan_figure(fan: &FanReading) -> Figure {
+fn fan_figure(fan: &FanReading) -> MeterFigure {
     let on = fan.rpm >= 1.0;
     let share = if fan.max_rpm > 0.0 { (fan.rpm / fan.max_rpm).clamp(0.0, 1.0) } else { 0.0 };
     let text = match (fan.max_rpm > 0.0, on) {
@@ -181,8 +192,8 @@ fn fan_figure(fan: &FanReading) -> Figure {
         (true, false) => "0%".into(),
         (true, true) => format!("{}%", (share * 100.0).round() as i64),
     };
-    let figure = Figure::steady(text, share, on, role::HEALTHY);
-    Figure { color: load_color(role::HEALTHY, figure.fraction), ..figure }
+    let figure = MeterFigure::steady(text, share, on, role::HEALTHY);
+    MeterFigure { color: load_color(role::HEALTHY, figure.fraction), ..figure }
 }
 
 /// The fans, each at its speed and what share of its top speed that is.

@@ -1,8 +1,7 @@
 //! The first page, and the simplest: one sentence on how the Mac is, four live readings, and
 //! the apps doing the most.
 
-use super::common::{self, app_row, figure, flip, sum, Lead, COLUMNS};
-use super::text::{capitalized, flow_network, flow_total, plural};
+use crate::kit::{self, app_row, figure, flip, sum, Lead, COLUMNS, capitalized, flow_network, flow_total, plural, surface_card, card_surface, heading, list_row, quiet_row};
 use crate::app::App;
 use crate::store::{AppMetric, InsightEvent, Status};
 use crate::ui::chart::{load_zones, settled_bounds, zone_of, zone_runs};
@@ -11,11 +10,15 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{baseline, line_height, Align, Path, Truncate};
 use crate::ui::theme::metrics::{LIST_PITCH, LIST_ROW};
 use crate::ui::theme::{palette, material, metrics, pressure_color, role, severity_color, severity_text, HEALTHY_HUE, Color, Typo};
-use crate::ui::widgets::{self, card, card_surface, chevron, heading, list_row, quiet_row, row_button, show_more};
-use velm_core::link::PageId as Page;
+use crate::ui::widgets::{chevron, row_button, show_more};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::insights::Severity;
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page::new(PageId::Overview, "Overview", "square.grid.2x2", Group::Monitor, render);
 
 const SLOTS: usize = 48;
 
@@ -50,7 +53,7 @@ fn recent_alerts(events: &[InsightEvent], now: f64) -> Vec<&InsightEvent> {
 /// What needed attention in the last day: what is still going on first.
 fn alerts(app: &App, ui: &mut Ui, events: &[&InsightEvent], x: f64, y: f64, w: f64) -> f64 {
     let count = events.len().to_string();
-    card(ui, x, y, w, 0.0, |ui, x, y, w| {
+    surface_card(ui, x, y, w, 0.0, |ui, x, y, w| {
         let top = heading(ui, "Alerts", Some(&count), x, y) + 12.0;
         top + alert_rows(app, ui, events, 5, x, y + top, w)
     })
@@ -70,8 +73,8 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut h = match mac {
         // The Mac's name is a title, not a state: a size down, in the text's own ink, with what
         // tells it apart under it.
-        Some(mac) => widgets::verdict_in(ui, Typo { weight: 500, ..Typo::HEADING_24 }, &mac.name, &mac.details, role::QUIET, palette::GRAY_9, None, x, y, w),
-        None => widgets::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), palette::GRAY_9, link, x, y, w),
+        Some(mac) => crate::kit::verdict_in(ui, Typo { weight: 500, ..Typo::HEADING_24 }, &mac.name, &mac.details, role::QUIET, palette::GRAY_9, None, x, y, w),
+        None => crate::kit::verdict(ui, &health.headline, &health.detail, severity_color(health.severity), palette::GRAY_9, link, x, y, w),
     };
     if warnings.len() > 1 {
         let text = if warnings.len() == 2 { "1 more active alert".to_string() } else { format!("{} more active alerts", warnings.len() - 1) };
@@ -83,7 +86,7 @@ fn verdict(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 struct Reading {
-    page: Page,
+    page: PageId,
     label: &'static str,
     value: String,
     aside: Option<String>,
@@ -106,20 +109,20 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let only = |hue: crate::ui::theme::Hue| vec![(f64::NEG_INFINITY, hue.main)];
     let pressure = pressure_color(s.memory.pressure);
     let mut items = vec![
-        reading(Page::Cpu, "CPU", common::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(HEALTHY_HUE.main, 1.0)),
+        reading(PageId::Cpu, "CPU", kit::percent_text(s.cpu.total() * 100.0), recent(MetricKey::Cpu), 0.2, store.alert_on(&["cpu."]), load_zones(HEALTHY_HUE.main, 1.0)),
         Reading {
             aside: Some(fmt::bytes(s.memory.used())),
-            ..reading(Page::Memory, "Memory", common::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
+            ..reading(PageId::Memory, "Memory", kit::percent_text(s.memory.used_fraction() * 100.0), recent(MetricKey::Memory), 0.1, store.alert_on(&["memory.pressure", "growth."]), vec![(f64::NEG_INFINITY, pressure)])
         },
     ];
     if s.gpu.available {
-        items.push(reading(Page::Gpu, "GPU", common::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(HEALTHY_HUE.main, 1.0)));
+        items.push(reading(PageId::Gpu, "GPU", kit::percent_text(s.gpu.utilization * 100.0), recent(MetricKey::Gpu), 0.2, None, load_zones(HEALTHY_HUE.main, 1.0)));
     } else if s.disk.boot().is_some() {
         let trend = sum(recent(MetricKey::DiskRead), recent(MetricKey::DiskWrite));
-        items.push(reading(Page::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), only(HEALTHY_HUE)));
+        items.push(reading(PageId::Disk, "Disk", flow_total(s.disk.read_rate, s.disk.write_rate), trend, 1024.0 * 1024.0, store.alert_on(&["disk.low"]), only(HEALTHY_HUE)));
     }
     let trend = sum(recent(MetricKey::NetDown), recent(MetricKey::NetUp));
-    items.push(reading(Page::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, only(HEALTHY_HUE)));
+    items.push(reading(PageId::Network, "Network", flow_network(&s.network).0, trend, 8.0 * 1024.0, None, only(HEALTHY_HUE)));
     let pad = metrics::CARD_PADDING;
     let line_h = 44.0;
     let h = pad + line_height(TILE_LABEL) + 4.0 + line_height(TILE_VALUE) + 12.0 + line_h;
@@ -162,7 +165,7 @@ fn readings(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 /// A reading tile's name (`label-14`, secondary) and its figure (`heading-24`): the same pair as
-/// a page's supporting figures (`common::side_stat`).
+/// a page's supporting figures (`kit::side_stat`).
 const TILE_LABEL: Typo = Typo::LABEL_14;
 const TILE_VALUE: Typo = Typo::HEADING_24;
 
@@ -215,16 +218,16 @@ fn live_line(ui: &mut Ui, key: &str, values: &[f64], zones: &[(f64, Color)], min
 fn busiest(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let metric = overview_metric();
     let s = &app.store.snapshot;
-    card(ui, x, y, w, 0.0, |ui, x, y, w| {
+    surface_card(ui, x, y, w, 0.0, |ui, x, y, w| {
         let mut cy = y + heading(ui, "Busiest apps", None, x, y) + 12.0;
-        cy += common::metric_heads(ui, "overview.col", x + 30.0, None, Some(metric), |c| {
+        cy += kit::metric_heads(ui, "overview.col", x + 30.0, None, Some(metric), |c| {
             action(move |_app: &mut App| crate::settings::set_string("overviewAppMetric", c.saved()))
         }, x, cy, w);
-        let apps = common::pick_top(app, ui, "overview.busiest", metric, 5, Rect::new(x - 8.0, cy, w + 16.0, 5.0 * metrics::LIST_PITCH), true);
+        let apps = kit::pick_top(app, ui, "overview.busiest", metric, 5, Rect::new(x - 8.0, cy, w + 16.0, 5.0 * metrics::LIST_PITCH), true);
         if apps.is_empty() {
-            return cy - y + quiet_row(ui, &common::empty_text(app, metric), x, cy, w);
+            return cy - y + quiet_row(ui, &kit::empty_text(app, metric), x, cy, w);
         }
-        cy - y + common::rows(ui, apps, cy, |ui, a, ry| {
+        cy - y + kit::rows(ui, apps, cy, |ui, a, ry| {
             let figures: Vec<_> = COLUMNS.iter().map(|c| figure(a, *c, s)).collect();
             app_row(app, ui, "overview.app", &a.id, a.bundle_path.as_deref(), &a.name, &figures, None, x, ry, w);
         })

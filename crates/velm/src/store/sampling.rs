@@ -13,8 +13,6 @@ use velm_core::appenergy::AppEnergyStore;
 use velm_core::apphistory::AppHistoryStore;
 use velm_core::history::HistoryStore;
 use velm_core::insights::{InsightEngine, InsightThresholds};
-use velm_core::ioreport::ChipPart;
-use velm_core::link::PageId as Page;
 use velm_core::sampler::{Sampler, SamplerOptions};
 use velm_core::sensors::SensorScope;
 use velm_core::sys;
@@ -125,17 +123,17 @@ impl Store {
     fn sampler_options(&self) -> SamplerOptions {
         use crate::settings::MenuBarReading;
         let visible = self.window_visible;
-        let on_page = |p: Page| visible && self.page == p;
-        let sensors_open = on_page(Page::Sensors);
+        // What the page on show reads beyond what every page gets; nothing with the window shut.
+        let page = if visible { crate::pages::page(self.page).reads } else { crate::pages::page::Reads::NONE };
         SamplerOptions {
-            developer: on_page(Page::Developer) || on_page(Page::Apps),
+            developer: page.developer,
             per_app_network: visible && self.app_traffic.wanted(shows_app_traffic(self.page), sys::now()),
             // With only the menu bar item on show, the list of every process is read less often.
             process_interval: if visible { 0.0 } else { 5.0 },
             restricted_interval: if visible { 3.5 } else { 10.0 },
             // Each temperature is a round trip to a sensor, dozens of them a reading, and
             // temperatures move slowly: only their own page reads them at the full pace.
-            sensor_interval: if sensors_open {
+            sensor_interval: if page.temperatures {
                 1.5
             } else if self.settings.menu_bar_readings.contains(&MenuBarReading::Temperature) {
                 3.0
@@ -147,25 +145,16 @@ impl Store {
             },
             // The SMC's own temperatures cost a fifth of a millisecond each; their page gets
             // them every few seconds, everything else twice a minute.
-            smc_interval: if sensors_open { 3.0 } else { 30.0 },
-            chip: if on_page(Page::Cpu) {
-                Some(ChipPart::Cpu)
-            } else if on_page(Page::Gpu) {
-                Some(ChipPart::Gpu)
-            } else {
-                None
-            },
-            // The Battery page lists the USB-C ports, which only a full reading takes.
-            sensors: if sensors_open || on_page(Page::Battery) { SensorScope::All } else { SensorScope::Chip },
+            smc_interval: if page.temperatures { 3.0 } else { 30.0 },
+            chip: page.chip,
+            sensors: if page.all_sensors { SensorScope::All } else { SensorScope::Chip },
             // The sidebar shows free space whenever the window is open; with it closed only
             // the low-disk alert reads it, and what can be purged is asked every five minutes.
             purgeable_interval: if visible { 20.0 } else { 300.0 },
-            // The SSD's temperature and lifetime counts, for its page and the sensors', which show its temperature.
-            drive_health: (on_page(Page::Disk) || sensors_open).then_some(30.0),
-            memory_detail: on_page(Page::Memory),
-            // The pack's own temperature is in the detail; the sensors page shows it.
-            battery_detail: on_page(Page::Battery) || sensors_open,
-            network_detail: on_page(Page::Network),
+            drive_health: page.drive_health.then_some(30.0),
+            memory_detail: page.memory_detail,
+            battery_detail: page.battery_detail,
+            network_detail: page.network_detail,
         }
     }
 

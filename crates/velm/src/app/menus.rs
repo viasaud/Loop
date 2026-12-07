@@ -197,8 +197,10 @@ impl App {
 
         let view = sub("View");
         // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘4 for the tools.
-        let monitors = [Page::Overview, Page::Apps, Page::Cpu, Page::Memory, Page::Gpu, Page::Disk, Page::Network, Page::Battery, Page::Sensors];
-        let tools = [Page::Developer, Page::Background, Page::Mole, Page::Tweaks];
+        use crate::pages::page::Group;
+        let listed = |groups: &[Group]| crate::pages::ALL.iter().filter(|p| p.in_menu && groups.contains(&p.group)).map(|p| p.id).collect::<Vec<_>>();
+        let monitors = listed(&[Group::Monitor, Group::Hardware]);
+        let tools = listed(&[Group::Tools]);
         for (pages, option) in [(&monitors[..], false), (&tools[..], true)] {
             if option {
                 separator(&view);

@@ -13,23 +13,27 @@
 //! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
 //! and whether an idle core was awake or asleep with its cluster.
 
-use super::common::{cpu_capacity, empty_text, figure, percent_text, pick_top, range_tabs};
-use super::form::{CARD_ROW, GUTTER, MAX_W};
-use super::kit::{aside, buckets, card, even_columns, foot_ends, note, row_columns, sheet, split_unit, tick_chart, tick_count, Card, Cell, TickColumn, Mark, Row};
-use super::lead::{share_text, Stat};
-use super::past;
+use crate::kit::{cpu_capacity, empty_text, figure, percent_text, pick_top, range_tabs, CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, foot_ends, note, row_columns, sheet, split_unit, tick_chart, tick_count, Card, SheetCell, TickColumn, Mark, Row, share_text, Stat, past, page_title};
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange};
 use crate::ui::chart::{load_color, time_label};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, text, HEALTHY_HUE};
-use crate::ui::widgets::page_title;
 use std::cell::Cell as Slot;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{ClusterClock, CoreKind, CoreLoad, CoreResidency};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| velm_core::format::percent(st.snapshot.cpu.total()),
+    reads: Reads { chip: Some(velm_core::ioreport::ChipPart::Cpu), ..Reads::NONE },
+    explains: |alert| alert.starts_with("cpu."),
+    ..Page::new(PageId::Cpu, "CPU", "cpu", Group::Hardware, render)
+};
 
 /// User time's colour, in the figures and the chart alike.
 const USER: crate::ui::theme::Color = palette::SKY;
@@ -40,7 +44,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let cpu = &app.store.snapshot.cpu;
     let w = w.min(MAX_W);
-    let mut cy = y + page_title(ui, "CPU", x, y, w) + GUTTER;
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = load_card(app, ui, x, cy, w);
     cy += load_h + GUTTER;
     let clusters = clusters_in_order(&cpu.cores);
@@ -74,12 +78,12 @@ fn chart_top(peak: f64) -> f64 {
 fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let cpu = &st.snapshot.cpu;
-    let range = st.chart_range(Page::Cpu);
-    let ranges = st.page_ranges(Page::Cpu);
+    let range = st.chart_range(PageId::Cpu);
+    let ranges = st.page_ranges(PageId::Cpu);
     let (window, end) = (range.seconds(), st.snapshot.date);
     let [peak, average] = Stat::peak_average(st, MetricKey::Cpu, range, share_text);
     let control = |ui: &mut Ui, right: f64, mid: f64| {
-        range_tabs(ui, Page::Cpu, &ranges, right, mid - 16.0, range);
+        range_tabs(ui, PageId::Cpu, &ranges, right, mid - 16.0, range);
     };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
         foot_ends(ui, [("cpu.average", "Average", &average.value, average.tip.as_deref()), ("cpu.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w);
@@ -126,11 +130,11 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
 
 /// The load's figures: the total, user and system shares (at the moment pointed at, the total's
 /// label saying when), the load average and the CPU's power.
-fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Vec<Cell> {
+fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Vec<SheetCell> {
     let cpu = &app.store.snapshot.cpu;
     let total = (user + system).clamp(0.0, 1.0);
     let share = |label: &str, v: f64, ink| {
-        let mut c = Cell::new(label, vec![split_unit(&share_text(v))]);
+        let mut c = SheetCell::new(label, vec![split_unit(&share_text(v))]);
         c.meter = Some(vec![(v * 100.0, ink)]);
         c
     };
@@ -140,7 +144,7 @@ fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Ve
     total_cell.tip = Some(format!("{} idle", share_text(1.0 - total)));
     let mut cells = vec![total_cell, share("User", user, USER), share("System", system, SYSTEM)];
     let cores = cpu.core_count().max(1) as f64;
-    let mut load = Cell::new("Load average", vec![(format!("{:.2}", cpu.load1), String::new())]);
+    let mut load = SheetCell::new("Load average", vec![(format!("{:.2}", cpu.load1), String::new())]);
     load.meter = Some(vec![((cpu.load1 / cores).min(1.0) * 100.0, load_color(HEALTHY_HUE.main, cpu.load1 / cores))]);
     load.tip = Some(format!(
         "The number of threads running or waiting to run, averaged over the last minute. This Mac has {} cores. Over 5 minutes: {:.2}; over 15 minutes: {:.2}",
@@ -150,7 +154,7 @@ fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Ve
     ));
     cells.push(load);
     if let Some(p) = cpu.power {
-        let mut power = Cell::new("Power", vec![split_unit(&fmt::power(p))]);
+        let mut power = SheetCell::new("Power", vec![split_unit(&fmt::power(p))]);
         power.tip = Some("The CPU's average power draw since the previous reading".into());
         cells.push(power);
     }
@@ -185,16 +189,16 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
         }
     };
     let head = Card::plain(name).control(&control);
-    let cells: Vec<Cell> = members.iter().map(|(cpu, core)| core_cell(*cpu, core)).collect();
+    let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| core_cell(*cpu, core)).collect();
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, even_columns(cells.len(), w, CORE_CELL_MIN), x, y, w))
 }
 
 /// A core's cell: its share, in its load's colour and quiet when it reads as nothing, a ladder
 /// of it, and its split and clock on hover.
-fn core_cell(cpu: usize, core: &CoreLoad) -> Cell {
+fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
     let share = core.total().clamp(0.0, 1.0);
     let ink = if share < 0.005 { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
-    let mut c = Cell::new(format!("CPU {cpu}"), vec![split_unit(&core_share_text(share))]);
+    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![split_unit(&core_share_text(share))]);
     c.ink = if share < 0.005 { palette::GRAY_9 } else { palette::GRAY_10 };
     c.ladder = Some(((share * 10.0).round() as usize, ink));
     c.tip = core_tip(core);
@@ -279,7 +283,7 @@ struct Listed {
 /// The head says which. Returns the card's height.
 fn apps_card(app: &App, ui: &mut Ui, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
-    let range = st.chart_range(Page::Cpu);
+    let range = st.chart_range(PageId::Cpu);
     let (listed, aside_words, empty) = match moment {
         Some(m) => minute_apps(app, range, m),
         None if !range.is_live() => range_apps(app, range),

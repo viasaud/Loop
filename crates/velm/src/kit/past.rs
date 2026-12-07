@@ -1,18 +1,15 @@
-//! What the hardware pages show over a long range, from the saved minutes: the moments along
-//! the line named under it, and the apps that used the most over the range or in the minute
-//! under the pointer.
+//! What a hardware page shows over a long range, from the saved minutes: the moments along the
+//! chart named under it, and the apps that used the most over the range or in the minute under the
+//! pointer.
 
-use super::common::{app_row, cpu_capacity, percent_text, table, Figure};
+use super::*;
 use crate::app::App;
-use crate::store::{AppMetric, ChartRange};
+use crate::store::{ChartRange, AppMetric};
 use crate::ui::chart::{time_label, AXIS};
 use crate::ui::ctx::Ui;
 use crate::ui::theme::palette;
+use velm_core::{format as fmt, time};
 use velm_core::apphistory::AppUsage;
-use velm_core::format as fmt;
-use velm_core::time;
-
-// MARK: Time axis
 
 /// Quiet names under a long line for the moments a calendar or a clock would name, and "now"
 /// at its end. Returns the height.
@@ -74,8 +71,6 @@ fn ticks(window: f64, start: f64) -> Vec<(f64, String)> {
     out
 }
 
-// MARK: Apps over a range
-
 /// What the saved minutes can rank apps by, for a page's figure; None when they keep nothing
 /// of it (graphics, traffic) and the page lists the apps live instead.
 fn usage_of(metric: AppMetric) -> Option<(&'static str, fn(&AppUsage) -> f64, fn(&AppUsage) -> String)> {
@@ -94,7 +89,7 @@ pub fn has_usage(metric: AppMetric) -> bool {
 
 /// An app as `app_row` draws it, its figure as a tick meter against the busiest app's.
 fn usage_row(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, app_id: &str, name: &str, text: String, fraction: f64, x: f64, y: f64, w: f64) {
-    let f = Figure { text, fraction, active: fraction > 0.0, color: super::common::hue(metric).main };
+    let f = MeterFigure { text, fraction, active: fraction > 0.0, color: hue(metric).main };
     app_row(app, ui, key, app_id, app_id.ends_with(".app").then_some(app_id), name, &[f], None, x, y, w);
 }
 

@@ -3,6 +3,10 @@
 A system monitor for Apple silicon Macs, in Rust on native AppKit: a menu bar item that opens
 into a window. `crates/velm-core` reads the Mac (no UI); `crates/velm` is the app.
 
+- Components: `crates/velm/src/kit/`, one file per family; low-level controls in `ui/widgets.rs`.
+- Pages: `crates/velm/src/pages/<name>/`, each laying out kit components and declaring its `PAGE`
+  (`pages/page.rs`). A new page is its folder, a line in `pages::ALL` and its `PageId` in `crates/velm-core/src/link.rs`.
+
 - Done means `Scripts/check.sh` passes; its header lists what it enforces.
 - Look at a visible change: `Scripts/snapshot.sh <folder> --only <page>`.
 - Never load the Mac to test (no CPU burners, no many copies); stop only processes you started, by PID.

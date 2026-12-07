@@ -1,17 +1,15 @@
-//! The top of a hardware page and the tables under it: the page's name and range tabs, one
-//! big figure over its line with supporting figures beside it, then a table of the page's own
-//! with the apps using the most of it under it. The Battery page and the gallery are laid out the same way.
+//! The top of a hardware page: its name and range tabs, one big figure over its chart with
+//! supporting figures beside it, and the busiest apps under it.
 
-use super::common::{app_list, percent_text, range_tabs, side_stat, table_head};
-use super::past;
+use super::*;
+use crate::ui::widgets::*;
 use crate::app::App;
-use crate::store::{AppMetric, ChartRange, Store};
-use crate::ui::chart::{time_weighted, TimeChart};
-use crate::ui::ctx::Ui;
+use crate::store::{ChartRange, AppMetric, Store};
+use crate::ui::chart::{TimeChart, time_weighted};
+use crate::ui::ctx::{Ui, action, id};
 use crate::ui::geom::Rect;
-use crate::ui::paint::{baseline, cap_height, line_height, Truncate};
+use crate::ui::paint::{Align, baseline, cap_height, line_height, Truncate, self};
 use crate::ui::theme::{palette, metrics, role, size, Color, Typo};
-use crate::ui::widgets::page_header;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -163,6 +161,7 @@ pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &s
 /// A hardware page's headline figure (`heading-48`) and the line under it
 /// (`label-14`).
 const FIGURE: Typo = Typo::HEADING_48;
+
 const CAPTION: Typo = Typo::LABEL_14;
 
 /// Below a hardware page's line: a table of its own, then the apps using the most of it under it.
@@ -202,3 +201,41 @@ pub fn list_under(ui: &mut Ui, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui
     ry + right(ui, x, ry, w) - y
 }
 
+/// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure
+/// (`heading-24`), right-aligned to `x_right`, the figure standing on `baseline` and the name on
+/// its own baseline the two lines' pitch above. Returns its width.
+pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_right: f64, baseline: f64) -> f64 {
+    let w = ui.p.text_width(label, STAT_LABEL).max(ui.p.text_width(value, STAT_VALUE));
+    // As two lines stack: the name's line, a unit's gap, the figure's line.
+    let pitch = line_height(STAT_LABEL) + size::UNIT + paint::baseline(STAT_VALUE) - paint::baseline(STAT_LABEL);
+    let label_baseline = baseline - pitch;
+    let column = Rect::new(x_right - w, label_baseline, w, 0.0);
+    ui.p.text_at_baseline(label, STAT_LABEL, palette::GRAY_9, column, label_baseline, Align::Right, Truncate::Tail);
+    ui.p.text_at_baseline(value, STAT_VALUE, palette::GRAY_10, column, baseline, Align::Right, Truncate::Tail);
+    if let Some(t) = tip {
+        let top = label_baseline - paint::baseline(STAT_LABEL);
+        let bottom = baseline - paint::baseline(STAT_VALUE) + line_height(STAT_VALUE);
+        ui.hit(id(&format!("stat.{label}")), Rect::new(x_right - w, top, w, bottom - top), None);
+        ui.tip(t);
+    }
+    w
+}
+
+/// A supporting figure's name and value: the same pair as an Overview tile's.
+const STAT_LABEL: Typo = Typo::LABEL_14;
+
+const STAT_VALUE: Typo = Typo::HEADING_24;
+
+/// The range choices, as the same Geist switch Settings uses for a choice, ending at `x_right`.
+/// Returns its width.
+pub fn range_tabs(ui: &mut Ui, page: Page, ranges: &[ChartRange], x_right: f64, y: f64, current: ChartRange) -> f64 {
+    let labels: Vec<String> = ranges.iter().map(|r| r.raw().to_string()).collect();
+    let selected = ranges.iter().position(|r| *r == current).unwrap_or(0);
+    let ranges = ranges.to_vec();
+    segments_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + size::SMALL / 2.0, &labels, selected, move |i| {
+        let range = ranges[i];
+        action(move |app: &mut App| {
+            app.store.ranges.insert(page, range);
+        })
+    })
+}

@@ -9,7 +9,7 @@
 //!
 //! The ones that watch input need the Accessibility permission, which a line at the top asks for
 //! while one is on and it is missing.
-use super::form::{card_frame, card_head, cells, change, field, hairline, header as page_header, section, strings, tint_rect, Cell as Switch, Rows, CARD_PAD, CARD_ROW, CARD_TINT_OUT, GUTTER, MAX_W, SUMMARY_H, TINT_RADIUS, TITLE_H};
+use crate::kit::{card_frame, card_head, cells, change, field, hairline, header as page_header, section, strings, tint_rect, SwitchCell as Switch, Rows, CARD_PAD, CARD_ROW, CARD_TINT_OUT, GUTTER, MAX_W, SUMMARY_H, TINT_RADIUS, TITLE_H, status_note, DETAIL_LINE};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -20,10 +20,15 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{line_height, Align, Path};
 use crate::ui::motion;
 use crate::ui::theme::{icon, palette, role, size, text, Color, Typo, Width};
-use crate::ui::widgets::{allow_link, checkbox, raised, segments_at_right, status_note, sunken, write, write_width, DETAIL_LINE};
+use crate::ui::widgets::{allow_link, checkbox, raised, segments_at_right, sunken, write, write_width};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page::new(PageId::Tweaks, "Tweaks", "slider.horizontal.3", Group::Tools, render);
 
 /// The keys' columns, `GUTTER` apart across and down.
 const KEY_COLS: usize = 3;
@@ -97,7 +102,7 @@ fn header(ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
     let switches: Vec<Toggle> = order.iter().copied().filter(|t| t.is_switch()).collect();
     let on = switches.iter().filter(|t| t.state() == Some(true)).count();
     let summary = format!("{on} of {} switch{} on", switches.len(), if switches.len() == 1 { "" } else { "es" });
-    page_header(ui, "Tweaks", &summary, x, y, w, KEY + size::GAP_HALF);
+    page_header(ui, PAGE.title, &summary, x, y, w, KEY + size::GAP_HALF);
 
     let editing = EDITING.with(Cell::get);
     let r = Rect::new(x + w - KEY, y + (TITLE_H - KEY) / 2.0, KEY, KEY);

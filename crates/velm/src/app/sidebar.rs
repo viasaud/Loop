@@ -4,8 +4,8 @@
 //! on show, and glides to a page clicked, stretching on its way: its leading edge leaves first and
 //! the trailing edge follows.
 
-use super::text::flow_network;
 use crate::app::App;
+use crate::pages::page::Group;
 use crate::store::{page_symbol, page_title};
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
@@ -14,7 +14,6 @@ use crate::ui::paint::Align;
 use crate::ui::theme::{depth, icon, palette, role, severity_color, size, text};
 use crate::ui::widgets::{icon_only_button, raised, state_mark, write, write_width};
 use std::cell::Cell;
-use velm_core::format as fmt;
 use velm_core::insights::Severity;
 use velm_core::link::PageId as Page;
 
@@ -50,43 +49,16 @@ struct Item {
     value: String,
 }
 
-fn item(page: Page, value: String) -> Item {
-    Item { head: None, page, value }
-}
-
-fn headed(head: &'static str, page: Page, value: String) -> Item {
-    Item { head: Some(head), ..item(page, value) }
-}
-
-/// Every page this Mac has, in groups, each with its figure now.
+/// Every page this Mac has, in groups, each with its figure now. Settings stands apart, at the foot.
 fn items(app: &App) -> Vec<Item> {
     let store = &app.store;
-    let s = &store.snapshot;
-    let mut items = vec![
-        headed("MONITOR", Page::Overview, String::new()),
-        item(Page::Apps, String::new()),
-        headed("HARDWARE", Page::Cpu, fmt::percent(s.cpu.total())),
-        item(Page::Memory, fmt::percent(s.memory.used_fraction())),
-    ];
-    if s.gpu.available {
-        items.push(item(Page::Gpu, fmt::percent(s.gpu.utilization)));
+    let mut items: Vec<Item> = Vec::new();
+    let mut group = None;
+    for p in crate::pages::ALL.iter().filter(|p| p.group != Group::Foot && (p.available)(store)) {
+        let head = (group != Some(p.group)).then(|| p.group.heading());
+        group = Some(p.group);
+        items.push(Item { head, page: p.id, value: (p.figure)(store) });
     }
-    items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} free", fmt::storage(b.available))).unwrap_or_default()));
-    items.push(item(Page::Network, flow_network(&s.network).0));
-    if s.battery.present {
-        items.push(item(Page::Battery, format!("{}%", s.battery.percent)));
-    } else if let Some(p) = s.battery.system_power {
-        items.push(item(Page::Battery, fmt::power(p)));
-    }
-    let hottest = s.sensors.hottest().map(|h| fmt::temperature(h.celsius, store.settings.fahrenheit));
-    items.extend([
-        item(Page::Sensors, hottest.unwrap_or_default()),
-        item(Page::Specs, String::new()),
-        headed("TOOLS", Page::Developer, String::new()),
-        item(Page::Background, store.background_items.get().map_or(String::new(), |i| i.len().to_string())),
-        item(Page::Mole, super::mole::freeable_text(&store.mole)),
-        item(Page::Tweaks, String::new()),
-    ]);
     items
 }
 
@@ -121,7 +93,9 @@ pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     // Settings just over the card, and kept clear of the pages when the window is short.
     let card = Rect::new(INSET, bounds.max_y() - INSET - CARD_H, w, CARD_H);
     let sy = (card.y - INSET - ROW).max(y + INSET);
-    rows.push((Rect::new(x, sy, w, ROW), Page::Settings, String::new()));
+    for p in crate::pages::ALL.iter().filter(|p| p.group == Group::Foot) {
+        rows.push((Rect::new(x, sy, w, ROW), p.id, (p.figure)(&app.store)));
+    }
 
     if let Some((r, ..)) = rows.iter().find(|(_, p, _)| *p == current) {
         highlight(ui, *r);

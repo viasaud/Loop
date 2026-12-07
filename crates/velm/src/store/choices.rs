@@ -1,43 +1,22 @@
-//! What the pages let a person choose and point at: chart ranges, the Apps page's metric and
-//! sections, what is selected there, and one-off requests to it. Kept by the store, which holds
-//! no other view state.
+//! What the pages let a person choose: chart ranges and the metric apps are ranked by.
 
 use velm_core::link::PageId as Page;
-use velm_core::models::{AppGroup, Pid};
+use velm_core::models::AppGroup;
 
-/// A page's name, and its symbol in the sidebar and the View menu.
-fn page_info(p: Page) -> (&'static str, &'static str) {
-    match p {
-        Page::Overview => ("Overview", "square.grid.2x2"),
-        Page::Apps => ("Apps", "square.stack.3d.up"),
-        Page::Cpu => ("CPU", "cpu"),
-        Page::Memory => ("Memory", "memorychip"),
-        Page::Gpu => ("GPU", "cube"),
-        Page::Disk => ("Disk", "internaldrive"),
-        Page::Network => ("Network", "arrow.up.arrow.down"),
-        Page::Battery => ("Power", "powerplug"),
-        Page::Sensors => ("Sensors", "thermometer.medium"),
-        Page::Specs => ("Specs", "display"),
-        Page::Developer => ("Code", "terminal"),
-        Page::Background => ("Login Items", "rectangle.portrait.and.arrow.forward"),
-        Page::Mole => ("Clean Up", "velm.clean"),
-        Page::Tweaks => ("Tweaks", "slider.horizontal.3"),
-        Page::Settings => ("Settings", "gearshape"),
-    }
-}
-
+/// A page's name, in the sidebar, the View menu and its own head (`pages::Page`).
 pub fn page_title(p: Page) -> &'static str {
-    page_info(p).0
+    crate::pages::page(p).title
 }
 
+/// A page's symbol, in the sidebar and the View menu.
 pub fn page_symbol(p: Page) -> &'static str {
-    page_info(p).1
+    crate::pages::page(p).symbol
 }
 
 /// The pages that show per-app traffic, which is measured only while one is open (and a little
 /// after).
 pub(super) fn shows_app_traffic(p: Page) -> bool {
-    matches!(p, Page::Network | Page::Apps)
+    crate::pages::page(p).reads.app_traffic
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -159,31 +138,6 @@ impl AppMetric {
             AppMetric::Network => fmt::net_rate(app.net_rate()),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum AppSection {
-    Apps,
-    Background,
-    System,
-}
-
-/// One-off requests to the Apps page, made from anywhere (a link, a menu, another page's row).
-/// Each is carried out once, on the page's next pass, then cleared.
-#[derive(Default, Debug)]
-pub struct AppsRequests {
-    /// Show the selected row: clear the search and open its section. Leads on to `scroll`.
-    pub reveal: bool,
-    /// Put the keyboard in the search field once it is placed.
-    pub focus_search: bool,
-    /// Scroll the open row into view once the page is laid out.
-    pub scroll: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Selection {
-    App(String),
-    Process(Pid),
 }
 
 /// One app at one reading: what its open row in Apps charts.

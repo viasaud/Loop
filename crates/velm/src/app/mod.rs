@@ -15,6 +15,7 @@ mod dispatch;
 mod menus;
 mod native;
 mod overlay;
+pub mod sidebar;
 mod snapshot;
 
 pub use delegate::run;
@@ -51,7 +52,7 @@ pub const SIDEBAR_WIDTH: f64 = 208.0;
 /// The window's one width: the sidebar and a page of one column. Every page is laid out to fit it.
 pub const WINDOW_W: f64 = 920.0;
 /// The window's one height: taller than the sidebar's every page, its Settings row and its
-/// footer (680 points), so none of them overlap (`pages::sidebar`).
+/// footer (680 points), so none of them overlap (`sidebar`).
 pub const WINDOW_H: f64 = 780.0;
 
 /// What the pointer is doing over one surface, and where its hit regions are.
@@ -285,7 +286,7 @@ impl App {
                 crate::ui::guides::begin();
             }
             let h = match surface {
-                Surface::Sidebar => pages::sidebar::render(self, &mut ui, bounds),
+                Surface::Sidebar => sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
                 Surface::Overlay => overlay::render(self, &mut ui, bounds),
             };
@@ -348,8 +349,8 @@ impl App {
             w.place_band();
         }
         pages::place_native(self);
-        if self.store.apps_requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
-            self.store.apps_requests.scroll = false;
+        if self.store.apps.requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
+            self.store.apps.requests.scroll = false;
             let visible = scroll.contentView().bounds();
             let top = visible.origin.y;
             let bottom = top + visible.size.height;
@@ -464,9 +465,9 @@ impl App {
         }
         if let Some(first) = self.page_state.apps.order.first().cloned() {
             if pages::apps::open_app(self).is_none() {
-                self.store.selection = Some(crate::store::Selection::App(first));
+                self.store.apps.selection = Some(crate::pages::apps::Selection::App(first));
             }
-            self.store.apps_requests.scroll = true;
+            self.store.apps.requests.scroll = true;
         }
         if let Some(w) = &self.window {
             w.window.makeFirstResponder(Some(&*w.page));

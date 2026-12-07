@@ -10,10 +10,7 @@
 //! drive holding their file, and is counted there. What the drive is (its model, connection,
 //! format) is on the Specs page.
 
-use super::common::{kind_table, percent_text, tables_below, Fact, Figure, Kind};
-use super::hardware::{breakdown, flow_at, flow_chart, flow_color, held_peak, Space};
-use super::lead::{top_apps_under, lead, Stat};
-use super::text::{self, count, count128, flow_parts, flow_total, per_second};
+use crate::kit::{kind_table, percent_text, tables_below, Fact, MeterFigure, Kind, breakdown, flow_at, flow_chart, flow_color, held_peak, Space, top_apps_under, lead, Stat, words, count, count128, flow_parts, flow_total, per_second};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::load_color;
@@ -22,13 +19,22 @@ use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{metrics, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
-use velm_core::link::PageId as Page;
 use velm_core::models::{BlockDevice, DeviceKind, DiskSnapshot, IoRates, StartupLayout, VolumeInfo};
+use crate::pages::page::{Group, Page, Reads};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    figure: |st| st.snapshot.disk.boot().map(|b| format!("{} free", velm_core::format::storage(b.available))).unwrap_or_default(),
+    reads: Reads { drive_health: true, ..Reads::NONE },
+    explains: |alert| alert == "disk.low",
+    ..Page::new(PageId::Disk, "Disk", "internaldrive", Group::Hardware, render)
+};
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
-    let range = st.chart_range(Page::Disk);
+    let range = st.chart_range(PageId::Disk);
     let d = &st.snapshot.disk;
     let now = st.snapshot.date;
     let reads = st.series_steps(MetricKey::DiskRead, range, 360);
@@ -57,7 +63,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             (flow_total(d.read_rate, d.write_rate), flow_color(HEALTHY_HUE, d.read_rate, d.write_rate), format!("Read {r} · write {w}"))
         }
     };
-    let (lead_h, moment) = lead(ui, st, Page::Disk, chart, &stats, read, x, y, w);
+    let (lead_h, moment) = lead(ui, st, PageId::Disk, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     cy += top_apps_under(app, ui, AppMetric::Disk, "Disk", range, moment, x, cy, w, |ui, x, y, w| storage(ui, d, x, y, w));
 
@@ -76,7 +82,7 @@ fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
     if let Some(h) = health {
         let warnings = h.warnings();
         if !warnings.is_empty() {
-            f.push(Fact::new("Warning", text::capitalized(&warnings.join(", ")), "The critical warning in the drive's health log"));
+            f.push(Fact::new("Warning", words::capitalized(&warnings.join(", ")), "The critical warning in the drive's health log"));
         }
         if let Some(t) = h.temperature {
             f.push(Fact::new("Temperature", fmt::temperature(t, fahrenheit), format!("Reported by the SSD as {:.0} K in its health log, updated every 30 seconds", t + 273.15)));
@@ -91,8 +97,8 @@ fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
             "The drive's own estimate of how much of its rated endurance is used",
         ));
         f.push(Fact::new("Spare", format!("{}%", h.available_spare), format!("Spare blocks the drive has left; it warns when that falls below {}%", h.spare_threshold)));
-        f.push(Fact::new("Written", text::big(h.bytes_written), "Everything written to the drive over its life"));
-        f.push(Fact::new("Read", text::big(h.bytes_read), "Everything read from the drive over its life"));
+        f.push(Fact::new("Written", words::big(h.bytes_written), "Everything written to the drive over its life"));
+        f.push(Fact::new("Read", words::big(h.bytes_read), "Everything read from the drive over its life"));
         f.push(Fact::new("Powered on", format!("{} h", count128(h.power_on_hours)), "Hours the drive has been powered over its life"));
         f.push(Fact::new("Power cycles", count128(h.power_cycles), "How many times the drive has been powered on over its life"));
         f.push(Fact::new("Unsafe shutdowns", count128(h.unsafe_shutdowns), "Times the drive lost power without being told to shut down first"));
@@ -116,10 +122,10 @@ fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
                 format!(
                     "Failed requests since the Mac started at {}: {} and {}. Retried: {} and {}",
                     fmt::when(d.booted, now),
-                    text::counted(c.read_errors, "read"),
-                    text::counted(c.write_errors, "write"),
-                    text::counted(c.read_retries, "read"),
-                    text::counted(c.write_retries, "write")
+                    words::counted(c.read_errors, "read"),
+                    words::counted(c.write_errors, "write"),
+                    words::counted(c.read_retries, "read"),
+                    words::counted(c.write_retries, "write")
                 ),
             ));
         }
@@ -171,7 +177,7 @@ fn drives(d: &DiskSnapshot) -> Vec<Fact> {
 fn device(dev: &BlockDevice) -> Fact {
     let name = if dev.name.is_empty() { dev.bsd.clone() } else { dev.name.clone() };
     let value = match dev.rates {
-        Some(r) if !text::flow_idle(r.read_bytes, r.write_bytes) => flow_total(r.read_bytes, r.write_bytes),
+        Some(r) if !words::flow_idle(r.read_bytes, r.write_bytes) => flow_total(r.read_bytes, r.write_bytes),
         Some(_) => "Idle".to_string(),
         None => "—".to_string(),
     };
@@ -265,7 +271,7 @@ fn other_volumes(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) -
 fn other_volume(v: &VolumeInfo) -> Kind {
     let used = v.used_fraction();
     let color = load_color(HEALTHY_HUE.main, used);
-    let f = Figure { text: percent_text(used * 100.0), fraction: used, active: true, color };
+    let f = MeterFigure { text: percent_text(used * 100.0), fraction: used, active: true, color };
     let mut traits = vec![if v.internal { "Internal" } else { "External" }];
     if v.ejectable {
         traits.push("ejectable");
@@ -310,6 +316,7 @@ fn latency_tip(r: Option<IoRates>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::sum_series;
     use velm_core::models::IoCounters;
     use velm_core::nvme::DriveHealth;
 
@@ -483,7 +490,6 @@ mod tests {
 
     #[test]
     fn the_peak_is_the_tallest_step_the_line_draws() {
-        use crate::pages::hardware::sum_series;
         use velm_core::history::TimedValue;
         let at = |date, value| TimedValue { date, value };
         let reads = [at(100.0, 1_000.0), at(101.0, 5_000.0), at(102.0, 2_000.0)];

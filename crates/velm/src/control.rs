@@ -1,12 +1,14 @@
-//! Quitting, force quitting, suspending and resuming what Apps lists: a whole app (every process
+//! Quitting, force quitting, suspending and resuming what the pages list: a whole app (every process
 //! it is made of) or one process. Quitting acts at once; the rest say in full what they will do
 //! and wait for a yes. A quit that hasn't worked after a few seconds offers Force Quit instead.
 //! What isn't the person's goes behind macOS's own administrator prompt, never one of Velm's.
 
+use crate::kit::{and_list};
 use crate::app::{act as act_now, ask, dispatch_after, post, App, Pending};
-use crate::pages::text::and_list;
 use crate::store::Store;
 use crate::ui::ctx::{action, Action};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use velm_core::inspector::ProcessAction;
@@ -58,8 +60,19 @@ impl Act {
 /// How long a quit gets before the button offers Force Quit.
 const GRACE: Duration = Duration::from_secs(3);
 
+thread_local! {
+    /// What Quit was pressed on, by app id or process number.
+    static ASKED: RefCell<HashMap<String, Asked>> = RefCell::new(HashMap::new());
+}
+
+/// Whether Quit was pressed on `key` (an app id or a process number) and has had its time, so
+/// its button offers Force Quit.
+pub fn quit_overdue(key: &str) -> bool {
+    ASKED.with(|a| a.borrow().get(key).is_some_and(Asked::overdue))
+}
+
 /// What was asked to quit, and when.
-pub struct Asked {
+struct Asked {
     at: Instant,
     who: Vec<ProcessSample>,
 }
@@ -67,7 +80,7 @@ pub struct Asked {
 impl Asked {
     /// Quit has had its time and something it asked is still running: the same processes, by
     /// start time, as a reused number is not one of them.
-    pub fn overdue(&self) -> bool {
+    fn overdue(&self) -> bool {
         self.at.elapsed() >= GRACE && self.who.iter().any(still_running)
     }
 }
@@ -139,7 +152,7 @@ impl Target {
 /// Quits it at once, or force quits it after asking: behind macOS's password prompt when it isn't
 /// the person's. A quit is remembered, and a few seconds on the page offers Force Quit if it
 /// hasn't worked.
-pub fn quit(app: &mut App, target: &Target, force: bool) {
+pub fn quit(target: &Target, force: bool) {
     let About { name, is_system, restricted, .. } = target.about();
     let act = Act::quit(force);
     let request = if restricted { admin_quit(act, name, is_system, target.members()) } else { target.request(act) };
@@ -148,9 +161,11 @@ pub fn quit(app: &mut App, target: &Target, force: bool) {
         return;
     }
     act_now(request);
-    let asked = &mut app.page_state.apps.asked;
-    asked.retain(|_, a| a.who.iter().any(still_running));
-    asked.insert(target.key(), Asked { at: Instant::now(), who: target.members().to_vec() });
+    ASKED.with(|asked| {
+        let mut asked = asked.borrow_mut();
+        asked.retain(|_, a| a.who.iter().any(still_running));
+        asked.insert(target.key(), Asked { at: Instant::now(), who: target.members().to_vec() });
+    });
     dispatch_after(GRACE.as_secs_f64(), || post(App::refresh));
 }
 
@@ -162,8 +177,8 @@ pub fn menu(target: Target, with_quit: bool) {
     let target = Rc::new(target);
     let entry = |act: Act| -> (String, Option<Action>) {
         let t = target.clone();
-        let run = action(move |app: &mut App| match act {
-            Act::Quit | Act::ForceQuit => quit(app, &t, act == Act::ForceQuit),
+        let run = action(move |_: &mut App| match act {
+            Act::Quit | Act::ForceQuit => quit(&t, act == Act::ForceQuit),
             _ => ask(t.request(act)),
         });
         (target.label(act), Some(run))
@@ -183,7 +198,7 @@ pub fn menu(target: Target, with_quit: bool) {
         Target::Process(p) => (Some(p.path.clone()), "Copy PID", p.pid.to_string()),
     };
     if let Some(path) = path {
-        entries.push(super::super::common::reveal_entry("Show in Finder", &path));
+        entries.push(crate::kit::reveal_entry("Show in Finder", &path));
     }
     entries.push((copy.into(), Some(action(move |_: &mut App| crate::app::copy_to_clipboard(&value)))));
     crate::app::popup_menu(entries);

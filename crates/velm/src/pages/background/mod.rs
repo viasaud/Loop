@@ -3,8 +3,11 @@
 //! there is something to take away, a way to remove it. The rest (where it lives, when it last
 //! ran, what it cost over the last 7 days) waits in the row's tooltip.
 
-use super::common::{cpu_capacity, percent_text, reveal_entry, table, table_row, usage_cells, Cell, Lead, Row as Line, USAGE_MEMORY_W, USAGE_W};
-use super::text::{and_list, plural};
+mod model;
+
+pub use model::BackgroundModel;
+
+use crate::kit::{cpu_capacity, percent_text, reveal_entry, table, table_row, usage_cells, Column, Lead, TableRow as Line, USAGE_MEMORY_W, USAGE_W, and_list, plural, page_title, verdict};
 use crate::app::{ask, App, Pending};
 use crate::shell;
 use crate::store::ChartRange;
@@ -13,13 +16,22 @@ use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
 use crate::ui::theme::{palette, metrics, role, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
-use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
+use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, toggle_at_right, TOGGLE_W};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use velm_core::apphistory::AppUsage;
 use velm_core::background::{self as bg, BackgroundItem, ItemKind, ItemState};
 use velm_core::format as fmt;
 use velm_core::models::{ProcessSample, ProcessSnapshot};
+use crate::pages::page::{Group, Page};
+use velm_core::link::PageId;
+
+/// The page, as the sidebar, the View menu, the store and the sampler see it.
+pub const PAGE: Page = Page {
+    opened: |app| app.store.background.refresh(false),
+    figure: |st| st.background.items.get().map_or(String::new(), |i| i.len().to_string()),
+    ..Page::new(PageId::Background, "Login Items", "rectangle.portrait.and.arrow.forward", Group::Tools, render)
+};
 
 pub fn open_settings() {
     crate::app::open_url("x-apple.systempreferences:com.apple.LoginItems-Settings.extension");
@@ -238,25 +250,25 @@ impl Row {
 }
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    app.store.refresh_background_items(false);
+    app.store.background.refresh(false);
     let app = &*app;
     let st = &app.store;
 
-    let mut cy = y + page_title(ui, "Login Items", x, y, w);
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
 
-    let Some(items) = st.background_items.get() else {
+    let Some(items) = st.background.items.get() else {
         cy += verdict(ui, "Reading login and background items", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
         return cy - y;
     };
     let usage: HashMap<String, AppUsage> = st.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
     let running = Running::new(&st.snapshot.processes, items);
-    let mut rows: Vec<Row> = items.iter().map(|i| Row::new(i.clone(), &running, &usage, &st.background_busy)).collect();
+    let mut rows: Vec<Row> = items.iter().map(|i| Row::new(i.clone(), &running, &usage, &st.background.busy)).collect();
     rows.sort_by(|a, b| a.order().cmp(&b.order()).then(a.title.to_lowercase().cmp(&b.title.to_lowercase())));
     let (login, other): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|r| r.item.kind == ItemKind::LoginItem);
 
     let cap = cpu_capacity(&st.snapshot);
     cy += summary(ui, &rows, login.len(), other.len(), cap, x, cy, w);
-    if !st.background_complete {
+    if !st.background.complete {
         cy += 18.0;
         cy += access_line(ui, x + 22.0, cy);
     }
@@ -374,7 +386,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        vec![Cell::Text(state.into(), palette::GRAY_9, USAGE_W)]
+        vec![Column::Text(state.into(), palette::GRAY_9, USAGE_W)]
     };
     let remove = icon_slot(x, w, mid, 0);
     let switch_right = switch_right(x, w);
@@ -521,9 +533,9 @@ fn finish(id: String, failure: Option<String>) {
     let complete = bg::can_read_store();
     crate::app::post_send(move |app| {
         // Replaces the list outright: a read that began before the change would undo it.
-        app.store.background_items.replace(items);
-        app.store.background_complete = complete;
-        app.store.background_busy.remove(&id);
+        app.store.background.items.replace(items);
+        app.store.background.complete = complete;
+        app.store.background.busy.remove(&id);
         app.refresh();
     });
     if let Some(f) = failure {
@@ -533,14 +545,14 @@ fn finish(id: String, failure: Option<String>) {
 
 /// Shows an item as changing until macOS's list has been read again.
 fn mark_busy(app: &mut App, id: &str, change: Change) {
-    app.store.background_busy.insert(id.to_string(), change);
+    app.store.background.busy.insert(id.to_string(), change);
 }
 
 /// Turns an item off or on. A launchd job is switched with `launchctl` (a daemon's behind
 /// macOS's password prompt); a login item is taken out of the list or put back through System
 /// Events, which macOS asks permission for the first time.
 fn set_on(app: &mut App, item: &BackgroundItem, title: &str, on: bool) {
-    if app.store.background_busy.contains_key(&item.id) {
+    if app.store.background.busy.contains_key(&item.id) {
         return;
     }
     mark_busy(app, &item.id, Change::turning(on));
