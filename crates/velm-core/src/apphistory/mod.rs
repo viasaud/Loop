@@ -54,12 +54,10 @@ pub struct AppUsage {
 }
 
 impl AppUsage {
-    #[must_use]
     pub fn new(id: &str, name: &str) -> AppUsage {
         AppUsage { id: id.into(), name: name.into(), ..Default::default() }
     }
     /// Its memory, averaged over the minutes it was recorded in.
-    #[must_use]
     pub fn average_memory(&self) -> f64 {
         if self.minutes > 0 { self.memory_sum / self.minutes as f64 } else { 0.0 }
     }
@@ -152,7 +150,6 @@ pub struct AppHistoryStore {
     _lock: Option<sys::FileLock>,
 }
 
-#[must_use]
 pub fn default_directory() -> Option<PathBuf> {
     crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
 }
@@ -169,7 +166,6 @@ fn is_active(app: &AppGroup) -> bool {
 
 /// The apps worth keeping from one minute: the busiest few by processor, then by memory,
 /// power and disk, up to `SLOTS`, busiest first.
-#[must_use]
 pub fn select(minutes: &[AppMinute]) -> Vec<AppMinute> {
     let mut chosen: Vec<AppMinute> = Vec::new();
     let take = |list: &[&AppMinute], count: usize, chosen: &mut Vec<AppMinute>| {
@@ -408,7 +404,6 @@ impl Inner {
 }
 
 impl AppHistoryStore {
-    #[must_use]
     pub fn new(directory: Option<PathBuf>, retention_days: i64, read_only: bool) -> AppHistoryStore {
         let records_path = directory.as_ref().map(|d| d.join("apps.velm"));
         let names_path = directory.as_ref().map(|d| d.join("apps-names.txt"));

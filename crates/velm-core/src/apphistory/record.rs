@@ -52,14 +52,12 @@ pub(super) fn for_each_entry(raw: &[u8], start: usize, body: &mut dyn FnMut(u32,
     }
 }
 
-#[must_use]
 pub fn entries(record: &[u8]) -> Vec<(u32, Values)> {
     let mut v = Vec::new();
     for_each_entry(record, 0, &mut |i, x| v.push((i, x)));
     v
 }
 
-#[must_use]
 pub fn encode(timestamp: f64, entries: &[(u32, AppMinute)]) -> Vec<u8> {
     let mut d = Vec::with_capacity(RECORD_SIZE);
     d.extend_from_slice(&timestamp.to_bits().to_le_bytes());
@@ -102,7 +100,6 @@ pub(super) fn offset(index: usize) -> usize {
     HEADER_SIZE + index * RECORD_SIZE
 }
 
-#[must_use]
 pub fn header() -> Vec<u8> {
     let mut d = MAGIC.to_vec();
     d.extend_from_slice(&(SLOTS as u32).to_le_bytes());

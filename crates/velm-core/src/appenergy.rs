@@ -330,13 +330,11 @@ impl Inner {
 impl AppEnergyStore {
     /// The store in `directory` (`apps-energy.txt`), or in memory alone when it has none. A copy
     /// that is `read_only`, or can't take the lock, never writes.
-    #[must_use]
     pub fn new(directory: Option<PathBuf>, read_only: bool) -> AppEnergyStore {
         Self::new_at(directory, read_only, sys::now())
     }
 
     /// As `new`, taking `now` as the time to prune old chunks against.
-    #[must_use]
     pub fn new_at(directory: Option<PathBuf>, read_only: bool, now: Date) -> AppEnergyStore {
         let path = directory.map(|d| d.join("apps-energy.txt"));
         let lock = path.as_ref().filter(|_| !read_only).and_then(|p| sys::FileLock::take(p));

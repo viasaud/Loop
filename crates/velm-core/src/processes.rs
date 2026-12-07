@@ -72,7 +72,6 @@ pub struct KinfoProc {
 /// Every process, or None if the kernel would not say. Processes that appear between the two
 /// calls can overflow the buffer (a build forking by the hundred), so it is tried again with
 /// more room rather than reported as a Mac with nothing running.
-#[must_use]
 pub fn list_all() -> Option<Vec<KinfoProc>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
     let buf = sysctl::mib_bytes(&mut mib, 64 * KINFO_PROC_SIZE)?;
@@ -127,7 +126,6 @@ pub struct Rusage {
     pub energy_nj: u64,
 }
 
-#[must_use]
 pub fn rusage(pid: Pid) -> Option<Rusage> {
     let mut b = [0u8; RUSAGE_V6_SIZE];
     if unsafe { proc_pid_rusage(pid, 6, b.as_mut_ptr().cast()) } != 0 {
@@ -143,13 +141,11 @@ pub fn rusage(pid: Pid) -> Option<Rusage> {
     })
 }
 
-#[must_use]
 pub fn responsible(pid: Pid) -> Pid {
     let r = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
     if r > 0 { r } else { pid }
 }
 
-#[must_use]
 pub fn working_directory(pid: Pid) -> Option<String> {
     let mut b = vec![0u8; 2352];
     let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr().cast(), c_int::try_from(b.len()).ok()?) };
@@ -184,14 +180,13 @@ pub struct ListeningSocket {
 }
 
 /// TCP sockets this process is listening on.
-#[must_use]
 pub fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
     const SIZE: usize = 792;
     let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
     let mut fds = vec![0u8; usize::try_from(size).unwrap_or(0) + 64];
     let used = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), c_int::try_from(fds.len()).unwrap_or(0)) };
     let mut result = Vec::new();
-    for fd in fds.chunks_exact(8).take(usize::try_from(used).unwrap_or(0) / 8).filter(|f| u32_at(f, 4) == PROX_FDTYPE_SOCKET) {
+    for fd in fds.as_chunks::<8>().0.iter().take(usize::try_from(used).unwrap_or(0) / 8).filter(|f| u32_at(*f, 4) == PROX_FDTYPE_SOCKET) {
         let mut b = [0u8; SIZE];
         let n = unsafe { proc_pidfdinfo(pid, i32_at(fd, 0), PROC_PIDFDSOCKETINFO, b.as_mut_ptr().cast(), 792) };
         let port = u16::from_be_bytes([b[268], b[269]]);
@@ -222,7 +217,6 @@ pub fn address_v6(bytes: &[u8]) -> String {
 
 /// True for an address only this Mac can reach: anything in 127.0.0.0/8. The address is in
 /// network byte order, as the kernel stores it, so its first byte is the low one here.
-#[must_use]
 pub fn is_loopback_v4(address: u32) -> bool {
     address & 0xff == 127
 }
@@ -239,12 +233,10 @@ pub fn user_name(uid: Uid) -> String {
 }
 
 /// The outermost `.app` bundle that contains an executable, if any.
-#[must_use]
 pub fn bundle_path(executable: &str) -> Option<String> {
     executable.split_once(".app/").map(|(head, _)| format!("{head}.app"))
 }
 
-#[must_use]
 pub fn last_component(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -261,7 +253,6 @@ fn deleting_last_component(path: &str) -> &str {
     }
 }
 
-#[must_use]
 pub fn deleting_extension(name: &str) -> &str {
     name.rsplit_once('.').filter(|(head, _)| !head.is_empty()).map_or(name, |(head, _)| head)
 }
@@ -297,7 +288,6 @@ pub fn display_name(path: &str) -> String {
     base.to_string()
 }
 
-#[must_use]
 pub fn is_system_path(path: &str) -> bool {
     // Apple's own apps live under /System too, but they are apps a person launches.
     let under = |dirs: &[&str]| dirs.iter().any(|d| path.starts_with(d));
@@ -323,7 +313,6 @@ struct Static {
 
 /// A counter's change a second over `seconds`; 0 when it went back, which a process's own
 /// counts never do unless they are not its own.
-#[must_use]
 pub fn counter_rate(now: u64, then: u64, seconds: f64) -> f64 {
     match now.checked_sub(then) {
         Some(change) if seconds > 0.0 => change as f64 / seconds,
@@ -552,7 +541,6 @@ fn run_ps() -> Vec<(Pid, f64, u64)> {
     text.lines().filter_map(parse_ps).collect()
 }
 
-#[must_use]
 pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
     let mut f = line.split_whitespace();
     let (pid, time, rss) = (f.next()?, f.next()?, f.next()?);
@@ -560,7 +548,6 @@ pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
 }
 
 /// Parses `ps` cumulative CPU time: `MM:SS.ss`, `HH:MM:SS.ss` or `D-HH:MM:SS.ss`.
-#[must_use]
 pub fn parse_cpu_time(text: &str) -> Option<f64> {
     let (days, rest) = match text.split_once('-') {
         Some((days, rest)) => (days.parse::<f64>().ok()?, rest),
@@ -571,7 +558,6 @@ pub fn parse_cpu_time(text: &str) -> Option<f64> {
 }
 
 /// Rolls helper processes up into the app that is responsible for them.
-#[must_use]
 pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
     let by_pid: FastMap<Pid, &ProcessSample> = processes.iter().map(|p| (p.pid, p)).collect();
     let mut slot_by_key: FastMap<String, usize> = fasthash::map_with_capacity(processes.len() / 2);

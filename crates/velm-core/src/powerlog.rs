@@ -49,7 +49,6 @@ pub fn shared() -> &'static PowerLogStore {
 }
 
 impl PowerLogStore {
-    #[must_use]
     pub fn new(cache: Option<PathBuf>) -> PowerLogStore {
         PowerLogStore { state: Mutex::new(State { entries: HashMap::new(), loaded_cache: false }), cache }
     }
@@ -128,13 +127,11 @@ impl PowerLogStore {
     }
 }
 
-#[must_use]
 pub fn day_name(date: Date) -> String {
     crate::time::format(date, "%Y.%m.%d")
 }
 
 /// The sleeps and wakes in one store file. None when it isn't one.
-#[must_use]
 pub fn parse(data: &[u8], carried: Option<WakeRequest>, size: i64, modified: f64) -> Option<Entry> {
     let mut parser = Parser::new(DISTANT_PAST);
     parser.next_request = carried;

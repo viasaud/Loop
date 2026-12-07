@@ -200,7 +200,6 @@ fn decoding_ignores_a_truncated_tail() {
     assert_eq!(MinuteRecord::decode(&data, MinuteRecord::FIELD_COUNT), vec![record]);
 }
 
-#[must_use]
 pub fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("velm-test-{}-{}", sys::new_uuid(), name))
 }
@@ -573,7 +572,6 @@ fn bundle_and_system_paths() {
 
 // MARK: - Grouping and insights
 
-#[must_use]
 pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, cpu: f64, memory: u64) -> ProcessSample {
     let mut p = ProcessSample::blank(pid, name, path);
     p.responsible_pid = responsible.unwrap_or(pid);

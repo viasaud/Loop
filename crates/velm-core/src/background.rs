@@ -23,7 +23,6 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
-    #[must_use]
     pub fn raw(self) -> &'static str {
         match self {
             ItemKind::LoginItem => "loginItem",
@@ -48,7 +47,6 @@ pub enum ItemState {
 }
 
 impl ItemState {
-    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             ItemState::On => "On",
@@ -96,7 +94,6 @@ pub struct BackgroundItem {
 }
 
 impl BackgroundItem {
-    #[must_use]
     pub fn new(id: &str, name: &str, kind: ItemKind, state: ItemState) -> BackgroundItem {
         BackgroundItem {
             id: id.into(),
@@ -118,7 +115,6 @@ impl BackgroundItem {
     }
 
     /// Its name as a person would say it: "`SetIcon`", not "com.Replacicon.Replacicon.SetIcon".
-    #[must_use]
     pub fn display_name(&self) -> String {
         let parts: Vec<&str> = self.name.split('.').filter(|p| !p.is_empty()).collect();
         if parts.len() >= 3 && ["com", "org", "net", "io", "app", "dev", "de", "co"].contains(&parts[0].to_lowercase().as_str()) {
@@ -128,20 +124,17 @@ impl BackgroundItem {
     }
 
     /// Where its running processes would come from: the program, or the app.
-    #[must_use]
     pub fn process_path(&self) -> Option<String> {
         self.executable_path.clone().or_else(|| if self.kind == ItemKind::LoginItem { self.url.clone() } else { None })
     }
 
     /// The id its processes are grouped under in Apps, and saved under in history.
-    #[must_use]
     pub fn app_id(&self) -> Option<String> {
         let path = self.process_path()?;
         Some(proc_kit::bundle_path(&format!("{path}/")).unwrap_or(path))
     }
 
     /// True when it is made by Apple.
-    #[must_use]
     pub fn is_apple(&self) -> bool {
         self.team_id.is_none()
             && (self.bundle_id.as_deref().is_some_and(|b| b.starts_with("com.apple."))
@@ -160,7 +153,6 @@ fn launch_folders() -> [(String, ItemKind); 3] {
 
 /// Where macOS keeps its list, and the folders launch items are dropped in. Any change to what
 /// runs in the background changes one of these.
-#[must_use]
 pub fn watched() -> Vec<String> {
     std::iter::once(BTM_STORES.to_string()).chain(launch_folders().into_iter().map(|(f, _)| f)).collect()
 }
@@ -171,7 +163,6 @@ pub fn watched() -> Vec<String> {
 const BTM_STORES: &str = "/private/var/db/com.apple.backgroundtaskmanagement";
 
 /// Whether Velm may read macOS's own list: without Full Disk Access, macOS refuses.
-#[must_use]
 pub fn can_read_store() -> bool {
     std::fs::read_dir(BTM_STORES).is_ok()
 }
@@ -226,7 +217,6 @@ fn load_cache() -> Option<Cache> {
 static LAST: std::sync::Mutex<Option<(String, Vec<BackgroundItem>)>> = std::sync::Mutex::new(None);
 
 /// What was found last time, at once, however old: for showing while checking.
-#[must_use]
 pub fn cached() -> Option<Vec<BackgroundItem>> {
     load_cache().map(|c| c.items)
 }
@@ -445,7 +435,6 @@ pub struct Overrides {
 
 impl Overrides {
     /// The switches in a fixed order, for telling one set from another.
-    #[must_use]
     pub fn digest(&self) -> String {
         let mut all: Vec<String> = self.system.iter().map(|(k, v)| format!("s:{k}={v}")).chain(self.user.iter().map(|(k, v)| format!("u:{k}={v}"))).collect();
         all.sort();
@@ -454,7 +443,6 @@ impl Overrides {
 }
 
 /// `launchctl print-disabled`'s list: `"label" => disabled` (or `true`) for a job switched off.
-#[must_use]
 pub fn parse_overrides(text: &str) -> HashMap<String, bool> {
     text.lines()
         .filter_map(|line| {
@@ -473,7 +461,6 @@ pub fn parse_overrides(text: &str) -> HashMap<String, bool> {
 }
 
 /// launchd's switches, asked of launchd itself: no permission needed.
-#[must_use]
 pub fn read_overrides(me: u32) -> Overrides {
     let ask = |domain: &str| {
         sys::run_tool("/bin/launchctl", &["print-disabled", domain], std::time::Duration::from_secs(5)).map(|o| parse_overrides(&String::from_utf8_lossy(&o))).unwrap_or_default()
@@ -483,7 +470,6 @@ pub fn read_overrides(me: u32) -> Overrides {
 
 /// An item switched off with launchd reads as turned off; one switched on reads as on, whatever
 /// its property list's own `Disabled` says.
-#[must_use]
 pub fn apply_overrides(items: Vec<BackgroundItem>, o: &Overrides) -> Vec<BackgroundItem> {
     items
         .into_iter()
@@ -504,7 +490,6 @@ pub fn apply_overrides(items: Vec<BackgroundItem>, o: &Overrides) -> Vec<Backgro
 
 /// The launchd domain an item's job runs in: the system's for a daemon, this person's for the
 /// rest.
-#[must_use]
 pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
     item.label.as_ref()?;
     match item.kind {
@@ -516,7 +501,6 @@ pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
 
 /// A property list of its own in a `LaunchAgents` or `LaunchDaemons` folder, rather than one shipped
 /// inside an app: what removing an item takes away.
-#[must_use]
 pub fn standalone_plist(item: &BackgroundItem) -> Option<String> {
     let url = item.url.as_deref()?;
     let in_folder = launch_folders().iter().any(|(f, _)| url.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with('/')));
@@ -525,7 +509,6 @@ pub fn standalone_plist(item: &BackgroundItem) -> Option<String> {
 
 /// The `launchctl` commands that switch an item off or on, the one that matters first. Turning
 /// on also starts it again: a property list of its own is loaded, one inside an app is started.
-#[must_use]
 pub fn switch_commands(item: &BackgroundItem, on: bool, uid: u32) -> Option<Vec<Vec<String>>> {
     let domain = domain(item, uid)?;
     let label = item.label.clone()?;
@@ -540,7 +523,6 @@ pub fn switch_commands(item: &BackgroundItem, on: bool, uid: u32) -> Option<Vec<
 }
 
 /// The `launchctl` command that stops an item before its property list goes.
-#[must_use]
 pub fn stop_command(item: &BackgroundItem, uid: u32) -> Option<Vec<String>> {
     let target = format!("{}/{}", domain(item, uid)?, item.label.as_ref()?);
     Some(vec!["/bin/launchctl".into(), "bootout".into(), target])
@@ -548,7 +530,6 @@ pub fn stop_command(item: &BackgroundItem, uid: u32) -> Option<Vec<String>> {
 
 /// Whether changing the item takes an administrator: a daemon's switch lives in the system
 /// domain, and a property list in a folder this person can't write needs one to move.
-#[must_use]
 pub fn needs_admin(item: &BackgroundItem, removing: bool) -> bool {
     if !removing {
         return item.kind == ItemKind::Daemon;
@@ -559,7 +540,6 @@ pub fn needs_admin(item: &BackgroundItem, removing: bool) -> bool {
 }
 
 /// A word for a shell, quoted so nothing in it is read as anything else.
-#[must_use]
 pub fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }

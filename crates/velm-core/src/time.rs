@@ -13,7 +13,6 @@ fn tm(date: Date) -> libc::tm {
 }
 
 /// `strftime` in the local time zone.
-#[must_use]
 pub fn format(date: Date, pattern: &str) -> String {
     let t = tm(date);
     let pat = crate::cf::cstr(pattern);
@@ -36,43 +35,36 @@ fn adjusted(date: Date, change: impl FnOnce(&mut libc::tm)) -> Date {
 }
 
 /// Midnight at the start of the local day containing `date`.
-#[must_use]
 pub fn start_of_day(date: Date) -> Date {
     adjusted(date, |t| (t.tm_hour, t.tm_min, t.tm_sec) = (0, 0, 0))
 }
 
 /// The start of the local hour containing `date`.
-#[must_use]
 pub fn start_of_hour(date: Date) -> Date {
     adjusted(date, |t| (t.tm_min, t.tm_sec) = (0, 0))
 }
 
 /// The same wall-clock time `days` days later (or earlier), across daylight-saving changes.
-#[must_use]
 pub fn add_days(date: Date, days: i32) -> Date {
     adjusted(date, |t| t.tm_mday += days) + date.fract()
 }
 
-#[must_use]
 pub fn same_day(a: Date, b: Date) -> bool {
     let (x, y) = (tm(a), tm(b));
     x.tm_year == y.tm_year && x.tm_yday == y.tm_yday
 }
 
 /// The local hour (0–23).
-#[must_use]
 pub fn hour(date: Date) -> i32 {
     tm(date).tm_hour
 }
 
 /// Day of the week, 1 = Sunday … 7 = Saturday, as Foundation counts it.
-#[must_use]
 pub fn weekday(date: Date) -> i32 {
     tm(date).tm_wday + 1
 }
 
 /// A date from local components.
-#[must_use]
 pub fn make(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
     let mut t = components(year, month, day, hour, minute, second);
     t.tm_isdst = -1;
@@ -80,7 +72,6 @@ pub fn make(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32
 }
 
 /// A date in UTC from components, for parsing stamps that carry their own offset.
-#[must_use]
 pub fn make_utc(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
     unsafe { libc::timegm(&mut components(year, month, day, hour, minute, second)) as f64 }
 }

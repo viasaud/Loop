@@ -30,11 +30,9 @@ pub struct Interval {
 }
 
 impl Interval {
-    #[must_use]
     pub fn new(start: Date, end: Date) -> Interval {
         Interval { start, duration: (end - start).max(0.0) }
     }
-    #[must_use]
     pub fn end(&self) -> Date {
         self.start + self.duration
     }
@@ -103,7 +101,6 @@ impl From<DischargeSession> for SavedSession {
 }
 
 impl DischargeSession {
-    #[must_use]
     pub fn new(start: Date, start_percent: i64, origin: Origin) -> DischargeSession {
         DischargeSession {
             start,
@@ -115,24 +112,20 @@ impl DischargeSession {
         }
     }
     /// True once the Mac has been plugged in again.
-    #[must_use]
     pub fn ended(&self) -> bool {
         self.stage == Stage::Ended
     }
     /// The gap still to be checked against the power log, while on battery.
-    #[must_use]
     pub fn unchecked(&self) -> Option<Interval> {
         match self.stage {
             Stage::OnBattery { unchecked } => unchecked,
             Stage::Ended => None,
         }
     }
-    #[must_use]
     pub fn duration(&self) -> f64 {
         (self.last_seen - self.start).max(0.0)
     }
     /// Percentage points used.
-    #[must_use]
     pub fn used(&self) -> i64 {
         (self.start_percent - self.last_percent).max(0)
     }
@@ -147,7 +140,6 @@ impl DischargeSession {
 /// - `records`: the saved minutes, when there is a new one to look at.
 ///
 /// Returns the stretch going on, the last one once plugged in, or None without a battery.
-#[must_use]
 pub fn update(
     saved: Option<DischargeSession>,
     battery: &BatterySnapshot,
@@ -207,7 +199,6 @@ pub fn update(
 
 /// False when the Mac was plugged in since the stretch was last seen: the charge has gone up,
 /// or the power log has a sleep or wake on power since.
-#[must_use]
 pub fn still_going(s: &DischargeSession, battery: &BatterySnapshot, events: Option<&[PowerEvent]>) -> bool {
     // A point either way is the gauge settling, not a charge.
     if battery.percent > s.last_percent + 1 {
@@ -220,7 +211,6 @@ pub fn still_going(s: &DischargeSession, battery: &BatterySnapshot, events: Opti
 
 /// When the stretch began, from whatever the power log and the saved minutes say: the later of
 /// the two, since each only misses times on power, never invents them. None when neither knows.
-#[must_use]
 pub fn estimate(events: Option<&[PowerEvent]>, records: Option<&[MinuteRecord]>, percent: i64, now: Date) -> Option<DischargeSession> {
     let latest = [from_log(events, percent, now), from_history(records, now)]
         .into_iter()
@@ -231,7 +221,6 @@ pub fn estimate(events: Option<&[PowerEvent]>, records: Option<&[MinuteRecord]>,
 
 /// The stretch as the power log tells it: the first sleep or wake on battery after the last one
 /// on power. None when the log has no time on power at all, or its charge doesn't fit.
-#[must_use]
 pub fn from_log(events: Option<&[PowerEvent]>, percent: i64, now: Date) -> Option<DischargeSession> {
     let events = events?;
     if events.is_empty() {
@@ -266,7 +255,6 @@ pub fn from_log(events: Option<&[PowerEvent]>, percent: i64, now: Date) -> Optio
 /// The stretch as Velm's saved minutes tell it, looking back from now for the last sign of
 /// power: a charge that went up, or one that held for an hour of minutes back to back (an awake
 /// Mac on battery loses a point well within that). None when there is none.
-#[must_use]
 pub fn from_history(records: Option<&[MinuteRecord]>, now: Date) -> Option<DischargeSession> {
     let records = records?;
     let mut peak = f64::NEG_INFINITY;
@@ -340,7 +328,6 @@ pub struct DrainBreakdown {
 
 impl DrainBreakdown {
     /// Points used while awake.
-    #[must_use]
     pub fn awake_points(&self) -> i64 {
         (self.used - self.asleep_points).max(0)
     }
@@ -352,7 +339,6 @@ impl DrainBreakdown {
     /// - `usage`: each app's totals over the same minutes.
     /// - `apps_since`: the first minute of the app history, when that is later than the start.
     /// - `events`: the power log, for the time asleep and the charge lost asleep.
-    #[must_use]
     pub fn new(
         session: &DischargeSession,
         power: &[(f64, f64)],

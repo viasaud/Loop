@@ -104,7 +104,6 @@ impl Default for Sampler {
 }
 
 impl Sampler {
-    #[must_use]
     pub fn new() -> Sampler {
         Sampler {
             cpu: CpuSampler::new(),
