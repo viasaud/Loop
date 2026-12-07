@@ -87,8 +87,7 @@ impl DiskSampler {
         if now - self.volumes_refreshed > 20.0 {
             self.refresh_volumes(now);
             self.startup = read_startup_layout();
-            self.startup_driver = startup_driver();
-            self.startup_device = startup_device_id();
+            (self.startup_driver, self.startup_device) = startup_ids();
             self.volumes_refreshed = now;
         }
         snapshot.volumes.clone_from(&self.volumes);
@@ -243,11 +242,26 @@ pub fn device_kind(interconnect: &str, location: &str) -> DeviceKind {
     }
 }
 
+/// A string property of a dictionary read from the registry, trimmed; empty when missing.
+fn text(v: &Option<Value>, key: &str) -> String {
+    v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// Whether a media entry is a whole disk rather than a partition.
+fn is_whole_disk(media: u32) -> bool {
+    matches!(ioreg::property(media, "Whole"), Some(Value::Bool(true)))
+}
+
+/// A media entry's BSD name and size in bytes.
+fn media_identity(media: u32) -> (String, u64) {
+    let bsd = ioreg::property(media, "BSD Name").as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
+    (bsd, ioreg::property(media, "Size").as_ref().and_then(Value::as_u64).unwrap_or(0))
+}
+
 /// A driver's device as IOKit describes it: the device is the driver's parent, the whole disk
 /// its child. None for a driver with no device above it.
 fn describe(driver: u32) -> Option<BlockDevice> {
     let parent = parent(driver)?;
-    let text = |v: &Option<Value>, key: &str| v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
     let protocol = ioreg::property(parent, "Protocol Characteristics");
     let characteristics = ioreg::property(parent, "Device Characteristics");
     ioreg::release(parent);
@@ -259,9 +273,8 @@ fn describe(driver: u32) -> Option<BlockDevice> {
         ..Default::default()
     };
     ioreg::for_each_child(driver, "IOService", |media| {
-        if device.bsd.is_empty() && matches!(ioreg::property(media, "Whole"), Some(Value::Bool(true))) {
-            device.bsd = ioreg::property(media, "BSD Name").as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
-            device.size = ioreg::property(media, "Size").as_ref().and_then(Value::as_u64).unwrap_or(0);
+        if device.bsd.is_empty() && is_whole_disk(media) {
+            (device.bsd, device.size) = media_identity(media);
         }
     });
     Some(device)
@@ -330,22 +343,13 @@ fn startup_chain() -> Option<(u32, u32)> {
     None
 }
 
-/// The registry ID of the drive the Mac starts from.
-fn startup_device_id() -> Option<u64> {
-    let (driver, device) = startup_chain()?;
-    let id = registry_id(device);
+/// The registry IDs of the driver of the drive the Mac starts from, and of the drive itself.
+fn startup_ids() -> (Option<u64>, Option<u64>) {
+    let Some((driver, device)) = startup_chain() else { return (None, None) };
+    let ids = (registry_id(driver), registry_id(device));
     ioreg::release(driver);
     ioreg::release(device);
-    id
-}
-
-/// The registry ID of the driver of the drive the Mac starts from.
-fn startup_driver() -> Option<u64> {
-    let (driver, device) = startup_chain()?;
-    let id = registry_id(driver);
-    ioreg::release(driver);
-    ioreg::release(device);
-    id
+    ids
 }
 
 /// When the Mac started, from `kern.boottime`.
@@ -526,7 +530,6 @@ pub fn pick_drive(candidates: Vec<DriveInfo>) -> Option<DriveInfo> {
 fn drive_info(device: u32, driver: u32) -> Option<DriveInfo> {
     let protocol = ioreg::property(device, "Protocol Characteristics");
     let characteristics = ioreg::property(device, "Device Characteristics");
-    let text = |v: &Option<Value>, key: &str| v.as_ref().and_then(|v| v.get(key)).and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
     let model = text(&characteristics, "Product Name");
     if model.is_empty() {
         return None;
@@ -542,9 +545,8 @@ fn drive_info(device: u32, driver: u32) -> Option<DriveInfo> {
         ..Default::default()
     };
     ioreg::for_each_child(driver, "IOService", |media| {
-        if drive.size == 0 && matches!(ioreg::property(media, "Whole"), Some(Value::Bool(true))) {
-            drive.size = ioreg::property(media, "Size").as_ref().and_then(Value::as_u64).unwrap_or(0);
-            drive.bsd = ioreg::property(media, "BSD Name").as_ref().and_then(Value::as_str).unwrap_or_default().to_string();
+        if drive.size == 0 && is_whole_disk(media) {
+            (drive.bsd, drive.size) = media_identity(media);
             drive.trim = drive.trim.or(unmap(media));
         }
     });
