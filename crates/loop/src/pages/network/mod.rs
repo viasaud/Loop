@@ -18,7 +18,7 @@
 
 pub mod fake;
 
-use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -50,7 +50,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let now = app.store.snapshot.date;
     let faked = fake::network(now);
     let n = faked.as_ref().unwrap_or(&app.store.snapshot.network);
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     cy += traffic_card(app, ui, n, x, cy, w) + GUTTER;
     let trouble = trouble(n);
@@ -129,8 +128,8 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
         let figure_cols = even_columns(4, w, FIGURE_CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &traffic_cells(n, &live, top), figure_cols, x, y, w)) + 16.0;
         let empty = if n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
-        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, ["", &fmt::net_rate(top), empty], Rect::new(x, chart_y, w, CHART_H));
-        crate::kit::past::axis(ui, window, end, x, chart_y + CHART_H, w);
+        let pointed = mirror_chart(ui, "network.chart", &down_ticks, &up_ticks, ["Download", &words::round_scale(&fmt::net_rate(top)), empty], Rect::new(x, chart_y, w, CHART_H));
+        crate::kit::past::axis_named(ui, "Upload", window, end, x, chart_y + CHART_H, w);
         let shown = match pointed {
             Some(i) => {
                 let column_end = start + (i + 1) as f64 * window / cols as f64;

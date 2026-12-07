@@ -104,7 +104,8 @@ pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64)
             let b = h.first;
             let pid = b.pid;
             let held = h.since.map_or_else(|| "\u{2014}".into(), |s| fmt::duration(now - s));
-            let reason = h.reasons.first().cloned();
+            // An identifier (a bundle id, a UUID) is left to the tip.
+            let reason = h.reasons.first().filter(|r| super::reads_as_words(r)).cloned();
             let mut r = Row::new(format!("power.blocker.{}", b.id()), &b.name, held);
             r.mark = Lead::App(b.bundle_path.as_deref());
             r.rule = i > 0;

@@ -3,7 +3,7 @@
 //! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
 //! read only while this page is open.
 
-use crate::kit::{CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, page_title, past, share_reading, share_text, share_top, sheet, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
+use crate::kit::{CARD_ROW, GUTTER, aside, buckets, card, even_columns, page_title, past, share_reading, share_text, share_top, sheet, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -32,7 +32,6 @@ const SYSTEM: crate::ui::theme::Color = palette::VIOLET;
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let cpu = &app.store.snapshot.cpu;
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = load_card(app, ui, x, cy, w);
     cy += load_h + GUTTER;
@@ -183,10 +182,10 @@ fn clusters_in_order(cores: &[CoreLoad]) -> Vec<(u32, CoreKind)> {
     clusters
 }
 
-/// A cluster's name: its kind, numbered from 0 where the kind has more than one
-/// ("Performance cluster 1"), or its kind's cores where it is the only one ("Super cores").
+/// A cluster's name: its kind's cores, numbered from 1 as a person counts where the kind has
+/// more than one ("Performance cores 2"), so every cluster reads alike ("Super cores").
 fn cluster_name(kind: CoreKind, ordinal: usize, of_kind: usize) -> String {
-    if of_kind > 1 { format!("{} cluster {ordinal}", kind.label()) } else { format!("{} cores", kind.label()) }
+    if of_kind > 1 { format!("{} cores {}", kind.label(), ordinal + 1) } else { format!("{} cores", kind.label()) }
 }
 
 /// A cluster's clock while running: its cores' clocks, each weighted by how long that core ran.
@@ -252,7 +251,7 @@ mod tests {
         use CoreKind::*;
         let cores = [core(Performance, 0, 0.0, None), core(Performance, 0, 0.0, None), core(Performance, 1, 0.0, None), core(SuperCore, 2, 0.0, None)];
         assert_eq!(clusters_in_order(&cores), vec![(0, Performance), (1, Performance), (2, SuperCore)]);
-        assert_eq!(cluster_name(Performance, 1, 2), "Performance cluster 1");
+        assert_eq!(cluster_name(Performance, 1, 2), "Performance cores 2");
         assert_eq!(cluster_name(SuperCore, 0, 1), "Super cores");
         assert_eq!(cluster_name(Efficiency, 0, 1), "Efficiency cores");
     }

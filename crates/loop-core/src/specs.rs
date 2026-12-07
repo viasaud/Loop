@@ -72,32 +72,19 @@ fn device_string(path: &str, key: &str) -> Option<String> {
     value.filter(|s| !s.is_empty())
 }
 
-/// What the Overview calls the Mac by, as About This Mac does: its name, "`MacBook` Pro", and
-/// under it what tells it apart, "14-inch · M5 Pro · 24 GB · macOS 27.2.1".
-#[derive(Clone, Debug, PartialEq)]
-pub struct MacTitle {
-    pub name: String,
-    pub details: String,
-}
-
-/// Three cheap lookups, without the rest of `read`.
-pub fn mac_title() -> Option<MacTitle> {
+/// What the Overview calls the Mac by, read without the rest of `read`: its model's name.
+pub fn mac_name() -> Option<String> {
     let product = device_string("IODeviceTree:/product", "product-name").or_else(|| sysctl::string("hw.model").filter(|s| !s.is_empty()))?;
-    let memory = sysctl::int("hw.memsize").filter(|m| *m > 0).map(|m| crate::format::capacity(m as u64));
-    let os = sysctl::string("kern.osproductversion").filter(|s| !s.is_empty()).map(|v| format!("macOS {v}"));
-    Some(title_from(&product, memory, os))
+    Some(model_name(&product))
 }
 
-/// Splits Apple's "`MacBook` Pro (14-inch, M5 Pro)" into the name and the parts in brackets, and
-/// adds the memory and macOS to those parts.
-pub fn title_from(product: &str, memory: Option<String>, os: Option<String>) -> MacTitle {
-    let (name, inner) = match product.strip_suffix(')').and_then(|p| p.split_once(" (")) {
-        Some((name, inner)) => (name.trim(), inner),
-        None => (product.trim(), ""),
-    };
-    let parts = inner.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from);
-    let details = parts.chain(memory).chain(os).collect::<Vec<_>>().join(" · ");
-    MacTitle { name: name.to_string(), details }
+/// "MacBook Pro (14-inch, M5 Pro)" as its name, "MacBook Pro". A name without a size in it is
+/// returned whole: "Mac mini (2024)".
+pub fn model_name(model: &str) -> String {
+    match model.split_once(" (") {
+        Some((name, rest)) if rest.split(',').any(|p| p.trim().trim_end_matches(')').ends_with("-inch")) => name.trim().to_string(),
+        _ => model.to_string(),
+    }
 }
 
 pub fn read() -> MacSpecs {

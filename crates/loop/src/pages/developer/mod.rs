@@ -15,7 +15,7 @@
 
 pub mod fake;
 
-use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, GUTTER, MAX_W};
+use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Column, Fact, Lead, Line, MeterFigure, RowAction, SheetCell, GUTTER};
 use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
@@ -37,7 +37,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     fake::apply(app);
     let app = &*app;
     let s = &app.store.snapshot;
-    let w = w.min(MAX_W);
     let mut cy = y + kit::page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let faked = fake::developer(s.date);
     let Some(d) = faked.as_ref().unwrap_or(&s.developer).as_ref() else {

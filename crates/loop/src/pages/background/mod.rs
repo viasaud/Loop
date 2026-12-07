@@ -2,9 +2,9 @@
 //! shared kit. A card of readings leads (how many are on, how many run and the memory they hold,
 //! and how many no developer vouches for), with the line that asks for Full Disk Access while
 //! macOS keeps its list from Loop. Then a card each for login items and background items: a row
-//! per item, its maker under its name, what it costs while it runs and its switch. A row opens in
-//! place to show what kind of item it is, when it last ran, where it lives, and what can be done
-//! with it.
+//! per item, its name (in the warning's colour when nobody vouches for it), what it costs while
+//! it runs and its switch. A row opens in place to show its maker, what kind of item it is, when it
+//! last ran, where it lives, and what can be done with it.
 
 mod changes;
 pub mod fake;
@@ -41,8 +41,8 @@ pub const PAGE: Page = Page {
     ..Page::new(PageId::Background, "Login Items", "rectangle.portrait.and.arrow.forward", Group::Tools, render)
 };
 
-/// An item's row: two lines, its name over its maker.
-const ROW: f64 = 48.0;
+/// An item's row: one line, as every card's rows are.
+const ROW: f64 = CARD_ROW;
 
 /// Room at a row's right for its switch, clear of its figures.
 const TRAIL: f64 = TOGGLE_W + COLUMN_GAP;
@@ -217,17 +217,17 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
     })
 }
 
-/// An item's row: its icon, its name and the part of its app it is, its maker under them (in the
-/// warning's colour when nobody vouches for it), and what it costs while it runs or else its
-/// state. A click opens it in place.
+/// An item's row: its icon, its name (in the warning's colour when nobody vouches for it) and the
+/// part of its app it is, and what it costs while it runs or else its state. A click opens it in
+/// place, its maker first.
 fn entry_line<'a>(e: &'a Entry, cap: f64, is_open: bool, rule: bool) -> kit::Line<'a> {
     let mut l = kit::Line::new(format!("bg.row.{}", e.item.id), Lead::App(e.icon.as_deref()), &e.title);
-    l.name_style = if e.on() { text::BODY } else { text::MUTED };
+    l.name_style = match (e.doubtful, e.on()) {
+        (true, _) => text::BODY.ink(role::WARNING),
+        (false, true) => text::BODY,
+        (false, false) => text::MUTED,
+    };
     l.aside = e.helper.clone();
-    l.note = Some(e.maker.clone());
-    if e.doubtful {
-        l.note_ink = role::WARNING;
-    }
     l.cells = if e.running() { usage_cells(e.cpu() / cap, e.memory(), palette::GRAY_10) } else { vec![Column::Text(e.state_words().into(), palette::GRAY_9, USAGE_W + COLUMN_GAP)] };
     l.trail = TRAIL;
     l.h = ROW;
@@ -277,11 +277,11 @@ fn detail(ui: &mut Ui, e: &Entry, now: f64, x: f64, y: f64, w: f64) -> f64 {
     cy - y
 }
 
-/// An open row's facts: what kind of item it is, then what it used this week or when it last
-/// ran, then its processes while it runs.
+/// An open row's facts: who made it, what kind of item it is, then what it used this week or when
+/// it last ran, then its processes while it runs.
 fn facts(e: &Entry, now: f64) -> Vec<Fact> {
     let (kind, how) = kind_words(e.item.kind);
-    let mut facts = vec![Fact::new("Kind", kind, how)];
+    let mut facts = vec![Fact::new("Developer", e.maker.clone(), ""), Fact::new("Kind", kind, how)];
     if let Some(u) = e.usage.as_ref().filter(|u| u.cpu_seconds >= 1.0) {
         facts.push(Fact::new("This week", format!("{} CPU", fmt::cpu_time(u.cpu_seconds)), "Processor time used over the last 7 days"));
     } else if let Some(used) = e.item.last_used {

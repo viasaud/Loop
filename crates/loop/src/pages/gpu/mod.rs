@@ -13,7 +13,7 @@
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open:
 //! until its second sample they show a dash, never a gap.
 
-use crate::kit::{card, even_columns, load_card, page_title, past, share_reading, share_text, share_top, sheet, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, MAX_W, RULER_ENDS, TICK_CHART_LABEL};
+use crate::kit::{card, even_columns, load_card, page_title, past, share_reading, share_text, share_top, sheet, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Load, LoadChart, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -52,7 +52,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         gpu: st.snapshot.gpu.clone(),
         hottest: st.snapshot.sensors.temperatures.iter().filter(|t| t.group == SensorGroup::Gpu).map(|t| t.celsius).reduce(f64::max),
     });
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = gpu_load_card(app, ui, &r, x, cy, w);
     cy += load_h + GUTTER;

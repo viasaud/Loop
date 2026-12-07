@@ -3,7 +3,7 @@
 //! a name on the left and its control on the right. The key turns the quick actions into the list
 //! that sets what Loop's menu shows and in what order. A line at the top asks for the Accessibility
 //! permission while a tweak that needs it is on and it is missing.
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, MAX_W, status_note, DETAIL_LINE};
+use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note, DETAIL_LINE};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -44,15 +44,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         tweaks::apply(&app.store.settings.tweaks);
     }
     let app = &*app;
-    let w = w.min(MAX_W);
     let order = app.store.settings.toggles.grouped();
     let mut cy = y + header(ui, app, x, y, w);
     if missing {
         cy += size::GAP_HALF;
         cy += permission_note(ui, x, cy, w);
     }
-    // Between the header and the quick actions.
-    cy += size::GAP_HALF + 4.0;
+    cy += GUTTER;
     cy += quick_actions(app, ui, &order, x, cy, w);
     let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 7] = [dock, mouse, keyboard, clipboard, disk_images, sound, finder];
     for section in sections {
@@ -106,7 +104,7 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, h), true);
-    card_head(ui, "bolt", "Quick actions", None, x, y, w);
+    card_head(ui, "bolt", "Quick actions", x, y, w);
     hairline(ui, ix, y + CARD_ROW, iw);
     action_keys(ui, &keys, ix, y + CARD_ROW, iw);
     let items: Vec<Switch> = switches
@@ -153,14 +151,14 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
 // MARK: Settings
 
 fn dock(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "dock.rectangle", "Dock", None, x, y, w, |r| {
+    section(ui, "dock.rectangle", "Dock", x, y, w, |r| {
         let tip = Some("Click the front app's Dock icon to minimize its windows, and again to bring them back");
         r.switch("Minimize on Dock click", tip, "tweaks.dock", field!(s, tweaks.dock_minimize), false);
     })
 }
 
 fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "cursorarrow", "Mouse and trackpad", None, x, y, w, |r| {
+    section(ui, "cursorarrow", "Mouse and trackpad", x, y, w, |r| {
         let tip = Some("Windows come to the front as the pointer moves over them");
         r.switch("Focus follows mouse", tip, "tweaks.focus", field!(s, tweaks.focus_follows_mouse), false);
         if s.tweaks.focus_follows_mouse {
@@ -176,7 +174,7 @@ fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "keyboard", "Keyboard", None, x, y, w, |r| {
+    section(ui, "keyboard", "Keyboard", x, y, w, |r| {
         let tip = Some("One key acts as several modifiers at once, for shortcuts no app uses");
         r.switch("Super key", tip, "tweaks.super", field!(s, tweaks.super_key), false);
         if s.tweaks.super_key {
@@ -189,7 +187,7 @@ fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "clipboard", "Clipboard", None, x, y, w, |r| {
+    section(ui, "clipboard", "Clipboard", x, y, w, |r| {
         let tip = Some("Pastes without fonts, colors or links");
         r.switch("Paste as plain text with ⇧⌥⌘V", tip, "tweaks.plain", field!(s, tweaks.paste_plain), false);
         let tip = Some("Strips tags like utm_source from links you copy");
@@ -198,7 +196,7 @@ fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn disk_images(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "opticaldiscdrive", "Disk images", None, x, y, w, |r| {
+    section(ui, "opticaldiscdrive", "Disk images", x, y, w, |r| {
         let tip = Some("When you open a downloaded disk image, Loop asks whether to copy its app to Applications");
         r.switch("Offer to install the app in a disk image", tip, "tweaks.dmg", field!(s, tweaks.dmg_installer), false);
         if s.tweaks.dmg_installer {
@@ -208,7 +206,7 @@ fn disk_images(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "speaker.wave.3", "Sound", None, x, y, w, |r| {
+    section(ui, "speaker.wave.3", "Sound", x, y, w, |r| {
         let tip = Some("If the volume is above the maximum when the Mac wakes or unlocks, Loop turns it down");
         r.switch("Limit volume after waking and unlocking", tip, "tweaks.volume", field!(s, tweaks.volume_limit), false);
         if s.tweaks.volume_limit {
@@ -219,7 +217,7 @@ fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn finder(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "folder", "Finder", None, x, y, w, |r| {
+    section(ui, "folder", "Finder", x, y, w, |r| {
         let tip = Some("Delete moves files to the Trash; in a text field, like a rename, it still deletes text");
         r.switch("Move to Trash with ⌫ instead of ⌘⌫", tip, "tweaks.finderdelete", field!(s, tweaks.finder_delete_trashes), false);
         let tip = Some("Rename with ⇧Return or F2 instead");

@@ -12,7 +12,7 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, MAX_W, TICK_H, TRACK};
+use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, TICK_H, TRACK};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -41,7 +41,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let made_up = fake::memory();
     let m = made_up.as_ref().unwrap_or(&st.snapshot.memory);
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (use_h, moment) = use_card(app, ui, m, x, cy, w);
     cy += use_h + GUTTER;
@@ -130,6 +129,8 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
     available.meter = Some(vec![(r.available.unwrap_or(0.0) * 100.0, crate::ui::theme::palette::GRAY_8)]);
     available.tip = (live && r.available.is_some()).then(|| format!("How much memory macOS says it can hand out without slowing down. Memory pressure is {}", m.pressure.label().to_lowercase()));
     let mut swap = SheetCell::new("Swap", vec![fmt::or_dash(r.swap.map(|s| fmt::bytes_reading(s as u64)))]);
+    // A meter like its neighbours', the swap as a share of the RAM.
+    swap.meter = Some(vec![(r.swap.map_or(0.0, |s| s / total * 100.0), ink)]);
     swap.tip = (live && r.swap.is_some()).then(|| format!("{} in use, out of {} allocated", exact_bytes(m.swap_used), exact_bytes(m.swap_total)));
     vec![used, available, swap]
 }

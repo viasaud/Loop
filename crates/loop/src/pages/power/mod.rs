@@ -16,7 +16,7 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, split_reading, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, MAX_W, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
+use crate::kit::{self, buckets, even_columns, event_lane, rate_top, sheet, split_reading, tick_chart, tick_count, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, past, capitalized, plural, Figure, page_title};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::kit::{time_label, time_weighted};
@@ -206,7 +206,6 @@ fn power_cells(app: &App, b: &BatterySnapshot, range: ChartRange, totals: &Total
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     refresh_blockers(app);
     let app = &*app;
-    let w = w.min(MAX_W);
     let st = &app.store;
     let b = fake::battery(&st.snapshot.battery).unwrap_or_else(|| st.snapshot.battery.clone());
     let end = st.snapshot.date;
@@ -256,7 +255,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let held = app.page_state.power.blockers.get().map(|l| holders(l)).unwrap_or_default();
     cy += cards::awake(app, ui, &held, x, cy, w);
     let ports = &st.snapshot.sensors.ports;
-    if !ports.is_empty() {
+    if ports.iter().any(PortReading::is_live) {
         cy += GUTTER;
         cy += cards::cells_card(ui, "USB-C", &port_cells(ports), port_foot(&b, ports).as_ref(), x, cy, w);
     }
@@ -284,9 +283,11 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         crate::kit::range_tabs(ui, PageId::Power, ranges, right, mid - 16.0, range);
     };
-    // The foot: what the Mac drew over the range, on average and at most.
+    // The foot: what the Mac drew over the range, on average and at most, named as a draw under
+    // a chart of the charge.
+    let (avg_name, peak_name) = if has_battery { ("Average draw", "Peak draw") } else { ("Average", "Peak") };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        let ends = [("power.average", "Average", average.value.as_str(), average.tip.as_deref()), ("power.peak", "Peak", peak.value.as_str(), peak.tip.as_deref())];
+        let ends = [("power.average", avg_name, average.value.as_str(), average.tip.as_deref()), ("power.peak", peak_name, peak.value.as_str(), peak.tip.as_deref())];
         kit::foot_ends(ui, ends, x, y, w);
     };
     // The stretch on battery in view, from unplugging to plugging in again.
@@ -312,7 +313,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
             (1.0, "100%".to_string())
         } else {
             let top = rate_top(values.iter().flatten().copied().fold(0.0, f64::max), 10.0, 1.0, 1000.0);
-            (top, fmt::power(top))
+            (top, kit::words::round_scale(&fmt::power(top)))
         };
         let ink = |v: f64| if has_battery { charge_ink(v) } else { HEALTHY_HUE.main };
         let columns: Vec<TickColumn> = values.iter().map(|v| v.map(|v| vec![((v / top).clamp(0.0, 1.0), ink(v))])).collect();

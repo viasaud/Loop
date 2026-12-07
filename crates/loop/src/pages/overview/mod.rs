@@ -10,9 +10,9 @@ pub mod fake;
 
 use crate::app::App;
 use crate::kit::{
-    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, header, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, share_top,
+    card, column_title, empty_text, even_columns, event_lane, figure, foot_ends, line, note, page_title, pick_top, range_tabs, sheet, share_reading, share_text, share_top,
     tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, Column, EventMark, Head, Lead, Line, SheetCell, Stat, TickColumn, CARD_ROW,
-    GUTTER, SUMMARY_H,
+    GUTTER,
 };
 use crate::pages::page::{Group, Page};
 use crate::store::{AppMetric, ChartRange, InsightEvent};
@@ -25,7 +25,6 @@ use loop_core::history::MetricKey;
 use std::borrow::Cow;
 use loop_core::insights::{Insight, Severity};
 use loop_core::models::Snapshot;
-use loop_core::specs::MacTitle;
 use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
@@ -38,7 +37,7 @@ pub const PAGE: Page = Page {
 };
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    app.store.mac_title.get_or_insert_with(loop_core::specs::mac_title);
+    app.store.mac_name.get_or_insert_with(loop_core::specs::mac_name);
     let seen = Seen::new(app);
     let mut cy = y + title(&seen, ui, x, y, w) + GUTTER;
     let active = active_alerts(&seen.insights);
@@ -58,7 +57,7 @@ struct Seen<'a> {
     snapshot: Cow<'a, Snapshot>,
     insights: Cow<'a, [Insight]>,
     events: Cow<'a, [InsightEvent]>,
-    mac: Option<&'a MacTitle>,
+    mac: Option<&'a str>,
     /// Nothing read yet.
     bare: bool,
 }
@@ -66,7 +65,7 @@ struct Seen<'a> {
 impl<'a> Seen<'a> {
     fn new(app: &'a App) -> Seen<'a> {
         let st = &app.store;
-        let mac = st.mac_title.as_ref().and_then(|t| t.as_ref());
+        let mac = st.mac_name.as_ref().and_then(|t| t.as_deref());
         match fake::case(st.snapshot.date) {
             Some(c) if c.bare => Seen { app, snapshot: Cow::Owned(Snapshot { date: st.snapshot.date, ..Snapshot::default() }), insights: Cow::Owned(c.insights), events: Cow::Owned(c.events), mac: None, bare: true },
             Some(c) => Seen { app, snapshot: Cow::Borrowed(&st.snapshot), insights: Cow::Owned(c.insights), events: Cow::Owned(c.events), mac, bare: false },
@@ -80,13 +79,9 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// The Mac's name, and under it its size, chip, memory and macOS; the page's name until those
-/// are read.
+/// The Mac's name as the page's title; the page's name until it is read.
 fn title(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    match seen.mac {
-        Some(mac) => header(ui, &mac.name, &mac.details, x, y, w, 0.0) + 4.0,
-        None => page_title(ui, PAGE.title, x, y, w).max(crate::kit::TITLE_H + SUMMARY_H),
-    }
+    page_title(ui, seen.mac.unwrap_or(PAGE.title), x, y, w)
 }
 
 // MARK: Attention

@@ -133,8 +133,7 @@ pub fn empty_text(app: &App, metric: AppMetric) -> String {
     }
     if metric == AppMetric::Network && !store.app_traffic.ready() {
         // Per-app traffic is a difference between polls, and needs a few before it is trusted.
-        let (so_far, needed) = store.app_traffic.progress();
-        return format!("Measuring each app's traffic ({so_far} of {needed} readings)");
+        return "Measuring".into();
     }
     metric.empty_text().into()
 }

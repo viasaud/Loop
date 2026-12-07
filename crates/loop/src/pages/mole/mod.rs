@@ -1,7 +1,7 @@
 //! The Clean Up page: Mole's jobs and its app remover, in the shared kit's cards. Top to bottom:
 //!
-//! - the title, Mole's version at its right, or the button that updates Mole when its own check
-//!   found a newer release;
+//! - the title, and at its right the button that updates Mole when its own check found a newer
+//!   release, with what the update is doing or why it failed;
 //! - what the jobs can free: the space each job's dry run found, as one strip in proportion, then
 //!   a row a job keyed to it (its figure, and a button that runs it) that opens to what was
 //!   found; in the foot, what Mole has freed before and when it last ran;
@@ -25,12 +25,12 @@ use words::result_of;
 
 use crate::app::App;
 use crate::fetch::Fetch;
-use crate::kit::{nothing, page_header, GUTTER, MAX_W};
+use crate::kit::{nothing, page_header, GUTTER};
 use crate::pages::page::{Group, Page};
-use crate::ui::ctx::{action, id, Ui, lit};
+use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, role, size, text};
+use crate::ui::theme::{role, size, text};
 use crate::ui::widgets::{button, button_width, write, write_width};
 use dry_runs::DryRuns;
 use std::collections::{HashMap, HashSet};
@@ -150,7 +150,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     fake::apply(app);
     let app = &*app;
     let m = &app.store.mole;
-    let w = w.min(MAX_W);
     let mut cy = y + page_header(ui, PAGE.title, x, y, w, |ui, right, ty| mole_control(app, ui, right, ty)) + GUTTER;
     if m.probe.get().is_none() {
         return cy - y + nothing(ui, "mole.looking", "Looking for Mole", None, x, cy, w);
@@ -167,7 +166,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Mole's version, what the update is doing, or why it failed.
 fn mole_control(app: &App, ui: &mut Ui, right: f64, y: f64) {
     let m = &app.store.mole;
-    let Some(install) = m.install() else { return };
+    if m.install().is_none() {
+        return;
+    }
     let updating = m.is_running(&Work::Update);
     let mut edge = right;
     if let Some(next) = m.probe.get().and_then(|p| p.update.as_deref()) {
@@ -183,22 +184,19 @@ fn mole_control(app: &App, ui: &mut Ui, right: f64, y: f64) {
         edge -= bw + size::GAP_HALF;
     }
     let failed = m.results.get(&Work::Update).filter(|r| !r.ok && !updating);
-    let version = install.version.as_ref().map_or_else(|| "Mole".into(), |v| format!("Mole {v}"));
+    // Only what an update is doing or why it failed: at rest, the title stands alone.
     let (words, style, tip) = match (updating, failed) {
         (true, _) => (words::bare(m.progress()), text::MUTED, None),
         (false, Some(r)) => (r.text.clone(), text::MUTED.ink(role::ERROR), Some(r.tip.clone())),
-        _ => (version, text::MUTED, Some(format!("Installed at {}. Click to open Mole's page on GitHub.", loop_core::format::abbreviate_home(&install.path)))),
+        _ => return,
     };
     let room = (edge - (right - 360.0)).max(0.0);
     let ww = write_width(ui, style, &words).min(room);
     let r = Rect::new(edge - ww, y, ww, size::SMALL);
-    // Mole's version opens its page; what an update says only explains itself.
-    let click = (!updating && failed.is_none()).then(|| action(|_| crate::app::open_url(mole::HOMEPAGE)));
-    let (hover, _) = ui.hit(id("mole.version"), r, click.clone());
+    ui.hit(id("mole.update.note"), r, None);
     if let Some(t) = &tip {
         ui.tip(t);
     }
-    let style = if click.is_some() { style.ink(palette::GRAY_9.mix(palette::GRAY_10, lit(hover))) } else { style };
     write(ui, crate::kit::fitted(ui, style, &words, room), &words, r, Align::Right);
 }
 

@@ -4,7 +4,7 @@
 //! beside the lid's angle and the light around the Mac.
 
 use crate::app::App;
-use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{dials, Scale, page_title, pair, range_tabs, sheet, spread_row, spread_scale, spread_span, tick_chart, tick_count, buckets, card, detail_columns, even_columns, foot_ends, flip, past, quiet_row, unfold, Card, Dial, Figure, Half, SheetCell, SpreadRow, Stat, TickColumn, CARD_PAD, CARD_ROW, GUTTER};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
 use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
@@ -36,7 +36,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let made_up = fake::sensors(&st.snapshot.sensors);
     let s = made_up.as_ref().unwrap_or(&st.snapshot.sensors);
     let f = st.settings.fahrenheit;
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     cy += temperature_card(app, ui, s, x, cy, w) + GUTTER;
     cy += groups_card(ui, s, f, &app.page_state.sensors_open, x, cy, w);
@@ -139,7 +138,8 @@ fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Op
     let (label, word, steps, ink) = pressure(s);
     let mut state = SheetCell::new(label, vec![(word.to_string(), String::new())]);
     state.ink = ink;
-    state.ladder = Some((steps, ink));
+    // A meter like its neighbours', lit by the state's steps of ten.
+    state.meter = Some(vec![(steps as f64 * 10.0, ink)]);
     state.tip = Some(match s.pressure {
         Some(_) => "How hard macOS is slowing the Mac down to cool it".into(),
         None => "How hot macOS considers the Mac to be".into(),
@@ -157,7 +157,7 @@ fn temperature_cells(s: &SensorSnapshot, f: bool, celsius: Option<f64>, when: Op
 }
 
 /// What the sheet says of the heat: macOS's thermal pressure when it publishes one, else its
-/// thermal state; the word, how many of a ladder's ten steps it lights, and its colour.
+/// thermal state; the word, how many of its meter's ten steps it lights, and its colour.
 fn pressure(s: &SensorSnapshot) -> (&'static str, &'static str, usize, Color) {
     // Each state's lit steps of ten, and its level: mint, warning or error.
     let (label, word, steps, level) = match s.pressure {

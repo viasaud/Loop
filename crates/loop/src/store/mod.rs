@@ -58,7 +58,7 @@ pub struct Store {
     pub app_traffic: AppTraffic,
     pub page: Page,
     /// The Mac's name, memory and macOS version, read when the Overview first draws.
-    pub mac_title: Option<Option<loop_core::specs::MacTitle>>,
+    pub mac_name: Option<Option<String>>,
     pending_page: Option<Page>,
     /// What the Apps page is set to and pointed at.
     pub apps: AppsModel,
@@ -125,7 +125,7 @@ impl Store {
             has_data: false,
             app_traffic: AppTraffic::default(),
             page: Page::Overview,
-            mac_title: None,
+            mac_name: None,
             pending_page: None,
             apps: AppsModel::default(),
             ranges: HashMap::new(),

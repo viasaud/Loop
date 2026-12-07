@@ -39,9 +39,9 @@ pub fn change(f: impl Fn(&mut Settings) + 'static) -> Action {
     })
 }
 
-/// A settings card: its icon and name (and meta text at the right), then the rows `rows` adds
+/// A settings card: its icon and name, then the rows `rows` adds
 /// (inside the card's padding, each under its own hairline). Returns the card's height.
-pub fn section(ui: &mut Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64, y: f64, w: f64, rows: impl Fn(&mut Rows)) -> f64 {
+pub fn section(ui: &mut Ui, symbol: &str, name: &str, x: f64, y: f64, w: f64, rows: impl Fn(&mut Rows)) -> f64 {
     let (ix, iw, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + CARD_ROW);
     let draw = |ui: &mut Ui| {
         let mut stack = Rows { ui, x: ix, w: iw, y: top };
@@ -50,7 +50,7 @@ pub fn section(ui: &mut Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64
     };
     let h = CARD_ROW + ui.measure(draw);
     card_frame(ui, Rect::new(x, y, w, h), true);
-    card_head(ui, symbol, name, meta, x, y, w);
+    card_head(ui, symbol, name, x, y, w);
     draw(ui);
     h
 }

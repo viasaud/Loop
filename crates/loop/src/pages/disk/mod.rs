@@ -23,7 +23,7 @@ pub mod fake;
 
 use crate::kit::{
     aside, breakdown, exact_bytes, buckets, card, even_columns, foot_ends, held_peak, mirror_chart, nothing, hairline, page_title, past, range_tabs, sheet, split_unit, stack, sum_series, tick_count, Card,
-    SheetCell, Space, TickColumn, GUTTER, MAX_W, TICK_H, TRACK,
+    SheetCell, Space, TickColumn, GUTTER, TICK_H, TRACK,
 };
 use crate::app::App;
 use crate::pages::page::{Group, Page, Reads};
@@ -58,7 +58,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let made_up = fake::disk();
     let d = made_up.as_ref().unwrap_or(&st.snapshot.disk);
-    let w = w.min(MAX_W);
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (activity_h, moment) = activity_card(app, ui, d, x, cy, w);
     cy += activity_h + GUTTER;
@@ -135,7 +134,7 @@ fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f6
         let now = Moment { when: None, read: d.read_rate, write: d.write_rate, rates: d.rates, live: true };
         let cols = even_columns(4, w, CELL_MIN);
         let chart_y = y + ui.measure(|ui| sheet(ui, &activity_cells(&now, top), cols, x, y, w)) + 16.0;
-        let pointed = mirror_chart(ui, "disk.chart", &half(&reads, READ), &half(&writes, WRITE), ["Read", &fmt::rate(top), ""], Rect::new(x, chart_y, w, CHART_H));
+        let pointed = mirror_chart(ui, "disk.chart", &half(&reads, READ), &half(&writes, WRITE), ["Read", &crate::kit::words::round_scale(&fmt::rate(top)), ""], Rect::new(x, chart_y, w, CHART_H));
         // The moment a column stands for is its last reading, so the apps of that minute are found.
         let at = pointed.and_then(|i| {
             let column_end = start + (i + 1) as f64 * window / n as f64;

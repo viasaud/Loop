@@ -710,14 +710,14 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64
     let name_room = lead - 16.0 - chevron_w;
     let nstyle = fitted(ui, text::BODY, r.name, name_room);
     let nw = write(ui, nstyle, r.name, Rect::new(x, y, name_room, CARD_ROW), Align::Left);
+    // The name, its aside, then what opens it, as an opening card's head reads.
     let mut ax = x + nw + 8.0;
+    let aroom = x + lead - 16.0 - chevron_w - ax;
+    if !r.aside.is_empty() && fits(ui, text::META, &r.aside, aroom) {
+        ax += write(ui, text::META, &r.aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left) + 8.0;
+    }
     if let Some(open) = r.open {
         chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, lit(hover)));
-        ax += chevron_w;
-    }
-    let aroom = x + lead - 16.0 - ax;
-    if !r.aside.is_empty() && fits(ui, text::META, &r.aside, aroom) {
-        write(ui, text::META, &r.aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
     }
     let ticks = Ticks::across(x + lead, span);
     let bottom = mid + SPREAD_H / 2.0;

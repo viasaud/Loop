@@ -54,11 +54,6 @@ impl AppTraffic {
     pub fn ready(&self) -> bool {
         self.in_a_row >= READY
     }
-
-    /// How far it is towards ready: (readings so far, readings needed).
-    pub fn progress(&self) -> (u32, u32) {
-        (self.in_a_row.min(READY), READY)
-    }
 }
 
 #[cfg(test)]
@@ -68,17 +63,14 @@ mod tests {
     #[test]
     fn ready_from_the_fourth_reading_in_a_row() {
         let mut t = AppTraffic::default();
-        for n in 1..READY {
+        for _ in 1..READY {
             t.reading(true);
             assert!(!t.ready());
-            assert_eq!(t.progress(), (n, READY));
         }
         t.reading(true);
         assert!(t.ready());
-        t.reading(true);
-        assert_eq!(t.progress(), (READY, READY), "counts no further than ready");
         t.reading(false);
-        assert!(!t.ready() && t.progress().0 == 0, "a reading without it starts again");
+        assert!(!t.ready(), "a reading without it starts again");
     }
 
     #[test]

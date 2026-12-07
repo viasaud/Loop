@@ -53,7 +53,8 @@ pub fn jobs_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             cy += 16.0 + TICK_H + 16.0;
         }
         for t in Task::ALL {
-            let keyed = parts.iter().any(|(p, _)| *p == t);
+            // Without a strip, no row keeps room for a key.
+            let keyed = (total > 0).then(|| parts.iter().any(|(p, _)| *p == t));
             cy += job_row(m, ui, t, keyed, x, cy, w);
         }
         cy - y
@@ -93,8 +94,9 @@ fn history(log: Option<&[Session]>, now: f64) -> (String, Option<String>, String
     (freed_text, freed_tip, last, last_tip)
 }
 
-/// A job's row, opening to what its dry run found; `keyed` when it has a part in the strip.
-fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, keyed: bool, x: f64, y: f64, w: f64) -> f64 {
+/// A job's row, opening to what its dry run found; `keyed` when there is a strip, true when it
+/// has a part in it.
+fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, keyed: Option<bool>, x: f64, y: f64, w: f64) -> f64 {
     let key = format!("mole.job.{}", t.raw());
     let report = m.dry_runs.report(t).filter(|r| !r.findings.is_empty());
     let open = report.is_some() && m.open.contains(&t);
@@ -111,10 +113,14 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, keyed: bool, x: f64, y: f64, w: 
 
 /// A job's line: its key and symbol, its name, its figure, and under the name what it is doing or
 /// how it went.
-fn job_line(m: &MoleModel, t: Task, key: &str, keyed: bool, opens: bool, open: bool) -> Line<'static> {
+fn job_line(m: &MoleModel, t: Task, key: &str, keyed: Option<bool>, opens: bool, open: bool) -> Line<'static> {
     let work = Work::Task(t);
     let (figure, ink) = job_figure(m, t);
-    let mut l = Line::new(key.to_string(), Lead::Keyed(t.symbol(), part(t).filter(|_| keyed)), t.title());
+    let lead = match keyed {
+        Some(keyed) => Lead::Keyed(t.symbol(), part(t).filter(|_| keyed)),
+        None => Lead::Symbol(t.symbol()),
+    };
+    let mut l = Line::new(key.to_string(), lead, t.title());
     l.tip = Some(job_tip(t, m.dry_runs.report(t), &figure));
     l.cells = vec![Column::Text(figure, ink, FIGURE_W), Column::Text(String::new(), ink, icon_slots_width(1))];
     l.click = opens.then(|| action(move |app: &mut App| flip(&mut app.store.mole.open, t)));

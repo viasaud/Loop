@@ -5,7 +5,7 @@
 mod chip;
 pub mod fake;
 
-use crate::kit::{CARD_PAD, GUTTER, MAX_W, aside, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
+use crate::kit::{CARD_PAD, GUTTER, aside, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -60,7 +60,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     };
     let Some(specs) = specs else { return 0.0 };
     let s = &st.snapshot;
-    let w = w.min(MAX_W);
 
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     cy += mac_card(ui, specs, disk, x, cy, w) + GUTTER;
@@ -85,10 +84,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - GUTTER - y
 }
 
+/// The narrowest a card of readings runs four cells across.
+const FOUR_ACROSS: f64 = 480.0;
+
 /// A card of readings under a head of `name` and `tag`: in a half, two across; alone, as many
 /// across as there are (up to four).
 fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[SheetCell], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
-    let cols = if w > MAX_W * 0.75 { 4 } else { 2 };
+    let cols = if w > FOUR_ACROSS { 4 } else { 2 };
     let right = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, tag, right, mid);
     // The name gives way to the tag, with at least 12 points between them.
     let room = w - CARD_PAD * 2.0 - write_width(ui, text::MUTED, tag) - 12.0;
@@ -100,30 +102,14 @@ fn count_figure(n: impl std::fmt::Display) -> Figure {
     vec![(n.to_string(), String::new())]
 }
 
-fn mac_title(s: &MacSpecs) -> (String, String) {
-    let chip = s.chip.clone();
-    match s.model_name.as_deref().map(split_model) {
-        Some((name, inch)) => (name, [inch, chip].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")),
-        None => (chip.clone().unwrap_or_else(|| "Mac".into()), String::new()),
-    }
+/// The Mac's name, its model without the size in brackets; its chip when the model isn't known.
+fn mac_title(s: &MacSpecs) -> String {
+    s.model_name.as_deref().map(loop_core::specs::model_name).or_else(|| s.chip.clone()).unwrap_or_else(|| "Mac".into())
 }
 
-/// "MacBook Pro (14-inch, M5 Pro)" as its name and its size: ("MacBook Pro", Some("14-inch")). A
-/// name without a size in it is returned whole.
-fn split_model(model: &str) -> (String, Option<String>) {
-    let inch = model.split_once(" (").and_then(|(name, rest)| {
-        let inside = rest.trim_end_matches(')');
-        inside.split(',').map(str::trim).find(|p| p.ends_with("-inch")).map(|p| (name.trim().to_string(), p.to_string()))
-    });
-    match inch {
-        Some((name, inch)) => (name, Some(inch)),
-        None => (model.to_string(), None),
-    }
-}
-
-/// The model and chip, then macOS, the model's identifier, the storage and the battery's design capacity side by side.
+/// The model's name, then macOS, the model's identifier, the storage and the battery's design capacity side by side.
 fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let (name, line) = mac_title(s);
+    let name = mac_title(s);
     let mut cells = Vec::new();
     if let Some(v) = &s.os_version {
         cells.push(SheetCell::new("macOS", vec![(v.clone(), s.os_build.clone().unwrap_or_default())]));
@@ -140,10 +126,9 @@ fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64)
     let mut big_name = text::FIGURE;
     big_name.typo.size = 32.0;
     big_name.typo.line = 38.0;
-    let head_h = 92.0;
+    let head_h = 66.0;
     card(ui, &Card::headless(), x, y, w, 0.0, |ui, x, y, w| {
         write(ui, big_name, &name, Rect::new(x, y + 14.0, w, 38.0), Align::Left);
-        write(ui, text::MUTED, &line, Rect::new(x, y + 54.0, w, 20.0), Align::Left);
         if cells.is_empty() {
             return head_h - 16.0;
         }
@@ -213,7 +198,8 @@ fn gpu_words(s: &MacSpecs, max_mhz: Option<f64>) -> (Option<chip::Words>, Option
         title: format!("{n} GPU cores"),
         sub: s.gpu_max_mhz.or(max_mhz).filter(|m| *m > 0.0).map_or(String::new(), |m| format!("Up to {}", fmt::clock(m))),
     });
-    let limit = s.gpu_wire_limit_mb.map(|mb| chip::Words { title: "GPU memory".into(), sub: if mb == 0 { "Set by macOS".into() } else { fmt::capacity(mb << 20) } });
+    // Only a limit someone set: left to macOS, there is no figure to show.
+    let limit = s.gpu_wire_limit_mb.filter(|mb| *mb > 0).map(|mb| chip::Words { title: "GPU memory".into(), sub: fmt::capacity(mb << 20) });
     (cores, limit)
 }
 
@@ -339,21 +325,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_name_splits_into_its_name_and_size() {
-        assert_eq!(split_model("MacBook Pro (14-inch, M5 Pro)"), ("MacBook Pro".into(), Some("14-inch".into())));
-        assert_eq!(split_model("MacBook Air (13-inch, 2025)"), ("MacBook Air".into(), Some("13-inch".into())));
-        assert_eq!(split_model("iMac (24-inch)"), ("iMac".into(), Some("24-inch".into())));
-        // Nothing to split out of these: the whole name stands.
-        assert_eq!(split_model("Mac mini (2024)"), ("Mac mini (2024)".into(), None));
-        assert_eq!(split_model("Mac Studio"), ("Mac Studio".into(), None));
-    }
-
-    #[test]
-    fn the_title_says_the_size_and_the_chip() {
+    fn the_title_is_the_models_name_without_its_size() {
         let s = MacSpecs { model_name: Some("MacBook Pro (14-inch, M5 Pro)".into()), chip: Some("Apple M5 Pro".into()), ..Default::default() };
-        assert_eq!(mac_title(&s), ("MacBook Pro".into(), "14-inch \u{b7} Apple M5 Pro".into()));
+        assert_eq!(mac_title(&s), "MacBook Pro");
         let s = MacSpecs { model_name: Some("Mac mini (2024)".into()), chip: Some("Apple M4".into()), ..Default::default() };
-        assert_eq!(mac_title(&s), ("Mac mini (2024)".into(), "Apple M4".into()));
+        assert_eq!(mac_title(&s), "Mac mini (2024)");
+        let s = MacSpecs { chip: Some("Apple M4".into()), ..Default::default() };
+        assert_eq!(mac_title(&s), "Apple M4");
     }
 
     fn kind(name: &str, count: i64, per: Option<i64>) -> loop_core::specs::CoreKindSpec {
@@ -381,7 +359,7 @@ mod tests {
         let (cores, limit) = gpu_words(&s, Some(1620.0));
         let cores = cores.unwrap();
         assert_eq!((cores.title.as_str(), cores.sub.as_str()), ("16 GPU cores", "Up to 1.62 GHz"));
-        assert_eq!(limit.unwrap().sub, "Set by macOS");
+        assert!(limit.is_none(), "a limit left to macOS has no callout");
         let s = MacSpecs { gpu_wire_limit_mb: Some(8192), ..Default::default() };
         assert_eq!(gpu_words(&s, None).1.unwrap().sub, "8 GB", "whole gigabytes drop their decimals");
     }

@@ -48,7 +48,7 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     let (left, width, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + CARD_ROW);
     let height = CARD_ROW + fl(count) * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, height), true);
-    card_head(ui, list.symbol, list.title, None, x, y, w);
+    card_head(ui, list.symbol, list.title, x, y, w);
     if count == 0 {
         return CARD_ROW;
     }

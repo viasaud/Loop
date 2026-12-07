@@ -290,7 +290,6 @@ pub mod text {
         Style { typo: Typo { kind, size, line, weight, width }, ink }
     }
 
-    pub const DISPLAY: Style = role(Kind::Heading, 28.0, 34.0, 300, Width::SemiCondensed, palette::GRAY_10);
     pub const FIGURE: Style = role(Kind::Heading, 22.0, 28.0, 300, Width::Condensed, palette::GRAY_10);
     pub const TITLE: Style = role(Kind::Heading, 15.0, 20.0, 500, Width::Normal, palette::GRAY_10);
     pub const BODY: Style = role(Kind::Label, 14.0, 20.0, 400, Width::Normal, palette::GRAY_10);
@@ -345,8 +344,8 @@ pub mod depth {
     /// The shade along a sunken one's top edge.
     pub const INNER_SHADE: Color = Color::rgba(0.0, 0.0, 0.0, 0.3);
     /// A card's shadow on the page: a tight contact layer and a wide soft one, each (offset y,
-    /// blur, spread, alpha of black), dark enough to read on the near-black page.
-    pub const CARD_SHADOW: [(f64, f64, f64, f64); 2] = [(1.0, 2.0, 0.0, 0.7), (6.0, 16.0, -2.0, 0.8)];
+    /// blur, spread, alpha of black), just enough to lift it off the near-black page.
+    pub const CARD_SHADOW: [(f64, f64, f64, f64); 2] = [(1.0, 2.0, 0.0, 0.35), (4.0, 12.0, -3.0, 0.3)];
     /// A light shadow, for a surface in the sidebar.
     pub const LIGHT_SHADOW: [(f64, f64, f64, f64); 1] = [(2.0, 6.0, -1.0, 0.4)];
     /// The shadow a card's head row casts on the card under it.

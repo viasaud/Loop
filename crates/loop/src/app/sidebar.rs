@@ -34,8 +34,8 @@ const HEAD_UNDER: f64 = 4.0;
 const GROUP_GAP: f64 = 14.0;
 /// The highlight's corner.
 const RADIUS: f64 = 8.0;
-/// The card at the foot: its height, padding, corner and its two lines.
-const CARD_H: f64 = 56.0;
+/// The card at the foot: its height, padding and corner, for one line beside a button.
+const CARD_H: f64 = size::TINY + CARD_PAD * 2.0;
 const CARD_PAD: f64 = 12.0;
 const CARD_RADIUS: f64 = 12.0;
 /// How long the highlight's leading and trailing edges take to reach a page clicked.
@@ -185,15 +185,14 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
         None => app.store.go(Page::Overview),
     });
     ui.hit(id("sidebar.health"), words, Some(open));
+    // The score is said on hover, beside what it is made of.
     if !paused {
-        ui.tip(&store.health.detail);
+        let score = format!("Health score {}", store.health.score);
+        ui.tip(&if store.health.detail.is_empty() { score } else { format!("{score}\n{}", store.health.detail) });
     }
-    // The headline names the alert, or says there is none; the score has a line of its own.
+    // One line: the alert's name, or that there is none.
     let headline = if paused { "Readings paused" } else { store.health.headline.split(" · ").next().unwrap_or_default() };
-    let line = |i: f64| Rect::new(words.x, mid - 18.0 + i * 18.0, words.w, 18.0);
-    write(ui, text::BODY.ink(palette::GRAY_10), headline, line(0.0), Align::Left);
-    let score = if paused { "Press play to resume".to_string() } else { format!("Health score {}", store.health.score) };
-    write(ui, text::META, &score, line(1.0), Align::Left);
+    write(ui, text::BODY.ink(palette::GRAY_10), headline, Rect::new(words.x, mid - 9.0, words.w, 18.0), Align::Left);
     icon_only_button(ui, "sidebar.pause", br, if paused { "play.fill" } else { "pause.fill" }, Some(action(|app: &mut App| app.toggle_pause())));
     ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }

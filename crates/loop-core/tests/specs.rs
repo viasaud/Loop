@@ -3,7 +3,7 @@
 use loop_core::cf::{Dict, Value};
 use loop_core::display::Panel;
 use loop_core::link::PageId;
-use loop_core::specs::{battery_specs, title_from};
+use loop_core::specs::{battery_specs, model_name};
 
 #[test]
 fn battery_capacities_come_from_battery_data_or_the_top_level() {
@@ -17,11 +17,13 @@ fn battery_capacities_come_from_battery_data_or_the_top_level() {
 }
 
 #[test]
-fn the_title_splits_apples_name_a_panel_knows_its_diagonal_and_specs_has_a_link() {
-    let t = title_from("MacBook Pro (14-inch, M5 Pro)", Some("24 GB".into()), Some("macOS 27.2.1".into()));
-    assert_eq!((t.name.as_str(), t.details.as_str()), ("MacBook Pro", "14-inch · M5 Pro · 24 GB · macOS 27.2.1"));
-    let t = title_from("Mac17,9", None, Some("macOS 27.2.1".into()));
-    assert_eq!((t.name.as_str(), t.details.as_str()), ("Mac17,9", "macOS 27.2.1"));
+fn the_name_drops_the_size_a_panel_knows_its_diagonal_and_specs_has_a_link() {
+    assert_eq!(model_name("MacBook Pro (14-inch, M5 Pro)"), "MacBook Pro");
+    assert_eq!(model_name("MacBook Air (13-inch, 2025)"), "MacBook Air");
+    assert_eq!(model_name("iMac (24-inch)"), "iMac");
+    // Nothing to drop from these: the whole name stands.
+    assert_eq!(model_name("Mac mini (2024)"), "Mac mini (2024)");
+    assert_eq!(model_name("Mac17,9"), "Mac17,9");
     let p = Panel { size_mm: (301.78, 195.99), ..Default::default() };
     assert_eq!((format!("{:.1}", p.inches().unwrap()), Panel::default().inches()), ("14.2".to_string(), None));
     assert_eq!((PageId::parse("specs"), PageId::Specs.raw()), (Some(PageId::Specs), "specs"));

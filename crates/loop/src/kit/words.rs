@@ -111,9 +111,26 @@ pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
     write_width(ui, narrow, words) <= room
 }
 
+/// A round figure without its empty decimals, for a chart's scale: "10.0 MB/s" is "10 MB/s",
+/// while "1.50 GB" stays as it is.
+pub fn round_scale(text: &str) -> String {
+    match text.split_once(' ') {
+        Some((n, unit)) if n.contains('.') && n.trim_end_matches('0').ends_with('.') => format!("{} {unit}", n.trim_end_matches('0').trim_end_matches('.')),
+        _ => text.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_drops_only_empty_decimals() {
+        assert_eq!(round_scale("10.0 MB/s"), "10 MB/s");
+        assert_eq!(round_scale("128.00 KB/s"), "128 KB/s");
+        assert_eq!(round_scale("1.50 GB"), "1.50 GB");
+        assert_eq!(round_scale("100 W"), "100 W");
+    }
 
     #[test]
     fn counts_are_written_out_in_full() {
@@ -132,3 +149,4 @@ mod tests {
         assert_eq!((per_second(1234.4), per_second(1866.6)), ("1,234".into(), "1,867".into()));
     }
 }
+

@@ -8,9 +8,6 @@ use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, depth, icon, material, size, text};
 
-/// The widest a settings page runs: past this a name and its control drift apart.
-pub const MAX_W: f64 = 640.0;
-
 /// Between one card and the next.
 pub const GUTTER: f64 = 8.0;
 
@@ -66,18 +63,12 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
     ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }
 
-/// A card's header row from the card's x and y: its icon and its name, and a line of meta text at
-/// its right when there is one.
-pub fn card_head(ui: &Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64, y: f64, w: f64) {
+/// A card's header row from the card's x and y: its icon and its name.
+pub fn card_head(ui: &Ui, symbol: &str, name: &str, x: f64, y: f64, w: f64) {
     let mid = y + CARD_ROW / 2.0;
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9, Point::new(x + CARD_PAD + icon::SIZE / 2.0, mid));
     let nx = x + CARD_PAD + icon::SIZE + size::GAP_HALF - 2.0;
-    let nw = write(ui, text::TITLE, name, Rect::new(nx, y, x + w - CARD_PAD - nx, CARD_ROW), Align::Left);
-    if let Some(m) = meta {
-        let left = nx + nw + size::GAP_HALF;
-        let mw = write_width(ui, text::META, m).min(x + w - CARD_PAD - left);
-        write(ui, text::META, m, Rect::new(x + w - CARD_PAD - mw, y, mw, CARD_ROW), Align::Right);
-    }
+    write(ui, text::TITLE, name, Rect::new(nx, y, x + w - CARD_PAD - nx, CARD_ROW), Align::Left);
 }
 
 /// A hairline across a card at y, from the card's inner edge x and width.
@@ -186,7 +177,7 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
     let mid = y + CARD_ROW / 2.0;
     match &spec.head {
         Head::None => {}
-        Head::Icon(symbol) => card_head(ui, symbol, spec.name, None, x, y, w),
+        Head::Icon(symbol) => card_head(ui, symbol, spec.name, x, y, w),
         Head::Badge(symbol) => {
             // The icon sits in a 26 point ring.
             let centre = Point::new(ix + 13.0, mid);

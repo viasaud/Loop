@@ -2,7 +2,7 @@
 //! (`kit::forms`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Loop raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, header, section, strings, CARD_ROW, GUTTER, MAX_W, flow_network, status_note};
+use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, page_title, section, strings, CARD_ROW, GUTTER, flow_network, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, ALERT_KINDS, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
@@ -102,15 +102,12 @@ fn kind_symbol(kind: &str) -> &'static str {
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
-    let w = w.min(MAX_W);
-    let summary = format!("Loop {}", loop_core::VERSION);
-    let mut cy = y + header(ui, PAGE.title, &summary, x, y, w, 0.0);
+    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
     if let Some(note) = &app.page_state.settings.login_note {
         cy += size::GAP_HALF;
         cy += status_note(ui, "set.login.note", role::ERROR, note, "Loop can open at login only from the Applications folder", x, cy, w);
     }
-    // Between the header and the first card.
-    cy += size::GAP_HALF + 4.0;
+    cy += GUTTER;
     let cards: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 4] = [general, menu_bar, alerts, history];
     for (i, card) in cards.into_iter().enumerate() {
         if i > 0 {
@@ -127,7 +124,7 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let battery = app.store.snapshot.battery.present;
     let approval = login_needs_approval(&app.page_state.settings);
     let enabled = approval || login_status(&app.page_state.settings) == SMAppServiceStatus::Enabled;
-    section(ui, "gearshape", "General", None, x, y, w, |r| {
+    section(ui, "gearshape", "General", x, y, w, |r| {
         let flip = action(move |app: &mut App| {
             app.page_state.settings.login_note = set_login(&app.page_state.settings, !enabled);
             if login_needs_approval(&app.page_state.settings) && !enabled {
@@ -162,7 +159,7 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let offered: Vec<MenuBarReading> = MenuBarReading::ALL.iter().copied().filter(|r| available(app, *r)).collect();
-    section(ui, "display", "Menu bar", None, x, y, w, |r| {
+    section(ui, "display", "Menu bar", x, y, w, |r| {
         r.add(|ui, x, y, w| preview(app, ui, x, y, w));
         let keys: Vec<KeyTile> = offered
             .iter()
@@ -193,7 +190,7 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let temps = [85.0, 95.0, 105.0];
     let temp_labels: Vec<String> = temps.iter().map(|t| fmt::temperature(*t, s.fahrenheit)).collect();
     let temp_labels: Vec<&str> = temp_labels.iter().map(String::as_str).collect();
-    section(ui, "exclamationmark.triangle", "Alerts", None, x, y, w, |r| {
+    section(ui, "exclamationmark.triangle", "Alerts", x, y, w, |r| {
         let tip = Some("An app's share of the whole Mac's CPU, as on the Apps page");
         r.choice("App CPU above", tip, "set.cpualert", &["5%", "10%", "25%", "50%"], &[5.0, 10.0, 25.0, 50.0], field!(s, cpu_alert_percent), 1, false);
         let tip = Some("How long an app stays above it before you're alerted");
@@ -227,10 +224,13 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             .iter()
             .map(|(kind, label)| {
                 let on = !s.is_muted(kind);
-                KeyTile { key: format!("set.kinds.{kind}"), symbol: kind_symbol(kind), name: label, value: (if on { "On" } else { "Off" }).to_string(), tip: None, on, enabled: notify_on, click: change(move |s| s.toggle_muted(kind)) }
+                KeyTile { key: format!("set.kinds.{kind}"), symbol: kind_symbol(kind), name: label, value: (if on { "On" } else { "Off" }).to_string(), tip: None, on, enabled: true, click: change(move |s| s.toggle_muted(kind)) }
             })
             .collect();
-        r.add(|ui, x, y, w| key_tiles(ui, &kinds, x, y, w));
+        // Which kinds notify, shown only while notifications are sent.
+        if notify_on {
+            r.add(|ui, x, y, w| key_tiles(ui, &kinds, x, y, w));
+        }
     })
 }
 
@@ -240,12 +240,12 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let records = app.store.minute_records();
     let oldest = records.first().map(|r| r.timestamp);
     let saved = records.len();
-    let now = app.store.snapshot.date;
     let dsel = KEEP_DAYS.iter().position(|d| *d == days).unwrap_or(1);
-    let kept = oldest.map(|o| format!("{} {} saved since {}", fmt::count(saved as i64), if saved == 1 { "minute" } else { "minutes" }, fmt::when_minute(o, now)));
-    section(ui, "clock", "History", kept.as_deref(), x, y, w, |r| {
+    // What clearing deletes, said on hover: how much is kept, as a span of time.
+    let kept = oldest.map(|_| format!("{} of readings", fmt::duration(saved as f64 * 60.0)));
+    section(ui, "clock", "History", x, y, w, |r| {
         r.row("set.history", "Keep readings for", None, false, None, |ui, right, mid| keep_for(ui, right, mid, days, dsel, oldest));
-        r.row("set.clear", "Clear history", None, false, None, |ui, right, mid| {
+        r.row("set.clear", "Clear history", kept.as_deref(), false, None, |ui, right, mid| {
             let label = "Clear";
             let bw = button_width(ui, label);
             let clear = action(|_| {
