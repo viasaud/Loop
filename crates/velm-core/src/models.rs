@@ -16,9 +16,10 @@ pub enum CoreKind {
 }
 
 impl CoreKind {
-    /// A cluster's kind from its letter in the device tree (`cluster-type`) and IOReport's
+    /// A cluster's kind from its letter in the device tree (`cluster-type`) and `IOReport`'s
     /// channel names: E for efficiency, M for the middle tier of a chip with super cores, P for
     /// the top tier, which is the super cores on such a chip and the performance cores on others.
+    #[must_use]
     pub fn from_cluster(letter: char, top_is_super: bool) -> Option<CoreKind> {
         match letter {
             'E' => Some(CoreKind::Efficiency),
@@ -29,6 +30,7 @@ impl CoreKind {
     }
 
     /// A tier's kind from its `hw.perflevelN.name`.
+    #[must_use]
     pub fn from_level_name(name: &str) -> CoreKind {
         match name.to_ascii_lowercase().as_str() {
             "efficiency" => CoreKind::Efficiency,
@@ -37,6 +39,7 @@ impl CoreKind {
         }
     }
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             CoreKind::Efficiency => "Efficiency",
@@ -64,12 +67,13 @@ pub struct CoreLoad {
 impl CoreLoad {
     /// How busy the core was, by the kernel's ticks. The chip's count of the time it ran is
     /// finer but can lag a busy core by seconds (`CoreResidency`), so it never stands in.
+    #[must_use]
     pub fn total(&self) -> f64 {
         self.user + self.system
     }
 }
 
-/// One core's time over a reading as the chip counts it, in IOReport's `CPU Core Performance
+/// One core's time over a reading as the chip counts it, in `IOReport`'s `CPU Core Performance
 /// States`: every state's residency on the 24 MHz timebase, 42 ns a count. This is what
 /// `powermetrics` calls a core's active residency. A core's counts are brought up to date only
 /// when it changes state, so a core running flat out at its top clock can be counted seconds
@@ -98,10 +102,10 @@ pub struct CpuSnapshot {
     pub load1: f64,
     pub load5: f64,
     pub load15: f64,
-    /// Each kind of core's average clock while running, from IOReport. Empty while the CPU and
+    /// Each kind of core's average clock while running, from `IOReport`. Empty while the CPU and
     /// GPU pages are closed, since reading them costs a few milliseconds.
     pub clocks: Vec<ClusterClock>,
-    /// Watts the CPU is drawing, when IOReport's energy model reports it without root.
+    /// Watts the CPU is drawing, when `IOReport`'s energy model reports it without root.
     pub power: Option<f64>,
 }
 
@@ -121,21 +125,24 @@ pub struct ClusterClock {
 }
 
 impl CpuSnapshot {
+    #[must_use]
     pub fn total(&self) -> f64 {
         self.user + self.system
     }
 
     /// How many cores the Mac has: the ones measured, or the system's count before any are.
+    #[must_use]
     pub fn core_count(&self) -> usize {
         (if self.cores.is_empty() { crate::sys::processor_count() } else { self.cores.len() }).max(1)
     }
 
     /// A process's CPU, given in percent of one core, as a percent of the whole Mac.
+    #[must_use]
     pub fn share(&self, percent_of_core: f64) -> f64 {
         percent_of_core / self.core_count() as f64
     }
 
-    /// Gives each core what the chip counted for it, `counted` listed in IOReport's order,
+    /// Gives each core what the chip counted for it, `counted` listed in `IOReport`'s order,
     /// which is the kernel's CPU order, each with its kind. Only a list that matches core for
     /// core, kind for kind, is taken: anything else leaves the ticks alone rather than give one
     /// core another's time. A core counted as None keeps its ticks.
@@ -160,6 +167,7 @@ pub enum MemoryPressure {
 }
 
 impl MemoryPressure {
+    #[must_use]
     pub fn from_raw(v: i64) -> Option<Self> {
         match v {
             1 => Some(Self::Normal),
@@ -168,6 +176,7 @@ impl MemoryPressure {
             _ => None,
         }
     }
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             Self::Normal => "Normal",
@@ -230,13 +239,16 @@ impl Default for MemorySnapshot {
 
 impl MemorySnapshot {
     /// Matches Activity Monitor's "Memory Used".
+    #[must_use]
     pub fn used(&self) -> u64 {
         self.app + self.wired + self.compressed
     }
+    #[must_use]
     pub fn used_fraction(&self) -> f64 {
         if self.total == 0 { 0.0 } else { self.used() as f64 / self.total as f64 }
     }
     /// `pages` pages in bytes.
+    #[must_use]
     pub fn bytes(&self, pages: u64) -> u64 {
         pages * self.page_size
     }
@@ -300,6 +312,7 @@ pub struct VmEvents<T> {
 impl VmEvents<u64> {
     /// Each count's change from `before`, a second over `seconds`. None when any count went
     /// backwards, which only a kernel that restarted its counts would do.
+    #[must_use]
     pub fn per_second(&self, before: &VmEvents<u64>, seconds: f64) -> Option<VmEvents<f64>> {
         if !seconds.is_finite() || seconds <= 0.0 {
             return None;
@@ -338,13 +351,13 @@ pub struct GpuSnapshot {
     /// Times the driver has had to restart the GPU since the Mac started (`recoveryCount`).
     pub restarts: u64,
     pub available: bool,
-    /// How the GPU spent the last sample, from IOReport: read only while the GPU page is open.
+    /// How the GPU spent the last sample, from `IOReport`: read only while the GPU page is open.
     pub states: Option<GpuStates>,
-    /// Watts, from IOReport's energy model.
+    /// Watts, from `IOReport`'s energy model.
     pub power: Option<f64>,
 }
 
-/// How the GPU spent one sample, from IOReport's counts of 24 MHz ticks in each of its states.
+/// How the GPU spent one sample, from `IOReport`'s counts of 24 MHz ticks in each of its states.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct GpuStates {
     /// The sample's length, in seconds.
@@ -365,6 +378,7 @@ pub struct GpuStates {
 
 impl GpuStates {
     /// The average clock while the GPU was on, in megahertz; None for a sample it was off for.
+    #[must_use]
     pub fn mhz(&self) -> Option<f64> {
         let on: f64 = self.speeds.iter().map(|s| s.1).sum();
         (on > 0.0).then(|| self.speeds.iter().map(|(mhz, share)| mhz * share).sum::<f64>() / on)
@@ -393,13 +407,16 @@ pub struct VolumeInfo {
 }
 
 impl VolumeInfo {
+    #[must_use]
     pub fn used(&self) -> u64 {
         self.total.saturating_sub(self.available)
     }
     /// Space macOS frees when something needs it: caches, iCloud copies, old updates.
+    #[must_use]
     pub fn purgeable(&self) -> u64 {
         if self.free == 0 { 0 } else { self.available.saturating_sub(self.free) }
     }
+    #[must_use]
     pub fn used_fraction(&self) -> f64 {
         if self.total == 0 { 0.0 } else { self.used() as f64 / self.total as f64 }
     }
@@ -431,7 +448,7 @@ pub struct DiskSnapshot {
 }
 
 /// A block device's own counts since it appeared, since the Mac started for a built-in drive
-/// (IOBlockStorageDriver's "Statistics"). The times are each request's time from being handed
+/// (`IOBlockStorageDriver`'s "Statistics"). The times are each request's time from being handed
 /// to the drive to coming back, summed, in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IoCounters {
@@ -459,6 +476,7 @@ impl IoCounters {
 
     /// What changed since `earlier`, or None when any count went back: the device was reset,
     /// and its counts started again.
+    #[must_use]
     pub fn since(&self, earlier: &IoCounters) -> Option<IoCounters> {
         let (now, then) = (self.fields(), earlier.fields());
         let mut out = [0; 10];
@@ -473,10 +491,12 @@ impl IoCounters {
         *self = IoCounters::from_fields(std::array::from_fn(|i| mine[i].saturating_add(theirs[i])));
     }
 
+    #[must_use]
     pub fn errors(&self) -> u64 {
         self.read_errors + self.write_errors
     }
 
+    #[must_use]
     pub fn retries(&self) -> u64 {
         self.read_retries + self.write_retries
     }
@@ -496,6 +516,7 @@ pub struct IoRates {
 }
 
 impl IoRates {
+    #[must_use]
     pub fn over(d: &IoCounters, interval: f64) -> IoRates {
         let per = |n: u64| n as f64 / interval;
         IoRates {
@@ -517,17 +538,21 @@ impl IoRates {
         self.write_queue += o.write_queue;
     }
 
+    #[must_use]
     pub fn ops(&self) -> f64 {
         self.reads + self.writes
     }
 
     /// Seconds a request took on average, reads, writes and both; None with no requests.
+    #[must_use]
     pub fn read_latency(&self) -> Option<f64> {
         (self.reads > 0.0).then(|| self.read_queue / self.reads)
     }
+    #[must_use]
     pub fn write_latency(&self) -> Option<f64> {
         (self.writes > 0.0).then(|| self.write_queue / self.writes)
     }
+    #[must_use]
     pub fn latency(&self) -> Option<f64> {
         (self.ops() > 0.0).then(|| (self.read_queue + self.write_queue) / self.ops())
     }
@@ -545,6 +570,7 @@ pub enum DeviceKind {
 }
 
 impl DeviceKind {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             DeviceKind::Internal => "Internal",
@@ -557,7 +583,7 @@ impl DeviceKind {
 /// One block device and what it has done.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct BlockDevice {
-    /// The product name IOKit gives ("APPLE SSD AP1024Z", "Disk Image").
+    /// The product name `IOKit` gives ("APPLE SSD AP1024Z", "Disk Image").
     pub name: String,
     /// The whole disk's BSD name ("disk0").
     pub bsd: String,
@@ -573,7 +599,7 @@ pub struct BlockDevice {
     pub rates: Option<IoRates>,
 }
 
-/// The space each of the startup container's volumes takes (ATTR_VOL_SPACEUSED), as `df` and
+/// The space each of the startup container's volumes takes (`ATTR_VOL_SPACEUSED`), as `df` and
 /// Disk Utility report it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct StartupLayout {
@@ -583,19 +609,20 @@ pub struct StartupLayout {
     pub data: u64,
     /// The VM volume: swap files and the sleep image.
     pub swap: u64,
-    /// The Data volume is encrypted (FileVault).
+    /// The Data volume is encrypted (`FileVault`).
     pub encrypted: bool,
 }
 
 impl StartupLayout {
     /// What macOS itself takes beyond the system volume, within a container of `total` with
     /// `free` left: Preboot, Recovery, Update and snapshots, the part no mounted volume names.
+    #[must_use]
     pub fn support(&self, total: u64, free: u64) -> u64 {
         total.saturating_sub(free).saturating_sub(self.system + self.data + self.swap)
     }
 }
 
-/// The startup drive as IOKit describes it.
+/// The startup drive as `IOKit` describes it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DriveInfo {
     pub model: String,
@@ -605,13 +632,14 @@ pub struct DriveInfo {
     pub solid_state: bool,
     /// Raw size of the whole disk, in bytes; 0 when unknown.
     pub size: u64,
-    /// macOS tells the drive which blocks are free (TRIM, "Unmap" in IOStorageFeatures).
+    /// macOS tells the drive which blocks are free (TRIM, "Unmap" in `IOStorageFeatures`).
     pub trim: Option<bool>,
     /// The whole disk's BSD name ("disk0").
     pub bsd: String,
 }
 
 impl DiskSnapshot {
+    #[must_use]
     pub fn boot(&self) -> Option<&VolumeInfo> {
         self.volumes.iter().find(|v| v.is_boot).or(self.volumes.first())
     }
@@ -651,12 +679,13 @@ pub struct BatterySnapshot {
 
 impl BatterySnapshot {
     /// Watts flowing into (+) or out of (−) the battery.
+    #[must_use]
     pub fn battery_power(&self) -> f64 {
         self.voltage * self.amperage
     }
 }
 
-/// What the Battery page shows beyond the battery menu's figures, from AppleSmartBattery and the
+/// What the Battery page shows beyond the battery menu's figures, from `AppleSmartBattery` and the
 /// nodes under it, in milliamp-hours, volts, watts and degrees. Each is None where this Mac's
 /// gauge leaves the key out.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -674,15 +703,15 @@ pub struct BatteryDetail {
     pub input_watts: Option<f64>,
     pub mac_watts: Option<f64>,
     pub battery_watts: Option<f64>,
-    /// The volts coming in (SystemVoltageIn). Not shown: the Sensors tests hold the charger
+    /// The volts coming in (`SystemVoltageIn`). Not shown: the Sensors tests hold the charger
     /// port's voltage to it, as a second source that shares nothing with the SMC.
     pub input_volts: Option<f64>,
     pub adapter: Option<Adapter>,
-    /// Seconds the charger has held back because the battery was warm (TimeChargingThermallyLimited).
+    /// Seconds the charger has held back because the battery was warm (`TimeChargingThermallyLimited`).
     pub thermally_limited: Option<i64>,
     /// Each group of cells' voltage, in the order the registry lists them.
     pub cell_volts: Vec<f64>,
-    /// The coldest and hottest the pack has been since it was made, °C (LifetimeData).
+    /// The coldest and hottest the pack has been since it was made, °C (`LifetimeData`).
     pub coldest: Option<f64>,
     pub hottest: Option<f64>,
 }
@@ -720,6 +749,7 @@ impl SensorGroup {
         SensorGroup::Other,
     ];
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             SensorGroup::Cpu => "CPU",
@@ -734,6 +764,7 @@ impl SensorGroup {
     }
 
     /// The chip itself, whose heat the headline and alerts are about.
+    #[must_use]
     pub fn is_chip(self) -> bool {
         matches!(self, SensorGroup::Cpu | SensorGroup::Gpu)
     }
@@ -744,7 +775,7 @@ pub struct TemperatureReading {
     pub name: String,
     pub group: SensorGroup,
     pub celsius: f64,
-    /// The SMC key it is kept under ("Tp0C"), which a HID service carries as its location;
+    /// The SMC key it is kept under ("`Tp0C`"), which a HID service carries as its location;
     /// empty when it has none.
     pub key: String,
     /// The HID service's own name ("PMU tdie6") when it was read through HID, not the SMC.
@@ -789,10 +820,12 @@ pub struct PortReading {
 }
 
 impl PortReading {
+    #[must_use]
     pub fn watts(&self) -> f64 {
         self.volts * self.amps
     }
     /// Something is on the port and the bus is powered.
+    #[must_use]
     pub fn is_live(&self) -> bool {
         self.volts >= 0.5
     }
@@ -812,6 +845,7 @@ pub enum ThermalPressure {
 
 impl ThermalPressure {
     /// From the notification's state (`OSThermalPressureLevel`).
+    #[must_use]
     pub fn from_level(level: u64) -> Option<ThermalPressure> {
         Some(match level {
             0 => ThermalPressure::Nominal,
@@ -823,6 +857,7 @@ impl ThermalPressure {
         })
     }
 
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             ThermalPressure::Nominal => "Nominal",
@@ -844,6 +879,7 @@ pub enum ThermalLevel {
 }
 
 impl ThermalLevel {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             // ProcessInfo.ThermalState's own names.
@@ -863,7 +899,7 @@ pub struct SensorSnapshot {
     /// The thermal pressure level, when the system publishes one.
     pub pressure: Option<ThermalPressure>,
     pub ports: Vec<PortReading>,
-    /// Degrees the lid is open, from the hinge sensor on recent MacBooks.
+    /// Degrees the lid is open, from the hinge sensor on recent `MacBooks`.
     pub lid_angle: Option<f64>,
     /// Lux at the ambient light sensor.
     pub ambient_lux: Option<f64>,
@@ -874,11 +910,13 @@ pub struct SensorSnapshot {
 impl SensorSnapshot {
     /// The hottest part of the chip, or of anything when no chip sensor reads. A warm charger
     /// or palm rest is shown in its own row, not as the Mac's temperature.
+    #[must_use]
     pub fn hottest(&self) -> Option<&TemperatureReading> {
         let hottest = |chip: bool| self.temperatures.iter().filter(|t| !chip || t.group.is_chip()).max_by(|a, b| a.celsius.total_cmp(&b.celsius));
         hottest(true).or_else(|| hottest(false))
     }
     /// How many sensors `hottest` chose from.
+    #[must_use]
     pub fn chip_count(&self) -> usize {
         match self.temperatures.iter().filter(|t| t.group.is_chip()).count() {
             0 => self.temperatures.len(),
@@ -921,6 +959,7 @@ pub struct ProcessSample {
 
 impl ProcessSample {
     /// A sample with every figure at zero, for building test data.
+    #[must_use]
     pub fn blank(pid: Pid, name: &str, path: &str) -> ProcessSample {
         ProcessSample { pid, ppid: 1, responsible_pid: pid, uid: 501, name: name.into(), path: path.into(), start_time: DISTANT_PAST, ..Default::default() }
     }
@@ -952,12 +991,15 @@ pub struct AppGroup {
 
 impl AppGroup {
     /// True when none of its processes can be measured: power and disk are unknown, not zero.
+    #[must_use]
     pub fn is_restricted(&self) -> bool {
         self.measured_count == 0
     }
+    #[must_use]
     pub fn process_count(&self) -> usize {
         self.pids.len()
     }
+    #[must_use]
     pub fn net_rate(&self) -> f64 {
         self.net_in_rate + self.net_out_rate
     }
@@ -978,6 +1020,7 @@ pub struct ProcessSnapshot {
 }
 
 impl ProcessSnapshot {
+    #[must_use]
     pub fn process(&self, pid: Pid) -> Option<&ProcessSample> {
         self.processes.iter().find(|p| p.pid == pid)
     }
@@ -994,7 +1037,7 @@ pub struct ListeningPort {
     pub is_ipv6: bool,
     /// The address it listens on: `127.0.0.1`, `[::1]`, or `*` for every address.
     pub address: String,
-    /// True for macOS services such as AirPlay, which a person should not be offered to stop.
+    /// True for macOS services such as `AirPlay`, which a person should not be offered to stop.
     pub is_system: bool,
     pub project: Option<String>,
     pub cwd: Option<String>,
@@ -1002,6 +1045,7 @@ pub struct ListeningPort {
 }
 
 impl ListeningPort {
+    #[must_use]
     pub fn id(&self) -> String {
         format!("{}:{}:{}", self.pid, self.port, if self.is_ipv6 { 6 } else { 4 })
     }
@@ -1053,6 +1097,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    #[must_use]
     pub fn new() -> Snapshot {
         Snapshot { date: crate::sys::now(), ..Default::default() }
     }

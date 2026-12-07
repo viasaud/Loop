@@ -72,13 +72,14 @@ pub struct KinfoProc {
 /// Every process, or None if the kernel would not say. Processes that appear between the two
 /// calls can overflow the buffer (a build forking by the hundred), so it is tried again with
 /// more room rather than reported as a Mac with nothing running.
+#[must_use]
 pub fn list_all() -> Option<Vec<KinfoProc>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
     let buf = sysctl::mib_bytes(&mut mib, 64 * KINFO_PROC_SIZE)?;
     Some(
         buf.as_chunks::<KINFO_PROC_SIZE>().0.iter()
             .map(|b| KinfoProc {
-                start: i64_at(b, 0) as f64 + i32_at(b, 8) as f64 / 1_000_000.0,
+                start: i64_at(b, 0) as f64 + f64::from(i32_at(b, 8)) / 1_000_000.0,
                 stat: b[36],
                 pid: i32_at(b, 40),
                 comm: cstr_at(b, 243, 17),
@@ -93,8 +94,8 @@ pub fn timebase() -> f64 {
     static T: OnceLock<f64> = OnceLock::new();
     *T.get_or_init(|| {
         let mut info = [0u32; 2];
-        unsafe { sys::mach_timebase_info(&mut info) };
-        if info[1] == 0 { 1.0 } else { info[0] as f64 / info[1] as f64 }
+        unsafe { sys::mach_timebase_info(&raw mut info) };
+        if info[1] == 0 { 1.0 } else { f64::from(info[0]) / f64::from(info[1]) }
     })
 }
 
@@ -126,6 +127,7 @@ pub struct Rusage {
     pub energy_nj: u64,
 }
 
+#[must_use]
 pub fn rusage(pid: Pid) -> Option<Rusage> {
     let mut b = [0u8; RUSAGE_V6_SIZE];
     if unsafe { proc_pid_rusage(pid, 6, b.as_mut_ptr().cast()) } != 0 {
@@ -141,11 +143,13 @@ pub fn rusage(pid: Pid) -> Option<Rusage> {
     })
 }
 
+#[must_use]
 pub fn responsible(pid: Pid) -> Pid {
     let r = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
     if r > 0 { r } else { pid }
 }
 
+#[must_use]
 pub fn working_directory(pid: Pid) -> Option<String> {
     let mut b = vec![0u8; 2352];
     let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr().cast(), c_int::try_from(b.len()).ok()?) };
@@ -161,7 +165,7 @@ pub fn arguments(pid: Pid) -> Vec<String> {
 
 /// The arguments in a `KERN_PROCARGS2` block: the argument count, the executable's path and its
 /// padding, then each argument up to the count.
-pub fn parse_procargs(buffer: &[u8]) -> Vec<String> {
+fn parse_procargs(buffer: &[u8]) -> Vec<String> {
     let [a, b, c, d, rest @ ..] = buffer else { return Vec::new() };
     let argc = usize::try_from(i32::from_ne_bytes([*a, *b, *c, *d])).unwrap_or(0);
     let fields = rest.strip_suffix(&[0]).unwrap_or(rest).split(|&b| b == 0).skip(1).skip_while(|f| f.is_empty());
@@ -180,6 +184,7 @@ pub struct ListeningSocket {
 }
 
 /// TCP sockets this process is listening on.
+#[must_use]
 pub fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
     const SIZE: usize = 792;
     let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
@@ -204,12 +209,12 @@ pub fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
     result
 }
 
-/// An IPv4 address in network byte order, or `*` for INADDR_ANY.
+/// An IPv4 address in network byte order, or `*` for `INADDR_ANY`.
 pub fn address_v4(bytes: &[u8]) -> String {
     <[u8; 4]>::try_from(bytes).map(std::net::Ipv4Addr::from).ok().filter(|ip| !ip.is_unspecified()).map_or_else(|| "*".into(), |ip| ip.to_string())
 }
 
-/// An IPv6 address in brackets, or `*` for in6addr_any. A mapped IPv4 address is written as IPv4.
+/// An IPv6 address in brackets, or `*` for `in6addr_any`. A mapped IPv4 address is written as IPv4.
 pub fn address_v6(bytes: &[u8]) -> String {
     let Some(ip) = <[u8; 16]>::try_from(bytes).map(std::net::Ipv6Addr::from).ok().filter(|ip| !ip.is_unspecified()) else { return "*".into() };
     ip.to_ipv4_mapped().map_or_else(|| format!("[{ip}]"), |v4| v4.to_string())
@@ -217,6 +222,7 @@ pub fn address_v6(bytes: &[u8]) -> String {
 
 /// True for an address only this Mac can reach: anything in 127.0.0.0/8. The address is in
 /// network byte order, as the kernel stores it, so its first byte is the low one here.
+#[must_use]
 pub fn is_loopback_v4(address: u32) -> bool {
     address & 0xff == 127
 }
@@ -233,10 +239,12 @@ pub fn user_name(uid: Uid) -> String {
 }
 
 /// The outermost `.app` bundle that contains an executable, if any.
+#[must_use]
 pub fn bundle_path(executable: &str) -> Option<String> {
     executable.split_once(".app/").map(|(head, _)| format!("{head}.app"))
 }
 
+#[must_use]
 pub fn last_component(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -253,6 +261,7 @@ fn deleting_last_component(path: &str) -> &str {
     }
 }
 
+#[must_use]
 pub fn deleting_extension(name: &str) -> &str {
     name.rsplit_once('.').filter(|(head, _)| !head.is_empty()).map_or(name, |(head, _)| head)
 }
@@ -288,6 +297,7 @@ pub fn display_name(path: &str) -> String {
     base.to_string()
 }
 
+#[must_use]
 pub fn is_system_path(path: &str) -> bool {
     // Apple's own apps live under /System too, but they are apps a person launches.
     let under = |dirs: &[&str]| dirs.iter().any(|d| path.starts_with(d));
@@ -313,6 +323,7 @@ struct Static {
 
 /// A counter's change a second over `seconds`; 0 when it went back, which a process's own
 /// counts never do unless they are not its own.
+#[must_use]
 pub fn counter_rate(now: u64, then: u64, seconds: f64) -> f64 {
     match now.checked_sub(then) {
         Some(change) if seconds > 0.0 => change as f64 / seconds,
@@ -541,6 +552,7 @@ fn run_ps() -> Vec<(Pid, f64, u64)> {
     text.lines().filter_map(parse_ps).collect()
 }
 
+#[must_use]
 pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
     let mut f = line.split_whitespace();
     let (pid, time, rss) = (f.next()?, f.next()?, f.next()?);
@@ -548,6 +560,7 @@ pub fn parse_ps(line: &str) -> Option<(Pid, f64, u64)> {
 }
 
 /// Parses `ps` cumulative CPU time: `MM:SS.ss`, `HH:MM:SS.ss` or `D-HH:MM:SS.ss`.
+#[must_use]
 pub fn parse_cpu_time(text: &str) -> Option<f64> {
     let (days, rest) = match text.split_once('-') {
         Some((days, rest)) => (days.parse::<f64>().ok()?, rest),
@@ -558,6 +571,7 @@ pub fn parse_cpu_time(text: &str) -> Option<f64> {
 }
 
 /// Rolls helper processes up into the app that is responsible for them.
+#[must_use]
 pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
     let by_pid: FastMap<Pid, &ProcessSample> = processes.iter().map(|p| (p.pid, p)).collect();
     let mut slot_by_key: FastMap<String, usize> = fasthash::map_with_capacity(processes.len() / 2);

@@ -200,6 +200,7 @@ fn decoding_ignores_a_truncated_tail() {
     assert_eq!(MinuteRecord::decode(&data, MinuteRecord::FIELD_COUNT), vec![record]);
 }
 
+#[must_use]
 pub fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("velm-test-{}-{}", sys::new_uuid(), name))
 }
@@ -374,11 +375,11 @@ fn keyed_terms() {
 
 #[test]
 fn size_parsing() {
-    assert_eq!(query::parse_size("1GB"), Some((1024 * 1024 * 1024) as f64));
-    assert_eq!(query::parse_size("500mb"), Some((500 * 1024 * 1024) as f64));
+    assert_eq!(query::parse_size("1GB"), Some(f64::from(1024 * 1024 * 1024)));
+    assert_eq!(query::parse_size("500mb"), Some(f64::from(500 * 1024 * 1024)));
     assert_eq!(query::parse_size("1.5g"), Some(1.5 * 1024.0 * 1024.0 * 1024.0));
-    assert_eq!(query::parse_size("200"), Some((200 * 1024 * 1024) as f64));
-    assert_eq!(query::parse_size("64k"), Some((64 * 1024) as f64));
+    assert_eq!(query::parse_size("200"), Some(f64::from(200 * 1024 * 1024)));
+    assert_eq!(query::parse_size("64k"), Some(f64::from(64 * 1024)));
     assert_eq!(query::parse_size("abc"), None);
     assert_eq!(query::parse_size("5parsecs"), None);
 }
@@ -449,9 +450,9 @@ fn spaces_are_dropped_only_where_they_split_one_term() {
 #[test]
 fn ps_cpu_time_formats() {
     assert_eq!(processes::parse_cpu_time("0:02.11"), Some(2.11));
-    assert_eq!(processes::parse_cpu_time("45:39.70"), Some((45 * 60) as f64 + 39.70));
+    assert_eq!(processes::parse_cpu_time("45:39.70"), Some(f64::from(45 * 60) + 39.70));
     assert_eq!(processes::parse_cpu_time("1:02:03.00"), Some(3723.0));
-    assert_eq!(processes::parse_cpu_time("2-01:00:00.00"), Some((2 * 86400 + 3600) as f64));
+    assert_eq!(processes::parse_cpu_time("2-01:00:00.00"), Some(f64::from(2 * 86400 + 3600)));
     assert_eq!(processes::parse_cpu_time("garbage"), None);
 }
 
@@ -492,8 +493,8 @@ fn speed_tables_are_matched_to_clusters() {
     assert_eq!(decode_table("voltage-states5-sram", &words(&[(1_308_000, 760), (4_608_000, 1000)])), vec![1308.0, 4608.0]);
     assert_eq!(decode_table("voltage-states9", &words(&[(0, 125), (338_000_000, 585)])), vec![338.0]);
     let mut tables = std::collections::HashMap::new();
-    tables.insert("voltage-states5-sram".to_string(), (0..20).map(|i| 1300.0 + i as f64 * 160.0).collect::<Vec<f64>>());
-    tables.insert("voltage-states22-sram".to_string(), (0..15).map(|i| 1344.0 + i as f64 * 200.0).collect::<Vec<f64>>());
+    tables.insert("voltage-states5-sram".to_string(), (0..20).map(|i| 1300.0 + f64::from(i) * 160.0).collect::<Vec<f64>>());
+    tables.insert("voltage-states22-sram".to_string(), (0..15).map(|i| 1344.0 + f64::from(i) * 200.0).collect::<Vec<f64>>());
     tables.insert("voltage-states9".to_string(), vec![338.0, 1620.0]);
     // The top tier keeps table 5; a middle tier takes the table with as many speeds as states.
     assert_eq!(choose_table(&tables, "PCPU", 20, true).unwrap().len(), 20);
@@ -572,6 +573,7 @@ fn bundle_and_system_paths() {
 
 // MARK: - Grouping and insights
 
+#[must_use]
 pub fn process(pid: Pid, responsible: Option<Pid>, name: &str, path: &str, cpu: f64, memory: u64) -> ProcessSample {
     let mut p = ProcessSample::blank(pid, name, path);
     p.responsible_pid = responsible.unwrap_or(pid);
@@ -808,7 +810,7 @@ fn the_fast_map_is_a_map() {
 // MARK: - Live system
 
 /// These read the real machine, so they check shape and sanity rather than exact values. A
-/// sandbox that hides other processes cannot run them; set VELM_SKIP_LIVE_TESTS there.
+/// sandbox that hides other processes cannot run them; set `VELM_SKIP_LIVE_TESTS` there.
 #[test]
 fn a_sample_looks_like_a_mac() {
     if std::env::var("VELM_SKIP_LIVE_TESTS").is_ok() {

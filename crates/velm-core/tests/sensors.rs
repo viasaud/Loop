@@ -105,7 +105,7 @@ fn smc_rows_are_their_keys() {
 
 /// The battery read two ways agrees: the gas gauge's own sensors, through HID, and the SMC's
 /// thermistors on the pack (TB0T and on) sit within 2 °C of each other, and of the temperature
-/// the gauge reports through IOKit where the Mac gives one (this M5 Pro doesn't).
+/// the gauge reports through `IOKit` where the Mac gives one (this M5 Pro doesn't).
 #[test]
 fn the_battery_agrees_two_ways() {
     let mut live = live();
@@ -132,7 +132,7 @@ fn the_battery_agrees_two_ways() {
 
 /// With a charger in, its port's power agrees with two other sources. The SMC's own DC-in power
 /// (PDTR), a key of its own read just after, agrees to 2% on every read: the precise check. The
-/// battery gauge (SystemPowerIn, SystemVoltageIn) is a separate chip that publishes every 12 to
+/// battery gauge (`SystemPowerIn`, `SystemVoltageIn`) is a separate chip that publishes every 12 to
 /// 60 seconds a figure that is not the moment's (56.28 W published while the port read 46.41),
 /// so only its voltage, which the charger holds steady, is held to 2%, and its power to within
 /// half again either way: enough to catch the wrong port, unit or key, not a few percent.
@@ -161,7 +161,7 @@ fn the_chargers_power_agrees_three_ways() {
     }
 }
 
-/// Each fan is the SMC's, as it has no second source: as many as FNum says, each speed bracketed by its F?Ac key read just
+/// Each fan is the SMC's, as it has no second source: as many as `FNum` says, each speed bracketed by its F?Ac key read just
 /// before and just after, its limits exactly F?Mn and F?Mx, its target F?Tg (none when under 1),
 /// and "manual" exactly when F?md is 1.
 #[test]
@@ -234,7 +234,7 @@ fn ports_are_their_keys() {
 
 // MARK: Every sensor, and only real ones
 
-/// Every HID temperature service the registry lists (found through IOKit, not through the HID
+/// Every HID temperature service the registry lists (found through `IOKit`, not through the HID
 /// event system the sampler uses) is a row, as many rows as services for each name and key,
 /// except the calibration channel, the gauge sensors the SMC also keeps, and services that read
 /// nothing (the power stages, unpowered at −9,201 °C; the light sensor's thermometer, not a
@@ -397,7 +397,7 @@ fn the_rest_is_read_once_a_minute() {
     let mut chip_changed = false;
     for step in 1..=4 {
         std::thread::sleep(Duration::from_millis(300));
-        let only_chip = sampler.sample(t + step as f64 * 5.0, 0.0, 0.0, SensorScope::Chip);
+        let only_chip = sampler.sample(t + f64::from(step) * 5.0, 0.0, 0.0, SensorScope::Chip);
         assert_eq!(rest(&only_chip), rest(&all), "the other sensors were read again {}s in", step * 5);
         chip_changed |= chip(&only_chip) != chip(&all);
         assert_eq!(only_chip.ports, all.ports, "the ports were read again");
@@ -421,7 +421,7 @@ fn names_outlast_a_reload() {
     let names = |s: &SensorSnapshot| s.temperatures.iter().map(|r| (r.name.clone(), r.group, r.key.clone(), r.vendor.clone())).collect::<HashSet<_>>();
     let before = names(&sampler.sample(t, 0.0, 0.0, SensorScope::All));
     for step in 1..=2 {
-        let after = names(&sampler.sample(t + step as f64 * 301.0, 0.0, 0.0, SensorScope::All));
+        let after = names(&sampler.sample(t + f64::from(step) * 301.0, 0.0, 0.0, SensorScope::All));
         assert_eq!(after.symmetric_difference(&before).collect::<Vec<_>>(), Vec::<&(String, SensorGroup, String, Option<String>)>::new(), "rows changed across a reload");
         pause();
     }

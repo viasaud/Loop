@@ -31,7 +31,7 @@ pub struct SleepBlocker {
     /// What the process said the hold is for.
     pub reason: String,
     pub kind: BlockerKind,
-    /// The assertion's type as IOKit names it: PreventUserIdleSystemSleep and the like.
+    /// The assertion's type as `IOKit` names it: `PreventUserIdleSystemSleep` and the like.
     pub assertion_type: String,
     pub since: Option<Date>,
     pub assertion_id: i64,
@@ -42,6 +42,7 @@ pub struct SleepBlocker {
 }
 
 impl SleepBlocker {
+    #[must_use]
     pub fn id(&self) -> String {
         format!("{}:{}", self.holder_pid, self.assertion_id)
     }
@@ -51,9 +52,10 @@ const SYSTEM_TYPES: &[&str] = &["PreventUserIdleSystemSleep", "PreventSystemSlee
 const DISPLAY_TYPES: &[&str] = &["PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion"];
 
 /// Every hold on sleep right now, most far-reaching first, then longest-held.
+#[must_use]
 pub fn current_blockers() -> Vec<SleepBlocker> {
     let mut raw: CFTypeRef = std::ptr::null();
-    if unsafe { sys::IOPMCopyAssertionsByProcess(&mut raw) } != 0 {
+    if unsafe { sys::IOPMCopyAssertionsByProcess(&raw mut raw) } != 0 {
         return Vec::new();
     }
     let Some(raw) = cf::Owned::new(raw) else { return Vec::new() };
@@ -69,6 +71,7 @@ pub fn current_blockers() -> Vec<SleepBlocker> {
     sorted_blockers(result)
 }
 
+#[must_use]
 pub fn sorted_blockers(mut blockers: Vec<SleepBlocker>) -> Vec<SleepBlocker> {
     blockers.sort_by(|a, b| {
         a.is_system
@@ -157,11 +160,13 @@ pub struct PowerEvent {
 }
 
 impl PowerEvent {
+    #[must_use]
     pub fn new(date: Date, kind: PowerEventKind, reason: &str) -> PowerEvent {
         PowerEvent { date, kind, reason: reason.into(), charge: None, on_battery: None, requested_by: None, request: None }
     }
 
     /// Why, as the log puts it, sorted into kinds.
+    #[must_use]
     pub fn cause(&self) -> WakeCause {
         if self.kind == PowerEventKind::Sleep {
             WakeCause::Sleep(sleep_reason(&self.reason))
@@ -186,10 +191,12 @@ pub enum WakeCause {
 
 impl WakeCause {
     /// True when a person woke the Mac, rather than the Mac waking itself.
+    #[must_use]
     pub fn is_person(&self) -> bool {
         matches!(self, WakeCause::You | WakeCause::Lid | WakeCause::PowerButton)
     }
 
+    #[must_use]
     pub fn text(&self) -> String {
         match self {
             WakeCause::You => "Keyboard or trackpad".into(),
@@ -224,6 +231,7 @@ pub struct WakeRequest {
 /// day's file is read once: finished days never change, so they come from a small cache, and
 /// today's is read again only when it has grown. Falls back to `pmset -g log` (several seconds
 /// of processor time) only if the store can't be read.
+#[must_use]
 pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
     let since = now - days as f64 * 86400.0;
     if let Some(events) = crate::powerlog::shared().events(since, crate::powerlog::DIRECTORY) {
@@ -233,12 +241,14 @@ pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
 }
 
 /// The slow way: what `pmset -g log` prints, parsed.
+#[must_use]
 pub fn read_from_pmset(since: Date) -> Vec<PowerEvent> {
     let Some(data) = sys::run_tool("/usr/bin/pmset", &["-g", "log"], Duration::from_secs(90)) else { return Vec::new() };
     parse_sleep_log(&data, since)
 }
 
 /// Parses what `pmset -g log` printed.
+#[must_use]
 pub fn parse_sleep_log(data: &[u8], since: Date) -> Vec<PowerEvent> {
     let mut parser = Parser::new(since);
     parser.feed(data);
@@ -253,6 +263,7 @@ pub struct Parser {
 }
 
 /// Parses "2026-11-30 10:00:00 +0100".
+#[must_use]
 pub fn parse_log_date(text: &str) -> Option<Date> {
     if text.len() < 25 {
         return None;
@@ -264,12 +275,13 @@ pub fn parse_log_date(text: &str) -> Option<Date> {
         b'-' => -1.0,
         _ => return None,
     };
-    let oh = n(21..23)? as f64;
-    let om = n(23..25)? as f64;
+    let oh = f64::from(n(21..23)?);
+    let om = f64::from(n(23..25)?);
     Some(base - sign * (oh * 3600.0 + om * 60.0))
 }
 
 impl Parser {
+    #[must_use]
     pub fn new(since: Date) -> Parser {
         Parser { since, events: Vec::new(), next_request: None }
     }
@@ -355,7 +367,7 @@ impl Parser {
                             process: p.clone(),
                             request: fields.get(&format!("WakeType{c}")).cloned().unwrap_or_default(),
                             info: fields.get(&format!("WakeClientInfo{c}")).cloned(),
-                        })
+                        });
                     }
                     _ => self.next_request = None,
                 }
@@ -371,6 +383,7 @@ impl Parser {
 }
 
 /// The scheduled wake macOS will act on next: the request marked with a star.
+#[must_use]
 pub fn scheduled_request(details: &str) -> Option<WakeRequest> {
     let star = details.find("[*process=")?;
     let rest = &details[star + "[*process=".len()..];
@@ -388,6 +401,7 @@ fn field(name: &str, text: &str) -> Option<String> {
     Some(text[i + key.len()..].chars().take_while(|&c| c != ' ').collect())
 }
 
+#[must_use]
 pub fn quoted(text: &str) -> Option<String> {
     let open = text.find('\'')?;
     let after = &text[open + 1..];
@@ -395,6 +409,7 @@ pub fn quoted(text: &str) -> Option<String> {
     Some(after[..close].to_string())
 }
 
+#[must_use]
 pub fn due_to(text: &str) -> Option<String> {
     let i = text.find("due to ")?;
     let mut reason = &text[i + 7..];
@@ -416,6 +431,7 @@ fn on_battery(source: &str) -> Option<bool> {
     }
 }
 
+#[must_use]
 pub fn charge(text: &str) -> (Option<i64>, Option<bool>) {
     let battery = text.find("Using ").and_then(|i| on_battery(text[i + 6..].split(' ').next().unwrap_or("")));
     let Some(i) = text.find("Charge:") else { return (None, battery) };
@@ -426,10 +442,12 @@ pub fn charge(text: &str) -> (Option<i64>, Option<bool>) {
 // MARK: Reasons
 
 /// The sleep reason exactly as macOS logs it ("Clamshell Sleep", "Idle Sleep").
+#[must_use]
 pub fn sleep_reason(raw: &str) -> String {
     if raw.is_empty() { "No reason logged".into() } else { raw.into() }
 }
 
+#[must_use]
 pub fn wake_cause(raw: &str, requested_by: Option<&str>, request: Option<&str>) -> WakeCause {
     let lower = raw.to_lowercase();
     let words: HashSet<&str> = lower.split(|c: char| !c.is_alphabetic() && !c.is_numeric() && c != '.').filter(|w| !w.is_empty()).collect();
@@ -467,6 +485,7 @@ pub fn wake_cause(raw: &str, requested_by: Option<&str>, request: Option<&str>) 
 
 /// Who asked for a scheduled wake: the process that requested it, and what it logged with the
 /// request (for dasd, the background task's identifier).
+#[must_use]
 pub fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &str) -> String {
     let info = request.unwrap_or("").trim();
     match requested_by {
@@ -499,6 +518,7 @@ impl SleepSummary {
     /// Works out the figures for the time from `since` on. Events before it may be passed: a
     /// sleep already going on at `since` then counts, with only its time after `since`, so every
     /// wake counted ends a sleep counted. A sleep the log has no wake for yet is left out.
+    #[must_use]
     pub fn new(events: &[PowerEvent], since: Date) -> SleepSummary {
         let mut s = SleepSummary::default();
         let mut ordered: Vec<&PowerEvent> = events.iter().collect();
@@ -548,6 +568,7 @@ impl SleepSummary {
 
 /// The stretches the Mac was asleep, from each sleep to the wake (dark or full) that ended it,
 /// oldest first. A sleep the log has no wake for yet is left out.
+#[must_use]
 pub fn asleep_intervals(events: &[PowerEvent]) -> Vec<(Date, Date)> {
     let mut ordered: Vec<&PowerEvent> = events.iter().collect();
     ordered.sort_by(|a, b| a.date.total_cmp(&b.date));
@@ -570,6 +591,7 @@ pub fn asleep_intervals(events: &[PowerEvent]) -> Vec<(Date, Date)> {
 /// [`asleep_intervals`]. A minute is saved whenever Velm took a reading in it, so one holding a
 /// dark wake of a few seconds is mostly sleep, and counting it as a whole minute would add time
 /// and energy that were never used. At least a second, since a reading was taken.
+#[must_use]
 pub fn awake_seconds(asleep: &[(Date, Date)], minute: Date) -> f64 {
     let end = minute + 60.0;
     // The intervals are in order: start from the first that could reach into the minute.

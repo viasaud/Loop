@@ -18,7 +18,7 @@ fn yes(b: bool) -> Value {
     Value::Bool(b)
 }
 
-/// The battery's top-level properties with `extra` laid over a charging MacBook Pro's.
+/// The battery's top-level properties with `extra` laid over a charging `MacBook` Pro's.
 fn props(extra: &[(&str, Value)]) -> Dict {
     let mut d = dict(&[
         ("BatteryInstalled", yes(true)),

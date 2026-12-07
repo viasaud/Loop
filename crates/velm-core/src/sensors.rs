@@ -79,6 +79,7 @@ struct Service {
 /// under one name are told apart by their keys when those differ (the gas gauge's six sensors),
 /// and by their place in the registry when they don't (one die sensor on each of three power
 /// managers, all with the same key).
+#[must_use]
 pub fn sensor_labels(found: &[(&str, &str, &str)]) -> Vec<String> {
     let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
     found
@@ -118,6 +119,7 @@ pub enum SensorScope {
 }
 
 impl SensorScope {
+    #[must_use]
     pub fn reads(self, group: SensorGroup) -> bool {
         self == SensorScope::All || group.is_chip() || group == SensorGroup::Battery
     }
@@ -301,6 +303,7 @@ impl SensorSampler {
 
     /// The HID services that gave no temperature when last asked (unpowered power stages, the
     /// light sensor's own thermometer), by vendor name and SMC key: listed, never shown.
+    #[must_use]
     pub fn silent_services(&self) -> Vec<(String, String)> {
         self.services.iter().filter(|s| s.last.celsius.is_none()).map(|s| (s.raw.clone(), s.key.clone())).collect()
     }
@@ -392,7 +395,7 @@ impl SensorSampler {
     /// What each USB-C port is carrying: the bus voltage and current its power-delivery
     /// controller measures, whichever way the power flows, and what it calls the partner.
     ///
-    /// Some Macs leave a port's own bus keys at zero while a charger feeds it (a MacBook Pro on
+    /// Some Macs leave a port's own bus keys at zero while a charger feeds it (a `MacBook` Pro on
     /// macOS 27 does, 60 W charger and all); that port is then the one holding a power contract
     /// (`D?MP`, the most milliwatts agreed), and the SMC's DC-in voltage and current (`VD0R`,
     /// `ID0R`) are what flows through it.
@@ -446,6 +449,7 @@ impl SensorSampler {
 /// Whether `interval` seconds have passed since `last`. A clock set back (by hand, or by a time
 /// sync) puts `last` in the future; that counts as due, or every reading would stand still until
 /// the clock caught up.
+#[must_use]
 pub fn due(now: Date, last: Date, interval: f64) -> bool {
     !(0.0..interval).contains(&(now - last))
 }
@@ -484,6 +488,7 @@ fn find_services(client: &cf::Owned) -> Vec<Service> {
 
 /// The hinge sensor's feature report as an angle: the report's id, then whole degrees,
 /// little-endian. A report too short to hold one, or past a full turn, is no reading.
+#[must_use]
 pub fn lid_angle(report: &[u8]) -> Option<f64> {
     let [_, low, high, ..] = *report else { return None };
     let angle = f64::from(u16::from_le_bytes([low, high]));
@@ -493,6 +498,7 @@ pub fn lid_angle(report: &[u8]) -> Option<f64> {
 /// The light sensor's lux and colour temperature, each only when it is one a sensor could read:
 /// lux from none to bright sunlight, and a colour only between 1,000 and 20,000 K, and only in
 /// light enough (a lux or more) for the sensor to tell colours apart.
+#[must_use]
 pub fn light_reading(lux: f64, kelvin: f64) -> (Option<f64>, Option<f64>) {
     let lux = (0.0..200_000.0).contains(&lux).then_some(lux);
     let kelvin = ((1000.0..=20_000.0).contains(&kelvin) && lux.is_some_and(|l| l >= 1.0)).then_some(kelvin);
@@ -517,13 +523,14 @@ fn code_text(code: u32, keep: fn(&char) -> bool) -> Option<String> {
     text.chars().all(|c| keep(&c)).then_some(text)
 }
 
-/// A four-character code as text, when it is one an SMC key could be ("TP6b").
+/// A four-character code as text, when it is one an SMC key could be ("`TP6b`").
 pub fn smc_key_text(code: u32) -> Option<String> {
     code_text(code, char::is_ascii_alphanumeric)
 }
 
 /// A temperature a sensor could truly read, in °C: unpowered channels answer far below zero
 /// (the power stages' −9,201) or not a number.
+#[must_use]
 pub fn plausible(celsius: f64) -> bool {
     celsius > 0.0 && celsius < 130.0
 }
@@ -553,6 +560,7 @@ fn find_smc_temperatures() -> Option<std::sync::mpsc::Receiver<Vec<SmcTemperatur
 /// Names the SMC temperature keys whose meaning is known well enough to show, from their
 /// four-character code. Returns None for the rest: the SMC also keeps copies of the HID
 /// readings, limits and set points under T keys, and showing those as sensors would mislead.
+#[must_use]
 pub fn describe_smc(key: &str) -> Option<(String, SensorGroup)> {
     let Ok(['T', a, d, x]) = <[char; 4]>::try_from(key.chars().collect::<Vec<_>>()) else { return None };
     let digit = d.to_digit(10);
@@ -588,8 +596,9 @@ pub fn feed_charger_port(ports: &mut [PortReading], contracted: &[bool], volts: 
 }
 
 /// Two readings of one group in the order they are listed: by name as a person reads it, except
-/// that a name ending in its SMC key ("CPU sensor Tm0C") orders that key as the SMC does, letter
+/// that a name ending in its SMC key ("CPU sensor `Tm0C`") orders that key as the SMC does, letter
 /// by letter, since its digits are not numbers: Tm04 comes before Tm2n.
+#[must_use]
 pub fn reading_order(a: &TemperatureReading, b: &TemperatureReading) -> Ordering {
     fn stem(t: &TemperatureReading) -> Option<&str> {
         t.name.strip_suffix(t.key.as_str()).filter(|_| !t.key.is_empty())
@@ -602,6 +611,7 @@ pub fn reading_order(a: &TemperatureReading, b: &TemperatureReading) -> Ordering
 
 /// Orders names as a person reads them, each run of digits by its number: "Chip die 2" before
 /// "Chip die 10", and "Chip die 10 · PMU 1" before "Chip die 10 · PMU 2".
+#[must_use]
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
     let run = |it: &mut std::iter::Peekable<std::str::Chars>| {
@@ -671,6 +681,7 @@ pub fn describe(raw: &str) -> Option<(String, SensorGroup)> {
 }
 
 /// A vendor's sensor name with the boilerplate removed, in sentence case.
+#[must_use]
 pub fn plain(raw: &str) -> String {
     let words: Vec<String> = raw
         .split([' ', '_'])
@@ -749,11 +760,13 @@ pub struct Smc {
 }
 
 /// A four-character code as the SMC numbers it ("flt " is 0x666c7420).
+#[must_use]
 pub fn four_cc(text: &str) -> u32 {
     text.bytes().take(4).fold(0, |acc, b| (acc << 8) | u32::from(b))
 }
 
 impl Smc {
+    #[must_use]
     pub fn open() -> Option<Smc> {
         let service = ioreg::service("AppleSMC");
         if service == 0 {
@@ -825,6 +838,7 @@ impl Smc {
 /// bytes the key holds: floats little-endian as the Apple silicon SMC keeps them, the integer
 /// and fixed-point types big-endian as the SMC has always kept them. A value of a type Velm
 /// doesn't decode, of the wrong size for its type, or not a number, is no reading.
+#[must_use]
 pub fn decode_number(kind: u32, bytes: &[u8]) -> Option<f64> {
     let is = |code: &str| kind == four_cc(code);
     let v = match *bytes {

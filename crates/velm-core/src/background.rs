@@ -23,6 +23,7 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    #[must_use]
     pub fn raw(self) -> &'static str {
         match self {
             ItemKind::LoginItem => "loginItem",
@@ -47,6 +48,7 @@ pub enum ItemState {
 }
 
 impl ItemState {
+    #[must_use]
     pub fn label(self) -> &'static str {
         match self {
             ItemState::On => "On",
@@ -82,7 +84,7 @@ pub struct BackgroundItem {
     pub parent_path: Option<String>,
     #[serde(default, with = "crate::time::swift_date::option")]
     pub last_used: Option<Date>,
-    /// True for a property list dropped in a LaunchAgents or LaunchDaemons folder, the old way.
+    /// True for a property list dropped in a `LaunchAgents` or `LaunchDaemons` folder, the old way.
     #[serde(default)]
     pub is_legacy: bool,
     /// True when its program carries no signature at all, so nobody vouches for who made it.
@@ -94,6 +96,7 @@ pub struct BackgroundItem {
 }
 
 impl BackgroundItem {
+    #[must_use]
     pub fn new(id: &str, name: &str, kind: ItemKind, state: ItemState) -> BackgroundItem {
         BackgroundItem {
             id: id.into(),
@@ -114,7 +117,8 @@ impl BackgroundItem {
         }
     }
 
-    /// Its name as a person would say it: "SetIcon", not "com.Replacicon.Replacicon.SetIcon".
+    /// Its name as a person would say it: "`SetIcon`", not "com.Replacicon.Replacicon.SetIcon".
+    #[must_use]
     pub fn display_name(&self) -> String {
         let parts: Vec<&str> = self.name.split('.').filter(|p| !p.is_empty()).collect();
         if parts.len() >= 3 && ["com", "org", "net", "io", "app", "dev", "de", "co"].contains(&parts[0].to_lowercase().as_str()) {
@@ -124,17 +128,20 @@ impl BackgroundItem {
     }
 
     /// Where its running processes would come from: the program, or the app.
+    #[must_use]
     pub fn process_path(&self) -> Option<String> {
         self.executable_path.clone().or_else(|| if self.kind == ItemKind::LoginItem { self.url.clone() } else { None })
     }
 
     /// The id its processes are grouped under in Apps, and saved under in history.
+    #[must_use]
     pub fn app_id(&self) -> Option<String> {
         let path = self.process_path()?;
         Some(proc_kit::bundle_path(&format!("{path}/")).unwrap_or(path))
     }
 
     /// True when it is made by Apple.
+    #[must_use]
     pub fn is_apple(&self) -> bool {
         self.team_id.is_none()
             && (self.bundle_id.as_deref().is_some_and(|b| b.starts_with("com.apple."))
@@ -153,6 +160,7 @@ fn launch_folders() -> [(String, ItemKind); 3] {
 
 /// Where macOS keeps its list, and the folders launch items are dropped in. Any change to what
 /// runs in the background changes one of these.
+#[must_use]
 pub fn watched() -> Vec<String> {
     std::iter::once(BTM_STORES.to_string()).chain(launch_folders().into_iter().map(|(f, _)| f)).collect()
 }
@@ -163,6 +171,7 @@ pub fn watched() -> Vec<String> {
 const BTM_STORES: &str = "/private/var/db/com.apple.backgroundtaskmanagement";
 
 /// Whether Velm may read macOS's own list: without Full Disk Access, macOS refuses.
+#[must_use]
 pub fn can_read_store() -> bool {
     std::fs::read_dir(BTM_STORES).is_ok()
 }
@@ -217,12 +226,13 @@ fn load_cache() -> Option<Cache> {
 static LAST: std::sync::Mutex<Option<(String, Vec<BackgroundItem>)>> = std::sync::Mutex::new(None);
 
 /// What was found last time, at once, however old: for showing while checking.
+#[must_use]
 pub fn cached() -> Option<Vec<BackgroundItem>> {
     load_cache().map(|c| c.items)
 }
 
 /// Everything that opens at login or runs in the background: macOS's own list, read straight
-/// from its store, plus any property list in the LaunchAgents and LaunchDaemons folders it leaves
+/// from its store, plus any property list in the `LaunchAgents` and `LaunchDaemons` folders it leaves
 /// out. Needs no permission and never prompts, so it runs whenever anything watched changes.
 pub fn read() -> Vec<BackgroundItem> {
     let me = sys::user_id();
@@ -342,9 +352,9 @@ fn user_uuid(uid: u32) -> Option<String> {
 /// The user a store belongs to: the shared stores are named for root (0) and nobody (-2).
 fn store_uid(identifier: &str, me: u32, my_uuid: Option<&str>) -> Option<i64> {
     if let Some(hex) = identifier.strip_prefix("FFFFEEEE-DDDD-CCCC-BBBB-AAAA") {
-        return u32::from_str_radix(hex, 16).ok().map(|n| n as i32 as i64);
+        return u32::from_str_radix(hex, 16).ok().map(|n| i64::from(n as i32));
     }
-    (Some(identifier) == my_uuid).then_some(me as i64)
+    (Some(identifier) == my_uuid).then_some(i64::from(me))
 }
 
 /// Every record in macOS's stores that matters to this person: theirs, root's and nobody's,
@@ -416,7 +426,7 @@ fn collect_records(item: &Value, uid: i64, parent: Option<&str>, out: &mut Vec<R
     }
 }
 
-/// "file:///Applications/Mullvad%20VPN.app/" → "/Applications/Mullvad VPN.app"; a place
+/// "<file:///Applications/Mullvad%20VPN.app>/" → "/Applications/Mullvad VPN.app"; a place
 /// inside an app ("Contents/Library/…") stays relative.
 fn clean_url(url: &str) -> String {
     let path = crate::link::percent_decode(url.strip_prefix("file://").unwrap_or(url));
@@ -435,6 +445,7 @@ pub struct Overrides {
 
 impl Overrides {
     /// The switches in a fixed order, for telling one set from another.
+    #[must_use]
     pub fn digest(&self) -> String {
         let mut all: Vec<String> = self.system.iter().map(|(k, v)| format!("s:{k}={v}")).chain(self.user.iter().map(|(k, v)| format!("u:{k}={v}"))).collect();
         all.sort();
@@ -443,6 +454,7 @@ impl Overrides {
 }
 
 /// `launchctl print-disabled`'s list: `"label" => disabled` (or `true`) for a job switched off.
+#[must_use]
 pub fn parse_overrides(text: &str) -> HashMap<String, bool> {
     text.lines()
         .filter_map(|line| {
@@ -461,6 +473,7 @@ pub fn parse_overrides(text: &str) -> HashMap<String, bool> {
 }
 
 /// launchd's switches, asked of launchd itself: no permission needed.
+#[must_use]
 pub fn read_overrides(me: u32) -> Overrides {
     let ask = |domain: &str| {
         sys::run_tool("/bin/launchctl", &["print-disabled", domain], std::time::Duration::from_secs(5)).map(|o| parse_overrides(&String::from_utf8_lossy(&o))).unwrap_or_default()
@@ -470,6 +483,7 @@ pub fn read_overrides(me: u32) -> Overrides {
 
 /// An item switched off with launchd reads as turned off; one switched on reads as on, whatever
 /// its property list's own `Disabled` says.
+#[must_use]
 pub fn apply_overrides(items: Vec<BackgroundItem>, o: &Overrides) -> Vec<BackgroundItem> {
     items
         .into_iter()
@@ -490,6 +504,7 @@ pub fn apply_overrides(items: Vec<BackgroundItem>, o: &Overrides) -> Vec<Backgro
 
 /// The launchd domain an item's job runs in: the system's for a daemon, this person's for the
 /// rest.
+#[must_use]
 pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
     item.label.as_ref()?;
     match item.kind {
@@ -499,8 +514,9 @@ pub fn domain(item: &BackgroundItem, uid: u32) -> Option<String> {
     }
 }
 
-/// A property list of its own in a LaunchAgents or LaunchDaemons folder, rather than one shipped
+/// A property list of its own in a `LaunchAgents` or `LaunchDaemons` folder, rather than one shipped
 /// inside an app: what removing an item takes away.
+#[must_use]
 pub fn standalone_plist(item: &BackgroundItem) -> Option<String> {
     let url = item.url.as_deref()?;
     let in_folder = launch_folders().iter().any(|(f, _)| url.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with('/')));
@@ -509,6 +525,7 @@ pub fn standalone_plist(item: &BackgroundItem) -> Option<String> {
 
 /// The `launchctl` commands that switch an item off or on, the one that matters first. Turning
 /// on also starts it again: a property list of its own is loaded, one inside an app is started.
+#[must_use]
 pub fn switch_commands(item: &BackgroundItem, on: bool, uid: u32) -> Option<Vec<Vec<String>>> {
     let domain = domain(item, uid)?;
     let label = item.label.clone()?;
@@ -523,6 +540,7 @@ pub fn switch_commands(item: &BackgroundItem, on: bool, uid: u32) -> Option<Vec<
 }
 
 /// The `launchctl` command that stops an item before its property list goes.
+#[must_use]
 pub fn stop_command(item: &BackgroundItem, uid: u32) -> Option<Vec<String>> {
     let target = format!("{}/{}", domain(item, uid)?, item.label.as_ref()?);
     Some(vec!["/bin/launchctl".into(), "bootout".into(), target])
@@ -530,6 +548,7 @@ pub fn stop_command(item: &BackgroundItem, uid: u32) -> Option<Vec<String>> {
 
 /// Whether changing the item takes an administrator: a daemon's switch lives in the system
 /// domain, and a property list in a folder this person can't write needs one to move.
+#[must_use]
 pub fn needs_admin(item: &BackgroundItem, removing: bool) -> bool {
     if !removing {
         return item.kind == ItemKind::Daemon;
@@ -540,6 +559,7 @@ pub fn needs_admin(item: &BackgroundItem, removing: bool) -> bool {
 }
 
 /// A word for a shell, quoted so nothing in it is read as anything else.
+#[must_use]
 pub fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
@@ -572,7 +592,7 @@ fn join(base: &str, relative: &str) -> String {
 /// The records that matter to the person `uid`: their login items, and every agent, daemon and
 /// background task, each once.
 pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
-    let me = uid as i64;
+    let me = i64::from(uid);
     // Parents, so an item can say which app it came with.
     let mut parents: HashMap<&str, &Record> = HashMap::new();
     for r in all.iter().filter(|r| r.kind & 0x2 != 0) {
@@ -649,7 +669,7 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
     items
 }
 
-/// Property lists in the LaunchAgents and LaunchDaemons folders that macOS's list leaves out.
+/// Property lists in the `LaunchAgents` and `LaunchDaemons` folders that macOS's list leaves out.
 pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
     let mut items = Vec::new();
     for (folder, kind) in launch_folders() {

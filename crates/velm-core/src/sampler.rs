@@ -33,7 +33,7 @@ pub struct SamplerOptions {
     /// trips that cost about a fifth of a millisecond each. Kept long unless the sensors page
     /// is open.
     pub smc_interval: f64,
-    /// Read clock speeds and power from IOReport, a few milliseconds a time, for the part of
+    /// Read clock speeds and power from `IOReport`, a few milliseconds a time, for the part of
     /// the chip the page on show is about.
     pub chip: Option<ChipPart>,
     /// Which sensors to read: every one only for the Sensors page.
@@ -104,6 +104,7 @@ impl Default for Sampler {
 }
 
 impl Sampler {
+    #[must_use]
     pub fn new() -> Sampler {
         Sampler {
             cpu: CpuSampler::new(),

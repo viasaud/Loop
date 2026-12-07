@@ -108,8 +108,8 @@ fn minutes(start: f64, charges: &[f64], gap: f64) -> Vec<MinuteRecord> {
 #[test]
 fn a_charge_that_went_up_places_the_start_at_its_peak() {
     // Charging from 70 to 90, then on battery for 100 minutes, a point every ten.
-    let mut charges: Vec<f64> = (0..20).map(|i| 70.0 + i as f64).collect();
-    charges.extend((0..100).map(|i| 90.0 - (i / 10) as f64));
+    let mut charges: Vec<f64> = (0..20).map(|i| 70.0 + f64::from(i)).collect();
+    charges.extend((0..100).map(|i| 90.0 - f64::from(i / 10)));
     let records = minutes(0.0, &charges, 60.0);
     let found = discharge::from_history(Some(&records), T0 + 120.0 * 60.0).unwrap();
     // The last minute at 90: minutes held at the peak could as well have been on the adapter.
@@ -121,7 +121,7 @@ fn a_charge_that_went_up_places_the_start_at_its_peak() {
 fn an_hour_held_at_one_charge_was_on_power() {
     // Held at 100 on the adapter for 65 awake minutes, then on battery.
     let mut charges = vec![100.0; 65];
-    charges.extend((0..30).map(|i| 99.0 - (i / 10) as f64));
+    charges.extend((0..30).map(|i| 99.0 - f64::from(i / 10)));
     let records = minutes(0.0, &charges, 60.0);
     let found = discharge::from_history(Some(&records), T0 + 95.0 * 60.0).unwrap();
     assert_eq!(found.start, T0 + 64.0 * 60.0);
@@ -136,7 +136,7 @@ fn a_charge_held_asleep_reaches_back_to_the_unplugging() {
     // every ten minutes, then used down to 48 over 90 minutes.
     let mut records = minutes(0.0, &(60..=68).map(f64::from).collect::<Vec<_>>(), 60.0);
     records.extend(minutes(15.0 * 60.0, &[68.0; 61], 600.0));
-    records.extend(minutes(616.0 * 60.0, &(0..90).map(|i| 68.0 - i as f64 / 4.5).collect::<Vec<_>>(), 60.0));
+    records.extend(minutes(616.0 * 60.0, &(0..90).map(|i| 68.0 - f64::from(i) / 4.5).collect::<Vec<_>>(), 60.0));
     let found = discharge::from_history(Some(&records), T0 + 706.0 * 60.0).unwrap();
     // The last minute charging, not the first after waking.
     assert_eq!(found.start, T0 + 8.0 * 60.0);
@@ -165,8 +165,8 @@ fn the_later_of_the_log_and_the_minutes_wins() {
     // The log saw it sleep on power, then wake on battery; the minutes then show it charging
     // while awake, which the log can't see.
     let events = [event(0.0, PowerEventKind::Sleep, 60, false), event(600.0, PowerEventKind::Wake, 60, true)];
-    let mut charges: Vec<f64> = (0..30).map(|i| 60.0 + i as f64).collect();
-    charges.extend((0..30).map(|i| 89.0 - (i / 10) as f64));
+    let mut charges: Vec<f64> = (0..30).map(|i| 60.0 + f64::from(i)).collect();
+    charges.extend((0..30).map(|i| 89.0 - f64::from(i / 10)));
     let records = minutes(600.0, &charges, 60.0);
     let s = discharge::update(None, &battery(87, false), T0 + 600.0 + 3600.0, false, &events, Some(T0 + 4000.0), Some(&records))
         .unwrap();

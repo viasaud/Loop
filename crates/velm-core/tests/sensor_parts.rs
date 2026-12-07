@@ -16,7 +16,7 @@ use velm_core::sensors::{
 #[test]
 fn smc_values_decode_by_type() {
     // Floats are little-endian on Apple silicon: 19.3 V, a fan's 2317 rpm, a palm rest's 28 °C.
-    assert_eq!(decode_number(four_cc("flt "), &19.3f32.to_le_bytes()), Some(19.3f32 as f64));
+    assert_eq!(decode_number(four_cc("flt "), &19.3f32.to_le_bytes()), Some(f64::from(19.3f32)));
     assert_eq!(decode_number(four_cc("flt "), &2317.0f32.to_le_bytes()), Some(2317.0));
     assert_eq!(decode_number(four_cc("flt "), &(-12.5f32).to_le_bytes()), Some(-12.5));
     // The integer and fixed-point types are big-endian.

@@ -107,9 +107,10 @@ impl BatterySampler {
     }
 }
 
-/// The battery from AppleSmartBattery's own properties: everything but the battery menu's
+/// The battery from `AppleSmartBattery`'s own properties: everything but the battery menu's
 /// figures (`apply_power_source`), Apple's condition (`system_profiler`) and the page's detail.
 /// Not present when the registry says no battery is installed.
+#[must_use]
 pub fn from_properties(props: &Dict) -> BatterySnapshot {
     let mut s = BatterySnapshot::default();
     if !props.bool("BatteryInstalled").unwrap_or(!props.is_empty()) {
@@ -171,7 +172,7 @@ pub fn attach_detail(s: &mut BatterySnapshot, mut d: BatteryDetail) {
     s.detail = Some(Box::new(d));
 }
 
-/// The battery menu's own figures from an IOPowerSources description, so the two never disagree:
+/// The battery menu's own figures from an `IOPowerSources` description, so the two never disagree:
 /// the charge, the time left (none while macOS works it out, or on the adapter without
 /// charging), and the battery's health word when `system_profiler` hasn't given one.
 pub fn apply_power_source(s: &mut BatterySnapshot, d: &Dict) {
@@ -199,6 +200,7 @@ pub fn apply_power_source(s: &mut BatterySnapshot, d: &Dict) {
 /// The nominal capacity comes closest to the figure System Settings shows (the raw maximum is a
 /// few points lower), but it moves from hour to hour while Apple's is smoothed, so the two can
 /// differ by a point. Apple's own, from `system_profiler`, replaces it once known.
+#[must_use]
 pub fn health(props: &Dict) -> Option<i64> {
     let empty = Dict::new();
     let data = props.dict("BatteryData").unwrap_or(&empty);
@@ -208,8 +210,9 @@ pub fn health(props: &Dict) -> Option<i64> {
     Some(((capacity / design * 100.0).round() as i64).min(100))
 }
 
-/// The Battery page's figures, from AppleSmartBattery's own properties (`top`), its pack node
+/// The Battery page's figures, from `AppleSmartBattery`'s own properties (`top`), its pack node
 /// and each bank of cells. Milli-units become whole ones.
+#[must_use]
 pub fn read_detail(top: &Dict, pack: Option<&Dict>, banks: &[Dict]) -> BatteryDetail {
     let empty = Dict::new();
     let data = top.dict("BatteryData").unwrap_or(&empty);

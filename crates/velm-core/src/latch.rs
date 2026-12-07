@@ -70,6 +70,7 @@ impl Latch {
     }
 
     /// When raised, the moment the condition began.
+    #[must_use]
     pub fn raised(&self) -> Option<Date> {
         match *self {
             Latch::Raised { since, .. } => Some(since),
@@ -77,6 +78,7 @@ impl Latch {
         }
     }
 
+    #[must_use]
     pub fn is_idle(&self) -> bool {
         *self == Latch::Idle
     }

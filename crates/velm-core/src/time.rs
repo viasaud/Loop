@@ -7,18 +7,19 @@ fn tm(date: Date) -> libc::tm {
     let t = date.floor() as libc::time_t;
     unsafe {
         let mut out: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&t, &mut out);
+        libc::localtime_r(&raw const t, &raw mut out);
         out
     }
 }
 
 /// `strftime` in the local time zone.
+#[must_use]
 pub fn format(date: Date, pattern: &str) -> String {
     let t = tm(date);
     let pat = crate::cf::cstr(pattern);
     let mut buf = [0 as libc::c_char; 256];
     unsafe {
-        let n = libc::strftime(buf.as_mut_ptr(), buf.len(), pat.as_ptr(), &t);
+        let n = libc::strftime(buf.as_mut_ptr(), buf.len(), pat.as_ptr(), &raw const t);
         if n == 0 {
             return String::new();
         }
@@ -31,47 +32,55 @@ fn adjusted(date: Date, change: impl FnOnce(&mut libc::tm)) -> Date {
     let mut t = tm(date);
     change(&mut t);
     t.tm_isdst = -1;
-    unsafe { libc::mktime(&mut t) as f64 }
+    unsafe { libc::mktime(&raw mut t) as f64 }
 }
 
 /// Midnight at the start of the local day containing `date`.
+#[must_use]
 pub fn start_of_day(date: Date) -> Date {
     adjusted(date, |t| (t.tm_hour, t.tm_min, t.tm_sec) = (0, 0, 0))
 }
 
 /// The start of the local hour containing `date`.
+#[must_use]
 pub fn start_of_hour(date: Date) -> Date {
     adjusted(date, |t| (t.tm_min, t.tm_sec) = (0, 0))
 }
 
 /// The same wall-clock time `days` days later (or earlier), across daylight-saving changes.
+#[must_use]
 pub fn add_days(date: Date, days: i32) -> Date {
     adjusted(date, |t| t.tm_mday += days) + date.fract()
 }
 
+#[must_use]
 pub fn same_day(a: Date, b: Date) -> bool {
     let (x, y) = (tm(a), tm(b));
     x.tm_year == y.tm_year && x.tm_yday == y.tm_yday
 }
 
 /// The local hour (0–23).
+#[must_use]
 pub fn hour(date: Date) -> i32 {
     tm(date).tm_hour
 }
 
 /// Day of the week, 1 = Sunday … 7 = Saturday, as Foundation counts it.
+#[must_use]
 pub fn weekday(date: Date) -> i32 {
     tm(date).tm_wday + 1
 }
 
 /// A date from local components.
+#[must_use]
 pub fn make(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
     let mut t = components(year, month, day, hour, minute, second);
     t.tm_isdst = -1;
-    unsafe { libc::mktime(&mut t) as f64 }
+    unsafe { libc::mktime(&raw mut t) as f64 }
 }
 
 /// A date in UTC from components, for parsing stamps that carry their own offset.
+#[must_use]
 pub fn make_utc(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> Date {
     unsafe { libc::timegm(&mut components(year, month, day, hour, minute, second)) as f64 }
 }

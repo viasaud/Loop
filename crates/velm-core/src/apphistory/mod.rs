@@ -54,26 +54,28 @@ pub struct AppUsage {
 }
 
 impl AppUsage {
+    #[must_use]
     pub fn new(id: &str, name: &str) -> AppUsage {
         AppUsage { id: id.into(), name: name.into(), ..Default::default() }
     }
     /// Its memory, averaged over the minutes it was recorded in.
+    #[must_use]
     pub fn average_memory(&self) -> f64 {
         if self.minutes > 0 { self.memory_sum / self.minutes as f64 } else { 0.0 }
     }
 
     /// Adds one saved minute, of which `share` (0 to 1) counts: the part the Mac was awake.
     fn add_minute(&mut self, v: Values, share: f64) {
-        self.cpu_seconds += v.cpu as f64 / 100.0 * 60.0 * share;
+        self.cpu_seconds += f64::from(v.cpu) / 100.0 * 60.0 * share;
         if v.power.is_finite() {
-            self.energy += v.power as f64 * 60.0 * share;
+            self.energy += f64::from(v.power) * 60.0 * share;
             self.has_energy = true;
         }
         if v.disk.is_finite() {
-            self.disk_bytes += v.disk as f64 * 60.0 * share;
+            self.disk_bytes += f64::from(v.disk) * 60.0 * share;
         }
-        self.peak_memory = self.peak_memory.max(v.memory as f64);
-        self.memory_sum += v.memory as f64;
+        self.peak_memory = self.peak_memory.max(f64::from(v.memory));
+        self.memory_sum += f64::from(v.memory);
         self.minutes += 1;
     }
 }
@@ -150,6 +152,7 @@ pub struct AppHistoryStore {
     _lock: Option<sys::FileLock>,
 }
 
+#[must_use]
 pub fn default_directory() -> Option<PathBuf> {
     crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
 }
@@ -166,6 +169,7 @@ fn is_active(app: &AppGroup) -> bool {
 
 /// The apps worth keeping from one minute: the busiest few by processor, then by memory,
 /// power and disk, up to `SLOTS`, busiest first.
+#[must_use]
 pub fn select(minutes: &[AppMinute]) -> Vec<AppMinute> {
     let mut chosen: Vec<AppMinute> = Vec::new();
     let take = |list: &[&AppMinute], count: usize, chosen: &mut Vec<AppMinute>| {
@@ -225,7 +229,7 @@ impl Inner {
         if self.samples == 0 {
             return Vec::new();
         }
-        let count = self.samples as f64;
+        let count = f64::from(self.samples);
         self.samples = 0;
         self.running
             .drain()
@@ -342,10 +346,10 @@ impl Inner {
                 Some(AppMinute {
                     id: id.clone(),
                     name: name.clone(),
-                    cpu: v.cpu as f64,
-                    memory: v.memory as f64,
-                    power: v.power as f64,
-                    disk: v.disk as f64,
+                    cpu: f64::from(v.cpu),
+                    memory: f64::from(v.memory),
+                    power: f64::from(v.power),
+                    disk: f64::from(v.disk),
                 })
             })
             .collect()
@@ -381,16 +385,16 @@ impl Inner {
             if row.minutes == 0 {
                 touched.push(slot);
             }
-            row.cpu += v.cpu as f64;
+            row.cpu += f64::from(v.cpu);
             if v.power.is_finite() {
-                row.energy += v.power as f64 * 60.0;
+                row.energy += f64::from(v.power) * 60.0;
                 row.has_energy = true;
             }
             if v.disk.is_finite() {
-                row.disk += v.disk as f64 * 60.0;
+                row.disk += f64::from(v.disk) * 60.0;
             }
-            row.peak = row.peak.max(v.memory as f64);
-            row.memory += v.memory as f64;
+            row.peak = row.peak.max(f64::from(v.memory));
+            row.memory += f64::from(v.memory);
             row.minutes += 1;
         });
         let result: Vec<HourTotal> = touched.iter().map(|&s| rows[s].clone()).collect();
@@ -404,6 +408,7 @@ impl Inner {
 }
 
 impl AppHistoryStore {
+    #[must_use]
     pub fn new(directory: Option<PathBuf>, retention_days: i64, read_only: bool) -> AppHistoryStore {
         let records_path = directory.as_ref().map(|d| d.join("apps.velm"));
         let names_path = directory.as_ref().map(|d| d.join("apps-names.txt"));
@@ -773,7 +778,7 @@ impl AppHistoryStore {
             let Some(t) = entry(&mut totals, &names, ni) else { return };
             t.add_minute(v, share);
             if v.power.is_finite() {
-                saved += v.power as f64;
+                saved += f64::from(v.power);
             }
         });
         close(minute, share, saved, &mut other);

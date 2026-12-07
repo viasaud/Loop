@@ -22,6 +22,7 @@ unsafe extern "C" {
 }
 
 /// Who signed the program or app at `path`, read from the file. None when it can't be read.
+#[must_use]
 pub fn signing_for_path(path: &str) -> Option<SigningInfo> {
     if !std::path::Path::new(path).exists() {
         return None;
@@ -29,7 +30,7 @@ pub fn signing_for_path(path: &str) -> Option<SigningInfo> {
     unsafe {
         let url = cf::file_url(path, std::path::Path::new(path).is_dir())?;
         let mut st: CFTypeRef = std::ptr::null();
-        if SecStaticCodeCreateWithPath(url.0, 0, &mut st) != 0 {
+        if SecStaticCodeCreateWithPath(url.0, 0, &raw mut st) != 0 {
             return None;
         }
         let st = cf::Owned::new(st)?;
@@ -41,7 +42,7 @@ unsafe fn signing_static(code: CFTypeRef) -> Option<SigningInfo> {
     unsafe {
         let mut raw: CFTypeRef = std::ptr::null();
         // kSecCSSigningInformation: the identifier, team and certificates.
-        if SecCodeCopySigningInformation(code, 2, &mut raw) != 0 {
+        if SecCodeCopySigningInformation(code, 2, &raw mut raw) != 0 {
             return None;
         }
         let raw = cf::Owned::new(raw)?;
@@ -82,6 +83,7 @@ impl ProcessAction {
 
     /// True while `pid` is still the process that started at `start_time`. A number can be
     /// handed to a new process once the old one exits.
+    #[must_use]
     pub fn is_still_running(pid: Pid, start_time: Date) -> bool {
         let mut b = [0u8; 136];
         let n = unsafe { proc_kit::proc_pidinfo(pid, 3, 0, b.as_mut_ptr().cast(), 136) };

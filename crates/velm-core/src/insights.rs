@@ -150,6 +150,7 @@ pub struct InsightEngine {
 }
 
 impl InsightEngine {
+    #[must_use]
     pub fn new() -> InsightEngine {
         InsightEngine::default()
     }
@@ -364,6 +365,7 @@ fn trimmed(v: f64) -> String {
     if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v:.1}") }
 }
 
+#[must_use]
 pub fn health(snapshot: &Snapshot, insights: &[Insight]) -> Health {
     let mut score = 100.0;
     // Short CPU bursts are normal; only sustained saturation should move the needle much.

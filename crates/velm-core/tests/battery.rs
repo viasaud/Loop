@@ -75,7 +75,7 @@ fn flag(text: &str, key: &str) -> Option<bool> {
     Some(text[at..].starts_with("Yes"))
 }
 
-/// The top-level BatteryData as a dictionary, from `ioreg`'s numbers, for `battery::health`.
+/// The top-level `BatteryData` as a dictionary, from `ioreg`'s numbers, for `battery::health`.
 fn data_dict(text: &str) -> velm_core::cf::Dict {
     let data = section(text, "BatteryData").unwrap();
     let inner: velm_core::cf::Dict = ["NominalChargeCapacity", "AppleRawMaxCapacity", "DesignCapacity"]

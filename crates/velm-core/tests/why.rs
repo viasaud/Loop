@@ -50,7 +50,7 @@ fn minutes_are_saved_and_read_back_after_a_relaunch() {
         assert!(store.is_writable);
         for minute in 0..10 {
             for second in (0..60).step_by(20) {
-                let date = start + (minute * 60 + second) as f64;
+                let date = start + f64::from(minute * 60 + second);
                 store.add(date, &[simple("/Applications/Busy.app", 80.0), app("/usr/bin/quiet", 1.0, 2_000_000_000, 0.5, false)]);
             }
         }
@@ -76,7 +76,7 @@ fn minutes_are_saved_and_read_back_after_a_relaunch() {
 #[test]
 fn a_minute_keeps_the_busiest_by_each_measure() {
     let mut minutes: Vec<AppMinute> = (0..20)
-        .map(|i| AppMinute { id: format!("app{i}"), name: format!("App {i}"), cpu: i as f64, memory: 1000.0, power: f64::NAN, disk: f64::NAN })
+        .map(|i| AppMinute { id: format!("app{i}"), name: format!("App {i}"), cpu: f64::from(i), memory: 1000.0, power: f64::NAN, disk: f64::NAN })
         .collect();
     minutes.push(AppMinute { id: "hog".into(), name: "Hog".into(), cpu: 0.0, memory: 9e9, power: f64::NAN, disk: f64::NAN });
     minutes.push(AppMinute { id: "writer".into(), name: "Writer".into(), cpu: 0.0, memory: 10.0, power: 0.01, disk: 50e6 });
@@ -160,8 +160,8 @@ fn long_ranges_add_up_the_same_by_the_hour() {
         .map(|i| AppMinute {
             id: format!("app{i}"),
             name: format!("App {i}"),
-            cpu: (i + 1) as f64 * 3.0,
-            memory: i as f64 * 1e6,
+            cpu: f64::from(i + 1) * 3.0,
+            memory: f64::from(i) * 1e6,
             power: if i == 2 { f64::NAN } else { 0.25 },
             disk: 2048.0,
         })
@@ -421,7 +421,7 @@ fn asl_file(messages: &[Message]) -> Vec<u8> {
         if bytes.len() <= 7 {
             let mut value = ((0x80 | bytes.len()) as u64) << 56;
             for (i, b) in bytes.iter().enumerate() {
-                value |= (*b as u64) << (48 - 8 * i as u64);
+                value |= u64::from(*b) << (48 - 8 * i as u64);
             }
             return value;
         }
@@ -562,7 +562,7 @@ fn awake_usage_weighs_dark_wakes_and_adds_the_unsaved_apps() {
     let store = AppHistoryStore::new(Some(dir), 30, false);
     // Two minutes of one app at 2 W; the second minute was a 6-second dark wake.
     for minute in 0..3 {
-        store.add(start + minute as f64 * 60.0, &[app("/Applications/Busy.app", 50.0, 1, 2.0, false)]);
+        store.add(start + f64::from(minute) * 60.0, &[app("/Applications/Busy.app", 50.0, 1, 2.0, false)]);
     }
     store.flush();
     let asleep = [(start + 60.0, start + 90.0), (start + 96.0, start + 600.0)];
