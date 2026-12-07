@@ -2,10 +2,10 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
+use super::{popover_surface, METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
-use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
+use crate::ui::widgets::{row_button, write_width, write, Tone, badge_width, badge, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action, lit};
@@ -153,10 +153,21 @@ pub struct Head<'a> {
     pub tip: Option<String>,
 }
 
-/// Column names in a card's head, centred on the head's middle `mid`.
+/// Column names in a card's head, centred on the head's middle `mid`: `label-13` in secondary
+/// text, primary while the list is sorted by it or under the pointer. A name ends at its `right`
+/// and the arrow for the direction goes before it, so the name stays put whichever way the list
+/// is sorted.
 pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
+    let (typo, y) = (Typo::LABEL_13, mid - 10.0);
     for (i, h) in heads.into_iter().enumerate() {
-        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, h.right, mid - 10.0, h.click);
+        let tw = ui.p.text_width(h.name, typo);
+        let x = h.right - tw;
+        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(h.click));
+        let ink = if h.sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit(hover)) };
+        ui.p.text_in(h.name, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
+        if h.sorted {
+            ui.p.symbol("arrow.down", icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+        }
         if let Some(t) = &h.tip {
             ui.tip(t);
         }

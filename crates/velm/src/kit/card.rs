@@ -2,11 +2,11 @@
 //! tint of a row inside it, and two cards side by side.
 
 use super::{fitted, rich};
-use crate::ui::widgets::{write, write_width, chevron, button_width, button};
+use crate::ui::widgets::{ring, write, write_width, chevron, button_width, button};
 use crate::ui::ctx::{Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
-use crate::ui::theme::{palette, depth, icon, size, text};
+use crate::ui::theme::{palette, depth, icon, material, size, text};
 
 /// The widest a settings page runs: past this a name and its control drift apart.
 pub const MAX_W: f64 = 640.0;
@@ -51,6 +51,19 @@ pub fn card_frame(ui: &Ui, r: Rect, headed: bool) {
         ui.p.restore();
     }
     ui.p.stroke_round(r.inset(-0.5, -0.5), RADIUS + 0.5, palette::GRAY_4, 1.0);
+}
+
+/// `material-menu`: a panel floating over the page, with the menu's radius, the material border
+/// and `--ds-shadow-menu` under it.
+pub fn popover_surface(ui: &Ui, r: Rect) {
+    let radius = material::MEDIUM_RADIUS;
+    ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
+    ui.p.fill_round(r, radius, palette::GRAY_3);
+    // The material border: a one-point ring just outside the surface, then one in the page's
+    // darkest shade just outside that (`--ds-shadow-border`).
+    let _mute = crate::ui::guides::mute();
+    ring(ui, r, radius, material::BORDER);
+    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }
 
 /// A card's header row from the card's x and y: its icon and its name, and a line of meta text at

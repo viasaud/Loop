@@ -1,6 +1,6 @@
 //! The low-level controls the kit (`crate::kit`) and the window are built from, each one a Geist
 //! component (see `theme`): raised and sunken surfaces, the state mark, the badge, buttons, the
-//! switch, the select, the input, checkboxes, the toggle, links and sortable heads.
+//! switch, the select, the input, checkboxes, the toggle and links.
 
 use super::num::{fl, index};
 use super::ctx::{id, Action, Ui, lit};
@@ -13,7 +13,7 @@ use super::theme::{badge, depth, palette, icon, material, role, size, text, Colo
 
 /// A one-point ring just outside a rounded rectangle, as Geist draws a control's edge
 /// (`box-shadow: 0 0 0 1px`).
-fn ring(ui: &Ui, r: Rect, radius: f64, color: Color) {
+pub fn ring(ui: &Ui, r: Rect, radius: f64, color: Color) {
     // Just outside what it edges, whose own box stands for both in the guides.
     let _mute = super::guides::mute();
     ui.p.stroke_round(r.inset(-0.5, -0.5), radius + 0.5, color, 1.0);
@@ -482,23 +482,6 @@ pub fn show_more_in(ui: &mut Ui, key: &str, total: usize, all_shown: bool, r: Re
     link_at(ui, key, &label, Typo::LABEL_14, r, None, click);
 }
 
-/// A table's column head that sorts it, over figures that are right-aligned: `label-13` in
-/// secondary text, primary while the table is sorted by it or under the pointer. The name ends at
-/// `right` and the arrow for the direction goes before it, so the name stays put whichever way
-/// the table is sorted. Sits in a row 20 tall at `y`.
-pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, right: f64, y: f64, click: Action) {
-    let typo = Typo::LABEL_13;
-    let tw = ui.p.text_width(title, typo);
-    let x = right - tw;
-    let (hover, _) = ui.hit(id(key), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
-    let lit = lit(hover);
-    let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
-    ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
-    if sorted {
-        ui.p.symbol("arrow.down", icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
-    }
-}
-
 /// A heading that opens and closes what is under it: `label-14` Strong and a chevron that lights
 /// under the pointer. Centred in a row `h` tall. Returns its width.
 pub fn disclosure(ui: &mut Ui, key: &str, label: &str, open: bool, x: f64, y: f64, h: f64, click: Action) -> f64 {
@@ -510,19 +493,4 @@ pub fn disclosure(ui: &mut Ui, key: &str, label: &str, open: bool, x: f64, y: f6
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
     chevron(ui, open, x + lw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit(hover)));
     w
-}
-
-// MARK: Surfaces
-
-/// `material-menu`: a panel floating over the page, with the menu's radius, the material border
-/// and `--ds-shadow-menu` under it.
-pub fn popover_surface(ui: &Ui, r: Rect) {
-    let radius = material::MEDIUM_RADIUS;
-    ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
-    ui.p.fill_round(r, radius, palette::GRAY_3);
-    // The material border: a one-point ring just outside the surface, then one in the page's
-    // darkest shade just outside that (`--ds-shadow-border`).
-    let _mute = super::guides::mute();
-    ring(ui, r, radius, material::BORDER);
-    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }
