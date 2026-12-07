@@ -1,0 +1,16 @@
+Clean Your Mac
+○ DRY RUN MODE, No files will be removed
+➤ System
+  ○ Maps geo tile cache · 4 items, 52.8MB dry
+  ○ Handoff clipboard cache · 4KB dry
+➤ Browsers
+  ✓ Nothing to clean
+➤ Developer tools
+  ○ bun cache · would clean
+  ○ Clang module cache · 132.7MB dry
+======================================================================
+Dry run complete - no changes made
+Potential space: 444.6MB · 125 items
+Detailed file list: /Users/me/.config/mole/clean-list.txt
+Skipped in this preview · T3 Code
+======================================================================
