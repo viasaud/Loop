@@ -307,11 +307,13 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
     let name_x = x + l.lead.name_inset();
     let cells_x = x + w - cells_width(&l.cells, COLUMN_GAP);
     let room = if l.cells.is_empty() { x + w - name_x } else { cells_x - COLUMN_GAP - name_x };
-    let aside_w = l.aside.as_ref().map_or(0.0, |a| 8.0 + write_width(ui, text::META, a));
+    let whole = |r: f64| fits(ui, l.name_style, l.name, r);
+    // A name that would be cut beside its quiet words keeps the room: they are said on hover.
+    let aside = l.aside.as_ref().filter(|a| whole(room - 8.0 - write_width(ui, text::META, a)));
+    let aside_w = aside.map_or(0.0, |a| 8.0 + write_width(ui, text::META, a));
     let badge_w = l.badge.map_or(0.0, |(b, _)| 8.0 + badge_width(ui, b));
     // A name that would be cut beside its badge keeps the room, and the badge's words take the
     // line under it instead.
-    let whole = |r: f64| fits(ui, l.name_style, l.name, r);
     let badge_below = l.badge.is_some() && l.note.is_none() && !whole(room - aside_w - badge_w) ;
     let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
     let note = match (badge_below, l.badge) {
@@ -334,6 +336,9 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
     if cut {
         tip.push(l.name);
     }
+    if let Some(a) = l.aside.as_deref().filter(|_| aside.is_none()) {
+        tip.push(a);
+    }
     if note_cut && !badge_below {
         tip.push(l.note.as_deref().unwrap_or_default());
     }
@@ -344,7 +349,7 @@ pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
         ui.tip(&tip.join("\n"));
     }
     let mut ax = name_x + nw + 8.0;
-    if let Some(a) = &l.aside {
+    if let Some(a) = aside {
         let aw = write_width(ui, text::META, a);
         ui.p.text_at_baseline(a, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
         ax += aw + 8.0;
@@ -400,11 +405,26 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
             ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
         }
         let room = cw - CARD_PAD * 2.0;
-        let pieces = [(format!("{} ", f.name), false), (f.value.clone(), true)];
+        // A value that won't fit even at the narrowest width gives way to its short form, and
+        // its tip then says the whole.
+        let name = format!("{} ", f.name);
+        let narrowest = |value: &str| {
+            let (mut n, mut v) = (text::META, bold(palette::GRAY_10));
+            n.typo.width = crate::ui::theme::Width::Condensed;
+            v.typo.width = crate::ui::theme::Width::Condensed;
+            write_width(ui, n, &name) + write_width(ui, v, value)
+        };
+        let short = f.short.as_ref().filter(|_| narrowest(&f.value) > room);
+        let pieces = [(name.clone(), false), (short.unwrap_or(&f.value).clone(), true)];
         rich(ui, &pieces, cx + CARD_PAD, y, CARD_ROW, room, false);
-        if !f.tip.is_empty() {
+        let tip = match short {
+            Some(_) if f.tip.is_empty() => f.value.clone(),
+            Some(_) => format!("{}\n{}", f.value, f.tip),
+            None => f.tip.clone(),
+        };
+        if !tip.is_empty() {
             ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(cx, y, cw, CARD_ROW), None);
-            ui.tip(&f.tip);
+            ui.tip(&tip);
         }
     }
     CARD_ROW
@@ -651,4 +671,52 @@ pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x
         detail_line(ui, name, *ink, figure, Truncate::Tail, x + col as f64 * (cw + gap), y + row as f64 * DETAIL_LINE, cw);
     }
     per as f64 * DETAIL_LINE
+}
+
+/// One button of an `action_row`: its icon, its label (the icon alone when it has none), what it
+/// says on hover, and what it does.
+pub struct RowAction<'a> {
+    pub key: String,
+    pub symbol: Option<&'a str>,
+    pub label: Option<&'a str>,
+    pub tip: Option<String>,
+    pub click: Option<Action>,
+}
+
+/// The foot of a row opened in place: quiet words at the left (where it runs from, say), cut in
+/// the middle when the buttons leave too little room and said in full on hover, and its buttons
+/// at the right, left to right as given. A hairline over it. Returns its height, `CARD_ROW`.
+pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    let sh = size::TINY;
+    let top = y + (CARD_ROW - sh) / 2.0;
+    let mut right = x + w;
+    for a in actions.iter().rev() {
+        let bw = match (a.symbol, a.label) {
+            (Some(_), None) => sh,
+            (Some(_), Some(l)) => button_icon_width(ui, l),
+            (None, Some(l)) => button_width(ui, l),
+            (None, None) => continue,
+        };
+        let r = Rect::new(right - bw, top, bw, sh);
+        match (a.symbol, a.label) {
+            (Some(s), None) => icon_only_button(ui, &a.key, r, s, a.click.clone()),
+            (s, Some(l)) => button_icon(ui, &a.key, r, s, l, a.click.is_some(), a.click.clone()),
+            (None, None) => false,
+        };
+        if let Some(t) = &a.tip {
+            ui.tip(t);
+        }
+        right -= bw + 6.0;
+    }
+    let room = right - 10.0 - x;
+    if !words.is_empty() && room > 24.0 {
+        let r = Rect::new(x, y, room, CARD_ROW);
+        ui.p.text_in(words, text::MUTED.typo, text::MUTED.ink, r, Align::Left, Truncate::Middle);
+        if ui.p.text_width(words, text::MUTED.typo) > room + 1.0 {
+            ui.hit(id(&format!("{key}.words")), r, None);
+            ui.tip(words);
+        }
+    }
+    CARD_ROW
 }

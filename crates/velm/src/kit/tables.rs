@@ -18,6 +18,8 @@ pub enum Lead<'a> {
     /// condition, need no mark before their names; each row's meter, lit in its part's colour or
     /// its state's, is already its key.
     Bare,
+    /// A dot in a colour: the state of something running (live, idle, open to others).
+    Dot(Color),
 }
 
 impl Lead<'_> {
@@ -25,11 +27,15 @@ impl Lead<'_> {
     /// so a table mixing icons and symbols keeps one edge for its names.
     pub const BOX: f64 = 20.0;
 
+    /// A state dot's width.
+    pub const DOT: f64 = 6.0;
+
     /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
     /// leads it, in line with the table's heading.
     pub fn name_inset(&self) -> f64 {
         match self {
             Lead::Bare => 0.0,
+            Lead::Dot(_) => Self::DOT + 12.0,
             _ => Self::BOX + 10.0,
         }
     }
@@ -41,6 +47,7 @@ impl Lead<'_> {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
             Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, palette::GRAY_9, centre),
             Lead::Bare => {}
+            Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
         }
     }
 }
@@ -52,13 +59,16 @@ pub enum Column {
     Figure(MeterFigure),
     /// Words or a figure on their own, right-aligned in a column this wide.
     Text(String, Color, f64),
+    /// Words in two inks, right-aligned in a column this wide: quiet words, then the part that
+    /// matters set strong in its colour (an address's host, then its port).
+    Split(String, String, Color, f64),
 }
 
 impl Column {
     pub fn width(&self) -> f64 {
         match self {
             Column::Figure(_) => COLUMN_W,
-            Column::Text(_, _, w) => *w,
+            Column::Text(_, _, w) | Column::Split(_, _, _, w) => *w,
         }
     }
 }
@@ -82,6 +92,10 @@ pub fn draw_cells(ui: &Ui, cells: &[Column], x: f64, y: f64, h: f64, gap: f64, t
             Column::Text(text, _, _) if text.is_empty() => {}
             Column::Text(text, ink, w) => {
                 ui.p.text_in(text, typo, *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
+            }
+            Column::Split(quiet, strong, ink, w) => {
+                let sw = ui.p.text_in(strong, typo.strong(), *ink, Rect::new(cx, y, *w, h), Align::Right, Truncate::Tail);
+                ui.p.text_in(quiet, typo, palette::GRAY_9, Rect::new(cx, y, (*w - sw).max(0.0), h), Align::Right, Truncate::Middle);
             }
         }
         cx += c.width() + gap;
