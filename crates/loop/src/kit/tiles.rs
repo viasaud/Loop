@@ -13,13 +13,21 @@ use crate::ui::widgets::{raised, sunken, write, write_width};
 pub const TILE_RADIUS: f64 = 10.0;
 pub const TILE_PAD: f64 = 12.0;
 
+/// How a plate's surface reads: gray 3 under a hairline ring, or plain gray 4.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Plate {
+    Outlined,
+    Flat,
+}
+
 /// The surface of a tile at `r`, with the pointer's light on it (0 to 1) and whether it is held.
 /// `outlined` plates are gray 3 under a hairline ring; the others are gray 4, as the keys of a
 /// list of actions are.
-pub fn plate(ui: &Ui, r: Rect, radius: f64, outlined: bool, lit: f64, pressed: bool) {
+pub fn plate(ui: &Ui, r: Rect, radius: f64, style: Plate, lit: f64, pressed: bool) {
     if ui.dry() {
         return;
     }
+    let outlined = style == Plate::Outlined;
     let (base, up) = if outlined { (palette::GRAY_3, palette::GRAY_4) } else { (palette::GRAY_4, palette::GRAY_5) };
     if pressed {
         sunken(ui, r, radius, palette::GRAY_3);
@@ -34,14 +42,14 @@ pub fn plate(ui: &Ui, r: Rect, radius: f64, outlined: bool, lit: f64, pressed: b
 /// A plate that answers the pointer: its region, its tooltip, and its surface lit while the
 /// pointer is on it and a click can run (`click` is None for one that can't). Returns the plate's
 /// region's light, for what is drawn on it.
-pub fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, outlined: bool, tip: Option<&str>, click: Option<Action>) -> f64 {
+pub fn press_plate(ui: &mut Ui, key: &str, r: Rect, radius: f64, style: Plate, tip: Option<&str>, click: Option<Action>) -> f64 {
     let live = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     if let Some(tip) = tip {
         ui.tip(tip);
     }
     let lit = lit(hover && live);
-    plate(ui, r, radius, outlined, lit, pressed && live);
+    plate(ui, r, radius, style, lit, pressed && live);
     lit
 }
 
@@ -77,7 +85,7 @@ pub fn key_tiles(ui: &mut Ui, items: &[KeyTile], x: f64, y: f64, w: f64) -> f64 
     let tile_w = (w - KEY_GAP * (count - 1.0)) / count;
     for (at, tile) in items.iter().enumerate() {
         let r = Rect::new(x + fl(at) * (tile_w + KEY_GAP), y + KEY_ROW_PAD, tile_w, KEY_TILE_H);
-        press_plate(ui, &tile.key, r, TILE_RADIUS, true, tile.tip, tile.enabled.then(|| tile.click.clone()));
+        press_plate(ui, &tile.key, r, TILE_RADIUS, Plate::Outlined, tile.tip, tile.enabled.then(|| tile.click.clone()));
         let (icon_ink, name_ink, value_ink) = match (tile.enabled, tile.on) {
             (false, _) => (palette::GRAY_7, palette::GRAY_8, palette::GRAY_7),
             (true, true) => (role::ACCENT, palette::GRAY_10, palette::GRAY_9),
@@ -133,7 +141,7 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> 
     for (at, key) in items.iter().enumerate() {
         let (col, row) = (at % ACTION_COLS, at / ACTION_COLS);
         let r = Rect::new(x + fl(col) * (key_w + GUTTER), y + ACTION_PAD + fl(row) * (ACTION_H + GUTTER), key_w, ACTION_H);
-        press_plate(ui, &key.key, r, ACTION_RADIUS, false, key.tip, Some(key.click.clone()));
+        press_plate(ui, &key.key, r, ACTION_RADIUS, Plate::Flat, key.tip, Some(key.click.clone()));
         // Once it has run, a mint check stands in for its icon a moment.
         let (symbol, ink) = if key.done { ("checkmark", role::ACCENT) } else { (key.symbol, palette::GRAY_10) };
         ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.x + ACTION_INSET + icon::SIZE / 2.0, r.mid_y()));
@@ -154,6 +162,6 @@ pub fn action_keys_height(count: usize) -> f64 {
 /// A round key holding one icon, `r` across: raised, lighter under the pointer, sunk while held.
 /// `symbol` is drawn in `ink`.
 pub fn icon_key(ui: &mut Ui, key: &str, r: Rect, symbol: &str, ink: Color, tip: &str, click: Action) {
-    press_plate(ui, key, r, r.w / 2.0, true, Some(tip), Some(click));
+    press_plate(ui, key, r, r.w / 2.0, Plate::Outlined, Some(tip), Some(click));
     ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.mid_x(), r.mid_y()));
 }

@@ -24,7 +24,7 @@ use loop_core::format as fmt;
 use loop_core::history::MetricKey;
 use std::borrow::Cow;
 use loop_core::insights::{Insight, Severity};
-use loop_core::models::Snapshot;
+use loop_core::models::{BatterySnapshot, Snapshot};
 use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
@@ -183,7 +183,7 @@ fn power_cell(seen: &Seen) -> SheetCell {
     let b = &seen.snapshot.battery;
     if b.present {
         let shown = Some(((b.percent.to_string(), "%".into()), b.percent as f64 / 100.0, HEALTHY_HUE.main));
-        return cell("Battery", PageId::Power, shown, seen.alert_on(&["battery"]), Some(battery_state(b.on_ac, b.is_charging, b.fully_charged, b.minutes_remaining)));
+        return cell("Battery", PageId::Power, shown, seen.alert_on(&["battery"]), Some(battery_state(b)));
     }
     cell("Power", PageId::Power, b.system_power.map(|w| (fmt::power_reading(w), w / POWER_FULL, HEALTHY_HUE.main)), None, None)
 }
@@ -192,9 +192,9 @@ fn power_cell(seen: &Seen) -> SheetCell {
 const POWER_FULL: f64 = 100.0;
 
 /// What the battery is doing, in a few words.
-fn battery_state(on_ac: bool, charging: bool, full: bool, minutes: Option<i64>) -> String {
-    let left = minutes.map(|m| fmt::duration(m as f64 * 60.0));
-    match (on_ac, charging, full, left) {
+fn battery_state(b: &BatterySnapshot) -> String {
+    let left = b.minutes_remaining.map(|m| fmt::duration(m as f64 * 60.0));
+    match (b.on_ac, b.is_charging, b.fully_charged, left) {
         (true, _, true, _) => "Fully charged".into(),
         (true, true, _, Some(l)) => format!("Charging, {l} until full"),
         (true, true, _, None) => "Charging".into(),
@@ -392,10 +392,10 @@ mod tests {
 
     #[test]
     fn the_battery_says_what_it_is_doing() {
-        assert_eq!(battery_state(true, false, true, None), "Fully charged");
-        assert_eq!(battery_state(true, true, false, None), "Charging");
-        assert_eq!(battery_state(true, false, false, None), "Not charging");
-        assert_eq!(battery_state(false, false, false, None), "On battery");
-        assert_eq!(battery_state(false, false, false, Some(90)), format!("{} left", fmt::duration(5400.0)));
+        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, fully_charged: true, ..Default::default() }), "Fully charged");
+        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, is_charging: true, ..Default::default() }), "Charging");
+        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, ..Default::default() }), "Not charging");
+        assert_eq!(battery_state(&BatterySnapshot::default()), "On battery");
+        assert_eq!(battery_state(&BatterySnapshot { minutes_remaining: Some(90), ..Default::default() }), format!("{} left", fmt::duration(5400.0)));
     }
 }

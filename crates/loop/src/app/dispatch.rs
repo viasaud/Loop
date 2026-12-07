@@ -18,6 +18,7 @@ thread_local! {
 
 /// The main-thread marker, for code that only ever runs there (`AppKit` callbacks and what the
 /// app posts to itself).
+#[expect(clippy::panic, reason = "code on this path only runs on the main thread, so there is nothing to fall back to")]
 pub fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().unwrap_or_else(|| panic!("main thread only"))
 }

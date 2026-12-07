@@ -3,7 +3,7 @@
 use loop_core::apphistory::AppUsage;
 use loop_core::battery;
 use loop_core::cf::{Dict, Value};
-use loop_core::discharge::{self, DischargeSession, DrainBreakdown, Origin};
+use loop_core::discharge::{self, DischargeSession, Evidence, DrainBreakdown, Origin};
 use loop_core::history::{MetricKey, MinuteRecord};
 use loop_core::models::BatterySnapshot;
 use loop_core::sleep::{PowerEvent, PowerEventKind, PowerEventKind::*, SleepSummary};
@@ -26,7 +26,7 @@ fn session(start: f64, start_percent: i64, last_seen: f64, last_percent: i64) ->
 }
 
 fn update(s: Option<DischargeSession>, b: &BatterySnapshot, at: f64, launch: bool) -> Option<DischargeSession> {
-    discharge::update(s, b, T0 + at, launch, &[], None, None)
+    discharge::update(s, b, T0 + at, launch, Evidence::default())
 }
 
 #[test]
@@ -53,13 +53,13 @@ fn the_power_log_checks_a_gap_and_places_a_start_loop_did_not_see() {
     let s = update(Some(saved), &battery(80, false), 7200.0, false).unwrap();
     assert!(s.start == T0 && s.unchecked().is_some(), "before the log is read the stretch carries on, unchecked");
     let events = [event(1200.0, Sleep, 80, false), event(3600.0, Wake, 80, true)];
-    let s = discharge::update(Some(s), &battery(80, false), T0 + 7260.0, false, &events, Some(T0 + 7250.0), None).unwrap();
+    let s = discharge::update(Some(s), &battery(80, false), T0 + 7260.0, false, Evidence { events: &events, log_read: Some(T0 + 7250.0), records: None }).unwrap();
     assert_eq!((s.start, s.origin), (T0 + 3600.0, Origin::Estimated));
 
     let events = [event(0.0, Sleep, 100, false), event(1800.0, Wake, 100, false), event(5400.0, Sleep, 92, true), event(9000.0, Wake, 90, true)];
-    let s = discharge::update(None, &battery(85, false), T0 + 10_000.0, false, &events, Some(T0 + 10_000.0), None).unwrap();
+    let s = discharge::update(None, &battery(85, false), T0 + 10_000.0, false, Evidence { events: &events, log_read: Some(T0 + 10_000.0), records: None }).unwrap();
     assert_eq!((s.origin, s.start, s.start_percent), (Origin::Estimated, T0 + 5400.0, 92));
-    let blind = discharge::update(None, &battery(85, false), T0 + 10_000.0, false, &events, None, None).unwrap();
+    let blind = discharge::update(None, &battery(85, false), T0 + 10_000.0, false, Evidence { events: &events, log_read: None, records: None }).unwrap();
     assert_eq!(blind.origin, Origin::Launch);
 }
 
@@ -100,7 +100,7 @@ fn saved_minutes_and_the_log_place_the_start_of_a_stretch() {
     let mut charges: Vec<f64> = (0..30).map(|i| 60.0 + f64::from(i)).collect();
     charges.extend((0..30).map(|i| 89.0 - f64::from(i / 10)));
     let records = minutes(600.0, &charges, 60.0);
-    let s = discharge::update(None, &battery(87, false), T0 + 4200.0, false, &events, Some(T0 + 4000.0), Some(&records)).unwrap();
+    let s = discharge::update(None, &battery(87, false), T0 + 4200.0, false, Evidence { events: &events, log_read: Some(T0 + 4000.0), records: Some(&records) }).unwrap();
     assert_eq!((s.origin, s.start, s.start_percent), (Origin::Estimated, T0 + 600.0 + 39.0 * 60.0, 89));
 }
 

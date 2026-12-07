@@ -32,7 +32,7 @@ fn signed(v: Option<&Value>) -> Option<i64> {
     match v? {
         Value::Int(i) => Some(*i),
         Value::Float(f) => Some(*f as i64),
-        _ => None,
+        Value::Str(_) | Value::Bool(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
     }
 }
 
@@ -79,7 +79,7 @@ impl BatterySampler {
     /// the maximum capacity exactly as System Settings shows them.
     fn merge_profiler(&self, s: &mut BatterySnapshot, now: Date) {
         let should_request = {
-            let mut p = self.profiler.lock().unwrap();
+            let mut p = crate::sys::lock(&self.profiler);
             if let Some(h) = p.health {
                 s.health_percent = Some(h);
             }
@@ -99,7 +99,7 @@ impl BatterySampler {
         crate::sys::spawn("loop.battery-profiler", move || {
             let (health, condition) = run_profiler();
             if let Some(p) = profiler.upgrade() {
-                let mut p = p.lock().unwrap();
+                let mut p = crate::sys::lock(&p);
                 p.health = health;
                 p.condition = condition;
             }

@@ -7,6 +7,7 @@
 
 use super::delegate::with_delegate;
 use super::{post, run_free, App};
+use crate::pages::page::Group;
 use crate::store::{page_symbol, page_title};
 use crate::toggles::Toggle;
 use crate::ui::ctx::Action;
@@ -182,19 +183,16 @@ impl App {
         add(&edit, "Undo", Some(sel!(undo:)), "z");
         add(&edit, "Redo", Some(sel!(redo:)), "z").setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Shift);
         separator(&edit);
-        add(&edit, "Cut", Some(sel!(cut:)), "x");
-        add(&edit, "Copy", Some(sel!(copy:)), "c");
-        add(&edit, "Paste", Some(sel!(paste:)), "v");
-        add(&edit, "Select All", Some(sel!(selectAll:)), "a");
+        for (title, action, key) in [("Cut", sel!(cut:), "x"), ("Copy", sel!(copy:), "c"), ("Paste", sel!(paste:), "v"), ("Select All", sel!(selectAll:), "a")] {
+            add(&edit, title, Some(action), key);
+        }
         separator(&edit);
         targeted(&edit, "Find", sel!(findApp:), "f");
 
         let view = sub("View");
         // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘4 for the tools.
-        use crate::pages::page::Group;
-        let listed = |groups: &[Group]| crate::pages::ALL.iter().filter(|p| p.in_menu && groups.contains(&p.group)).map(|p| p.id).collect::<Vec<_>>();
-        let monitors = listed(&[Group::Monitor, Group::Hardware]);
-        let tools = listed(&[Group::Tools]);
+        let monitors = menu_pages(&[Group::Monitor, Group::Hardware]);
+        let tools = menu_pages(&[Group::Tools]);
         for (pages, option) in [(&monitors[..], false), (&tools[..], true)] {
             if option {
                 separator(&view);
@@ -204,10 +202,7 @@ impl App {
                 if option {
                     item.setKeyEquivalentModifierMask(command_option);
                 }
-                item.setTag(page_tag(*p));
-                if let Some(img) = crate::ui::icons::template(page_symbol(*p), crate::ui::theme::icon::SIZE) {
-                    item.setImage(Some(&img));
-                }
+                mark_page(&item, *p);
             }
         }
         separator(&view);
@@ -229,5 +224,18 @@ impl App {
         ns_app.setHelpMenu(Some(&help));
 
         ns_app.setMainMenu(Some(&main));
+    }
+}
+
+/// The pages of `groups` that the View menu lists, in order.
+fn menu_pages(groups: &[Group]) -> Vec<Page> {
+    crate::pages::ALL.iter().filter(|p| p.in_menu && groups.contains(&p.group)).map(|p| p.id).collect()
+}
+
+/// Gives a View menu item its page's tag and icon.
+fn mark_page(item: &NSMenuItem, page: Page) {
+    item.setTag(page_tag(page));
+    if let Some(img) = crate::ui::icons::template(page_symbol(page), crate::ui::theme::icon::SIZE) {
+        item.setImage(Some(&img));
     }
 }

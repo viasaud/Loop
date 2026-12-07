@@ -16,14 +16,14 @@ static CASE: Mutex<Option<String>> = Mutex::new(None);
 static OPENED: AtomicBool = AtomicBool::new(false);
 
 pub fn enable(name: &str) {
-    *CASE.lock().unwrap() = Some(name.to_string());
+    *loop_core::sys::lock(&CASE) = Some(name.to_string());
 }
 
 fn case() -> Option<String> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    CASE.lock().unwrap().clone()
+    loop_core::sys::lock(&CASE).clone()
 }
 
 /// Whether the page is showing a made-up list.
@@ -54,7 +54,9 @@ pub fn view() -> Option<View> {
         "bare" => empty(false),
         "locked" => {
             let mut v = many();
-            v.items.as_mut().unwrap().truncate(4);
+            if let Some(items) = v.items.as_mut() {
+                items.truncate(4);
+            }
             v.complete = false;
             v
         }

@@ -117,7 +117,7 @@ fn limit(device: u32) {
     let max = MAX.load(Relaxed) as f32 / 100.0;
     for a in controls(device) {
         if let Some(to) = read::<f32>(device, &a).and_then(|now| limited(now, max)) {
-            write(device, &a, to);
+            write(device, &a, &to);
         }
     }
 }

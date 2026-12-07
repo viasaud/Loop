@@ -9,7 +9,7 @@ use loop_core::models::{GpuSnapshot, GpuStates};
 static CASE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn enable(name: &str) {
-    *CASE.lock().unwrap() = Some(name.to_string());
+    *loop_core::sys::lock(&CASE) = Some(name.to_string());
 }
 
 /// The made-up reading asked for, in a debug build.
@@ -17,7 +17,7 @@ pub fn gpu() -> Option<Reading> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    let name = CASE.lock().unwrap().clone()?;
+    let name = loop_core::sys::lock(&CASE).clone()?;
     match name.as_str() {
         "busy" => Some(busy()),
         "off" => Some(off()),

@@ -70,7 +70,7 @@ fn mute_device(device: u32, on: bool) {
     let switches = controls(device, MUTE);
     if !switches.is_empty() {
         for e in switches {
-            write(device, &input(MUTE, e), u32::from(on));
+            write(device, &input(MUTE, e), &u32::from(on));
         }
         return;
     }
@@ -80,10 +80,10 @@ fn mute_device(device: u32, on: bool) {
             // A volume already at zero is the person's, or ours from before: keep what was remembered.
             if let Some(v) = read::<f32>(device, &a).filter(|v| *v > 0.0) {
                 VOLUMES.with(|m| m.borrow_mut().insert((device, e), v));
-                write(device, &a, 0.0f32);
+                write(device, &a, &0.0f32);
             }
         } else if let Some(level) = VOLUMES.with(|m| m.borrow_mut().remove(&(device, e))).or_else(|| (read::<f32>(device, &a) == Some(0.0)).then_some(DEFAULT_LEVEL)) {
-            write(device, &a, level);
+            write(device, &a, &level);
         }
     }
 }

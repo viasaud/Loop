@@ -41,6 +41,7 @@ pub const VOLUME_STEP: i64 = 5;
 
 /// The small system changes the Tweaks page offers, all off until chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent tweaks, each its own switch")]
 pub struct Tweaks {
     /// A click on the Dock icon of the app already in front minimizes its windows.
     pub dock_minimize: bool,

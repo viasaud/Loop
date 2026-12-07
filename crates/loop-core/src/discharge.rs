@@ -131,24 +131,26 @@ impl DischargeSession {
     }
 }
 
+/// What the history says about the stretch on battery.
+/// - `events`: sleeps and wakes from the power log; `log_read`: when it was read, None before.
+/// - `records`: the saved minutes, when there is a new one to look at.
+#[derive(Clone, Copy, Default)]
+pub struct Evidence<'a> {
+    pub events: &'a [PowerEvent],
+    pub log_read: Option<Date>,
+    pub records: Option<&'a [MinuteRecord]>,
+}
+
 /// The stretch on battery after this reading.
 ///
 /// - `saved`: the stretch as it stood after the last reading, or as it was saved.
 /// - `saw_adapter`: true when the reading before this one, in this run of Loop, was on power, so
 ///   an unplugging now was seen as it happened.
-/// - `events`: sleeps and wakes from the power log; `log_read`: when it was read, None before.
-/// - `records`: the saved minutes, when there is a new one to look at.
+/// - `evidence`: what the power log and the saved minutes say, when there is something new.
 ///
 /// Returns the stretch going on, the last one once plugged in, or None without a battery.
-pub fn update(
-    saved: Option<DischargeSession>,
-    battery: &BatterySnapshot,
-    now: Date,
-    saw_adapter: bool,
-    events: &[PowerEvent],
-    log_read: Option<Date>,
-    records: Option<&[MinuteRecord]>,
-) -> Option<DischargeSession> {
+pub fn update(saved: Option<DischargeSession>, battery: &BatterySnapshot, now: Date, saw_adapter: bool, evidence: Evidence) -> Option<DischargeSession> {
+    let Evidence { events, log_read, records } = evidence;
     let events = if log_read.is_none() { None } else { Some(events) };
     if !battery.present {
         return None;

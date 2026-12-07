@@ -75,7 +75,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
                 }
             })
         };
-        segments_at_right(ui, "power.apps.view", right, mid, &labels, if showing_since { 0 } else { 1 }, pick);
+        segments_at_right(ui, "power.apps.view", right, mid, &labels, usize::from(!showing_since), pick);
     };
     let tip = (!showing_since).then(|| head_tip(&week));
     let footer = match (&rest, all) {

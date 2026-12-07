@@ -176,7 +176,7 @@ fn access_row(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// A card of items: its name and count, the CPU and Memory heads over the figures of those that
 /// run, and a row each, the open one opened in place. Folds to its head.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
 fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: f64, now: f64, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store.background;
     let open = !st.collapsed.contains(&section);
@@ -204,7 +204,7 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
             }
             let top = cy;
             let (h, _) = kit::unfold(ui, &format!("bg.row.{}", e.item.id), is_open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
-                let mut hy = top + kit::line(ui, entry_line(e, cap, is_open, i > 0), x, top, w);
+                let mut hy = top + kit::line(ui, kit::Line { chosen: is_open, rule: i > 0, ..entry_line(e, cap) }, x, top, w);
                 switch(ui, e, x + w, top + ROW / 2.0);
                 if full {
                     hy += detail(ui, e, now, x, hy, w);
@@ -220,7 +220,7 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
 /// An item's row: its icon, its name (in the warning's colour when nobody vouches for it) and the
 /// part of its app it is, and what it costs while it runs or else its state. A click opens it in
 /// place, its maker first.
-fn entry_line<'a>(e: &'a Entry, cap: f64, is_open: bool, rule: bool) -> kit::Line<'a> {
+fn entry_line<'a>(e: &'a Entry, cap: f64) -> kit::Line<'a> {
     let mut l = kit::Line::new(format!("bg.row.{}", e.item.id), Lead::App(e.icon.as_deref()), &e.title);
     l.name_style = match (e.doubtful, e.on()) {
         (true, _) => text::BODY.ink(role::WARNING),
@@ -231,8 +231,6 @@ fn entry_line<'a>(e: &'a Entry, cap: f64, is_open: bool, rule: bool) -> kit::Lin
     l.cells = if e.running() { usage_cells(e.cpu() / cap, e.memory(), palette::GRAY_10) } else { vec![Column::Text(e.state_words().into(), palette::GRAY_9, USAGE_W + COLUMN_GAP)] };
     l.trail = TRAIL;
     l.h = ROW;
-    l.chosen = is_open;
-    l.rule = rule;
     let id = e.item.id.clone();
     l.click = Some(action(move |app: &mut App| {
         let open = &mut app.store.background.open;
@@ -247,9 +245,9 @@ fn entry_line<'a>(e: &'a Entry, cap: f64, is_open: bool, rule: bool) -> kit::Lin
 fn switch(ui: &mut Ui, e: &Entry, right: f64, mid: f64) {
     let click = match e.switch() {
         Switch::Settings => action(|_| open_settings()),
-        _ => switch_action(&e.item, &e.title, e.on()),
+        Switch::LoginItem | Switch::Launchd => switch_action(&e.item, &e.title, e.on()),
     };
-    toggle_at_right(ui, &format!("bg.switch.{}", e.item.id), right, mid, e.on(), e.busy.is_none(), click);
+    toggle_at_right(ui, &format!("bg.switch.{}", e.item.id), right, mid, e.on(), e.busy.is_none().then_some(click));
     ui.tip(e.switch_tip());
 }
 

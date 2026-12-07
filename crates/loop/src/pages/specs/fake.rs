@@ -11,7 +11,7 @@ use loop_core::specs::{BatterySpecs, CoreKindSpec, MacSpecs};
 static CASE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn enable(name: &str) {
-    *CASE.lock().unwrap() = Some(name.to_string());
+    *loop_core::sys::lock(&CASE) = Some(name.to_string());
 }
 
 /// Everything the page reads, made up.
@@ -27,7 +27,7 @@ pub fn mac() -> Option<Mac> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    let name = CASE.lock().unwrap().clone()?;
+    let name = loop_core::sys::lock(&CASE).clone()?;
     match name.as_str() {
         "m1" => Some(m1()),
         "max" => Some(max()),

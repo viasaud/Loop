@@ -295,7 +295,14 @@ pub fn parse_log_date(text: &str) -> Option<Date> {
         return None;
     }
     let n = |r: std::ops::Range<usize>| text.get(r).and_then(|s| s.parse::<i32>().ok());
-    let base = crate::time::make_utc(n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    let base = crate::time::make_utc(crate::time::Civil {
+        year: n(0..4)?,
+        month: n(5..7)?,
+        day: n(8..10)?,
+        hour: n(11..13)?,
+        minute: n(14..16)?,
+        second: n(17..19)?,
+    });
     let sign = match text.as_bytes()[20] {
         b'+' => 1.0,
         b'-' => -1.0,
@@ -337,12 +344,11 @@ impl Parser {
         }
         let Some(transition) = Transition::from_name(kind) else { return };
         let Some(date) = line.get(..25).and_then(parse_log_date) else { return };
-        let (charge, battery) = charge(details);
-        self.record(transition, date, details, charge, battery);
+        self.record(transition, date, details, charge(details));
     }
 
     /// One sleep or wake, however it was read.
-    pub fn record(&mut self, kind: Transition, date: Date, details: &str, charge: Option<i64>, on_battery: Option<bool>) {
+    pub fn record(&mut self, kind: Transition, date: Date, details: &str, reading: ChargeReading) {
         if date < self.since {
             if kind != Transition::Sleep {
                 self.next_request = None;
@@ -354,16 +360,16 @@ impl Parser {
                 return;
             }
             let mut e = PowerEvent::new(date, PowerEventKind::Sleep, &quoted(details).unwrap_or_default());
-            e.charge = charge;
-            e.on_battery = on_battery;
+            e.charge = reading.percent;
+            e.on_battery = reading.on_battery;
             self.events.push(e);
         } else {
             let reason = due_to(details).unwrap_or_else(|| details.to_string());
             // A dark wake that the person then turned into a full one is a wake by them.
             let full = kind == Transition::Wake || details.starts_with("DarkWake to FullWake");
             let mut e = PowerEvent::new(date, if full { PowerEventKind::Wake } else { PowerEventKind::DarkWake }, &reason);
-            e.charge = charge;
-            e.on_battery = on_battery;
+            e.charge = reading.percent;
+            e.on_battery = reading.on_battery;
             if (reason.contains("rtc") || reason.to_lowercase().contains("maintenance") || reason.contains("SleepService"))
                 && let Some(r) = &self.next_request
             {
@@ -377,29 +383,27 @@ impl Parser {
 
     /// One entry from macOS's own power log store, its fields as stored.
     pub fn record_fields(&mut self, domain: &str, date: Date, message: Option<&str>, fields: &HashMap<String, String>) {
-        match domain {
-            "ClientWakeRequests" => {
-                // The request macOS chose to act on is the one that will cause the next wake.
-                let chosen = fields.get("WakeRequestChosen");
-                let process = chosen.and_then(|c| fields.get(&format!("WakeAppName{c}")));
-                match (chosen, process) {
-                    (Some(c), Some(p)) => {
-                        self.next_request = Some(WakeRequest {
-                            process: p.clone(),
-                            request: fields.get(&format!("WakeType{c}")).cloned().unwrap_or_default(),
-                            info: fields.get(&format!("WakeClientInfo{c}")).cloned(),
-                        });
-                    }
-                    _ => self.next_request = None,
-                }
-            }
-            _ => {
-                let Some(transition) = Transition::from_name(domain) else { return };
-                let battery = fields.get("powersource").and_then(|s| on_battery(s));
-                let charge = fields.get("batterypercentage").and_then(|c| c.parse().ok());
-                self.record(transition, date, message.unwrap_or(""), charge, battery);
-            }
+        if domain == "ClientWakeRequests" {
+            self.next_request = Self::chosen_request(fields);
+            return;
         }
+        let Some(transition) = Transition::from_name(domain) else { return };
+        let reading = ChargeReading {
+            percent: fields.get("batterypercentage").and_then(|c| c.parse().ok()),
+            on_battery: fields.get("powersource").and_then(|s| on_battery(s)),
+        };
+        self.record(transition, date, message.unwrap_or(""), reading);
+    }
+
+    /// The request macOS chose to act on is the one that will cause the next wake.
+    fn chosen_request(fields: &HashMap<String, String>) -> Option<WakeRequest> {
+        let chosen = fields.get("WakeRequestChosen")?;
+        let process = fields.get(&format!("WakeAppName{chosen}"))?;
+        Some(WakeRequest {
+            process: process.clone(),
+            request: fields.get(&format!("WakeType{chosen}")).cloned().unwrap_or_default(),
+            info: fields.get(&format!("WakeClientInfo{chosen}")).cloned(),
+        })
     }
 }
 
@@ -449,11 +453,18 @@ fn on_battery(source: &str) -> Option<bool> {
     }
 }
 
-pub fn charge(text: &str) -> (Option<i64>, Option<bool>) {
-    let battery = text.find("Using ").and_then(|i| on_battery(text[i + 6..].split(' ').next().unwrap_or("")));
-    let Some(i) = text.find("Charge:") else { return (None, battery) };
+/// The charge percentage and power source a log line reports, each when it says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChargeReading {
+    pub percent: Option<i64>,
+    pub on_battery: Option<bool>,
+}
+
+pub fn charge(text: &str) -> ChargeReading {
+    let on_battery = text.find("Using ").and_then(|i| on_battery(text[i + 6..].split(' ').next().unwrap_or("")));
+    let Some(i) = text.find("Charge:") else { return ChargeReading { percent: None, on_battery } };
     let digits: String = text[i + 7..].chars().skip_while(|&c| c == ' ').take_while(|c| c.is_numeric()).collect();
-    (digits.parse().ok(), battery)
+    ChargeReading { percent: digits.parse().ok(), on_battery }
 }
 
 // MARK: Reasons
@@ -551,16 +562,7 @@ impl SleepSummary {
                     if let Some(start) = start {
                         s.sleeps += 1;
                         s.asleep += e.date - start.date.max(since);
-                        // Charge lost between falling asleep and waking, all of it on battery. A
-                        // sleep begun before `since` is left out: its loss can't be split.
-                        if start.date >= since
-                            && start.on_battery == Some(true)
-                            && e.on_battery == Some(true)
-                            && let (Some(before), Some(after)) = (start.charge, e.charge)
-                            && before >= after
-                        {
-                            s.drained += before - after;
-                        }
+                        s.drained += drained(start, e, since);
                     }
                     let cause = e.cause();
                     if cause.is_person() {
@@ -667,7 +669,7 @@ impl PowerLogStore {
 
     /// Sleeps and wakes at or after `since`, oldest first. None when the store can't be read.
     pub fn events(&self, since: Date, directory: &str) -> Option<Vec<PowerEvent>> {
-        let mut st = self.state.lock().unwrap();
+        let mut st = crate::sys::lock(&self.state);
         if !st.loaded_cache {
             st.loaded_cache = true;
             if let Some(c) = &self.cache
@@ -892,4 +894,14 @@ pub fn for_each_message(
         offset = next;
     }
     true
+}
+
+/// Charge lost between falling asleep and waking, all of it on battery. A sleep begun before
+/// `since` is left out: its loss can't be split.
+fn drained(start: &PowerEvent, wake: &PowerEvent, since: Date) -> i64 {
+    let on_battery = start.on_battery == Some(true) && wake.on_battery == Some(true);
+    match (start.charge, wake.charge) {
+        (Some(before), Some(after)) if start.date >= since && on_battery && before >= after => before - after,
+        _ => 0,
+    }
 }

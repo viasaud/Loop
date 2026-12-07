@@ -410,8 +410,10 @@ fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -
 mod tests {
     use super::*;
 
-    fn port(pid: Pid, port: u16, v6: bool, local: bool) -> ListeningPort {
-        ListeningPort { port, pid, process_name: "node".into(), is_local_only: local, is_ipv6: v6, address: if v6 { "[::1]".into() } else { "127.0.0.1".into() }, is_system: false, project: None, cwd: None, app_name: None }
+    /// A listener on `address`: `127.0.0.1`, `[::1]` or `*`.
+    fn port(pid: Pid, port: u16, address: &str) -> ListeningPort {
+        let local = address != "*";
+        ListeningPort { port, pid, process_name: "node".into(), is_local_only: local, is_ipv6: address.starts_with('['), address: address.into(), is_system: false, project: None, cwd: None, app_name: None }
     }
 
     fn agent(pid: Pid, working: bool, cpu: f64, memory: u64) -> AgentSession {
@@ -420,7 +422,7 @@ mod tests {
 
     #[test]
     fn a_port_over_both_protocols_is_one_server_shown_by_its_ipv4_address() {
-        let ports = [port(7, 3000, true, true), port(7, 3000, false, true), port(7, 3001, false, false), port(9, 3000, false, true)];
+        let ports = [port(7, 3000, "[::1]"), port(7, 3000, "127.0.0.1"), port(7, 3001, "*"), port(9, 3000, "127.0.0.1")];
         let list = servers(&ports, false);
         assert_eq!(list.len(), 3);
         assert_eq!((list[0].port.pid, list[0].port.port, list[0].port.address.as_str()), (7, 3000, "127.0.0.1"));
@@ -433,10 +435,10 @@ mod tests {
 
     #[test]
     fn macos_listeners_are_kept_apart_from_yours() {
-        let mut airplay = port(1, 7000, false, false);
+        let mut airplay = port(1, 7000, "*");
         airplay.is_system = true;
         airplay.process_name = "ControlCenter".into();
-        let ports = [airplay, port(2, 5173, false, true)];
+        let ports = [airplay, port(2, 5173, "127.0.0.1")];
         assert_eq!(servers(&ports, false).len(), 1);
         let system = servers(&ports, true);
         assert_eq!(macos_name(system[0].port), ("AirPlay Receiver", "ControlCenter"));
@@ -444,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_server_that_others_can_reach_says_so() {
-        let ports = [port(7, 3000, false, false), port(7, 3000, true, true)];
+        let ports = [port(7, 3000, "*"), port(7, 3000, "[::1]")];
         let v = &servers(&ports, false)[0];
         let facts = server_facts(v, Some(0.0), 7200.0);
         assert_eq!((facts[0].name.as_str(), facts[0].value.as_str()), ("Reach", "Network"));
@@ -475,8 +477,8 @@ mod tests {
 
     #[test]
     fn web_servers_are_offered_to_the_browser() {
-        assert!(looks_like_web(&port(1, 9999, false, true)));
-        let mut db = port(1, 3306, false, true);
+        assert!(looks_like_web(&port(1, 9999, "127.0.0.1")));
+        let mut db = port(1, 3306, "127.0.0.1");
         db.process_name = "mysqld".into();
         assert!(!looks_like_web(&db));
     }

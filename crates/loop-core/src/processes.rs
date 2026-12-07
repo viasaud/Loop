@@ -326,7 +326,7 @@ fn remember<'a>(statics: &'a mut FastMap<Pid, Static>, info: &KinfoProc, my_uid:
     let pid = info.pid;
     let entry = match statics.entry(pid) {
         Entry::Occupied(known) if (known.get().start - info.start).abs() < 0.001 => return (false, known.into_mut()),
-        entry => entry,
+        entry @ (Entry::Occupied(_) | Entry::Vacant(_)) => entry,
     };
     let p = path(pid);
     let name = if pid == 0 {

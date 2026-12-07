@@ -48,6 +48,7 @@ fn bundled() -> bool {
     crate::app::bundle_identifier().is_some()
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent facts the app tracks, each its own flag")]
 pub struct Store {
     pub snapshot: Snapshot,
     pub health: Health,
@@ -109,7 +110,7 @@ impl Store {
         let history = Arc::new(HistoryStore::new(Some(HistoryStore::default_path()), settings.history_days, !bundled()));
         // Written by the same copy of Loop that writes the readings, and no other.
         let app_history = Arc::new(AppHistoryStore::new(
-            apphistory::default_directory(),
+            apphistory::default_directory().as_deref(),
             settings.history_days,
             !bundled() || !history.is_writable(),
         ));

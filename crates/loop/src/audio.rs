@@ -44,8 +44,8 @@ pub fn read<T: Default + Copy>(object: u32, a: &Address) -> Option<T> {
 }
 
 /// Sets the property; whether Core Audio took it.
-pub fn write<T>(object: u32, a: &Address, value: T) -> bool {
+pub fn write<T>(object: u32, a: &Address, value: &T) -> bool {
     let Ok(size) = u32::try_from(size_of::<T>()) else { return false };
     // SAFETY: `value` is `size` readable bytes, copied by the call.
-    unsafe { AudioObjectSetPropertyData(object, a, 0, std::ptr::null(), size, (&raw const value).cast()) == 0 }
+    unsafe { AudioObjectSetPropertyData(object, a, 0, std::ptr::null(), size, std::ptr::from_ref(value).cast()) == 0 }
 }

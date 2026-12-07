@@ -15,6 +15,7 @@ use crate::sys::{self, Date};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "one switch per optional read, each set by the page on show")]
 pub struct SamplerOptions {
     /// Scan for listening ports and agent sessions.
     pub developer: bool,

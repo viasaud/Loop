@@ -551,9 +551,8 @@ pub fn describe_smc(key: &str) -> Option<(String, SensorGroup)> {
     let alnum = x.is_ascii_alphanumeric();
     let (name, group) = match (a, x) {
         // Thermal sensors spread over the CPU clusters and the GPU cores.
-        ('p' | 'm' | 'e', _) if digit.is_some() && alnum => (format!("CPU sensor {key}"), SensorGroup::Cpu),
         ('s', 'P') => (format!("Palm rest {}", digit? + 1), SensorGroup::Enclosure),
-        ('s', _) if digit.is_some() && alnum => (format!("CPU sensor {key}"), SensorGroup::Cpu),
+        ('p' | 'm' | 'e' | 's', _) if digit.is_some() && alnum => (format!("CPU sensor {key}"), SensorGroup::Cpu),
         ('g', _) if digit.is_some() && alnum => (format!("GPU sensor {key}"), SensorGroup::Gpu),
         // The SSD's flash, one per channel.
         ('N', _) if digit.is_some() => (format!("SSD flash {}", x.to_digit(10)? + 1), SensorGroup::Storage),

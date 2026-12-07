@@ -249,7 +249,7 @@ pub fn parse(token: &str) -> Option<Term> {
         let value = match field {
             Field::Cpu => value_text.replace('%', "").parse::<f64>().ok(),
             Field::Power => parse_power(value_text),
-            _ => parse_size(value_text),
+            Field::Memory | Field::Network | Field::Disk => parse_size(value_text),
         };
         return value.map(|v| Term::Compare(field, cmp, v));
     }

@@ -623,27 +623,31 @@ mod tests {
         let colors = [Color::rgba(0.1, 0.2, 0.3, 1.0), Color::rgba(0.9, 0.1, 0.2, 0.45)];
         for scale in [1.0, 2.0] {
             for color in colors {
-                let pieces = pixels(scale, |p| {
-                    for (r, radius, width) in SHAPES {
-                        p.fill_round(r, radius, color);
-                        p.stroke_round(r, radius, color.alpha(0.6), width);
-                    }
-                });
-                let whole = pixels(scale, |_| {
-                    for (r, radius, width) in SHAPES {
-                        color.ns().setFill();
-                        Path::round(r, radius).0.fill();
-                        let half = width / 2.0;
-                        let ring = Path::round(r.inset(half, half), (radius - half).max(0.0));
-                        color.alpha(0.6).ns().setStroke();
-                        ring.0.setLineWidth(width);
-                        ring.0.stroke();
-                    }
-                });
-                let differ = pieces.iter().zip(&whole).filter(|(a, b)| a != b).count();
-                assert_eq!(differ, 0, "{differ} bytes differ at {scale}x");
+                assert_pieces_match_whole(scale, color);
             }
         }
+    }
+
+    fn assert_pieces_match_whole(scale: f64, color: Color) {
+        let pieces = pixels(scale, |p| {
+            for (r, radius, width) in SHAPES {
+                p.fill_round(r, radius, color);
+                p.stroke_round(r, radius, color.alpha(0.6), width);
+            }
+        });
+        let whole = pixels(scale, |_| {
+            for (r, radius, width) in SHAPES {
+                color.ns().setFill();
+                Path::round(r, radius).0.fill();
+                let half = width / 2.0;
+                let ring = Path::round(r.inset(half, half), (radius - half).max(0.0));
+                color.alpha(0.6).ns().setStroke();
+                ring.0.setLineWidth(width);
+                ring.0.stroke();
+            }
+        });
+        let differ = pieces.iter().zip(&whole).filter(|(a, b)| a != b).count();
+        assert_eq!(differ, 0, "{differ} bytes differ at {scale}x");
     }
 }
 

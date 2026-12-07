@@ -55,7 +55,7 @@ fn a_groups_own_reading_is_its_figure() {
 #[test]
 fn a_groups_row_carries_every_reading() {
     let (a, b) = (reading("CPU die 1", 48.0), reading("CPU die 2", 61.5));
-    let row = group_row(SensorGroup::Cpu, &[&a, &b], false, true);
+    let row = SpreadRow { open: Some(true), ..group_row(SensorGroup::Cpu, &[&a, &b], false) };
     assert_eq!((row.name, row.aside.as_str(), row.value.as_str()), ("CPU", "2 sensors", "61.5°C"));
     assert_eq!((row.values, row.needle, row.open), (vec![48.0, 61.5], Some(61.5), Some(true)));
 }

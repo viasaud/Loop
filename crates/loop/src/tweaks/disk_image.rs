@@ -220,10 +220,26 @@ fn in_downloads(image: &str, home: &str) -> bool {
 }
 
 /// What the offer says: the title, which carries all of it, and the confirming button.
-fn offer_text(app: &str, replacing: bool, trash: bool) -> (String, &'static str) {
-    let (verb, button) = if replacing { ("Replace", "Replace") } else { ("Install", "Install") };
-    let title = if trash { format!("{verb} {app} and move the download to the Trash?") } else { format!("{verb} {app}?") };
+fn offer_text(app: &str, verb: Verb, trash: bool) -> (String, &'static str) {
+    let button = verb.word();
+    let title = if trash { format!("{button} {app} and move the download to the Trash?") } else { format!("{button} {app}?") };
     (title, button)
+}
+
+/// What the offer does with the app: put it in Applications, or put it over the copy there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verb {
+    Install,
+    Replace,
+}
+
+impl Verb {
+    fn word(self) -> &'static str {
+        match self {
+            Verb::Install => "Install",
+            Verb::Replace => "Replace",
+        }
+    }
 }
 
 // MARK: - Main thread: ask
@@ -238,7 +254,7 @@ fn offer(f: Found) {
     let replacing = Path::new(&destination).exists();
     let home = std::env::var("HOME").unwrap_or_default();
     let trash = TRASH.with(Cell::get) && in_downloads(&f.image_path, &home);
-    let (title, button) = offer_text(&f.app_name, replacing, trash);
+    let (title, button) = offer_text(&f.app_name, if replacing { Verb::Replace } else { Verb::Install }, trash);
     if show(mtm, &title, "", &[button, "Not Now"]) != NSAlertFirstButtonReturn {
         return;
     }
@@ -316,24 +332,32 @@ fn finish(f: Found, result: Result<(), String>, trash: bool) {
 mod tests {
     use super::*;
 
-    fn e(name: &str, is_dir: bool, is_symlink: bool) -> Entry {
-        Entry { name: name.into(), is_dir, is_symlink }
+    fn file(name: &str) -> Entry {
+        Entry { name: name.into(), is_dir: false, is_symlink: false }
+    }
+
+    fn dir(name: &str) -> Entry {
+        Entry { is_dir: true, ..file(name) }
+    }
+
+    fn link(name: &str) -> Entry {
+        Entry { is_symlink: true, ..file(name) }
     }
 
     #[test]
     fn picks_the_one_app() {
-        let entries = [e("Foo.app", true, false), e("Applications", false, true), e(".background", true, false), e(".DS_Store", false, false), e(".fseventsd", true, false), e("README.txt", false, false)];
+        let entries = [dir("Foo.app"), link("Applications"), dir(".background"), file(".DS_Store"), dir(".fseventsd"), file("README.txt")];
         assert_eq!(pick_app(&entries).as_deref(), Some("Foo.app"));
     }
 
     #[test]
     fn ignores_none_several_links_hidden_and_files() {
         assert_eq!(pick_app(&[]), None);
-        assert_eq!(pick_app(&[e("A.app", true, false), e("B.app", true, false)]), None);
-        assert_eq!(pick_app(&[e("A.app", true, true)]), None);
-        assert_eq!(pick_app(&[e(".Hidden.app", true, false)]), None);
-        assert_eq!(pick_app(&[e("A.app", false, false)]), None);
-        assert_eq!(pick_app(&[e(".app", true, false)]), None);
+        assert_eq!(pick_app(&[dir("A.app"), dir("B.app")]), None);
+        assert_eq!(pick_app(&[Entry { is_symlink: true, ..dir("A.app") }]), None);
+        assert_eq!(pick_app(&[dir(".Hidden.app")]), None);
+        assert_eq!(pick_app(&[file("A.app")]), None);
+        assert_eq!(pick_app(&[dir(".app")]), None);
     }
 
     #[test]
@@ -374,8 +398,8 @@ mod tests {
 
     #[test]
     fn wording() {
-        assert_eq!(offer_text("Foo", false, false), ("Install Foo?".into(), "Install"));
-        assert_eq!(offer_text("Foo", true, false), ("Replace Foo?".into(), "Replace"));
-        assert_eq!(offer_text("Foo", false, true).0, "Install Foo and move the download to the Trash?");
+        assert_eq!(offer_text("Foo", Verb::Install, false), ("Install Foo?".into(), "Install"));
+        assert_eq!(offer_text("Foo", Verb::Replace, false), ("Replace Foo?".into(), "Replace"));
+        assert_eq!(offer_text("Foo", Verb::Install, true).0, "Install Foo and move the download to the Trash?");
     }
 }

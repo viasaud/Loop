@@ -156,6 +156,7 @@ const FAHRENHEIT_REGIONS: [&str; 8] = ["US", "BS", "BZ", "KY", "LR", "PW", "FM",
 
 /// Preferences, persisted in the user defaults.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent preferences, each its own switch")]
 pub struct Settings {
     pub update_interval: f64,
     pub fahrenheit: bool,

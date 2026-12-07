@@ -272,11 +272,13 @@ impl InsightEngine {
         let thermal = snapshot.sensors.thermal;
         // How serious it is comes from macOS's own verdict. A hot sensor on its own is ordinary
         // under load on Apple silicon, and is only worth a warning.
+        let state_title = format!("Thermal state is {}", thermal.label().to_lowercase());
+        let hot_title = format!("A sensor has been above {} for {}", fmt::temperature(t.hot_celsius, t.fahrenheit), fmt::duration(t.hot_seconds));
         let (severity, title) = match thermal {
-            ThermalLevel::Critical => (Severity::Critical, format!("Thermal state is {}", thermal.label().to_lowercase())),
-            _ if thermal >= ThermalLevel::Serious => (Severity::Serious, format!("Thermal state is {}", thermal.label().to_lowercase())),
-            _ if hot => (Severity::Warning, format!("A sensor has been above {} for {}", fmt::temperature(t.hot_celsius, t.fahrenheit), fmt::duration(t.hot_seconds))),
-            _ => return,
+            ThermalLevel::Critical => (Severity::Critical, state_title),
+            ThermalLevel::Serious => (Severity::Serious, state_title),
+            ThermalLevel::Nominal | ThermalLevel::Fair if hot => (Severity::Warning, hot_title),
+            ThermalLevel::Nominal | ThermalLevel::Fair => return,
         };
         let state = thermal.label().to_lowercase();
         let mut detail = hottest.map_or_else(|| format!("Thermal state is {state}."), |h| format!("{} is at {}, and the thermal state is {state}.", h.name, fmt::temperature(h.celsius, t.fahrenheit)));

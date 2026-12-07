@@ -271,7 +271,7 @@ const CELL_MIN: f64 = 128.0;
 /// chart of ticks as every page draws its history with the stretch on battery in a lane under it,
 /// and the draw's average and peak in the foot. Pointed at, the chart's moment fills the first
 /// cell. Returns the card's height.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
 fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ranges: &[ChartRange], session: Option<&DischargeSession>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let end = st.snapshot.date;
@@ -658,12 +658,11 @@ fn holders(list: &[SleepBlocker]) -> Vec<Holder<'_>> {
     let mut out: Vec<Holder> = Vec::new();
     for b in list {
         let reason = if b.reason.is_empty() { "No reason given".to_string() } else { b.reason.clone() };
-        let i = match out.iter().position(|h| key(h.first) == key(b)) {
-            Some(i) => i,
-            None => {
-                out.push(Holder { first: b, reasons: Vec::new(), stops_sleep: false, since: None });
-                out.len() - 1
-            }
+        let i = if let Some(i) = out.iter().position(|h| key(h.first) == key(b)) {
+            i
+        } else {
+            out.push(Holder { first: b, reasons: Vec::new(), stops_sleep: false, since: None });
+            out.len() - 1
         };
         let h = &mut out[i];
         if !h.reasons.contains(&reason) {

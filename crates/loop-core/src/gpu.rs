@@ -33,6 +33,15 @@ impl GpuSampler {
     }
 }
 
+/// The state tables `IOReport` and the power manager give for one GPU sample; see [`states`].
+#[derive(Clone, Copy)]
+pub struct GpuTables<'a> {
+    pub performance: &'a [(String, f64)],
+    pub speeds: &'a [f64],
+    pub controller: &'a [(String, f64)],
+    pub thermal: &'a [(String, f64)],
+}
+
 /// A sample's GPU states from `IOReport`'s residencies, each a count of ticks, `ticks_per_second`
 /// of them a second (the channel's unit, "24Mticks"). The sample's length is the ticks it
 /// counted, which time it exactly; `seconds`, the caller's clock, only stands in when the unit
@@ -44,7 +53,8 @@ impl GpuSampler {
 /// - `thermal`: the clock cap the thermal controller set (`GPU_CLTM`), "`NO_CLTM`" when none.
 ///
 /// Speeds that share a megahertz figure are counted as one.
-pub fn states(seconds: f64, ticks_per_second: Option<f64>, performance: &[(String, f64)], speeds: &[f64], controller: &[(String, f64)], thermal: &[(String, f64)]) -> Option<GpuStates> {
+pub fn states(seconds: f64, ticks_per_second: Option<f64>, tables: GpuTables) -> Option<GpuStates> {
+    let GpuTables { performance, speeds, controller, thermal } = tables;
     let total: f64 = performance.iter().map(|s| s.1).sum();
     if total <= 0.0 || speeds.is_empty() {
         return None;
@@ -100,7 +110,7 @@ mod tests {
     fn states_split_the_sample_by_speed() {
         // Off three quarters of the time, a quarter at the lowest speed and at the top.
         let perf = named(&[("OFF", 750.0), ("P1", 150.0), ("P2", 0.0), ("P3", 100.0)]);
-        let s = states(1.0, None, &perf, &[338.0, 486.0, 636.0], &[], &[]).unwrap();
+        let s = states(1.0, None, GpuTables { performance: &perf, speeds: &[338.0, 486.0, 636.0], controller: &[], thermal: &[] }).unwrap();
         assert!((s.on - 0.25).abs() < 1e-12);
         assert_eq!(s.speeds, vec![(338.0, 0.15), (636.0, 0.1)]);
         assert!((s.mhz().unwrap() - (338.0 * 0.15 + 636.0 * 0.1) / 0.25).abs() < 1e-9);
@@ -110,14 +120,14 @@ mod tests {
     #[test]
     fn states_past_the_table_run_at_its_top_speed() {
         let perf = named(&[("OFF", 0.0), ("P1", 0.0), ("P2", 50.0), ("P3", 50.0)]);
-        let s = states(1.0, None, &perf, &[338.0, 1620.0], &[], &[]).unwrap();
+        let s = states(1.0, None, GpuTables { performance: &perf, speeds: &[338.0, 1620.0], controller: &[], thermal: &[] }).unwrap();
         assert_eq!(s.speeds, vec![(1620.0, 1.0)]);
         assert_eq!(s.max_mhz, Some(1620.0));
     }
 
     #[test]
     fn a_gpu_off_all_sample_has_no_clock() {
-        let s = states(1.0, None, &named(&[("OFF", 100.0), ("P1", 0.0)]), &[338.0], &[], &[]).unwrap();
+        let s = states(1.0, None, GpuTables { performance: &named(&[("OFF", 100.0), ("P1", 0.0)]), speeds: &[338.0], controller: &[], thermal: &[] }).unwrap();
         assert_eq!(s.on, 0.0);
         assert_eq!(s.mhz(), None);
     }
@@ -127,7 +137,7 @@ mod tests {
         let perf = named(&[("OFF", 50.0), ("P1", 50.0)]);
         let controller = named(&[("IDLE_OFF", 50.0), ("PERF", 30.0), ("POWER", 15.0), ("PPMLIMIT", 5.0)]);
         let thermal = named(&[("OFF", 0.0), ("P1", 10.0), ("NO_CLTM", 90.0)]);
-        let s = states(1.0, None, &perf, &[338.0], &controller, &thermal).unwrap();
+        let s = states(1.0, None, GpuTables { performance: &perf, speeds: &[338.0], controller: &controller, thermal: &thermal }).unwrap();
         assert!((s.power_limit.unwrap() - 0.2).abs() < 1e-12);
         assert!((s.thermal_limit.unwrap() - 0.1).abs() < 1e-12);
     }
@@ -136,16 +146,16 @@ mod tests {
     fn the_sample_is_as_long_as_the_ticks_it_counted() {
         // 24 MHz ticks: 30 million of them are 1.25 s, whatever the caller's clock said.
         let perf = named(&[("OFF", 24e6), ("P1", 6e6)]);
-        let s = states(1.31, Some(24e6), &perf, &[338.0], &[], &[]).unwrap();
+        let s = states(1.31, Some(24e6), GpuTables { performance: &perf, speeds: &[338.0], controller: &[], thermal: &[] }).unwrap();
         assert!((s.seconds - 1.25).abs() < 1e-12);
         assert!((s.on - 0.2).abs() < 1e-12);
         // Without the unit, the caller's clock stands in.
-        assert_eq!(states(1.31, None, &perf, &[338.0], &[], &[]).unwrap().seconds, 1.31);
+        assert_eq!(states(1.31, None, GpuTables { performance: &perf, speeds: &[338.0], controller: &[], thermal: &[] }).unwrap().seconds, 1.31);
     }
 
     #[test]
     fn no_ticks_or_no_table_reads_nothing() {
-        assert_eq!(states(1.0, None, &named(&[("OFF", 0.0)]), &[338.0], &[], &[]), None);
-        assert_eq!(states(1.0, None, &named(&[("OFF", 5.0), ("P1", 5.0)]), &[], &[], &[]), None);
+        assert_eq!(states(1.0, None, GpuTables { performance: &named(&[("OFF", 0.0)]), speeds: &[338.0], controller: &[], thermal: &[] }), None);
+        assert_eq!(states(1.0, None, GpuTables { performance: &named(&[("OFF", 5.0), ("P1", 5.0)]), speeds: &[], controller: &[], thermal: &[] }), None);
     }
 }

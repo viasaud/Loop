@@ -366,7 +366,7 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &Proc
             }
             let matches: Vec<&ProcessSample> = l.partial.get(&a.id).map(|p| p.iter().filter_map(|x| by_pid.get(x).copied()).collect()).unwrap_or_default();
             let top = cy;
-            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || app_line(app, a, cols, is_open, i > 0, &matches), |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
+            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || kit::Line { chosen: is_open, rule: i > 0, ..app_line(app, a, cols, &matches) }, |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
             if is_open {
                 open_y.set(Some((top, h)));
             }
@@ -377,7 +377,7 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &Proc
 }
 
 /// An app's row: its icon, name, any badge and what it matches, and its figures.
-fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, rule: bool, matches: &[&ProcessSample]) -> kit::Line<'a> {
+fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], matches: &[&ProcessSample]) -> kit::Line<'a> {
     let aid = a.id.clone();
     let mut l = kit::Line::new(format!("apps.row.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
     l.click = Some(action(move |app: &mut App| {
@@ -392,8 +392,6 @@ fn app_line<'a>(app: &App, a: &'a AppGroup, cols: &[AppMetric], is_open: bool, r
     l.badge = a.is_suspended.then_some(("Suspended", Tone::Warning));
     l.note = matches_note(&matches.iter().map(|m| (short_name(&m.name, &a.name), m.pid)).collect::<Vec<_>>());
     l.cells = cols.iter().map(|c| Column::Figure(figure(a, *c, &app.store.snapshot))).collect();
-    l.chosen = is_open;
-    l.rule = rule;
     l
 }
 
@@ -427,7 +425,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
             let (values, min_span, full): (Vec<f64>, f64, f64) = match m {
                 AppMetric::Cpu => (trail.iter().map(|t| s.cpu.share(t.cpu)).collect(), 2.0, 100.0),
                 AppMetric::Gpu => (trail.iter().map(|t| t.gpu).collect(), 2.0, 100.0),
-                _ => (trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
+                AppMetric::Memory | AppMetric::Disk | AppMetric::Network => (trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
             };
             kit::Trend { label: column_title(m).into(), values, hue: hue(m).main, full, min_span }
         })
@@ -509,7 +507,7 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
     let rank = |p: &ProcessSample| match m {
         AppMetric::Memory => (p.memory / (100 * 1024)) as f64,
         AppMetric::Gpu => (p.gpu * 100.0).round(),
-        _ => (p.cpu * 10.0).round(),
+        AppMetric::Cpu | AppMetric::Disk | AppMetric::Network => (p.cpu * 10.0).round(),
     };
     let mut members: Vec<&ProcessSample> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
     members.sort_by(|l, r| rank(r).total_cmp(&rank(l)).then(l.pid.cmp(&r.pid)));

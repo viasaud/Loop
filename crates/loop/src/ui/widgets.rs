@@ -152,7 +152,12 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click
 pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
     let lit = lit(hover && enabled);
-    button_frame(ui, r, enabled, lit, pressed);
+    let face = match (enabled, pressed) {
+        (false, _) => Face::Disabled,
+        (true, true) => Face::Held,
+        (true, false) => Face::Ready,
+    };
+    button_frame(ui, r, face, lit);
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
     match symbol {
@@ -171,16 +176,22 @@ pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label:
 }
 
 /// A secondary button's fill and ring, `lit` (0 to 1) as far as the pointer has lit it.
-fn button_frame(ui: &Ui, r: Rect, enabled: bool, lit: f64, pressed: bool) {
+fn button_frame(ui: &Ui, r: Rect, face: Face, lit: f64) {
     // A raised surface, lighter under the pointer and lighter again while held.
-    if !enabled {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2);
-    } else if pressed {
-        sunken(ui, r, material::BASE_RADIUS, palette::GRAY_4);
-    } else {
-        raised(ui, r, material::BASE_RADIUS, palette::GRAY_4.mix(palette::GRAY_5, lit));
+    match face {
+        Face::Disabled => ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2),
+        Face::Held => sunken(ui, r, material::BASE_RADIUS, palette::GRAY_4),
+        Face::Ready => raised(ui, r, material::BASE_RADIUS, palette::GRAY_4.mix(palette::GRAY_5, lit)),
     }
     ring(ui, r, material::BASE_RADIUS, palette::GRAY_5);
+}
+
+/// How a secondary button's face reads: not answering, ready, or held down.
+#[derive(Clone, Copy)]
+enum Face {
+    Disabled,
+    Ready,
+    Held,
 }
 
 /// A secondary button holding only an icon (`svgOnly`): square, the icon at Geist's 16 points.
@@ -188,7 +199,12 @@ pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Op
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     let lit = lit(hover && enabled);
-    button_frame(ui, r, enabled, lit, pressed);
+    let face = match (enabled, pressed) {
+        (false, _) => Face::Disabled,
+        (true, true) => Face::Held,
+        (true, false) => Face::Ready,
+    };
+    button_frame(ui, r, face, lit);
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y()));
     hover
 }
@@ -315,10 +331,11 @@ const CHECKBOX: f64 = 16.0;
 /// Geist's checkbox, for choosing any number of options, in a line `size::TINY` tall at (x, y):
 /// a box 16 across, rounded 4, edged in gray 7 (gray 4 inside under the pointer), filled in the accent
 /// with a check when on, and its label (13 points) 8 after it.
-pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, enabled: bool, click: Action) {
+pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, click: Option<Action>) {
+    let enabled = click.is_some();
     let line = size::TINY;
     let iw = CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13);
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), enabled.then_some(click));
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), click);
     let lit = lit(hover && enabled);
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
@@ -364,9 +381,10 @@ const THUMB: f64 = 17.0;
 
 /// Geist's toggle: a gray 5 track, the accent (mint) when on, and a thumb in white at 84% with a gray 6
 /// edge, dark once on; disabled, gray 4 or gray 5 under a dimmer thumb.
-pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, click: Action) -> Rect {
+pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, click: Option<Action>) -> Rect {
+    let enabled = click.is_some();
     let r = Rect::new(x, y, TOGGLE_W, TOGGLE_H);
-    ui.hit(id(key), r.inset(-6.0, -6.0), if enabled { Some(click) } else { None });
+    ui.hit(id(key), r.inset(-6.0, -6.0), click);
     // How far across the thumb is, as it is switched.
     let across = ui.glide(super::motion::key(id(key), "on"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let _whole = super::guides::note_whole(r, "toggle");
@@ -387,8 +405,8 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, c
 }
 
 /// A `toggle` ending at `right`, centred on `mid`.
-pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, enabled: bool, click: Action) -> Rect {
-    toggle(ui, key, right - TOGGLE_W, mid - TOGGLE_H / 2.0, on, enabled, click)
+pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, click: Option<Action>) -> Rect {
+    toggle(ui, key, right - TOGGLE_W, mid - TOGGLE_H / 2.0, on, click)
 }
 
 /// A row that tints under the pointer, as Geist tints a component on the page: gray 4 under the

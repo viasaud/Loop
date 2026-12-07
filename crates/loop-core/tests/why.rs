@@ -11,7 +11,8 @@ use std::path::PathBuf;
 
 fn temp_dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("loop-{}-{}", name, sys::new_uuid()));
-    std::fs::create_dir_all(&d).unwrap();
+    // A directory that cannot be made fails the test at its first write.
+    let _ = std::fs::create_dir_all(&d);
     d
 }
 
@@ -32,9 +33,9 @@ fn app_minutes_are_saved_renamed_pruned_and_read_back_after_a_relaunch() {
     let dir = temp_dir("apps");
     let start = (sys::now() / 60.0).floor() * 60.0 - 3600.0;
     {
-        let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+        let store = AppHistoryStore::new(Some(&dir), 30, false);
         assert!(store.is_writable);
-        assert!(!AppHistoryStore::new(Some(dir.clone()), 30, false).is_writable, "only one copy writes");
+        assert!(!AppHistoryStore::new(Some(&dir), 30, false).is_writable, "only one copy writes");
         for minute in 0..10 {
             for second in (0..60).step_by(20) {
                 store.add(start + f64::from(minute * 60 + second), &[simple("/Applications/Busy.app", 80.0), app("/usr/bin/quiet", 1.0, 2_000_000_000, 0.5, false)]);
@@ -48,7 +49,7 @@ fn app_minutes_are_saved_renamed_pruned_and_read_back_after_a_relaunch() {
         store.add(start + 880.0, &[]);
         store.flush();
     }
-    let reopened = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let reopened = AppHistoryStore::new(Some(&dir), 30, false);
     let usage = reopened.usage(start - 60.0, f64::INFINITY);
     let busy = usage.iter().find(|u| u.id == "/Applications/Busy.app").unwrap();
     assert_eq!((usage[0].id.as_str(), busy.minutes), ("/Applications/Busy.app", 10));
@@ -63,7 +64,7 @@ fn app_minutes_are_saved_renamed_pruned_and_read_back_after_a_relaunch() {
 
     let dir = temp_dir("apps");
     let now = (sys::now() / 60.0).floor() * 60.0;
-    let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let store = AppHistoryStore::new(Some(&dir), 30, false);
     store.add(now - 10.0 * 86400.0, &[simple("old", 10.0)]);
     store.add(now - 600.0, &[simple("new", 10.0)]);
     store.add(now - 540.0, &[]);
@@ -72,7 +73,7 @@ fn app_minutes_are_saved_renamed_pruned_and_read_back_after_a_relaunch() {
     assert_eq!(ids(&store), vec!["new"]);
     assert!(!std::fs::read_to_string(dir.join("apps-names.txt")).unwrap().contains("old"));
     drop(store);
-    assert_eq!(ids(&AppHistoryStore::new(Some(dir.clone()), 30, false)), vec!["new"]);
+    assert_eq!(ids(&AppHistoryStore::new(Some(&dir), 30, false)), vec!["new"]);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -102,7 +103,7 @@ fn long_ranges_add_up_the_same_by_the_hour() {
     }
     std::fs::write(dir.join("apps.loop"), &data).unwrap();
     std::fs::write(dir.join("apps-names.txt"), apps.iter().map(|a| format!("{}\t{}\n", a.id, a.name)).collect::<String>()).unwrap();
-    let store = AppHistoryStore::new(Some(dir.clone()), 30, true);
+    let store = AppHistoryStore::new(Some(&dir), 30, true);
     let start = now - 29.0 * 3600.0 - 1234.0;
     let by_hour = store.usage(start, f64::INFINITY);
     // The same span in pieces shorter than three hours is added up minute by minute.
@@ -146,7 +147,7 @@ fn sleeps_and_wakes_are_read_with_their_causes_summed_and_windowed() {
     let s = SleepSummary::new(&events, DISTANT_PAST);
     assert_eq!(((s.sleeps, s.wakes_by_person, s.wakes_on_its_own, s.drained, s.causes.len()), s.asleep), ((3, 1, 2, 2, 2), 603.0 + 900.0 + 3000.0));
     // 12:40 UTC is 15:40 in the log's +0300: the last dark wake, sleep and wake remain.
-    assert_eq!(kinds(loop_core::time::make_utc(2026, 11, 30, 12, 40, 0)), vec![DarkWake, Sleep, Wake]);
+    assert_eq!(kinds(loop_core::time::make_utc(loop_core::time::Civil { year: 2026, month: 11, day: 30, hour: 12, minute: 40, second: 0 })), vec![DarkWake, Sleep, Wake]);
     let cause = sleep::wake_cause;
     assert_eq!(cause("EC.PwrBtn (User)", None, None), WakeCause::PowerButton);
     assert_eq!(cause("MTP.DOCK.CHANNELS.AP0.IRQ RTP.multi-touch/HID Activity", None, None), WakeCause::You);
@@ -365,7 +366,7 @@ fn finished_days_are_read_once() {
 fn awake_usage_weighs_dark_wakes_and_adds_the_unsaved_apps() {
     let dir = temp_dir("awake");
     let start = (sys::now() / 60.0).floor() * 60.0 - 3600.0;
-    let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let store = AppHistoryStore::new(Some(&dir), 30, false);
     // Two minutes of one app at 2 W; the second minute was a 6-second dark wake.
     for minute in 0..3 {
         store.add(start + f64::from(minute) * 60.0, &[app("/Applications/Busy.app", 50.0, 1, 2.0, false)]);
@@ -388,7 +389,7 @@ fn an_app_history_that_cannot_be_read_is_never_replaced() {
     let records = dir.join("apps.loop");
     let start = (sys::now() / 60.0).floor() * 60.0 - 3600.0;
     {
-        let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+        let store = AppHistoryStore::new(Some(&dir), 30, false);
         for minute in 0..4 {
             store.add(start + f64::from(minute * 60), &[simple("kept", 50.0)]);
         }
@@ -397,7 +398,7 @@ fn an_app_history_that_cannot_be_read_is_never_replaced() {
     let before = std::fs::read(&records).unwrap();
     std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o000)).unwrap();
     {
-        let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+        let store = AppHistoryStore::new(Some(&dir), 30, false);
         for minute in 10..13 {
             store.add(start + f64::from(minute * 60), &[simple("new", 50.0)]);
         }
@@ -413,7 +414,7 @@ fn pruning_keeps_the_names_and_records_in_step_when_a_write_fails() {
     use std::os::unix::fs::PermissionsExt;
     let dir = temp_dir("prune-fails");
     let now = (sys::now() / 60.0).floor() * 60.0;
-    let store = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let store = AppHistoryStore::new(Some(&dir), 30, false);
     store.add(now - 10.0 * 86400.0, &[simple("old", 10.0)]);
     store.add(now - 600.0, &[simple("new", 10.0)]);
     store.add(now - 540.0, &[]);
@@ -425,7 +426,7 @@ fn pruning_keeps_the_names_and_records_in_step_when_a_write_fails() {
     let ids: Vec<String> = store.usage(DISTANT_PAST, f64::INFINITY).iter().map(|u| u.id.clone()).collect();
     assert_eq!(ids.len(), 2, "{ids:?}");
     drop(store);
-    let again = AppHistoryStore::new(Some(dir.clone()), 30, false);
+    let again = AppHistoryStore::new(Some(&dir), 30, false);
     let ids: Vec<String> = again.usage(DISTANT_PAST, f64::INFINITY).iter().map(|u| u.id.clone()).collect();
     assert!(ids.contains(&"old".to_string()) || ids == vec!["new"], "{ids:?}");
     let _ = std::fs::remove_dir_all(dir);

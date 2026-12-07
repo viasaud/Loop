@@ -1,7 +1,7 @@
 //! Thin wrappers over the system calls Loop reads the Mac through: sysctl, the I/O Registry,
 //! Mach host statistics, and running a system tool with a deadline.
 
-#![allow(non_upper_case_globals, non_camel_case_types)]
+#![allow(non_upper_case_globals, non_camel_case_types, reason = "names follow the C headers")]
 
 use crate::cf::{self, CFAllocatorRef, CFMutableDictionaryRef, CFStringRef, CFTypeRef, Dict, Value};
 use std::ffi::{c_char, c_int, c_void, CStr};
@@ -381,7 +381,7 @@ impl Drop for Fd {
 
 /// Starts a tool with its output on a pipe and nothing on its input or errors, sharing none of
 /// Loop's other descriptors. Returns its process and the pipe's reading end.
-#[allow(clippy::disallowed_methods)] // The pipe's ends stay out of other children: POSIX_SPAWN_CLOEXEC_DEFAULT below.
+#[allow(clippy::disallowed_methods, reason = "The pipe's ends stay out of other children: POSIX_SPAWN_CLOEXEC_DEFAULT below.")]
 fn spawn_piped(path: &str, args: &[&str]) -> Option<(libc::pid_t, Fd)> {
     unsafe extern "C" {
         fn _NSGetEnviron() -> *mut *const *mut c_char;
@@ -486,8 +486,14 @@ impl Child {
     }
 }
 
+/// Locks a mutex, taking its data back even if another thread panicked while holding it.
+pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Starts a thread with a name, which `sample`, Instruments and crash reports then show. Like
 /// `std::thread::spawn`, it panics only if the system can't make a thread at all.
+#[expect(clippy::expect_used, reason = "like std::thread::spawn, there is nothing to run on without a thread")]
 pub fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> std::thread::JoinHandle<T> {
     std::thread::Builder::new().name(name.into()).spawn(f).expect("the system made no thread")
 }
@@ -507,7 +513,7 @@ pub struct FileLock(c_int);
 
 impl FileLock {
     /// None when another process holds it, or the lock file can't be made.
-    #[allow(clippy::disallowed_methods)] // Opened with O_CLOEXEC.
+    #[allow(clippy::disallowed_methods, reason = "Opened with O_CLOEXEC.")]
     pub fn take(path: &std::path::Path) -> Option<FileLock> {
         let name = cf::cstr(&format!("{}.lock", path.display()));
         let fd = unsafe { libc::open(name.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644) };

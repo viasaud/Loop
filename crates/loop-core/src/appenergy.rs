@@ -381,7 +381,7 @@ impl AppEnergyStore {
             _lock: lock,
         };
         {
-            let mut inner = store.inner.lock().unwrap();
+            let mut inner = crate::sys::lock(&store.inner);
             if let Some(p) = &store.path {
                 let complete = inner.load(p);
                 inner.needs_rewrite = !complete || inner.file_size <= 0;
@@ -434,7 +434,7 @@ impl AppEnergyStore {
             Job::Append(text) => std::fs::OpenOptions::new().append(true).open(path).and_then(|mut f| f.write_all(text.as_bytes())).is_ok(),
         };
         drop(turn);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         match (job, ok) {
             (Job::Whole(text), true) => {
                 inner.needs_rewrite = false;
@@ -476,7 +476,7 @@ impl AppEnergyStore {
 
     /// As `add`, from (id, name, nanojoules).
     pub fn add_amounts<'a>(&self, read_at: Date, interval: f64, apps: impl Iterator<Item = (&'a str, &'a str, u64)>) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         if read_at <= inner.last_read || !read_at.is_finite() {
             return;
         }
@@ -541,33 +541,20 @@ impl AppEnergyStore {
     /// The last seven days up to `now`: the chunks that began at or after `now - 7 days`, and the
     /// one being filled.
     pub fn week(&self, now: Date) -> WeekEnergy {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         self.refresh(&mut inner, now);
         let edge = now - WINDOW;
         let stale = inner.cache.as_ref().is_none_or(|c| now < c.built_for || c.oldest.is_some_and(|o| (o as f64) < edge));
         if stale {
-            let mut sums: HashMap<u32, u64> = HashMap::new();
-            let (mut covered, mut oldest) = (0.0, None);
-            for c in inner.closed.iter().chain(&inner.local).filter(|c| c.start as f64 >= edge) {
-                oldest = Some(oldest.map_or(c.start, |o: i64| o.min(c.start)));
-                covered += c.covered;
-                for &(i, nj) in &c.energy {
-                    let e = sums.entry(i).or_insert(0);
-                    *e = e.saturating_add(nj);
-                }
-            }
-            inner.cache = Some(Cache { built_for: now, oldest, sums, covered });
+            inner.cache = Some(Self::build_cache(&inner, now));
         }
-        let cache = inner.cache.as_ref().unwrap();
+        let Some(cache) = inner.cache.as_ref() else { return WeekEnergy::default() };
         let mut sums = cache.sums.clone();
         let (mut covered, mut oldest) = (cache.covered, cache.oldest);
         if let Some(o) = &inner.open {
             covered += o.covered;
             oldest = Some(oldest.map_or(o.start, |c| c.min(o.start)));
-            for (&i, &nj) in &o.energy {
-                let e = sums.entry(i).or_insert(0);
-                *e = e.saturating_add(nj);
-            }
+            add_energy(&mut sums, o.energy.iter().map(|(&i, &nj)| (i, nj)));
         }
         let mut apps: Vec<AppEnergy> = sums
             .into_iter()
@@ -582,14 +569,27 @@ impl AppEnergyStore {
         WeekEnergy { apps, total_nj, since: oldest.map_or(now, |o| o as f64), covered }
     }
 
+    /// The sums of every closed chunk that began inside the week ending at `now`.
+    fn build_cache(inner: &Inner, now: Date) -> Cache {
+        let edge = now - WINDOW;
+        let mut sums: HashMap<u32, u64> = HashMap::new();
+        let (mut covered, mut oldest) = (0.0, None);
+        for c in inner.closed.iter().chain(&inner.local).filter(|c| c.start as f64 >= edge) {
+            oldest = Some(oldest.map_or(c.start, |o: i64| o.min(c.start)));
+            covered += c.covered;
+            add_energy(&mut sums, c.energy.iter().copied());
+        }
+        Cache { built_for: now, oldest, sums, covered }
+    }
+
     /// Writes what the file lacks (the open chunk so far), keeping the chunk open.
     pub fn flush(&self) {
-        self.write(self.inner.lock().unwrap(), None);
+        self.write(crate::sys::lock(&self.inner), None);
     }
 
     /// Forgets everything, here and in the file.
     pub fn clear(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::sys::lock(&self.inner);
         inner.closed.clear();
         inner.local.clear();
         inner.open = None;
@@ -603,5 +603,13 @@ impl AppEnergyStore {
             inner.needs_rewrite = true;
             self.write(inner, None);
         }
+    }
+}
+
+/// Adds each app's nanojoules into `sums`, never past the largest count.
+fn add_energy(sums: &mut HashMap<u32, u64>, energy: impl Iterator<Item = (u32, u64)>) {
+    for (i, nj) in energy {
+        let e = sums.entry(i).or_insert(0);
+        *e = e.saturating_add(nj);
     }
 }
