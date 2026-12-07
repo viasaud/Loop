@@ -18,7 +18,7 @@ mod cards;
 mod energy;
 mod parts;
 
-use crate::kit::{self, buckets, event_lane, rate_top, tick_chart, tick_count, EventMark, TickColumn, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half};
+use crate::kit::{self, buckets, event_lane, rate_top, tick_chart, tick_count, EventMark, TickColumn, Fact, header, GUTTER, MAX_W, Stat, past, capitalized, plural, pair, split_unit, Figure, Half, readouts, Readout, READOUT_H};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::chart::{time_label, time_weighted};
@@ -28,7 +28,7 @@ use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
 use crate::ui::widgets::{write};
-use parts::{Port, Readout};
+use parts::Port;
 use std::cell::RefCell;
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
@@ -212,12 +212,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let ranges = st.page_ranges(PageId::Battery);
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
     let tiles_y = cy;
-    let chart_y = tiles_y + parts::READOUT_H + GUTTER;
+    let chart_y = tiles_y + READOUT_H + GUTTER;
     let reading = RefCell::new(None);
     let chart_h = chart_card(app, ui, &b, range, &ranges, session.as_ref(), &reading, x, chart_y, w);
     let hover = reading.into_inner().map(|(date, v): (f64, Vec<f64>)| (v[0] * 100.0, tile_time(date, range.seconds())));
     let tiles = if has_battery { battery_tiles(app, &b, hover) } else { power_tiles(app, &b, range) };
-    parts::readouts(ui, &tiles, x, tiles_y, w);
+    readouts(ui, &tiles, x, tiles_y, w);
     cy = chart_y + chart_h + GUTTER;
 
     // Where the charge went and sleep, then the apps.

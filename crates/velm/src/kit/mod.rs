@@ -15,6 +15,7 @@ pub mod past;
 pub mod rows;
 pub mod sheet;
 pub mod tables;
+pub mod tiles;
 pub mod words;
 
 pub use apps::*;
@@ -29,6 +30,7 @@ pub use meters::*;
 pub use rows::*;
 pub use sheet::*;
 pub use tables::*;
+pub use tiles::*;
 pub use words::*;
 
 /// Puts `item` in the set, or takes it out when it is there: what a click on something that

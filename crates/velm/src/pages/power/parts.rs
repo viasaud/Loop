@@ -2,12 +2,12 @@
 //! and the USB-C ports. The card, its rows, the ladder and the figures it shares with other pages
 //! are in `pages::kit`.
 
-use crate::kit::{CARD_ROW, GUTTER, card, draw_figure, fitted, rich, stack, Card, Figure};
+use crate::kit::{CARD_ROW, card, fitted, rich, Card};
 use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::Align;
-use crate::ui::theme::{icon, palette, text, Color};
-use crate::ui::widgets::{raised, write};
+use crate::ui::theme::{palette, text};
+use crate::ui::widgets::write;
 // MARK: Ticks
 
 /// A day as one row of Velm's ticks, oldest at the left and now at the right: each tick a slice
@@ -34,56 +34,6 @@ pub fn battery_glyph(ui: &Ui, x: f64, y: f64, fraction: f64) {
     ui.p.line(Point::new(x + 48.0, y + 10.0), Point::new(x + 48.0, y + 16.0), palette::GRAY_8, 2.0);
 }
 
-
-/// A tile's height, corners and padding.
-pub const READOUT_H: f64 = 90.0;
-const TILE_RADIUS: f64 = 10.0;
-const TILE_PAD: f64 = 12.0;
-
-/// The surface of a tile, as the Settings page raises its menu bar tiles.
-fn surface(ui: &Ui, r: Rect) {
-    if ui.dry() {
-        return;
-    }
-    raised(ui, r, TILE_RADIUS, palette::GRAY_3);
-    ui.p.stroke_round(r.inset(0.5, 0.5), TILE_RADIUS - 0.5, palette::GRAY_4, 1.0);
-}
-
-/// A reading: what it is and an icon, the figure, and a meter under it.
-pub struct Readout {
-    pub key: &'static str,
-    pub label: String,
-    pub symbol: &'static str,
-    pub icon_ink: Color,
-    pub figure: Figure,
-    pub figure_ink: Color,
-    /// How far the meter is filled, 0 to 1, and in what colour.
-    pub meter: f64,
-    pub meter_ink: Color,
-    pub tip: Option<String>,
-}
-
-/// `items` as equal tiles in one row at x, y across w. Returns the row's height.
-pub fn readouts(ui: &mut Ui, items: &[Readout], x: f64, y: f64, w: f64) -> f64 {
-    let n = items.len().max(1) as f64;
-    let tw = (w - GUTTER * (n - 1.0)) / n;
-    for (i, t) in items.iter().enumerate() {
-        let r = Rect::new(x + i as f64 * (tw + GUTTER), y, tw, READOUT_H);
-        surface(ui, r);
-        if let Some(tip) = &t.tip {
-            ui.hit(id(t.key), r, None);
-            ui.tip(tip);
-        }
-        let (ix, room) = (r.x + TILE_PAD, r.w - TILE_PAD * 2.0);
-        let top = r.y + TILE_PAD;
-        write(ui, text::META, &t.label, Rect::new(ix, top, room - icon::SIZE - 6.0, 16.0), Align::Left);
-        ui.p.symbol(t.symbol, icon::SIZE, t.icon_ink, Point::new(ix + room - icon::SIZE / 2.0, top + 8.0));
-        draw_figure(ui, &t.figure, t.figure_ink, ix, top + 26.0);
-        let my = top + 26.0 + 28.0 + 10.0;
-        stack(ui, ix, my, room, 2.0, &[(t.meter.clamp(0.0, 1.0) * 100.0, t.meter_ink)]);
-    }
-    READOUT_H
-}
 
 // MARK: Ports
 
