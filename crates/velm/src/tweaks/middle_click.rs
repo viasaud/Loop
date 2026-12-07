@@ -1,6 +1,6 @@
 //! A click or a tap with three fingers on a trackpad acts as a middle click.
 //!
-//! The fingers come from the private MultitouchSupport framework, loaded at run time so a Mac
+//! The fingers come from the private `MultitouchSupport` framework, loaded at run time so a Mac
 //! without it (or without one of its functions) just never gets the feature. Its callback fires
 //! about 90 times a second while fingers touch. A click arrives as a left click, which the event
 //! tap rewrites into a middle click in place when three fingers are down. A tap makes no click
@@ -137,7 +137,7 @@ const BUTTON_NUMBER: u32 = 3;
 
 type Contact = extern "C" fn(*mut c_void, *const c_void, i32, f64, i32) -> i32;
 
-/// The MultitouchSupport functions this tweak uses.
+/// The `MultitouchSupport` functions this tweak uses.
 #[derive(Clone, Copy)]
 struct Api {
     create_list: unsafe extern "C" fn() -> *const c_void,
@@ -149,7 +149,7 @@ struct Api {
     family: Option<unsafe extern "C" fn(*mut c_void, *mut i32) -> i32>,
 }
 
-/// The family IDs MultitouchSupport gives the Magic Mouse (first and second generation). Its
+/// The family IDs `MultitouchSupport` gives the Magic Mouse (first and second generation). Its
 /// touches are not trackpad touches, so they must not count as fingers.
 const MAGIC_MOUSE_FAMILIES: [i32; 2] = [112, 113];
 
@@ -159,7 +159,7 @@ impl Api {
         let Some(family) = self.family else { return false };
         let mut id = 0;
         // SAFETY: `device` is alive in the device list and `id` is a valid place for the answer.
-        let found = unsafe { family(device, &mut id) } == 0;
+        let found = unsafe { family(device, &raw mut id) } == 0;
         found && MAGIC_MOUSE_FAMILIES.contains(&id)
     }
 }
@@ -180,7 +180,7 @@ fn load() -> Option<Api> {
     }
 }
 
-/// One touch as MultitouchSupport reports it; only where it is matters here.
+/// One touch as `MultitouchSupport` reports it; only where it is matters here.
 #[repr(C)]
 struct Touch {
     frame: i32,
@@ -233,7 +233,7 @@ fn track(gesture: &mut Option<Gesture>, count: usize, middle: Option<[f32; 2]>, 
     false
 }
 
-/// Called by MultitouchSupport on its own thread, about 90 times a second while fingers touch,
+/// Called by `MultitouchSupport` on its own thread, about 90 times a second while fingers touch,
 /// and once more with none as the last one lifts.
 extern "C" fn contact(_device: *mut c_void, touches: *const c_void, count: i32, timestamp: f64, _frame: i32) -> i32 {
     let count = count.max(0) as usize;
@@ -260,7 +260,7 @@ extern "C" fn contact(_device: *mut c_void, touches: *const c_void, count: i32, 
 /// The trackpads being listened to, and the observer that looks for more after a wake.
 struct Running {
     api: Api,
-    /// The CFArray of devices; they are alive as long as it is.
+    /// The `CFArray` of devices; they are alive as long as it is.
     devices: *const c_void,
     wake: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }

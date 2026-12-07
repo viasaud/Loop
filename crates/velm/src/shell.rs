@@ -1,4 +1,4 @@
-//! Running commands: plainly, through AppleScript, and as root behind macOS's own password
+//! Running commands: plainly, through `AppleScript`, and as root behind macOS's own password
 //! prompt, which Velm never sees.
 
 use velm_core::background::shell_quote;
@@ -27,7 +27,7 @@ pub fn osascript(script: &str) -> Result<String, Option<String>> {
     }
 }
 
-/// Text inside an AppleScript string literal.
+/// Text inside an `AppleScript` string literal.
 pub fn applescript_text(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }

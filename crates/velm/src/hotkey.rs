@@ -69,11 +69,11 @@ pub fn register(id: u32, code: u32, modifiers: u32, on_press: fn()) -> bool {
         let target = GetApplicationEventTarget();
         if !INSTALLED.with(|i| i.replace(true)) {
             let spec = EventTypeSpec { event_class: KEYBOARD_CLASS, event_kind: HOT_KEY_PRESSED };
-            InstallEventHandler(target, pressed, 1, &spec, std::ptr::null_mut(), std::ptr::null_mut());
+            InstallEventHandler(target, pressed, 1, &raw const spec, std::ptr::null_mut(), std::ptr::null_mut());
         }
         let mut hot_key = std::ptr::null_mut();
         let hot_key_id = EventHotKeyId { signature: u32::from_be_bytes(*b"VELM"), id };
-        let accepted = RegisterEventHotKey(code, modifiers, hot_key_id, target, 0, &mut hot_key) == 0;
+        let accepted = RegisterEventHotKey(code, modifiers, hot_key_id, target, 0, &raw mut hot_key) == 0;
         if accepted {
             REGISTERED.with(|r| r.borrow_mut().push(Registered { id, hot_key, on_press }));
         }

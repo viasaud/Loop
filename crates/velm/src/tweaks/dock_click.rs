@@ -104,7 +104,7 @@ fn cached_rect() -> Option<Rect> {
     })
 }
 
-/// Reads the Dock's list of icons again: its first child that is an AXList.
+/// Reads the Dock's list of icons again: its first child that is an `AXList`.
 fn refresh_rect() -> Option<Rect> {
     let pid = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&objc2_foundation::NSString::from_str("com.apple.dock")).iter().next()?.processIdentifier();
     let list = Element::application(pid)?.elements("AXChildren").into_iter().find(|c| c.string("AXRole").as_deref() == Some("AXList"))?;

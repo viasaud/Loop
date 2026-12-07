@@ -334,10 +334,10 @@ fn toggle_caps_lock() {
         }
         let mut connect = 0;
         // kIOHIDParamConnectType.
-        if IOServiceOpen(service, mach_task_self_, 1, &mut connect) == 0 {
+        if IOServiceOpen(service, mach_task_self_, 1, &raw mut connect) == 0 {
             let mut on = false;
             // kIOHIDCapsLockState.
-            if IOHIDGetModifierLockState(connect, 1, &mut on) == 0 {
+            if IOHIDGetModifierLockState(connect, 1, &raw mut on) == 0 {
                 IOHIDSetModifierLockState(connect, 1, !on);
             }
             IOServiceClose(connect);

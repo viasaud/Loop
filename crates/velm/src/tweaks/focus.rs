@@ -64,7 +64,7 @@ fn schedule(ns: u64) {
     if ns == 0 {
         ax::queue().exec_async(fire);
     } else if let Ok(when) = dispatch2::DispatchTime::try_from(std::time::Duration::from_nanos(ns)) {
-        let _ = ax::queue().after(when, fire);
+        ax::queue().after(when, fire).ok();
     } else {
         PENDING.store(false, Relaxed);
     }

@@ -108,7 +108,7 @@ struct Pending {
 
 static PENDING: Mutex<Pending> = Mutex::new(Pending { phase: Phase::Idle, keycode: 0, flags: 0, act: Act::Open, released: false });
 static MODES: AtomicU8 = AtomicU8::new(0);
-/// The last app seen in front and whether it is Finder, so the tap asks AppKit once per switch.
+/// The last app seen in front and whether it is Finder, so the tap asks `AppKit` once per switch.
 static SEEN_PID: AtomicI32 = AtomicI32::new(0);
 static SEEN_FINDER: AtomicBool = AtomicBool::new(false);
 

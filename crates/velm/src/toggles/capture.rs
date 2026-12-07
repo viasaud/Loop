@@ -75,7 +75,7 @@ fn capture(qr: bool) -> Outcome {
     } else {
         Outcome::Cancelled
     };
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).ok();
     outcome
 }
 

@@ -93,7 +93,7 @@ fn snapshot(pb: &NSPasteboard) -> Retained<NSArray<NSPasteboardItem>> {
                 .iter()
                 .map(|item| {
                     let copy = NSPasteboardItem::new();
-                    for ty in item.types().iter() {
+                    for ty in &item.types() {
                         if let Some(data) = item.dataForType(&ty) {
                             copy.setData_forType(&data, &ty);
                         }

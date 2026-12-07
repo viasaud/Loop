@@ -23,7 +23,7 @@ thread_local! {
     static SEEN: Cell<isize> = const { Cell::new(0) };
 }
 
-pub fn set(t: &Tweaks, _trusted: bool) {
+pub fn set(t: &Tweaks) {
     let running = TIMER.with(|c| c.borrow().is_some());
     if t.url_cleaner == running {
         return;

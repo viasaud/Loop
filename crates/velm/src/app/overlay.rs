@@ -118,7 +118,7 @@ fn tip_size(text: &str) -> (f64, f64) {
     if one_line > TIP_MAX_W {
         let (mut narrow, mut wide) = (0.0_f64, w.ceil());
         while wide - narrow > 1.0 {
-            let mid = ((narrow + wide) / 2.0).floor();
+            let mid = f64::midpoint(narrow, wide).floor();
             if p.paragraph(text, TIP_TYPO, palette::GRAY_10, 0.0, 0.0, mid, 0) <= h { wide = mid } else { narrow = mid }
         }
         w = wide;
@@ -490,7 +490,7 @@ pub fn on_menu_anchor(p: Point, content_h: f64) -> bool {
 
 /// A click outside an open menu.
 pub fn dismiss_overlay() {
-    with(|app| app.close_overlay());
+    with(super::App::close_overlay);
 }
 
 /// The overlay canvas, handed back to whoever owns the window when it is let go.

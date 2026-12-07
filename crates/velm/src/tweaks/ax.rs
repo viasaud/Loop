@@ -208,7 +208,7 @@ impl Element {
     pub fn at_position(&self, x: f64, y: f64) -> Option<Self> {
         let mut out = null();
         // SAFETY: `self` is live and `out` is a place for one new element.
-        let error = unsafe { AXUIElementCopyElementAtPosition(self.0, x as f32, y as f32, &mut out) };
+        let error = unsafe { AXUIElementCopyElementAtPosition(self.0, x as f32, y as f32, &raw mut out) };
         if error != 0 { None } else { Self::wrap(out) }
     }
 
@@ -216,7 +216,7 @@ impl Element {
         let name = Owned::string(attribute)?;
         let mut out = null();
         // SAFETY: `self` and the name are live; `out` is a place for one new value.
-        let error = unsafe { AXUIElementCopyAttributeValue(self.0, name.0, &mut out) };
+        let error = unsafe { AXUIElementCopyAttributeValue(self.0, name.0, &raw mut out) };
         if error != 0 { None } else { Owned::new(out) }
     }
 
@@ -235,7 +235,7 @@ impl Element {
         }
     }
 
-    /// The elements an attribute such as AXWindows lists, in the order the app gives them.
+    /// The elements an attribute such as `AXWindows` lists, in the order the app gives them.
     pub fn elements(&self, attribute: &str) -> Vec<Self> {
         let Some(list) = self.copy(attribute) else { return Vec::new() };
         // SAFETY: only an array is read, within its count; each element is retained for its new owner.
@@ -294,7 +294,7 @@ impl Element {
     pub fn actions(&self) -> Vec<String> {
         let mut out = null();
         // SAFETY: `self` is live and `out` is a place for one new array.
-        if unsafe { AXUIElementCopyActionNames(self.0, &mut out) } != 0 {
+        if unsafe { AXUIElementCopyActionNames(self.0, &raw mut out) } != 0 {
             return Vec::new();
         }
         let Some(list) = Owned::new(out) else { return Vec::new() };
@@ -322,7 +322,7 @@ impl Element {
     pub fn pid(&self) -> Option<i32> {
         let mut pid = 0;
         // SAFETY: `self` is live and `pid` is a place for one number.
-        (unsafe { AXUIElementGetPid(self.0, &mut pid) } == 0).then_some(pid)
+        (unsafe { AXUIElementGetPid(self.0, &raw mut pid) } == 0).then_some(pid)
     }
 
     /// Whether both are the same element of the same app.

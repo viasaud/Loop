@@ -15,3 +15,8 @@ disallowed-types = [
   { path = "std::net::TcpListener", reason = "Velm makes no network connections" },
   { path = "std::net::UdpSocket", reason = "Velm makes no network connections" },
 ]
+
+# Tests assert by unwrapping and indexing; a failed one should panic.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true

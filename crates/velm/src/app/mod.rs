@@ -2,7 +2,7 @@
 //! and key events to the views.
 //!
 //! - `dispatch`: the one `App`, and how work reaches it from callbacks and other threads.
-//! - `delegate`: what AppKit calls back, and launch.
+//! - `delegate`: what `AppKit` calls back, and launch.
 //! - `menus`: the main menu, and the menu bar item's menu.
 //! - `dialogs`: alerts that confirm, tell, or ask for a password.
 //! - `native`: search fields, opening files and links, the clipboard.
@@ -20,7 +20,7 @@ mod snapshot;
 
 pub use delegate::run;
 pub use dialogs::{act, ask, ask_password, confirm_then, notice, Pending};
-pub use dispatch::{dispatch_after, job, job_then, post, post_send, run_free, with};
+pub use dispatch::{dispatch_after, mtm, job, job_then, post, post_send, run_free, with};
 pub use overlay::{choice_menu_under, dismiss_overlay, on_menu_anchor, popup_menu};
 pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, style_search_field, SearchField};
 
@@ -68,7 +68,7 @@ pub struct SurfaceState {
     pub moving: bool,
 }
 
-/// What just happened to the window, as AppKit tells it: see `App::window_changed`.
+/// What just happened to the window, as `AppKit` tells it: see `App::window_changed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WindowChange {
     Shown,
@@ -175,7 +175,7 @@ impl MainWindow {
     }
 }
 
-/// A plain box of colour, drawn by AppKit, that follows the window's size.
+/// A plain box of colour, drawn by `AppKit`, that follows the window's size.
 fn frame_box(mtm: MainThreadMarker, frame: NSRect, radius: f64, border: f64) -> Retained<NSBox> {
     let b = NSBox::initWithFrame(NSBox::alloc(mtm), frame);
     b.setBoxType(NSBoxType::Custom);
@@ -566,7 +566,7 @@ impl App {
     }
 
     /// The one place that decides whether the window is on show, which sets how fast and how
-    /// much Velm samples (`Store::update_options`). Shown and restored count at once: AppKit
+    /// much Velm samples (`Store::update_options`). Shown and restored count at once: `AppKit`
     /// reports the window uncovered only a moment later, and the page has to draw now.
     fn window_changed(&mut self, change: WindowChange) {
         let visible = match change {
@@ -694,7 +694,7 @@ pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
                 // Round a menu's panel is room for its shadow, over whatever is under it (a select
                 // pressed again): a click there is outside the menu, and closes it.
                 if surface == Surface::Overlay && hit.is_none() {
-                    post(|app| app.close_overlay());
+                    post(App::close_overlay);
                 }
             }
             MouseKind::Up => {

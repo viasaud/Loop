@@ -1,4 +1,4 @@
-//! Night Shift and True Tone, through CoreBrightness's clients, the framework System Settings'
+//! Night Shift and True Tone, through `CoreBrightness`'s clients, the framework System Settings'
 //! Displays pane uses. They are private: a Mac without a client (or, for True Tone, without the
 //! hardware) gets `None` from `available` and the toggle is left out of the page and the menu.
 //!
@@ -82,7 +82,7 @@ pub mod night_shift {
         let mut status = BlueLightStatus::default();
         // SAFETY: `getBlueLightStatus:` takes a pointer to a `CBBlueLightStatus`, which
         // `BlueLightStatus` matches in layout, and returns BOOL.
-        let ok = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(), GetStatus>(objc2::ffi::objc_msgSend)(&*client, sel!(getBlueLightStatus:), &mut status) != 0 };
+        let ok = unsafe { std::mem::transmute::<unsafe extern "C-unwind" fn(), GetStatus>(objc2::ffi::objc_msgSend)(&raw const *client, sel!(getBlueLightStatus:), &raw mut status) != 0 };
         ok && status.enabled != 0
     }
 

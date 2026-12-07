@@ -86,7 +86,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
                     app.store.go(p);
                     app.refresh();
                 }
-            })
+            });
         });
     }
     dispatch_after(wait, move || post(move |app| app.write_snapshots(&dir, size, only.as_deref())));
@@ -99,7 +99,7 @@ fn pages(app: &App, only: Option<&[Page]>) -> Vec<Page> {
 
 impl App {
     fn write_snapshots(&mut self, dir: &str, size: (f64, f64), only: Option<&[Page]>) {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).ok();
         // The menu bar item, at its real size, for both menu bar shades: as it is, then tinted by
         // a warning, an error and Keep Awake (only drawn, never held).
         use velm_core::insights::Severity;
@@ -142,10 +142,10 @@ impl App {
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
                 write_png(&rep, &path);
                 if let Some(report) = crate::ui::guides::report("page") {
-                    let _ = std::fs::write(path.replace(".png", ".guides.txt"), report);
+                    std::fs::write(path.replace(".png", ".guides.txt"), report).ok();
                 }
                 if let Some(tips) = crate::ui::guides::report_tips("page") {
-                    let _ = std::fs::write(path.replace(".png", ".tips.txt"), tips);
+                    std::fs::write(path.replace(".png", ".tips.txt"), tips).ok();
                 }
             }
             // The whole window too, sidebar and all, on the last page saved.
@@ -157,10 +157,10 @@ impl App {
                     write_png(&rep, &window_path);
                 }
                 if let Some(report) = crate::ui::guides::report("sidebar") {
-                    let _ = std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report);
+                    std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report).ok();
                 }
                 if let Some(tips) = crate::ui::guides::report_tips("sidebar") {
-                    let _ = std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips);
+                    std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips).ok();
                 }
                 // The window again under a menu, and under a tooltip, as Velm draws them.
                 for (name, open) in overlay_samples() {
@@ -228,6 +228,6 @@ fn overlay_samples() -> Vec<(&'static str, Box<dyn Fn() -> super::overlay::Overl
 
 fn write_png(rep: &NSBitmapImageRep, path: &str) {
     if let Some(data) = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) } {
-        let _ = std::fs::write(path, data.to_vec());
+        std::fs::write(path, data.to_vec()).ok();
     }
 }

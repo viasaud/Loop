@@ -27,8 +27,8 @@ fn read(key: &str, default: bool) -> bool {
     // SAFETY: an NSString is a CFString, the type both arguments are; the call returns an owned
     // property-list object or null. Synchronizing first picks up changes Finder or `defaults` made.
     let value = unsafe {
-        CFPreferencesAppSynchronize(&*domain);
-        Retained::from_raw(CFPreferencesCopyAppValue(&*key, &*domain))
+        CFPreferencesAppSynchronize(&raw const *domain);
+        Retained::from_raw(CFPreferencesCopyAppValue(&raw const *key, &raw const *domain))
     };
     // A boolean or a number, or text like "YES" that an older Finder wrote: all answer `boolValue`.
     // SAFETY: the object is an NSNumber (a CFBoolean is one) or an NSString, both of which have `boolValue`.
@@ -41,8 +41,8 @@ fn write(key: &str, on: bool) {
     // SAFETY: the key and domain are CFStrings and the NSNumber is the CFBoolean the preference
     // holds; both calls retain what they keep.
     unsafe {
-        CFPreferencesSetAppValue(&*key, Retained::as_ptr(&value).cast::<AnyObject>(), &*domain);
-        CFPreferencesAppSynchronize(&*domain);
+        CFPreferencesSetAppValue(&raw const *key, Retained::as_ptr(&value).cast::<AnyObject>(), &raw const *domain);
+        CFPreferencesAppSynchronize(&raw const *domain);
     }
 }
 

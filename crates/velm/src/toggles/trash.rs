@@ -12,7 +12,7 @@ pub fn empty() {
     });
 }
 
-/// Runs the request with `osascript`, which, unlike NSAppleScript, is safe off the main thread;
+/// Runs the request with `osascript`, which, unlike `NSAppleScript`, is safe off the main thread;
 /// macOS still asks on Velm's behalf. Returns macOS's own words for what went wrong.
 #[allow(clippy::disallowed_methods, reason = "the first run waits on a person answering macOS's permission prompt, with no deadline to cut it short, and Finder's refusal comes back on stderr")]
 fn run_script() -> Result<(), String> {

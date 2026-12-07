@@ -37,7 +37,7 @@ thread_local! {
 }
 
 /// Brings the observers in line with the setting. Main thread only; cheap and repeatable.
-pub fn set(t: &Tweaks, _trusted: bool) {
+pub fn set(t: &Tweaks) {
     TRASH.with(|c| c.set(t.dmg_trash_download));
     let on = WATCH.with(|w| w.borrow().is_some());
     if t.dmg_installer && !on {
@@ -139,7 +139,7 @@ fn is_browsable(volume: &str) -> bool {
     let Ok(values) = value else { return false };
     // SAFETY: as above.
     let flag = unsafe { values.objectForKey(NSURLVolumeIsBrowsableKey) };
-    flag.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.boolValue())).unwrap_or(false)
+    flag.and_then(|v| v.downcast_ref::<NSNumber>().map(objc2_foundation::NSNumber::boolValue)).unwrap_or(false)
 }
 
 // MARK: - Pure parts
@@ -185,7 +185,7 @@ fn parse_hdiutil(bytes: &[u8]) -> Option<Vec<Image>> {
     let list = root.objectForKey(ns_string!("images"))?;
     let list = list.downcast_ref::<NSArray>()?;
     let mut out = Vec::new();
-    for item in list.iter() {
+    for item in list {
         let Some(dict) = item.downcast_ref::<NSDictionary>() else { continue };
         let path = string_for(dict, "image-path").unwrap_or_default();
         let mut mount_points = Vec::new();
@@ -273,7 +273,7 @@ fn install(source: &str, name: &str, replacing: bool) -> Result<(), String> {
     let url = |p: &str| NSURL::fileURLWithPath(&NSString::from_str(p));
     let temp = format!("/Applications/.{name}.velm-install");
     let temp_url = url(&temp);
-    let _ = fm.removeItemAtURL_error(&temp_url);
+    fm.removeItemAtURL_error(&temp_url).ok();
     let steps = || -> Result<(), String> {
         fm.copyItemAtURL_toURL_error(&url(source), &temp_url).map_err(|e| e.localizedDescription().to_string())?;
         let destination = url(&format!("/Applications/{name}.app"));
@@ -284,14 +284,14 @@ fn install(source: &str, name: &str, replacing: bool) -> Result<(), String> {
         fm.moveItemAtURL_toURL_error(&temp_url, &destination).map_err(|e| {
             // The old copy goes back, so Applications is never left without the app.
             if let Some(old) = &trashed {
-                let _ = fm.moveItemAtURL_toURL_error(old, &destination);
+                fm.moveItemAtURL_toURL_error(old, &destination).ok();
             }
             e.localizedDescription().to_string()
         })
     };
     let result = steps();
     if result.is_err() {
-        let _ = fm.removeItemAtURL_error(&temp_url);
+        fm.removeItemAtURL_error(&temp_url).ok();
     }
     result
 }
@@ -307,7 +307,7 @@ fn finish(f: Found, result: Result<(), String>, trash: bool) {
         let fm = NSFileManager::defaultManager();
         let ejected = NSWorkspace::sharedWorkspace().unmountAndEjectDeviceAtURL_error(&NSURL::fileURLWithPath(&NSString::from_str(&f.volume))).is_ok();
         if ejected && trash {
-            let _ = fm.trashItemAtURL_resultingItemURL_error(&NSURL::fileURLWithPath(&NSString::from_str(&f.image_path)), None);
+            fm.trashItemAtURL_resultingItemURL_error(&NSURL::fileURLWithPath(&NSString::from_str(&f.image_path)), None).ok();
         }
     });
 }

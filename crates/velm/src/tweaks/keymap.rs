@@ -1,7 +1,7 @@
 //! The HID-level key remapping `hidutil` does, for the super key: the chosen key becomes F18.
 //! macOS keeps the mapping until it is removed or the Mac restarts, and it needs no password.
 //!
-//! The IOKit functions are private but stable; they are looked up with `dlsym`, so a Mac
+//! The `IOKit` functions are private but stable; they are looked up with `dlsym`, so a Mac
 //! without them leaves the key alone. Only entries for our own key are ever added or removed:
 //! the rest of the user's mapping is read and written back as it was.
 
@@ -63,7 +63,7 @@ fn edit(change: impl FnOnce(&[Pair]) -> Vec<Pair>) -> bool {
             return false;
         }
         let (property, src, dst) = (NSString::from_str("UserKeyMapping"), NSString::from_str("HIDKeyboardModifierMappingSrc"), NSString::from_str("HIDKeyboardModifierMappingDst"));
-        let existing: Vec<Pair> = Retained::from_raw(copy(client, &*property))
+        let existing: Vec<Pair> = Retained::from_raw(copy(client, &raw const *property))
             .and_then(|current| current.downcast::<NSArray>().ok())
             .map(|entries| entries.iter().filter_map(|e| { let e = e.downcast::<NSDictionary>().ok()?; Some((number_at(&e, &src)?, number_at(&e, &dst)?)) }).collect())
             .unwrap_or_default();
@@ -71,7 +71,7 @@ fn edit(change: impl FnOnce(&[Pair]) -> Vec<Pair>) -> bool {
             .into_iter()
             .map(|(s, d)| NSDictionary::from_retained_objects(&[&*src, &*dst], &[NSNumber::new_i64(s.cast_signed()), NSNumber::new_i64(d.cast_signed())]))
             .collect();
-        let done = set(client, &*property, Retained::as_ptr(&NSArray::from_retained_slice(&entries)).cast());
+        let done = set(client, &raw const *property, Retained::as_ptr(&NSArray::from_retained_slice(&entries)).cast());
         CFRelease(client.cast());
         done
     }

@@ -1,34 +1,6 @@
 //! What the Tweaks page chooses, kept in the user defaults beside the other preferences.
 
-use crate::settings::{get_bool, get_i64, get_string, set_bool, set_i64, set_string};
-
-/// A choice among a few named values: its name in the defaults, and its label in Settings.
-macro_rules! choices {
-    ($(#[$m:meta])* $name:ident { $($v:ident => ($raw:literal, $label:literal)),+ $(,)? }) => {
-        $(#[$m])*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum $name {
-            $($v),+
-        }
-
-        impl $name {
-            pub const ALL: [$name; [$($name::$v),+].len()] = [$($name::$v),+];
-            pub fn raw(self) -> &'static str {
-                match self {
-                    $($name::$v => $raw),+
-                }
-            }
-            pub fn parse(s: &str) -> Option<$name> {
-                Self::ALL.into_iter().find(|v| v.raw() == s)
-            }
-            pub fn label(self) -> &'static str {
-                match self {
-                    $($name::$v => $label),+
-                }
-            }
-        }
-    };
-}
+use crate::settings::{choices, get_bool, get_i64, get_string, set_bool, set_i64, set_string};
 
 choices! {
     /// The key that becomes the super key.

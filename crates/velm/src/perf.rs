@@ -74,7 +74,7 @@ pub fn record(surface: Surface, page: Page, dry: bool, time: Duration, height: f
         let elapsed = report.since.elapsed();
         if elapsed >= Duration::from_secs(10) {
             for ((surface, page, dry), t) in &report.totals {
-                let average = t.time.as_secs_f64() * 1000.0 / t.passes.max(1) as f64;
+                let average = t.time.as_secs_f64() * 1000.0 / f64::from(t.passes.max(1));
                 let share = t.time.as_secs_f64() / elapsed.as_secs_f64() * 100.0;
                 eprintln!(
                     "velm perf: {surface:<7} {page:<10} {:<7} {:>4} passes  {average:6.2} ms each  {:6.2} ms worst  {share:5.2}% of a core  {:.0} pt tall",

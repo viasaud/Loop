@@ -142,6 +142,6 @@ fn main() {
     if !status.success() {
         fail(&format!("iconutil failed with status {status}"));
     }
-    let _ = std::fs::remove_dir_all(&output);
+    std::fs::remove_dir_all(&output).ok();
     println!("Wrote Resources/Assets.car, Resources/AppIcon.icns and Docs/icon.png");
 }

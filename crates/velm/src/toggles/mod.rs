@@ -145,7 +145,7 @@ impl Toggle {
     }
 
     /// Whether a switch is on, or None for an action. Asked each time the page draws and the
-    /// menu opens, so it is read from the Mac at most once a second (asking WindowServer for
+    /// menu opens, so it is read from the Mac at most once a second (asking `WindowServer` for
     /// Dark Mode or Core Audio for the microphone takes milliseconds), and again at once after
     /// Velm runs a toggle. A change made elsewhere shows within the second. Main thread.
     pub fn state(self) -> Option<bool> {

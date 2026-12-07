@@ -41,7 +41,7 @@ pub(super) fn page_from_tag(t: isize) -> Option<Page> {
 
 /// Remembers an action for a menu item, which calls back through the delegate.
 pub fn menu_item(title: &str, action: Option<Action>) -> Retained<NSMenuItem> {
-    let mtm = MainThreadMarker::new().unwrap();
+    let mtm = super::mtm();
     let item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), Some(sel!(menuAction:)), ns_string!(""))
     };
@@ -128,7 +128,7 @@ impl App {
         // Shown as the item's own menu, so it sits flush under the menu bar with the item lit.
         run_free(move || {
             item.setMenu(Some(&menu));
-            if let Some(b) = item.button(MainThreadMarker::new().unwrap()) {
+            if let Some(b) = item.button(super::mtm()) {
                 unsafe { b.performClick(None) };
             }
             item.setMenu(None);

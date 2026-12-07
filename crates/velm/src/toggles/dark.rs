@@ -1,4 +1,4 @@
-//! The system appearance, light or dark, read and set through SkyLight, the framework behind
+//! The system appearance, light or dark, read and set through `SkyLight`, the framework behind
 //! System Settings' own Appearance choice. Without its calls the state still reads from the
 //! user defaults and the toggle does nothing.
 

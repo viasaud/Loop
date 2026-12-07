@@ -24,7 +24,7 @@ pub const ESCAPE_KEYCODE: i64 = 53;
 /// Escape presses that end it, and the time they must come within.
 const ESCAPE_PRESSES: u32 = 5;
 const ESCAPE_WITHIN_MS: u64 = 3000;
-/// CGEventField: kCGKeyboardEventKeycode and kCGKeyboardEventAutorepeat.
+/// `CGEventField`: kCGKeyboardEventKeycode and kCGKeyboardEventAutorepeat.
 const KEYCODE: u32 = 9;
 const AUTOREPEAT: u32 = 8;
 
