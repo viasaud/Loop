@@ -1,6 +1,7 @@
-//! The one custom view everything is drawn in: a flipped NSView that hands its drawing, mouse and
+//! The one custom view everything is drawn in: a flipped `NSView` that hands its drawing, mouse and
 //! key events to the app, tagged with which surface it is.
 
+use super::num::{fl, index};
 use super::geom::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
@@ -260,7 +261,7 @@ impl CanvasView {
         }
         let bounds = self.bounds();
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
-        let (w, h) = ((bounds.size.width * scale).round().max(1.0) as usize, (bounds.size.height * scale).round().max(1.0) as usize);
+        let (w, h) = (index((bounds.size.width * scale).round().max(1.0)), index((bounds.size.height * scale).round().max(1.0)));
         let mut buffers = self.ivars().buffers.borrow_mut();
         if buffers.iter().any(|b| b.width != w || b.height != h) {
             buffers.clear();
@@ -270,7 +271,7 @@ impl CanvasView {
         // not one the window server still holds from a frame before. Painting into either is
         // seen, half drawn, as a flicker.
         let shown = self.ivars().shown.get();
-        let free = (0..buffers.len()).find(|&i| Some(i) != shown && !buffers[i].in_use());
+        let free = buffers.iter().enumerate().find(|(at, buffer)| Some(*at) != shown && !buffer.in_use()).map(|(at, _)| at);
         let index = match free {
             Some(i) => i,
             None if buffers.len() < 3 => match bitmap::Buffer::new(w, h) {
@@ -288,14 +289,14 @@ impl CanvasView {
                 return;
             }
         };
-        let buffer = &buffers[index];
+        let Some(buffer) = buffers.get(index) else { return };
         // The sidebar and page paint every pixel with their opaque background, so they are
         // neither cleared first nor blended over what is behind them; an overlay is mostly
         // shadow, so it starts clear and is blended.
         let overlay = self.ivars().surface.get() == Surface::Overlay;
         buffer.paint(overlay, |ctx| unsafe {
             // Flipped, in points: the top-left of the view's bounds at the top-left pixel.
-            bitmap::CGContextTranslateCTM(ctx, 0.0, h as f64);
+            bitmap::CGContextTranslateCTM(ctx, 0.0, fl(h));
             bitmap::CGContextScaleCTM(ctx, scale, -scale);
             bitmap::CGContextTranslateCTM(ctx, -bounds.origin.x, -bounds.origin.y);
             let ns: Option<Retained<NSGraphicsContext>> =
@@ -310,7 +311,7 @@ impl CanvasView {
         unsafe {
             let _: () = msg_send![layer, setContentsScale: scale];
             let _: () = msg_send![layer, setOpaque: !overlay];
-            let _: () = msg_send![layer, setContents: buffer.surface as *mut AnyObject];
+            let _: () = msg_send![layer, setContents: buffer.surface.cast::<AnyObject>()];
             if let Some(from_y) = self.ivars().appear.take() {
                 super::motion::appear(layer, from_y);
             }
@@ -431,7 +432,7 @@ impl CatcherView {
     }
 }
 
-/// A view's pixels: an IOSurface, which Core Animation shows as it is, without copying, painted
+/// A view's pixels: an `IOSurface`, which Core Animation shows as it is, without copying, painted
 /// through Core Graphics as 8-bit premultiplied BGRA in Display P3, the format the display takes
 /// as it is.
 mod bitmap {
@@ -439,6 +440,9 @@ mod bitmap {
     use std::ffi::c_void;
 
     pub type Ref = *mut c_void;
+
+    const PREMULTIPLIED_FIRST: u32 = 2;
+    const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
 
     /// Core Graphics' context, opaque, typed only so the Objective-C runtime accepts it.
     #[repr(C)]
@@ -495,15 +499,15 @@ mod bitmap {
             let keys = ["IOSurfaceWidth", "IOSurfaceHeight", "IOSurfaceBytesPerElement", "IOSurfaceBytesPerRow", "IOSurfacePixelFormat"].map(NSString::from_str);
             // Rows on 64-byte boundaries, as the GPU reads them.
             let row = (width * 4).div_ceil(64) * 64;
-            let values = [n(width), n(height), n(4), n(row), n(u32::from_be_bytes(*b"BGRA") as usize)];
+            let values = [n(width), n(height), n(4), n(row), n(usize::try_from(u32::from_be_bytes(*b"BGRA")).unwrap_or(0))];
             let keys: Vec<&NSString> = keys.iter().map(|k| &**k).collect();
             let properties = NSDictionary::from_retained_objects(&keys, &values);
-            let surface = unsafe { IOSurfaceCreate(&*properties as *const _ as *const c_void) };
+            let surface = unsafe { IOSurfaceCreate((&raw const *properties).cast::<c_void>()) };
             if surface.is_null() {
                 return None;
             }
             // Tagged, so the pixels are colour-matched to the display like everything else.
-            unsafe { IOSurfaceSetValue(surface, &*NSString::from_str("IOSurfaceColorSpace") as *const _ as *const c_void, kCGColorSpaceDisplayP3) };
+            unsafe { IOSurfaceSetValue(surface, (&raw const *NSString::from_str("IOSurfaceColorSpace")).cast::<c_void>(), kCGColorSpaceDisplayP3) };
             Some(Buffer { surface, width, height })
         }
 
@@ -512,7 +516,7 @@ mod bitmap {
         }
 
         pub fn set_volatile(&self, volatile: bool) {
-            unsafe { IOSurfaceSetPurgeable(self.surface, if volatile { 1 } else { 0 }, std::ptr::null_mut()) };
+            unsafe { IOSurfaceSetPurgeable(self.surface, u32::from(volatile), std::ptr::null_mut()) };
         }
 
         /// Paints the buffer, clearing it first when asked.
@@ -522,8 +526,6 @@ mod bitmap {
                 if IOSurfaceLock(self.surface, 0, std::ptr::null_mut()) != 0 {
                     return;
                 }
-                const PREMULTIPLIED_FIRST: u32 = 2;
-                const BYTE_ORDER_32_LITTLE: u32 = 2 << 12;
                 let ctx = P3.with(|space| {
                     CGBitmapContextCreate(
                         IOSurfaceGetBaseAddress(self.surface),
@@ -537,7 +539,7 @@ mod bitmap {
                 });
                 if !ctx.is_null() {
                     if clear {
-                        CGContextClearRect(ctx, objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, objc2_foundation::NSSize::new(self.width as f64, self.height as f64)));
+                        CGContextClearRect(ctx, objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, objc2_foundation::NSSize::new(crate::ui::num::fl(self.width), crate::ui::num::fl(self.height))));
                     }
                     f(ctx);
                     CGContextRelease(ctx);

@@ -1,19 +1,60 @@
 //! Charts: a chart of tick columns, a strip of trends, and the series a flow chart (two directions,
 //! as disk and network) is drawn from.
 
-use super::*;
-use crate::ui::widgets::*;
-use crate::store::ChartRange;
-use crate::ui::chart::{step_chart, Scale, Series, TimeChart};
-use crate::ui::ctx::{Ui, id, Action};
+use super::{fitted, COLUMN_GAP, COLUMN_W, TICK_H, TRACK};
+use crate::ui::chart::step_chart;
+use crate::ui::ctx::{id, Action, Ui, lit};
 use crate::ui::geom::Rect;
+use crate::ui::guides::note_whole;
+use crate::ui::num::{fl, index};
 use crate::ui::paint::Align;
-use crate::ui::theme::{palette, text, Color, Hue};
+use crate::ui::theme::{palette, text, Color};
+use crate::ui::widgets::write;
 use velm_core::history::TimedValue;
 
 /// How many of Velm's ticks, 2 points wide on a 4 point pitch, fit across w.
 pub fn tick_count(w: f64) -> usize {
-    ((w + 2.0) / 4.0).floor().max(1.0) as usize
+    index(((w + 2.0) / 4.0).floor().max(1.0))
+}
+
+/// `n` of Velm's ticks side by side, centred across a width: the one geometry every tick chart,
+/// meter, ruler and spread shares.
+#[derive(Clone, Copy)]
+pub struct Ticks {
+    pub n: usize,
+    pub left: f64,
+}
+
+impl Ticks {
+    /// `n` ticks centred across w from x.
+    pub fn centred(n: usize, x: f64, w: f64) -> Ticks {
+        Ticks { n, left: x + (w - (fl(n) * 4.0 - 2.0)) / 2.0 }
+    }
+
+    /// As many ticks as fit across w from x.
+    pub fn across(x: f64, w: f64) -> Ticks {
+        Ticks::centred(tick_count(w), x, w)
+    }
+
+    /// How wide they run.
+    pub fn span(self) -> f64 {
+        fl(self.n) * 4.0 - 2.0
+    }
+
+    /// The tick `i`, `h` tall on a baseline at `bottom`.
+    pub fn rect(self, i: usize, bottom: f64, h: f64) -> Rect {
+        Rect::new(self.left + fl(i) * 4.0, bottom - h, 2.0, h)
+    }
+
+    /// The tick under the pointer's x, as a place along the ticks (before clamping to them).
+    pub fn place(self, px: f64) -> f64 {
+        ((px - self.left + 1.0) / 4.0).floor()
+    }
+
+    /// The tick under the pointer's x, the nearest end's beyond them.
+    pub fn at(self, px: f64) -> usize {
+        index(self.place(px)).min(self.n - 1)
+    }
 }
 
 /// One column of a tick chart: its parts from the bottom up, each a share of the chart's top
@@ -23,42 +64,42 @@ pub type TickColumn = Option<Vec<(f64, Color)>>;
 /// The room over a tick chart's ticks for the figure its top stands for.
 pub const TICK_CHART_LABEL: f64 = 18.0;
 
+/// Fainter than a meter's track: a chart is mostly track, and the readings must stand out of it.
+const CHART_TRACK: Color = palette::GRAY_3;
+
+/// A column's parts lit from the bottom, each a share of `extent` and at least 2 points tall,
+/// `rect` giving the tick from one height to another; the column steps back when `dim`.
+fn light_parts(ui: &Ui, parts: &[(f64, Color)], extent: f64, dim: bool, rect: impl Fn(f64, f64) -> Rect) {
+    let mut at = 0.0;
+    for &(share, color) in parts.iter().filter(|p| p.0 > 0.0) {
+        let to = (at + (share * extent).max(2.0)).min(extent);
+        if to > at {
+            ui.p.fill_round(rect(at, to), 1.0, if dim { color.alpha(0.4) } else { color });
+        }
+        at = to;
+    }
+}
+
 /// A chart of ticks: a column of Velm's ticks for each of `columns` (as many as `tick_count`
 /// gives for w), each a track as tall as the chart, lit from the bottom by its parts. `top` says
 /// what the full height stands for, at the right over the ticks. Pointed at, the column under the
-/// pointer stays lit and the others step back; returns that column, when it was read. At x, y,
-/// w across and h tall, the label's row included.
-#[allow(clippy::too_many_arguments)]
-pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
-    // Fainter than a meter's track: a chart is mostly track, and the readings must stand out of it.
-    const TRACK: Color = palette::GRAY_3;
-    let n = columns.len().max(1);
-    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
-    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
-    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
-    let area = Rect::new(x, ty, w, th);
-    let (hovered, _) = ui.hit(id(key), area, None);
-    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "chart");
-    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
-    let pointed = pointed.filter(|&i| columns.get(i).is_some_and(|c| c.is_some()));
-    let tick = |i: usize, from: f64, to: f64| Rect::new(left + i as f64 * 4.0, ty + th - to, 2.0, to - from);
-    ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, TRACK);
+/// pointer stays lit and the others step back; returns that column, when it was read. In `area`,
+/// the label's row included.
+pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, area: Rect) -> Option<usize> {
+    let ticks = Ticks::centred(columns.len().max(1), area.x, area.w);
+    let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL);
+    write(ui, text::META, top, Rect::new(area.x, area.y, area.w, 14.0), Align::Right);
+    let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
+    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), th), "chart");
+    let pointed = ui.mouse.filter(|_| hovered).map(|m| ticks.at(m.x)).filter(|&i| columns.get(i).is_some_and(Option::is_some));
+    let tick = |i: usize, from: f64, to: f64| Rect::new(ticks.left + fl(i) * 4.0, ty + th - to, 2.0, to - from);
+    ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, CHART_TRACK);
     if let Some(i) = pointed {
         ui.p.fill_round(tick(i, 0.0, th), 1.0, palette::GRAY_6);
     }
     for (i, parts) in columns.iter().enumerate() {
-        let Some(parts) = parts else { continue };
-        let dim = pointed.is_some_and(|p| p != i);
-        let mut at = 0.0;
-        for (share, color) in parts {
-            if *share <= 0.0 {
-                continue;
-            }
-            let to = (at + (share * th).max(2.0)).min(th);
-            if to > at {
-                ui.p.fill_round(tick(i, at, to), 1.0, if dim { color.alpha(0.4) } else { *color });
-            }
-            at = to;
+        if let Some(parts) = parts {
+            light_parts(ui, parts, th, pointed.is_some_and(|p| p != i), |from, to| tick(i, from, to));
         }
     }
     pointed
@@ -71,58 +112,44 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
 /// label row over the ticks names the upper half at its left (`upper`) and says what a full half
 /// stands for at its right (`top`); the lower half is named in the row under the chart, as
 /// `past::axis_named` sets it. Pointed at, the column under the pointer stays lit
-/// and the others step back; returns that column, when it was read. At x, y, w across and h
-/// tall, the label row included. While no column was read, `empty` stands in the middle instead.
-#[allow(clippy::too_many_arguments)]
-pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColumn], upper: &str, top: &str, empty: &str, x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
-    const TRACK: Color = palette::GRAY_3;
+/// and the others step back; returns that column, when it was read. In `area`, the label row
+/// included. While no column was read, `empty` stands in the middle instead.
+pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColumn], words: [&str; 3], area: Rect) -> Option<usize> {
     /// Between the halves, so a column's two ticks read as two.
     const SPLIT: f64 = 2.0;
-    let n = up.len().max(down.len()).max(1);
-    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
-    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL);
+    let [upper, top, empty] = words;
+    let ticks = Ticks::centred(up.len().max(down.len()).max(1), area.x, area.w);
+    let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL);
     let half = ((th - SPLIT) / 2.0).floor();
     let mid = ty + half;
     if !empty.is_empty() && up.iter().chain(down).all(Option::is_none) {
-        write(ui, fitted(ui, text::MUTED, empty, w), empty, Rect::new(x, mid - 10.0, w, 20.0), Align::Center);
+        write(ui, fitted(ui, text::MUTED, empty, area.w), empty, Rect::new(area.x, mid - 10.0, area.w, 20.0), Align::Center);
         return None;
     }
-    write(ui, text::META, upper, Rect::new(x, y, w / 2.0, 14.0), Align::Left);
-    write(ui, text::META, top, Rect::new(x + w / 2.0, y, w / 2.0, 14.0), Align::Right);
-    let area = Rect::new(x, ty, w, th);
-    let (hovered, _) = ui.hit(id(key), area, None);
-    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, half * 2.0 + SPLIT), "chart");
-    let read = |i: usize| up.get(i).is_some_and(|c| c.is_some()) || down.get(i).is_some_and(|c| c.is_some());
-    let pointed = hovered.then(|| ui.mouse.map(|m| (((m.x - left + 1.0) / 4.0).floor().max(0.0) as usize).min(n - 1))).flatten();
-    let pointed = pointed.filter(|&i| read(i));
+    write(ui, text::META, upper, Rect::new(area.x, area.y, area.w / 2.0, 14.0), Align::Left);
+    write(ui, text::META, top, Rect::new(area.x + area.w / 2.0, area.y, area.w / 2.0, 14.0), Align::Right);
+    let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
+    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), half * 2.0 + SPLIT), "chart");
+    let read = |i: usize| up.get(i).is_some_and(Option::is_some) || down.get(i).is_some_and(Option::is_some);
+    let pointed = ui.mouse.filter(|_| hovered).map(|m| ticks.at(m.x)).filter(|&i| read(i));
     if ui.dry() {
         return pointed;
     }
     // A tick from `from` to `to` points out of the middle, upward or downward.
     let tick = |i: usize, from: f64, to: f64, upward: bool| {
-        let cx = left + i as f64 * 4.0;
+        let cx = ticks.left + fl(i) * 4.0;
         if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + SPLIT + from, 2.0, to - from) }
     };
     for upward in [true, false] {
-        ui.p.fill_rounds((0..n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, TRACK);
+        ui.p.fill_rounds((0..ticks.n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, CHART_TRACK);
         if let Some(i) = pointed {
             ui.p.fill_round(tick(i, 0.0, half, upward), 1.0, palette::GRAY_6);
         }
     }
     for (columns, upward) in [(up, true), (down, false)] {
         for (i, parts) in columns.iter().enumerate() {
-            let Some(parts) = parts else { continue };
-            let dim = pointed.is_some_and(|p| p != i);
-            let mut at = 0.0;
-            for (share, color) in parts {
-                if *share <= 0.0 {
-                    continue;
-                }
-                let to = (at + (share * half).max(2.0)).min(half);
-                if to > at {
-                    ui.p.fill_round(tick(i, at, to, upward), 1.0, if dim { color.alpha(0.4) } else { *color });
-                }
-                at = to;
+            if let Some(parts) = parts {
+                light_parts(ui, parts, half, pointed.is_some_and(|p| p != i), |from, to| tick(i, from, to, upward));
             }
         }
     }
@@ -146,18 +173,16 @@ pub const EVENT_LANE: f64 = 12.0;
 /// The most lanes `event_lane` stacks; marks past them share the last.
 const MOST_LANES: usize = 3;
 
-/// `marks` under a tick chart drawn by `tick_chart` at x, `chart_y` across w and `chart_h` tall,
-/// over the window from `start` to `end`: each a pill along a lane under the ticks from when it
-/// began to when it ended (to the chart's right edge while it goes on), a dot where it began, and
-/// a hairline from the dot up through the ticks, so the chart shows what was happening then. One
-/// that is over is drawn quieter than one going on; pointed at, a mark lights and says its tip.
-/// Marks that would touch take lanes of their own. Returns the lanes' height, none without marks.
-#[allow(clippy::too_many_arguments)]
-pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], start: f64, end: f64, x: f64, chart_y: f64, w: f64, chart_h: f64) -> f64 {
-    let n = tick_count(w);
-    let span_w = n as f64 * 4.0 - 2.0;
-    let left = x + (w - span_w) / 2.0;
-    let x_of = |t: f64| left + ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * span_w;
+/// `marks` under a tick chart drawn by `tick_chart` in `chart`, over the window from `start` to
+/// `end`: each a pill along a lane under the ticks from when it began to when it ended (to the
+/// chart's right edge while it goes on), a dot where it began, and a hairline from the dot up
+/// through the ticks, so the chart shows what was happening then. One that is over is drawn
+/// quieter than one going on; pointed at, a mark lights and says its tip. Marks that would touch
+/// take lanes of their own. Returns the lanes' height, none without marks.
+pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f64, f64), chart: Rect) -> f64 {
+    let ticks = Ticks::across(chart.x, chart.w);
+    let span_w = ticks.span();
+    let x_of = |t: f64| ticks.left + ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * span_w;
     let mut order: Vec<&EventMark> = marks.iter().filter(|m| m.to.is_none_or(|t| t >= start) && m.from <= end).collect();
     if order.is_empty() {
         return 0.0;
@@ -169,27 +194,25 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], start: f64, end: 
         .into_iter()
         .map(|m| {
             let (a, b) = (x_of(m.from), x_of(m.to.unwrap_or(end)));
-            let b = b.max(a + 6.0).min(left + span_w).max(a);
-            let lane = ends.iter().position(|e| a > e + 6.0).unwrap_or_else(|| {
-                ends.push(f64::NEG_INFINITY);
-                ends.len() - 1
-            });
-            let lane = lane.min(MOST_LANES - 1);
-            ends[lane] = ends[lane].max(b);
+            let b = b.max(a + 6.0).min(ticks.left + span_w).max(a);
+            let lane = ends.iter().position(|e| a > e + 6.0).unwrap_or(ends.len()).min(MOST_LANES - 1);
+            match ends.get_mut(lane) {
+                Some(e) => *e = e.max(b),
+                None => ends.push(b),
+            }
             (m, lane, a, b)
         })
         .collect();
-    let lanes = ends.len().min(MOST_LANES);
-    let top = chart_y + TICK_CHART_LABEL;
-    let lane_y = chart_y + chart_h + 4.0;
+    let top = chart.y + TICK_CHART_LABEL;
+    let lane_y = chart.max_y() + 4.0;
     for (m, lane, a, b) in placed {
-        let mid = (lane_y + lane as f64 * EVENT_LANE + EVENT_LANE / 2.0).round();
+        let mid = (lane_y + fl(lane) * EVENT_LANE + EVENT_LANE / 2.0).round();
         let area = Rect::new(a - 4.0, mid - EVENT_LANE / 2.0, b - a + 8.0, EVENT_LANE);
         let (hover, _) = ui.hit(id(&format!("{key}.{}", m.key)), area, m.click.clone());
         if !m.tip.is_empty() {
             ui.tip(&m.tip);
         }
-        let lit = ui.lit(hover);
+        let lit = lit(hover);
         let rest = if m.to.is_none() { 1.0 } else { 0.5 };
         let ink = m.ink.alpha(rest + (1.0 - rest) * lit);
         if ui.dry() {
@@ -204,7 +227,7 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], start: f64, end: 
             ui.p.fill_round(Rect::new(a - 3.0, mid - 3.0, 6.0, 6.0), 3.0, ink);
         }
     }
-    4.0 + lanes as f64 * EVENT_LANE
+    4.0 + fl(ends.len().min(MOST_LANES)) * EVENT_LANE
 }
 
 /// The top a chart of rates goes to, so its label reads round in the unit it is shown in: the
@@ -228,72 +251,78 @@ pub type RulerMark = (f64, f64, Color);
 /// The room under a tick ruler's ticks for the names of its ends.
 pub const RULER_ENDS: f64 = 26.0;
 
+/// What stands on one tick of a ruler: the marks' shares added, and the tallest mark's index.
+struct Standing {
+    sum: f64,
+    mark: usize,
+    top: f64,
+}
+
 /// A ruler of fine ticks from one end of a scale to the other, as many as `tick_count` gives for
 /// w: each a short tick in the track's gray, but those at `marks` grown to their share of the
 /// height and lit in their colour, as a dial's ticks grow by what they stand for. `top` says what
 /// the full height stands for, at the right over the ticks; `ends` name the scale's two ends under
 /// them. Pointed at, the mark nearest the pointer stays lit and the others step back; returns it.
-/// At x, y, w across and h tall, the top's row and the ends' included.
-#[allow(clippy::too_many_arguments)]
-pub fn tick_ruler(ui: &mut Ui, key: &str, marks: &[RulerMark], top: &str, ends: (&str, &str), x: f64, y: f64, w: f64, h: f64) -> Option<usize> {
-    let n = tick_count(w);
-    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
-    let (ty, th) = (y + TICK_CHART_LABEL, h - TICK_CHART_LABEL - RULER_ENDS);
-    write(ui, text::META, top, Rect::new(x, y, w, 14.0), Align::Right);
-    let (hovered, _) = ui.hit(id(key), Rect::new(x, ty, w, th), None);
-    let _whole = crate::ui::guides::note_whole(Rect::new(left, ty, n as f64 * 4.0 - 2.0, th), "ruler");
+/// In `area`, the top's row and the ends' included.
+pub fn tick_ruler(ui: &mut Ui, key: &str, marks: &[RulerMark], top: &str, ends: (&str, &str), area: Rect) -> Option<usize> {
+    let ticks = Ticks::across(area.x, area.w);
+    let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL - RULER_ENDS);
+    write(ui, text::META, top, Rect::new(area.x, area.y, area.w, 14.0), Align::Right);
+    let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
+    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), th), "ruler");
     // Each mark's tick; two that fall on one tick add up, the taller one standing for both.
-    let mut lit: Vec<Option<(f64, usize)>> = vec![None; n];
-    for (i, (at, share, _)) in marks.iter().enumerate() {
-        let t = ruler_tick(*at, n);
-        lit[t] = Some(match lit[t] {
-            Some((sum, j)) => (sum + share, if *share > marks[j].1 { i } else { j }),
-            None => (*share, i),
-        });
+    let mut standing: Vec<Option<Standing>> = (0..ticks.n).map(|_| None).collect();
+    for (mark, &(at, share, _)) in marks.iter().enumerate() {
+        if let Some(slot) = standing.get_mut(ruler_tick(at, ticks.n)) {
+            *slot = Some(match slot.take() {
+                Some(s) if share <= s.top => Standing { sum: s.sum + share, ..s },
+                Some(s) => Standing { sum: s.sum + share, mark, top: share },
+                None => Standing { sum: share, mark, top: share },
+            });
+        }
     }
-    let pointer = hovered.then(|| ui.mouse.map(|m| ((m.x - left + 1.0) / 4.0).floor())).flatten();
-    let pointed = pointer.and_then(|p| lit.iter().enumerate().filter_map(|(t, l)| l.map(|(_, i)| (t, i))).min_by(|a, b| (a.0 as f64 - p).abs().total_cmp(&(b.0 as f64 - p).abs())).map(|(_, i)| i));
-    let tick = |t: usize, tall: f64| Rect::new(left + t as f64 * 4.0, ty + th - tall, 2.0, tall);
-    ui.p.fill_rounds(lit.iter().enumerate().filter(|(_, l)| l.is_none()).map(|(t, _)| tick(t, TICK_H)), 1.0, TRACK);
-    for (t, l) in lit.iter().enumerate() {
-        let Some((share, i)) = l else { continue };
-        let ink = marks[*i].2;
-        let ink = if pointed.is_some_and(|p| p != *i) { ink.alpha(0.4) } else { ink };
-        ui.p.fill_round(tick(t, (share.min(1.0) * th).max(TICK_H)), 1.0, ink);
+    let pointed = ui.mouse.filter(|_| hovered).and_then(|m| {
+        let p = ticks.place(m.x);
+        let near = |t: usize| (fl(t) - p).abs();
+        (0..ticks.n).filter(|&t| standing.get(t).is_some_and(Option::is_some)).min_by(|&a, &b| near(a).total_cmp(&near(b))).and_then(|t| standing.get(t)?.as_ref().map(|s| s.mark))
+    });
+    let tick = |t: usize, tall: f64| ticks.rect(t, ty + th, tall);
+    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, s)| s.is_none()).map(|(t, _)| tick(t, TICK_H)), 1.0, TRACK);
+    for (t, s) in standing.iter().enumerate() {
+        let Some(s) = s else { continue };
+        let ink = marks.get(s.mark).map_or(TRACK, |m| m.2);
+        let ink = if pointed.is_some_and(|p| p != s.mark) { ink.alpha(0.4) } else { ink };
+        ui.p.fill_round(tick(t, (s.sum.min(1.0) * th).max(TICK_H)), 1.0, ink);
     }
     let ey = ty + th + 10.0;
-    write(ui, text::META, ends.0, Rect::new(x, ey, w / 2.0, 14.0), Align::Left);
-    write(ui, text::META, ends.1, Rect::new(x + w / 2.0, ey, w / 2.0, 14.0), Align::Right);
+    write(ui, text::META, ends.0, Rect::new(area.x, ey, area.w / 2.0, 14.0), Align::Left);
+    write(ui, text::META, ends.1, Rect::new(area.x + area.w / 2.0, ey, area.w / 2.0, 14.0), Align::Right);
     pointed
 }
 
 /// The tick of `n` a ruler's mark at `at` (0 to 1) falls on.
 fn ruler_tick(at: f64, n: usize) -> usize {
-    ((at.clamp(0.0, 1.0) * (n - 1) as f64).round() as usize).min(n - 1)
+    index((at.clamp(0.0, 1.0) * fl(n - 1)).round()).min(n - 1)
 }
 
 /// A stepped series (each point holding until the next, the last until `end`) as `n` equal
 /// columns from `start` to `end`: each the mean of the readings that fall in it, or the reading
 /// held over it, and None where nothing was read for longer than the readings' usual gap.
-pub fn buckets(points: &[velm_core::history::TimedValue], start: f64, end: f64, n: usize) -> Vec<Option<f64>> {
+pub fn buckets(points: &[TimedValue], start: f64, end: f64, n: usize) -> Vec<Option<f64>> {
     let gap = crate::ui::chart::gap_after(points);
-    let span = (end - start) / n.max(1) as f64;
-    let mut out = Vec::with_capacity(n);
-    let mut next = points.partition_point(|p| p.date < start);
-    for i in 0..n {
-        let (a, b) = (start + i as f64 * span, start + (i + 1) as f64 * span);
-        let from = next;
-        while next < points.len() && points[next].date < b {
-            next += 1;
-        }
-        let inside = &points[from..next];
-        out.push(if !inside.is_empty() {
-            Some(inside.iter().map(|p| p.value).sum::<f64>() / inside.len() as f64)
-        } else {
-            from.checked_sub(1).map(|j| &points[j]).filter(|p| a - p.date <= gap).map(|p| p.value)
-        });
-    }
-    out
+    let span = (end - start) / fl(n.max(1));
+    let (before, mut rest) = points.split_at(points.partition_point(|p| p.date < start));
+    let mut held = before.last();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (start + fl(i) * span, start + fl(i + 1) * span);
+            let (inside, after) = rest.split_at(rest.partition_point(|p| p.date < b));
+            rest = after;
+            let value = if inside.is_empty() { held.filter(|p| a - p.date <= gap).map(|p| p.value) } else { Some(inside.iter().map(|p| p.value).sum::<f64>() / fl(inside.len())) };
+            held = inside.last().or(held);
+            value
+        })
+        .collect()
 }
 
 /// One trend: the readings it has moved through. Named for its key.
@@ -313,23 +342,9 @@ pub const TRENDS_H: f64 = 84.0;
 /// start at `cols_x`), `h` tall from `y`. The row above carries their figures, so they don't.
 pub fn trends(ui: &mut Ui, key: &str, items: &[Trend], cols_x: f64, y: f64, h: f64) {
     for (i, t) in items.iter().enumerate() {
-        let r = Rect::new(cols_x + i as f64 * (COLUMN_W + COLUMN_GAP), y + 12.0, COLUMN_W, h - 24.0);
+        let r = Rect::new(cols_x + fl(i) * (COLUMN_W + COLUMN_GAP), y + 12.0, COLUMN_W, h - 24.0);
         step_chart(ui, &format!("{key}.{}", t.label), &t.values, "", t.hue, t.full, t.min_span, 60, r);
     }
-}
-
-/// The line of the Disk and Network pages: everything moving in the hue's first colour, with
-/// `over` (what was read, or downloaded) drawn over it in the second, so the band of the first
-/// left showing above is `rest` (written, or uploaded). `names` are the two series' names, the
-/// total's first. The caller sets the text said over an empty or resting line.
-pub fn flow_chart<'a>(key: &'a str, hue: Hue, names: (&str, &str), over: Vec<TimedValue>, rest: &[TimedValue], floor: f64, format: &'a dyn Fn(f64) -> String, range: ChartRange, now: f64) -> TimeChart<'a> {
-    let total = sum_series(&over, rest);
-    let mut chart = TimeChart::new(key, vec![Series::new(names.0, hue.main, total), Series::new(names.1, hue.over, over)], range.seconds(), now);
-    chart.layered = true;
-    chart.scale = Scale::Auto { floor, cap: f64::INFINITY };
-    chart.binary = true;
-    chart.format = format;
-    chart
 }
 
 /// The steps of a stepped line that show after `start`: each point holds until the next, so one
@@ -354,7 +369,7 @@ pub fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> {
     a.iter()
         .enumerate()
         .map(|(i, p)| {
-            let other = b.get(i).filter(|q| q.date == p.date).map_or_else(|| nearest(b, p.date).unwrap_or(0.0), |q| q.value);
+            let other = b.get(i).filter(|q| q.date.total_cmp(&p.date).is_eq()).map_or_else(|| nearest(b, p.date).unwrap_or(0.0), |q| q.value);
             TimedValue { date: p.date, value: p.value + other }
         })
         .collect()
@@ -363,6 +378,7 @@ pub fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::even_columns;
     use velm_core::history::TimedValue;
 
     fn at(date: f64, value: f64) -> TimedValue {
@@ -372,7 +388,7 @@ mod tests {
     #[test]
     fn a_column_is_the_mean_of_its_readings_or_the_one_held_over_it() {
         // Readings every 10 s; columns of 20 s from 0 to 100.
-        let points: Vec<TimedValue> = (0..10).map(|i| at(i as f64 * 10.0, i as f64)).collect();
+        let points: Vec<TimedValue> = (0..10).map(|i| at(f64::from(i) * 10.0, f64::from(i))).collect();
         let b = buckets(&points, 0.0, 100.0, 5);
         assert_eq!(b, vec![Some(0.5), Some(2.5), Some(4.5), Some(6.5), Some(8.5)]);
         // Finer columns than readings: one with none in it holds the reading before.
@@ -383,12 +399,10 @@ mod tests {
     #[test]
     fn a_long_silence_is_a_gap_not_a_held_reading() {
         // Minutes, then an hour with nothing, then minutes again.
-        let mut points: Vec<TimedValue> = (0..5).map(|i| at(i as f64 * 60.0, 0.5)).collect();
-        points.extend((0..5).map(|i| at(4000.0 + i as f64 * 60.0, 0.2)));
+        let mut points: Vec<TimedValue> = (0..5).map(|i| at(f64::from(i) * 60.0, 0.5)).collect();
+        points.extend((0..5).map(|i| at(4000.0 + f64::from(i) * 60.0, 0.2)));
         let b = buckets(&points, 0.0, 4300.0, 43);
-        assert_eq!(b[1], Some(0.5));
-        assert_eq!(b[20], None);
-        assert_eq!(b[41], Some(0.2));
+        assert_eq!([b.get(1), b.get(20), b.get(41)], [Some(&Some(0.5)), Some(&None), Some(&Some(0.2))]);
         // Before the first reading there is nothing to hold.
         assert_eq!(buckets(&points, -1000.0, 0.0, 2), vec![None, None]);
     }

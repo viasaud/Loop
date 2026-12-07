@@ -1,8 +1,9 @@
 //! A sheet of readings: cells in even columns, each a name over a figure, and words set beside a
 //! figure.
 
-use super::*;
-use crate::ui::widgets::*;
+use crate::ui::num::{fl, index};
+use super::{fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
+use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
@@ -26,7 +27,7 @@ pub struct SheetCell {
     pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
     /// A tick in the colour of the part the cell stands for, before its label, as a row's
-    /// `Mark::Swatch`: the key to a strip of parts drawn with the sheet.
+    /// `Lead::Swatch`: the key to a strip of parts drawn with the sheet.
     pub swatch: Option<Color>,
     /// What a click on the cell does: the whole cell is then a button, tinted under the pointer.
     pub click: Option<Action>,
@@ -51,12 +52,12 @@ const CELL_PAD: f64 = CARD_PAD;
 pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f64) -> f64 {
     let cols = cols.clamp(1, cells.len().max(1));
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
-    let cw = full / cols as f64;
+    let cw = full / fl(cols);
     let rows = cells.len().div_ceil(cols);
     let cell_h = if cells.iter().any(|c| c.meter.is_some()) { METERED_CELL_H } else { CELL_H };
     for (i, c) in cells.iter().enumerate() {
         let (col, row) = (i % cols, i / cols);
-        let (cx, cy) = (left + col as f64 * cw, y + row as f64 * cell_h);
+        let (cx, cy) = (left + fl(col) * cw, y + fl(row) * cell_h);
         if col > 0 {
             ui.p.vline(cx, cy, cell_h, palette::GRAY_4);
         }
@@ -102,10 +103,10 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
     }
     for row in 0..rows {
         if row > 0 {
-            ui.p.hline(left, y + row as f64 * cell_h, full, palette::GRAY_4);
+            ui.p.hline(left, y + fl(row) * cell_h, full, palette::GRAY_4);
         }
     }
-    rows as f64 * cell_h
+    fl(rows) * cell_h
 }
 
 /// How many columns an even grid of `n` cells takes across w, none narrower than `min_w`: all
@@ -113,7 +114,7 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
 /// never 3, 3 and 2) as long as that keeps at least half the columns that fit; failing that, as
 /// few rows as fit, each as full as the others.
 pub fn even_columns(n: usize, w: f64, min_w: f64) -> usize {
-    let fit = ((w / min_w).floor() as usize).max(1);
+    let fit = index(w / min_w).max(1);
     if n <= fit {
         return n.max(1);
     }

@@ -2,7 +2,8 @@
 //! component (see `theme`): raised and sunken surfaces, the state mark, the badge, buttons, the
 //! switch, the select, the input, checkboxes, the toggle, links and sortable heads.
 
-use super::ctx::{id, Action, Ui};
+use super::num::{fl, index};
+use super::ctx::{id, Action, Ui, lit};
 
 use super::geom::{Point, Rect};
 
@@ -16,14 +17,6 @@ fn ring(ui: &Ui, r: Rect, radius: f64, color: Color) {
     // Just outside what it edges, whose own box stands for both in the guides.
     let _mute = super::guides::mute();
     ui.p.stroke_round(r.inset(-0.5, -0.5), radius + 0.5, color, 1.0);
-}
-
-/// The border every Geist material is drawn with: a one-point ring just outside the surface,
-/// then one in the page's darkest shade just outside that (`--ds-shadow-border`).
-pub fn material_border(ui: &Ui, r: Rect, radius: f64) {
-    let _mute = super::guides::mute();
-    ring(ui, r, radius, material::BORDER);
-    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }
 
 /// Words in one of the type system's roles (`theme::text`), in `r`: centred on its middle, cut at
@@ -72,22 +65,18 @@ fn edged(ui: &Ui, r: Rect, radius: f64, fill: Color, edge: Color) {
 
 // MARK: Marks
 
-/// The icon that says a state, by its colour (`role`): a warning sign for a warning or an error,
-/// a clock while waiting or idle, and a check while all is well or there is only something worth
-/// knowing. Velm marks a state with this, in the state's colour, never a dot.
-pub fn state_symbol(color: Color) -> &'static str {
-    if color == role::WARNING || color == role::ERROR {
+/// A state's icon, `side` points across, in its colour (`role`): a warning sign for a warning or an
+/// error, a clock while waiting or idle, and a check while all is well or there is only something
+/// worth knowing. Velm marks a state with this, never a dot.
+pub fn state_mark(ui: &Ui, center: Point, color: Color, side: f64) {
+    let symbol = if color == role::WARNING || color == role::ERROR {
         "exclamationmark.triangle"
     } else if color == role::QUIET {
         "clock"
     } else {
         "checkmark.circle"
-    }
-}
-
-/// A state's icon, `side` points across, in its colour.
-pub fn state_mark(ui: &Ui, center: Point, color: Color, side: f64) {
-    ui.p.symbol(state_symbol(color), side, color, center);
+    };
+    ui.p.symbol(symbol, side, color, center);
 }
 
 /// The chevron of something that opens in place: down while open, right while closed.
@@ -162,7 +151,7 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click
 /// for a password.
 pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
@@ -198,7 +187,7 @@ fn button_frame(ui: &Ui, r: Rect, enabled: bool, lit: f64, pressed: bool) {
 pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y()));
     hover
@@ -218,7 +207,7 @@ pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, cli
     }
     let (hover, pressed) = ui.hit(id(key), r, click);
     ui.tip(tip);
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     if pressed {
         ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
     } else if lit > 0.0 {
@@ -230,12 +219,12 @@ pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, cli
 /// The slot for the `i`th icon button from a row's trailing edge (0 the last), centred on `mid`.
 pub fn icon_slot(x: f64, w: f64, mid: f64, i: usize) -> Rect {
     let s = ICON_BUTTON;
-    Rect::new(x + w - s + 4.0 - i as f64 * (s + size::UNIT), mid - s / 2.0, s, s)
+    Rect::new(x + w - s + 4.0 - fl(i) * (s + size::UNIT), mid - s / 2.0, s, s)
 }
 
 /// The room `n` icon buttons take at a row's trailing edge.
-pub const fn icon_slots_width(n: usize) -> f64 {
-    if n == 0 { 0.0 } else { n as f64 * (ICON_BUTTON + size::UNIT) - size::UNIT - 4.0 }
+pub fn icon_slots_width(n: usize) -> f64 {
+    if n == 0 { 0.0 } else { fl(n) * (ICON_BUTTON + size::UNIT) - size::UNIT - 4.0 }
 }
 
 // MARK: Switch
@@ -255,38 +244,36 @@ const SEGMENTS_RADIUS: f64 = 8.0;
 /// the chosen one on a raised gray 4 key in the accent, the rest in secondary text that lights
 /// under the pointer. Returns its width. Ends at `right`, centred on `mid`. `pick(i)` is the action for option `i`.
 pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
-    let widths: Vec<f64> = labels.iter().map(|l| ui.p.text_width(l, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
-    let w = widths.iter().sum::<f64>() + SWITCH_INSET * 2.0;
-    let (x, y, h) = (right - w, mid - size::SMALL / 2.0, size::SMALL);
-    let outer = Rect::new(x, y, w, h);
+    let widths: Vec<f64> = labels.iter().map(|label| ui.p.text_width(label, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
+    let total = widths.iter().sum::<f64>() + SWITCH_INSET * 2.0;
+    let outer = Rect::new(right - total, mid - size::SMALL / 2.0, total, size::SMALL);
     let _whole = super::guides::note_whole(outer, "switch");
     sunken(ui, outer, SEGMENTS_RADIUS, palette::GRAY_1);
     let mut options = Vec::with_capacity(labels.len());
-    let mut cx = x + SWITCH_INSET;
+    let mut left = outer.x + SWITCH_INSET;
     for width in &widths {
-        let r = Rect::new(cx, y + SWITCH_INSET, *width, h - SWITCH_INSET * 2.0);
-        options.push(r);
-        cx += r.w;
+        options.push(Rect::new(left, outer.y + SWITCH_INSET, *width, outer.h - SWITCH_INSET * 2.0));
+        left += width;
     }
     // The chosen option's ground slides to an option clicked: where it is, as a fraction of the
     // way through the options, between two of them.
-    let at = ui.glide(super::motion::key(id(key), "choice"), selected as f64, super::motion::CONTROL);
-    let (lo, hi) = (at.floor() as usize, at.ceil() as usize);
-    if let (Some(a), Some(b)) = (options.get(lo.min(options.len().saturating_sub(1))), options.get(hi.min(options.len().saturating_sub(1)))) {
-        let t = at - at.floor();
-        let ground = Rect::new(a.x + (b.x - a.x) * t, a.y, a.w + (b.w - a.w) * t, a.h);
+    let at = ui.glide(super::motion::key(id(key), "choice"), fl(selected), super::motion::CONTROL);
+    let last = options.len().saturating_sub(1);
+    if let (Some(from), Some(to)) = (options.get(index(at.floor()).min(last)), options.get(index(at.ceil()).min(last))) {
+        let along = at - at.floor();
+        let ground = Rect::new(from.x + (to.x - from.x) * along, from.y, from.w + (to.w - from.w) * along, from.h);
         raised(ui, ground, SEGMENTS_RADIUS - SWITCH_INSET, palette::GRAY_4);
     }
-    for (i, (label, r)) in labels.iter().zip(options).enumerate() {
-        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), r, Some(pick(i)));
-        let lit = ui.lit(hover);
+    for (i, (label, slot)) in labels.iter().zip(options).enumerate() {
+        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), slot, Some(pick(i)));
+        let lit = lit(hover);
         // Primary as the ground arrives, and under the pointer.
-        let chosen = (1.0 - (at - i as f64).abs()).max(0.0);
+        let chosen = (1.0 - (at - fl(i)).abs()).max(0.0);
         // The chosen one in the accent; another lights to primary under the pointer.
         let ink = palette::GRAY_9.mix(palette::GRAY_10, lit).mix(role::ACCENT, chosen);
-        ui.p.text_in(label, SWITCH_TYPO, ink, r, Align::Center, Truncate::Tail);
+        ui.p.text_in(label, SWITCH_TYPO, ink, slot, Align::Center, Truncate::Tail);
     }
-    w
+    total
 }
 
 // MARK: Select
@@ -309,7 +296,7 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let entries: Vec<(String, bool, Action)> = labels.iter().enumerate().map(|(i, l)| (l.clone(), i == selected, pick(i))).collect();
     let open: Action = std::rc::Rc::new(move |_: &mut crate::app::App| crate::app::choice_menu_under(entries.clone(), r));
     let (hover, pressed) = ui.hit(id(key), r, Some(open));
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     let _whole = super::guides::note_whole(r, "select");
     if pressed {
         sunken(ui, r, SELECT_RADIUS, palette::GRAY_3);
@@ -332,7 +319,7 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
     let radius = material::BASE_RADIUS;
     // A region of its own, so the ring is drawn again as the pointer comes and goes.
     let (hover, _) = ui.hit(id(key), r, None);
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     if !ui.dry() {
         // Gray 2 with a gray 5 edge, so it stands apart from a card head band (gray 3) as well as the page.
         sunken(ui, r, radius, palette::GRAY_2);
@@ -359,19 +346,14 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
 /// A checkbox's box, 16 across.
 const CHECKBOX: f64 = 16.0;
 
-/// The width of a `checkbox`: its box, the gap after it, and its label.
-pub fn checkbox_width(ui: &Ui, label: &str) -> f64 {
-    CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13)
-}
-
 /// Geist's checkbox, for choosing any number of options, in a line `size::TINY` tall at (x, y):
 /// a box 16 across, rounded 4, edged in gray 7 (gray 4 inside under the pointer), filled in the accent
 /// with a check when on, and its label (13 points) 8 after it.
 pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, enabled: bool, click: Action) {
     let line = size::TINY;
-    let iw = checkbox_width(ui, label);
+    let iw = CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13);
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), enabled.then_some(click));
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
@@ -448,7 +430,7 @@ pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, e
 pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(hover && enabled);
+    let lit = lit(hover && enabled);
     if pressed && enabled {
         ui.p.fill_round(r, radius, palette::GRAY_5);
     } else if lit > 0.0 {
@@ -457,18 +439,9 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     hover
 }
 
-/// A quiet link resting in `ink`: primary under the pointer, gray 8 when it does nothing.
-/// Returns its width.
-pub fn link_in(ui: &mut Ui, key: &str, label: &str, typo: Typo, ink: Color, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
-    let lw = ui.p.text_width(label, typo);
-    let ink = link_ink(ui, key, Rect::new(x, y, lw, line_height(typo)), ink, tip, click);
-    ui.p.text(label, typo, ink, x, y);
-    lw
-}
-
 /// A quiet `link` as a piece of a row: starting at `r`'s leading edge and centred on its middle,
 /// as the row's icons, controls and other text centre. Returns its width.
-pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Option<Action>) -> f64 {
+pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Action) -> f64 {
     let lw = ui.p.text_width(label, typo);
     let lh = line_height(typo);
     let ink = link_ink(ui, key, Rect::new(r.x, r.mid_y() - lh / 2.0, lw, lh), palette::GRAY_9, tip, click);
@@ -477,20 +450,22 @@ pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Op
 
 /// A link's region (its line, a little taller to be easy to hit) and tip; returns its ink:
 /// `ink` at rest, primary under the pointer, gray 8 when it does nothing.
-fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Option<Action>) -> Color {
-    let enabled = click.is_some();
-    let (hover, _) = ui.hit(id(key), line.inset(0.0, -3.0), click);
+fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Action) -> Color {
+    let (hover, _) = ui.hit(id(key), line.inset(0.0, -3.0), Some(click));
     if let Some(t) = tip {
         ui.tip(t);
     }
-    let lit = ui.lit(hover && enabled);
-    if enabled { ink.mix(palette::GRAY_10, lit) } else { palette::GRAY_8 }
+    ink.mix(palette::GRAY_10, lit(hover))
 }
 
 /// The one step only System Settings can take, as a link in the warning's text colour. Returns
 /// its width.
 pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Option<&str>, click: Action) -> f64 {
-    link_in(ui, key, label, Typo::LABEL_14.strong(), role::WARNING, x, y, tip, Some(click))
+    let typo = Typo::LABEL_14.strong();
+    let width = ui.p.text_width(label, typo);
+    let ink = link_ink(ui, key, Rect::new(x, y, width, line_height(typo)), role::WARNING, tip, click);
+    ui.p.text(label, typo, ink, x, y);
+    width
 }
 
 /// The way to the rest of a long list, or back to fewer, on a line of its own at (x, y). Returns
@@ -504,45 +479,36 @@ pub fn show_more(ui: &mut Ui, key: &str, total: usize, all_shown: bool, x: f64, 
 /// `show_more` as a piece of a row `r`, centred on its middle (`link_at`).
 pub fn show_more_in(ui: &mut Ui, key: &str, total: usize, all_shown: bool, r: Rect, click: Action) {
     let label = if all_shown { "Show fewer".to_string() } else { format!("Show all {total}") };
-    link_at(ui, key, &label, Typo::LABEL_14, r, None, Some(click));
+    link_at(ui, key, &label, Typo::LABEL_14, r, None, click);
 }
 
 /// A table's column head that sorts it, over figures that are right-aligned: `label-13` in
 /// secondary text, primary while the table is sorted by it or under the pointer. The name ends at
 /// `right` and the arrow for the direction goes before it, so the name stays put whichever way
 /// the table is sorted. Sits in a row 20 tall at `y`.
-pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: bool, right: f64, y: f64, click: Action) {
+pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, right: f64, y: f64, click: Action) {
     let typo = Typo::LABEL_13;
     let tw = ui.p.text_width(title, typo);
     let x = right - tw;
     let (hover, _) = ui.hit(id(key), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
-    let lit = ui.lit(hover);
+    let lit = lit(hover);
     let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
     if sorted {
-        ui.p.symbol(if ascending { "arrow.up" } else { "arrow.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+        ui.p.symbol("arrow.down", icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
     }
 }
 
-/// A heading that opens and closes what is under it: `label-14` Strong, a count after it in
-/// secondary text, and a chevron that lights under the pointer. Without `click` it only names what
-/// is under it. Centred in a row `h` tall. Returns its width.
-pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open: bool, x: f64, y: f64, h: f64, click: Option<Action>) -> f64 {
+/// A heading that opens and closes what is under it: `label-14` Strong and a chevron that lights
+/// under the pointer. Centred in a row `h` tall. Returns its width.
+pub fn disclosure(ui: &mut Ui, key: &str, label: &str, open: bool, x: f64, y: f64, h: f64, click: Action) -> f64 {
     let typo = Typo::LABEL_14.strong();
     let lw = ui.p.text_width(label, typo);
-    let cw = count.map_or(0.0, |c| 6.0 + ui.p.text_width(c, Typo::LABEL_14));
-    let foldable = click.is_some();
-    let w = lw + cw + if foldable { 20.0 } else { 0.0 };
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), click);
-    let lit = ui.lit(hover);
-    // The label, its count (the same size) and the chevron all centre on the row's middle.
+    let w = lw + 20.0;
+    let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), Some(click));
+    // The label and the chevron centre on the row's middle.
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
-    if let Some(c) = count {
-        ui.p.text_in(c, Typo::LABEL_14, palette::GRAY_9, Rect::new(x + lw + 6.0, y, cw - 6.0, h), Align::Left, Truncate::Tail);
-    }
-    if foldable {
-        chevron(ui, open, x + lw + cw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit));
-    }
+    chevron(ui, open, x + lw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit(hover)));
     w
 }
 
@@ -554,5 +520,9 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
     let radius = material::MEDIUM_RADIUS;
     ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
     ui.p.fill_round(r, radius, palette::GRAY_3);
-    material_border(ui, r, radius);
+    // The material border: a one-point ring just outside the surface, then one in the page's
+    // darkest shade just outside that (`--ds-shadow-border`).
+    let _mute = super::guides::mute();
+    ring(ui, r, radius, material::BORDER);
+    ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }

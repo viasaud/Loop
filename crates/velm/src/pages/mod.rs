@@ -78,9 +78,6 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     let w = bounds.w - m * 2.0;
     let x = m;
     let y = 26.0;
-    if crate::kit::gallery::is_on() {
-        return y + crate::kit::gallery::render(app, ui, x, y, w) + m;
-    }
     let h = (page(app.store.page).render)(app, ui, x, y, w);
     y + h + m
 }

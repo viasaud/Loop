@@ -65,8 +65,6 @@ impl Color {
 /// each line (the grays are the same number in both spaces). Velm paints into Display P3
 /// surfaces. Grays run from the darkest to near white: the top step is #ededed, not pure white, which glows on the dark page.
 pub mod palette {
-    // Every step is kept, used or not, so a gray is chosen by its job.
-    #![allow(dead_code)]
     use super::Color;
     pub const GRAY_0: Color = Color::rgba(0.0627, 0.0627, 0.0627, 1.0); // #101010
     pub const GRAY_1: Color = Color::rgba(0.0863, 0.0863, 0.0863, 1.0); // #161616
@@ -95,10 +93,8 @@ pub mod palette {
 
     /// An accent at 8% (`#15` alpha) over the surface behind it: a wash, a subtle badge's fill.
     pub const fn tint(accent: Color) -> Color {
-        accent.alpha(0x15 as f64 / 255.0)
+        accent.alpha(21.0 / 255.0)
     }
-    /// Selected text's highlight: white at 15% (`#25` alpha).
-    pub const SELECTION: Color = Color::rgba(1.0, 1.0, 1.0, 0x25 as f64 / 255.0);
 }
 
 /// What a colour says. Every accent has one meaning across the whole app, so a colour never means
@@ -213,7 +209,7 @@ pub enum Kind {
     Copy,
 }
 
-/// One of Geist's type classes: a size, line height and weight, all set in OpenMono (`font`).
+/// One of Geist's type classes: a size, line height and weight, all set in `OpenMono` (`font`).
 /// Geist's negative letter spacing on headings is left out: it is drawn for Geist Sans, and a
 /// monospaced face's letters and digits run into each other under it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -224,11 +220,11 @@ pub struct Typo {
     pub line: f64,
     /// Geist's weight for the class: 400, 500, 550, 600 or 700.
     pub weight: u16,
-    /// The width of OpenMono it is drawn in.
+    /// The width of `OpenMono` it is drawn in.
     pub width: Width,
 }
 
-/// How wide OpenMono's letters are drawn: its Normal width, or one of the narrower files.
+/// How wide `OpenMono`'s letters are drawn: its Normal width, or one of the narrower files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Width {
     Normal,
@@ -252,41 +248,15 @@ const fn copy(size: f64, line: f64) -> Typo {
     style(Kind::Copy, size, line, 400)
 }
 
-// The full set of classes is kept, like the colour scales, so a piece of the interface takes the
-// class that fits it.
-#[allow(dead_code)]
 impl Typo {
-    pub const HEADING_72: Typo = heading(72.0, 72.0);
-    pub const HEADING_64: Typo = heading(64.0, 64.0);
-    pub const HEADING_56: Typo = heading(56.0, 56.0);
-    pub const HEADING_48: Typo = heading(48.0, 56.0);
-    pub const HEADING_40: Typo = heading(40.0, 48.0);
     pub const HEADING_32: Typo = heading(32.0, 40.0);
     pub const HEADING_24: Typo = heading(24.0, 32.0);
-    pub const HEADING_20: Typo = heading(20.0, 26.0);
-    pub const HEADING_16: Typo = heading(16.0, 24.0);
-    pub const HEADING_14: Typo = heading(14.0, 20.0);
-
-    pub const BUTTON_16: Typo = style(Kind::Button, 16.0, 20.0, 500);
     pub const BUTTON_14: Typo = style(Kind::Button, 14.0, 20.0, 500);
-    /// Only inside a field.
-    pub const BUTTON_12: Typo = style(Kind::Button, 12.0, 16.0, 500);
-
-    pub const LABEL_20: Typo = label(20.0, 32.0);
-    pub const LABEL_18: Typo = label(18.0, 20.0);
-    pub const LABEL_16: Typo = label(16.0, 20.0);
     /// Geist's most common label, the one menus use.
     pub const LABEL_14: Typo = label(14.0, 20.0);
     pub const LABEL_13: Typo = label(13.0, 16.0);
     pub const LABEL_12: Typo = label(12.0, 16.0);
-
-    pub const COPY_24: Typo = copy(24.0, 36.0);
-    pub const COPY_20: Typo = copy(20.0, 36.0);
-    pub const COPY_18: Typo = copy(18.0, 28.0);
     pub const COPY_16: Typo = copy(16.0, 24.0);
-    /// Geist's most common body text.
-    pub const COPY_14: Typo = copy(14.0, 20.0);
-    pub const COPY_13: Typo = copy(13.0, 18.0);
 
     /// Geist's Strong modifier: a label goes to 500, copy to 550, a heading down to 500 (a
     /// heading's Strong is its quieter subtitle, drawn in secondary gray).
@@ -297,16 +267,6 @@ impl Typo {
             Kind::Button => self.weight,
         };
         Typo { weight, ..self }
-    }
-
-    /// The next heading class down, for a headline that must shrink to fit; None at the smallest.
-    pub fn smaller_heading(self) -> Option<Typo> {
-        const STEPS: [Typo; 10] = [
-            Typo::HEADING_72, Typo::HEADING_64, Typo::HEADING_56, Typo::HEADING_48, Typo::HEADING_40,
-            Typo::HEADING_32, Typo::HEADING_24, Typo::HEADING_20, Typo::HEADING_16, Typo::HEADING_14,
-        ];
-        let i = STEPS.iter().position(|t| t.size == self.size && self.kind == Kind::Heading)?;
-        STEPS.get(i + 1).map(|t| Typo { weight: self.weight, ..*t })
     }
 
     pub fn key(self) -> TypoKey {
@@ -327,8 +287,6 @@ impl Typo {
 /// - `META`: a short note under a title or beside a control.
 /// - `CONTROL`: the words on a button or a chip.
 pub mod text {
-    // The whole set is kept, as the classes are, so the next pages take the role that fits.
-    #![allow(dead_code)]
     use super::{palette, Color, Kind, Typo, Width};
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -347,7 +305,6 @@ pub mod text {
     pub const BODY: Style = role(Kind::Label, 14.0, 20.0, 400, Width::Normal, palette::GRAY_10);
     pub const MUTED: Style = role(Kind::Label, 14.0, 20.0, 400, Width::Normal, palette::GRAY_9);
     pub const META: Style = role(Kind::Label, 12.0, 16.0, 400, Width::Normal, palette::GRAY_8);
-    pub const CONTROL: Style = role(Kind::Button, 13.0, 16.0, 500, Width::Normal, palette::GRAY_10);
 
     impl Style {
         /// The same role in another ink: a state's colour, or gray 8 when it does nothing.
@@ -421,8 +378,6 @@ pub mod size {
     pub const GAP_HALF: f64 = 12.0;
     /// `--geist-gap`.
     pub const GAP: f64 = 24.0;
-    /// `--geist-gap-double`.
-    pub const GAP_DOUBLE: f64 = 40.0;
 }
 
 /// How Velm lays out a page, in Geist's units.

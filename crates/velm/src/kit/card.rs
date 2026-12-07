@@ -1,9 +1,9 @@
 //! A card: the surface every page section stands on, its head row, hairlines, a foot, the hover
 //! tint of a row inside it, and two cards side by side.
 
-use super::*;
-use crate::ui::widgets::*;
-use crate::ui::ctx::{Ui, id, Action};
+use super::{fitted, rich};
+use crate::ui::widgets::{write, write_width, chevron, button_width, button};
+use crate::ui::ctx::{Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, depth, icon, size, text};
@@ -37,7 +37,7 @@ pub fn card_frame(ui: &Ui, r: Rect, headed: bool) {
     if ui.dry() {
         return;
     }
-    card_shadow(ui, r, RADIUS);
+    ui.p.shadow_round(r, RADIUS, &depth::CARD_SHADOW);
     ui.p.fill_round(r, RADIUS, palette::GRAY_2);
     if headed {
         // The head row is its own band, a step lighter, under the card's rounded top.
@@ -77,44 +77,53 @@ pub fn tint_rect(x: f64, y: f64, w: f64) -> Rect {
     Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, CARD_ROW - TINT_INSET * 2.0)
 }
 
-/// What a card is made of: the icon and name of its head, what the head says at its right, and
-/// what stands at the foot, a row of its own pinned to the card's bottom.
-pub struct Card<'a> {
-    symbol: &'a str,
-    name: &'a str,
-    control: Option<&'a dyn Fn(&mut Ui, f64, f64)>,
-    badge: bool,
-    /// No head at all: the body starts at the card's top.
-    headless: bool,
-    /// A plain head's name in this style, within this room, when it must give way to what is beside it.
-    fit: Option<(text::Style, f64)>,
-    foot: Option<&'a dyn Fn(&mut Ui, f64, f64, f64)>,
-    /// A count after a plain head's name.
-    count: Option<&'a str>,
-    /// Whether the card is open, and what folds or opens it: a chevron follows the head's name,
-    /// and shut, the card is its head alone.
-    fold: Option<(bool, Action)>,
-    /// A key for the head's hit area, when it folds.
+/// What folds a card: whether it is open, what opens or shuts it, and a key for its head's hit area.
+struct Fold<'a> {
     key: &'a str,
+    open: bool,
+    click: Action,
+}
+
+/// A card's head: none, an icon and a name, the icon in a ring, or a name alone with a count after
+/// it and a chevron that folds the card.
+enum Head<'a> {
+    None,
+    Icon(&'a str),
+    Badge(&'a str),
+    /// A name alone; stepped down to fit `fit`'s room when it must give way to what is beside it.
+    Plain { fit: Option<(text::Style, f64)>, count: Option<&'a str>, fold: Option<Fold<'a>> },
+}
+
+/// What a card is made of: its head, what the head says at its right, and what stands at the
+/// foot, a row of its own pinned to the card's bottom.
+pub struct Card<'a> {
+    name: &'a str,
+    head: Head<'a>,
+    control: Option<&'a dyn Fn(&mut Ui, f64, f64)>,
+    foot: Option<&'a dyn Fn(&mut Ui, f64, f64, f64)>,
 }
 
 impl<'a> Card<'a> {
+    /// A head of an icon and the name; an empty icon is a head of the name alone.
     pub fn new(symbol: &'a str, name: &'a str) -> Card<'a> {
-        Card { symbol, name, control: None, badge: false, headless: false, fit: None, foot: None, count: None, fold: None, key: "" }
+        let head = if symbol.is_empty() { Head::Plain { fit: None, count: None, fold: None } } else { Head::Icon(symbol) };
+        Card { name, head, control: None, foot: None }
     }
     /// A head of the name alone, with no icon.
     pub fn plain(name: &'a str) -> Card<'a> {
         Card::new("", name)
     }
-    /// A plain head's name stepped down OpenMono's widths to fit `room`, so it never runs into
-    /// what the head says at its right.
-    pub fn fitted(mut self, ui: &Ui, room: f64) -> Card<'a> {
-        self.fit = Some((fitted(ui, text::TITLE, self.name, room), room));
-        self
-    }
     /// No head: the card is what its body draws.
     pub fn headless() -> Card<'a> {
-        Card { headless: true, ..Card::new("", "") }
+        Card { head: Head::None, ..Card::new("", "") }
+    }
+    /// A plain head's name stepped down `OpenMono`'s widths to fit `room`, so it never runs into
+    /// what the head says at its right.
+    pub fn fitted(mut self, ui: &Ui, room: f64) -> Card<'a> {
+        if let Head::Plain { fit, .. } = &mut self.head {
+            *fit = Some((fitted(ui, text::TITLE, self.name, room), room));
+        }
+        self
     }
     /// A control at the head's right, drawn given the right edge and the head's middle.
     pub fn control(mut self, control: &'a dyn Fn(&mut Ui, f64, f64)) -> Card<'a> {
@@ -123,18 +132,24 @@ impl<'a> Card<'a> {
     }
     /// The icon in a ring, for the page's leading card.
     pub fn badge(mut self) -> Card<'a> {
-        self.badge = true;
+        if let Head::Icon(symbol) = self.head {
+            self.head = Head::Badge(symbol);
+        }
         self
     }
     /// A count after a plain head's name, in quieter text.
-    pub fn count(mut self, count: &'a str) -> Card<'a> {
-        self.count = Some(count);
+    pub fn count(mut self, words: &'a str) -> Card<'a> {
+        if let Head::Plain { count, .. } = &mut self.head {
+            *count = Some(words);
+        }
         self
     }
-    /// A head that folds the card: `open` now, `click` to fold or open it. `key` names its hit area.
+    /// A plain head that folds the card: `open` now, `click` to fold or open it. `key` names its
+    /// hit area.
     pub fn fold(mut self, key: &'a str, open: bool, click: Option<Action>) -> Card<'a> {
-        self.key = key;
-        self.fold = click.map(|c| (open, c));
+        if let Head::Plain { fold, .. } = &mut self.head {
+            *fold = click.map(|click| Fold { key, open, click });
+        }
         self
     }
     /// A foot, drawn given the inner x, y and width of its row.
@@ -146,76 +161,66 @@ impl<'a> Card<'a> {
 
 /// A card at x, y across w, at least `min_h` tall: its head, a hairline under it, then what `body`
 /// draws from the inner x, y and width (it returns its height), then the foot. Returns the height.
-pub fn card(ui: &mut Ui, c: &Card, x: f64, y: f64, w: f64, min_h: f64, body: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let head_h = if c.headless { 0.0 } else { CARD_ROW };
+pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+    let headed = !matches!(spec.head, Head::None);
+    let head_h = if headed { CARD_ROW } else { 0.0 };
     let (ix, iw, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + head_h);
-    let shut = matches!(c.fold, Some((false, _)));
-    let foot_h = if c.foot.is_some() && !shut { CARD_ROW } else { 0.0 };
+    let shut = matches!(spec.head, Head::Plain { fold: Some(Fold { open: false, .. }), .. });
+    let foot_h = if spec.foot.is_some() && !shut { CARD_ROW } else { 0.0 };
     let body_h = if shut { 0.0 } else { ui.measure(|ui| body(ui, ix, top, iw)) };
     let h = (head_h + body_h + foot_h).max(min_h);
-    card_frame(ui, Rect::new(x, y, w, h), !c.headless);
-    if c.badge {
-        badge_head(ui, c.symbol, c.name, x, y);
-    } else if c.symbol.is_empty() && (c.count.is_some() || c.fold.is_some()) {
-        fold_head(ui, c, x, y);
-    } else if c.symbol.is_empty() {
-        if !c.headless {
-            let (style, room) = c.fit.unwrap_or((text::TITLE, w - CARD_PAD * 2.0));
-            write(ui, style, c.name, Rect::new(x + CARD_PAD, y, room, CARD_ROW), Align::Left);
+    card_frame(ui, Rect::new(x, y, w, h), headed);
+    let mid = y + CARD_ROW / 2.0;
+    match &spec.head {
+        Head::None => {}
+        Head::Icon(symbol) => card_head(ui, symbol, spec.name, None, x, y, w),
+        Head::Badge(symbol) => {
+            // The icon sits in a 26 point ring.
+            let centre = Point::new(ix + 13.0, mid);
+            ui.p.stroke_round(Rect::new(centre.x - 12.5, mid - 12.5, 25.0, 25.0), 12.5, palette::GRAY_5, 1.0);
+            ui.p.symbol(symbol, 12.0, palette::GRAY_9, centre);
+            write(ui, text::TITLE, spec.name, Rect::new(ix + 26.0 + size::GAP_HALF - 2.0, y, 240.0, CARD_ROW), Align::Left);
         }
-    } else {
-        card_head(ui, c.symbol, c.name, None, x, y, w);
+        Head::Plain { count: None, fold: None, fit } => {
+            let (style, room) = fit.unwrap_or((text::TITLE, iw));
+            write(ui, style, spec.name, Rect::new(ix, y, room, CARD_ROW), Align::Left);
+        }
+        // The name, its count after it, and the chevron of a head that folds, which lights with
+        // the name under the pointer.
+        Head::Plain { count, fold, .. } => {
+            let nw = write_width(ui, text::TITLE, spec.name);
+            let cw = count.map_or(0.0, |words| 8.0 + write_width(ui, text::MUTED, words));
+            let chevron_w = if fold.is_some() { 20.0 } else { 0.0 };
+            let lit = fold.as_ref().map_or(0.0, |fold| {
+                let (hover, _) = ui.hit(id(fold.key), Rect::new(x, y, CARD_PAD + nw + cw + chevron_w + 8.0, CARD_ROW), Some(fold.click.clone()));
+                lit(hover)
+            });
+            write(ui, text::TITLE, spec.name, Rect::new(ix, y, nw + 1.0, CARD_ROW), Align::Left);
+            if let Some(words) = count {
+                write(ui, text::MUTED, words, Rect::new(ix + nw + 8.0, y, cw, CARD_ROW), Align::Left);
+            }
+            if let Some(fold) = fold {
+                chevron(ui, fold.open, ix + nw + cw + 12.0, mid, palette::GRAY_8.mix(palette::GRAY_10, lit));
+            }
+        }
     }
-    if let Some(control) = c.control {
-        control(ui, x + w - CARD_PAD, y + CARD_ROW / 2.0);
+    if let Some(control) = spec.control {
+        control(ui, x + w - CARD_PAD, mid);
     }
     if shut {
         return h;
     }
     // A head with nothing under it is the whole card: no line under it at the card's edge.
-    if !c.headless && body_h + foot_h > 0.0 {
+    if headed && body_h + foot_h > 0.0 {
         hairline(ui, ix, top, iw);
     }
     body(ui, ix, top, iw);
-    if let Some(foot) = c.foot {
-        let fy = y + h - CARD_ROW;
-        hairline(ui, ix, fy, iw);
-        foot(ui, ix, fy, iw);
+    if let Some(foot) = spec.foot {
+        let foot_y = y + h - CARD_ROW;
+        hairline(ui, ix, foot_y, iw);
+        foot(ui, ix, foot_y, iw);
     }
     h
-}
-
-/// A plain head's name, its count after it, and the chevron of a head that folds, which lights
-/// with the name under the pointer.
-fn fold_head(ui: &mut Ui, c: &Card, x: f64, y: f64) {
-    let nx = x + CARD_PAD;
-    let nw = write_width(ui, text::TITLE, c.name);
-    let cw = c.count.map_or(0.0, |n| 8.0 + write_width(ui, text::MUTED, n));
-    let chevron_w = if c.fold.is_some() { 20.0 } else { 0.0 };
-    let lit = match &c.fold {
-        Some((_, click)) => {
-            let (hover, _) = ui.hit(id(c.key), Rect::new(x, y, CARD_PAD + nw + cw + chevron_w + 8.0, CARD_ROW), Some(click.clone()));
-            ui.lit(hover)
-        }
-        None => 0.0,
-    };
-    write(ui, text::TITLE, c.name, Rect::new(nx, y, nw + 1.0, CARD_ROW), Align::Left);
-    if let Some(n) = c.count {
-        write(ui, text::MUTED, n, Rect::new(nx + nw + 8.0, y, cw, CARD_ROW), Align::Left);
-    }
-    if let Some((open, _)) = &c.fold {
-        chevron(ui, *open, nx + nw + cw + 12.0, y + CARD_ROW / 2.0, palette::GRAY_8.mix(palette::GRAY_10, lit));
-    }
-}
-
-/// A head whose icon sits in a 26 point ring.
-fn badge_head(ui: &Ui, symbol: &str, name: &str, x: f64, y: f64) {
-    let mid = y + CARD_ROW / 2.0;
-    let centre = Point::new(x + CARD_PAD + 13.0, mid);
-    ui.p.stroke_round(Rect::new(centre.x - 12.5, mid - 12.5, 25.0, 25.0), 12.5, palette::GRAY_5, 1.0);
-    ui.p.symbol(symbol, 12.0, palette::GRAY_9, centre);
-    let nx = x + CARD_PAD + 26.0 + size::GAP_HALF - 2.0;
-    write(ui, text::TITLE, name, Rect::new(nx, y, 240.0, CARD_ROW), Align::Left);
 }
 
 /// One end of a card's foot: its key, its name, its figure, and what it says on hover.
@@ -242,36 +247,31 @@ pub type Half<'a> = Box<dyn Fn(&mut Ui, f64, f64, f64, f64) -> f64 + 'a>;
 /// One or two cards in a row, equally high; one alone takes the whole row. Returns the height.
 pub fn pair(ui: &mut Ui, halves: &[Half], x: f64, y: f64, w: f64) -> f64 {
     match halves {
-        [a, b] => {
+        [left, right] => {
             let half = (w - GUTTER) / 2.0;
-            let h = ui.measure(|ui| a(ui, x, y, half, 0.0)).max(ui.measure(|ui| b(ui, x + half + GUTTER, y, half, 0.0)));
-            a(ui, x, y, half, h);
-            b(ui, x + half + GUTTER, y, half, h);
-            h
+            let height = ui.measure(|ui| left(ui, x, y, half, 0.0)).max(ui.measure(|ui| right(ui, x + half + GUTTER, y, half, 0.0)));
+            left(ui, x, y, half, height);
+            right(ui, x + half + GUTTER, y, half, height);
+            height
         }
-        [a] => a(ui, x, y, w, 0.0),
+        [only] => only(ui, x, y, w, 0.0),
         _ => 0.0,
     }
 }
 
 /// A card that says there is nothing to list: its words in the middle, and a button under them.
 pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    card(ui, &Card::headless(), x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y + 28.0;
-        write(ui, fitted(ui, text::MUTED, words, w), words, Rect::new(x, cy, w, 20.0), Align::Center);
-        cy += 20.0;
+    card(ui, &Card::headless(), x, y, w, 0.0, move |ui, left, top, width| {
+        let mut at = top + 28.0;
+        write(ui, fitted(ui, text::MUTED, words, width), words, Rect::new(left, at, width, 20.0), Align::Center);
+        at += 20.0;
         if let Some((label, click)) = &button_label {
-            cy += 14.0;
-            let bw = button_width(ui, label);
-            button(ui, key, Rect::new(x + (w - bw) / 2.0, cy, bw, size::SMALL), label, true, Some(click.clone()));
-            cy += size::SMALL;
+            at += 14.0;
+            let button_w = button_width(ui, label);
+            button(ui, key, Rect::new(left + (width - button_w) / 2.0, at, button_w, size::SMALL), label, true, Some(click.clone()));
+            at += size::SMALL;
         }
-        cy + 28.0 - y
+        at + 28.0 - top
     })
-}
-
-/// A card's shadow on the page, drawn before its face.
-pub fn card_shadow(ui: &Ui, r: Rect, radius: f64) {
-    ui.p.shadow_round(r, radius, &depth::CARD_SHADOW);
 }
 

@@ -332,8 +332,8 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
             write(ui, text::MUTED, empty, Rect::new(x, chart_y + CHART_H / 2.0 - 10.0, w, 20.0), Align::Center);
             return chart_y + CHART_H - y;
         }
-        let pointed = tick_chart(ui, if has_battery { "battery.chart" } else { "power.chart" }, &columns, &label, x, chart_y, w, CHART_H);
-        let lane = event_lane(ui, "power.events", &marks, start, end, x, chart_y, w, CHART_H);
+        let pointed = tick_chart(ui, if has_battery { "battery.chart" } else { "power.chart" }, &columns, &label, Rect::new(x, chart_y, w, CHART_H));
+        let lane = event_lane(ui, "power.events", &marks, (start, end), Rect::new(x, chart_y, w, CHART_H));
         past::axis(ui, window, end, x, chart_y + CHART_H + lane, w);
         let moment = pointed.and_then(|i| {
             let column_end = start + (i + 1) as f64 * window / n as f64;

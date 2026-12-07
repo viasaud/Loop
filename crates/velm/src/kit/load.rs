@@ -2,9 +2,11 @@
 //! range under them, the axis, and the range's average and peak in the foot. Pointed at, the
 //! chart's moment fills the figures, and the card hands that moment back for the page's apps.
 
-use super::*;
+use crate::ui::num::fl;
+use super::{TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, card, tick_count, even_columns, sheet, tick_chart, past};
 use crate::app::App;
 use crate::ui::ctx::Ui;
+use crate::ui::geom::Rect;
 use std::cell::Cell as Slot;
 use velm_core::history::{MetricKey, TimedValue};
 use velm_core::link::PageId;
@@ -43,7 +45,7 @@ pub struct Pointed {
 /// A load card at x, y across w. `chart` makes the chart's columns given how many fit, the range's
 /// start and its end; `cells` makes the figures, now or at the column pointed at. Returns the
 /// card's height and the moment pointed at on the chart.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "the card's own page-facing call, every page passes its own chart and cells")]
 pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64, f64) -> LoadChart, cells: impl Fn(&LoadChart, Option<Pointed>) -> Vec<SheetCell>, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(load.page);
@@ -71,7 +73,7 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
         let now = cells(&made, None);
         let cols = even_columns(now.len(), w, load.cell_min);
         let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let column = tick_chart(ui, &format!("{}.chart", load.key), &made.columns, &made.top, x, chart_y, w, LOAD_CHART_H);
+        let column = tick_chart(ui, &format!("{}.chart", load.key), &made.columns, &made.top, Rect::new(x, chart_y, w, LOAD_CHART_H));
         let pointed = column.map(|i| Pointed { column: i, date: column_date(&made.readings, start, window, n, i) });
         if !ui.dry() {
             moment.set(pointed.and_then(|p| p.date));
@@ -86,7 +88,7 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
 /// The moment column `i` of `n` across `window` from `start` stands for: the last reading in it,
 /// so the apps of that minute are found.
 fn column_date(readings: &[TimedValue], start: f64, window: f64, n: usize, i: usize) -> Option<f64> {
-    let column_end = start + (i + 1) as f64 * window / n as f64;
+    let column_end = start + fl(i + 1) * window / fl(n);
     readings.iter().rev().find(|p| p.date < column_end).map(|p| p.date)
 }
 

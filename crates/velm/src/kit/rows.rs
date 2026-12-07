@@ -2,42 +2,21 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::*;
-use crate::ui::widgets::*;
+use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
+use crate::ui::guides::note_whole;
+use crate::ui::num::{fl, index};
+use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
 use crate::ui::motion;
 use crate::store::AppMetric;
-use crate::ui::ctx::{Ui, id, Action};
+use crate::ui::ctx::{Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, metrics, role, size, text, Color, Typo};
 
-/// What leads a row.
-pub enum Mark<'a> {
-    None,
-    /// An app's icon, from its bundle.
-    App(Option<&'a str>),
-    /// An app's icon after a small square in a colour.
-    Share(Option<&'a str>, Color),
-    /// A tick in a colour alone, for a part of a whole drawn in that colour.
-    Swatch(Color),
-}
-
-impl Mark<'_> {
-    /// How far in from the row's edge its name starts.
-    fn inset(&self) -> f64 {
-        match self {
-            Mark::None => 0.0,
-            Mark::App(_) => Lead::BOX + 10.0,
-            Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
-            Mark::Swatch(_) => 12.0,
-        }
-    }
-}
-
 /// A row of a card: a name, perhaps something quieter after it, and a value at the right.
 pub struct Row<'a> {
     pub key: String,
-    pub mark: Mark<'a>,
+    pub mark: Lead<'a>,
     pub name: &'a str,
     /// The name's style: white as a list's item, quieter as the name of a fact beside its value.
     pub name_style: text::Style,
@@ -57,7 +36,7 @@ pub struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
-        Row { key: key.into(), mark: Mark::None, name, name_style: text::BODY, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
+        Row { key: key.into(), mark: Lead::Bare, name, name_style: text::BODY, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
         self.tip = Some(tip.into());
@@ -82,26 +61,16 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     }
     // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
     let name_w = write_width(ui, r.name_style, r.name);
-    let lead = r.mark.inset();
+    let lead = r.mark.name_inset();
     let room = w - lead - name_w - 16.0;
-    let mut forms = vec![r.value.clone()];
-    forms.extend(r.fallback.clone());
-    let pick = forms.iter().position(|f| fits(ui, r.value_style, f, room)).unwrap_or(forms.len() - 1);
-    let value = &forms[pick];
+    let fallback = r.fallback.as_ref().filter(|_| !fits(ui, r.value_style, &r.value, room));
+    let value = fallback.unwrap_or(&r.value);
     let vstyle = fitted(ui, r.value_style, value, room.max(0.0));
     let vw = write_width(ui, vstyle, value);
-    let mut cut = pick > 0;
+    let mut cut = fallback.is_some();
 
     let mid = y + CARD_ROW / 2.0;
-    match r.mark {
-        Mark::None => {}
-        Mark::App(bundle) => app_icon(ui, bundle, x, mid, Lead::BOX),
-        Mark::Share(bundle, color) => {
-            ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
-            app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
-        }
-        Mark::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
-    }
+    r.mark.draw(ui, x, mid);
     let nx = x + lead;
     let name_room = (w - lead - vw - 12.0).max(0.0);
     let nstyle = fitted(ui, r.name_style, r.name, name_room);
@@ -137,17 +106,17 @@ pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
     let per_column = rows.len().div_ceil(2);
     let cw = w / 2.0 - 14.0;
     for r in 1..per_column {
-        hairline(ui, x, y + r as f64 * CARD_ROW, w);
+        hairline(ui, x, y + fl(r) * CARD_ROW, w);
     }
     for (i, mut line) in rows.into_iter().enumerate() {
         let (col, r) = (i / per_column, i % per_column);
         line.rule = false;
-        row(ui, line, x + col as f64 * (w / 2.0 + 14.0), y + r as f64 * CARD_ROW, cw);
+        row(ui, line, x + fl(col) * (w / 2.0 + 14.0), y + fl(r) * CARD_ROW, cw);
     }
     if per_column > 0 {
-        ui.p.vline(x + w / 2.0, y, per_column as f64 * CARD_ROW, palette::GRAY_4);
+        ui.p.vline(x + w / 2.0, y, fl(per_column) * CARD_ROW, palette::GRAY_4);
     }
-    per_column as f64 * CARD_ROW
+    fl(per_column) * CARD_ROW
 }
 
 /// Facts as card rows in two columns under a hairline, each its name in quiet words and its value
@@ -164,7 +133,7 @@ pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], x: f64, y: f64, w: f
             let mut row = Row::new(format!("{key}.{}", f.name), &f.name, f.value.clone());
             row.name_style = text::MUTED;
             row.value_style = text::BODY;
-            row.fallback = f.short.clone();
+            row.fallback.clone_from(&f.short);
             row.tip = (!f.tip.is_empty()).then(|| f.tip.clone());
             row.cut_tip = Some(if f.tip.is_empty() { f.value.clone() } else { format!("{}: {}", f.tip, f.value) });
             row
@@ -187,7 +156,7 @@ pub struct Head<'a> {
 /// Column names in a card's head, centred on the head's middle `mid`.
 pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
     for (i, h) in heads.into_iter().enumerate() {
-        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, false, h.right, mid - 10.0, h.click);
+        sort_head_right(ui, &format!("{key}.{i}"), h.name, h.sorted, h.right, mid - 10.0, h.click);
         if let Some(t) = &h.tip {
             ui.tip(t);
         }
@@ -274,7 +243,7 @@ pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
 /// The right edge of each of `n` figure columns' numbers, where its head ends, in a card's inner x and width.
 pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
     let cols_x = columns_x(x, w, n);
-    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
+    (0..n).map(|i| cols_x + fl(i) * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
 }
 
 /// Words set where figure columns set their figures, one column each: under a list's figures, in
@@ -296,83 +265,83 @@ pub fn under_figures(words: Vec<(String, Color)>) -> Vec<Column> {
 }
 
 /// Draws `l` at x, y across w (the card's inner edge and width). Returns its height.
-pub fn line(ui: &mut Ui, l: Line, x: f64, y: f64, w: f64) -> f64 {
-    if l.rule {
+pub fn line(ui: &mut Ui, spec: Line, x: f64, y: f64, w: f64) -> f64 {
+    if spec.rule {
         hairline(ui, x, y, w);
     }
-    let area = Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, l.h - TINT_INSET * 2.0);
+    let area = Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, spec.h - TINT_INSET * 2.0);
     if !ui.visible(area) {
-        return l.h;
+        return spec.h;
     }
-    if l.click.is_some() {
-        row_button(ui, &l.key, area, TINT_RADIUS, l.click.clone());
+    if spec.click.is_some() {
+        row_button(ui, &spec.key, area, TINT_RADIUS, spec.click.clone());
     } else {
-        ui.hit(id(&l.key), area, None);
+        ui.hit(id(&spec.key), area, None);
     }
-    if l.chosen && !ui.dry() {
+    if spec.chosen && !ui.dry() {
         ui.p.fill_round(area, TINT_RADIUS, palette::GRAY_3);
     }
-    let mid = y + l.h / 2.0;
-    l.lead.draw(ui, x, mid);
-    let name_x = x + l.lead.name_inset();
-    let right = x + w - l.trail;
-    let cells_x = right - cells_width(&l.cells, COLUMN_GAP);
-    let room = if l.cells.is_empty() { right - name_x } else { cells_x - COLUMN_GAP - name_x };
-    let whole = |r: f64| fits(ui, l.name_style, l.name, r);
+    let mid = y + spec.h / 2.0;
+    spec.lead.draw(ui, x, mid);
+    let name_x = x + spec.lead.name_inset();
+    let right = x + w - spec.trail;
+    let cells_x = right - cells_width(&spec.cells, COLUMN_GAP);
+    let room = if spec.cells.is_empty() { right - name_x } else { cells_x - COLUMN_GAP - name_x };
+    let whole = |within: f64| fits(ui, spec.name_style, spec.name, within);
     // A name that would be cut beside its quiet words keeps the room: they are said on hover.
-    let aside = l.aside.as_ref().filter(|a| whole(room - 8.0 - write_width(ui, text::META, a)));
-    let aside_w = aside.map_or(0.0, |a| 8.0 + write_width(ui, text::META, a));
-    let badge_w = l.badge.map_or(0.0, |(b, _)| 8.0 + badge_width(ui, b));
+    let aside = spec.aside.as_ref().filter(|words| whole(room - 8.0 - write_width(ui, text::META, words)));
+    let aside_w = aside.map_or(0.0, |words| 8.0 + write_width(ui, text::META, words));
+    let badge_w = spec.badge.map_or(0.0, |(label, _)| 8.0 + badge_width(ui, label));
     // A name that would be cut beside its badge keeps the room, and the badge's words take the
     // line under it instead.
-    let badge_below = l.badge.is_some() && l.note.is_none() && !whole(room - aside_w - badge_w) ;
+    let badge_below = spec.badge.is_some() && spec.note.is_none() && !whole(room - aside_w - badge_w) ;
     let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
-    let note = match (badge_below, l.badge) {
-        (true, Some((b, tone))) => Some((b.to_string(), tone.ink())),
-        _ => l.note.clone().map(|n| (n, l.note_ink)),
+    let note = match (badge_below, spec.badge) {
+        (true, Some((label, tone))) => Some((label.to_string(), tone.ink())),
+        _ => spec.note.clone().map(|words| (words, spec.note_ink)),
     };
-    let style = fitted(ui, l.name_style, l.name, name_room);
-    if let Some(m) = l.menu {
-        ui.menu(m);
+    let style = fitted(ui, spec.name_style, spec.name, name_room);
+    if let Some(menu) = spec.menu {
+        ui.menu(menu);
     }
     let lh = style.typo.line;
     let note_h = text::META.typo.line;
-    let top = if note.is_some() { mid - (lh + note_h) / 2.0 } else { mid - lh / 2.0 };
+    let top = if note.is_some() { mid - f64::midpoint(lh, note_h) } else { mid - lh / 2.0 };
     let line_r = Rect::new(name_x, top, name_room, lh);
-    let nw = ui.p.text_in(l.name, style.typo, style.ink, line_r, Align::Left, Truncate::Middle);
+    let nw = ui.p.text_in(spec.name, style.typo, style.ink, line_r, Align::Left, Truncate::Middle);
     // What was cut short where it is drawn is said in full on hover, then the row's own tip.
-    let cut = ui.p.text_width(l.name, style.typo) > name_room + 1.0;
-    let note_cut = note.as_ref().is_some_and(|(n, _)| !fits(ui, text::META, n, room));
+    let cut = ui.p.text_width(spec.name, style.typo) > name_room + 1.0;
+    let note_cut = note.as_ref().is_some_and(|(words, _)| !fits(ui, text::META, words, room));
     let mut tip: Vec<&str> = Vec::new();
     if cut {
-        tip.push(l.name);
+        tip.push(spec.name);
     }
-    if let Some(a) = l.aside.as_deref().filter(|_| aside.is_none()) {
-        tip.push(l.aside_tip.as_deref().unwrap_or(a));
+    if let Some(a) = spec.aside.as_deref().filter(|_| aside.is_none()) {
+        tip.push(spec.aside_tip.as_deref().unwrap_or(a));
     }
     if note_cut && !badge_below {
-        tip.push(l.note.as_deref().unwrap_or_default());
+        tip.push(spec.note.as_deref().unwrap_or_default());
     }
-    if let Some(t) = l.tip.as_deref().filter(|t| !t.is_empty()) {
+    if let Some(t) = spec.tip.as_deref().filter(|tip| !tip.is_empty()) {
         tip.push(t);
     }
     if !tip.is_empty() {
         ui.tip(&tip.join("\n"));
     }
     let mut ax = name_x + nw + 8.0;
-    if let Some(a) = aside {
-        let aw = write_width(ui, text::META, a);
-        ui.p.text_at_baseline(a, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
+    if let Some(words) = aside {
+        let aw = write_width(ui, text::META, words);
+        ui.p.text_at_baseline(words, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
         ax += aw + 8.0;
     }
-    if let Some((b, tone)) = l.badge.filter(|_| !badge_below) {
-        badge(ui, b, tone, ax, top + (lh - size::TINY) / 2.0);
+    if let Some((label, tone)) = spec.badge.filter(|_| !badge_below) {
+        badge(ui, label, tone, ax, top + (lh - size::TINY) / 2.0);
     }
-    if let Some((n, ink)) = &note {
-        write(ui, fitted(ui, text::META.ink(*ink), n, room), n, Rect::new(name_x, top + lh, room, note_h), Align::Left);
+    if let Some((words, ink)) = &note {
+        write(ui, fitted(ui, text::META.ink(*ink), words, room), words, Rect::new(name_x, top + lh, room, note_h), Align::Left);
     }
-    draw_cells(ui, &l.cells, cells_x, y, l.h, COLUMN_GAP, l.cell_typo);
-    l.h
+    draw_cells(ui, &spec.cells, cells_x, y, spec.h, COLUMN_GAP, spec.cell_typo);
+    spec.h
 }
 
 /// Something that opens in place: `draw` draws it shut (given false) or open (given true) and
@@ -412,16 +381,15 @@ const FACT_W: f64 = 120.0;
 pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64, h: f64) -> f64 {
     let per_row = if w >= FACT_W * 2.0 + GUTTER { 2 } else { 1 };
     let rows = items.len().div_ceil(per_row);
-    let need = rows as f64 * FACT_ROW;
+    let need = fl(rows) * FACT_ROW;
     let full = h.max(need + 24.0);
     let top = y + ((full - need) / 2.0).round();
     // Kept near each other in a wide space, to be read as one group.
-    let cw = ((w - GUTTER * (per_row - 1) as f64) / per_row as f64).min(FACT_W * 1.75);
-    let label_w = |col: usize| items.iter().skip(col).step_by(per_row).map(|f| write_width(ui, text::META, &f.name)).fold(0.0, f64::max);
-    let value_at: Vec<f64> = (0..per_row).map(|c| label_w(c) + 8.0).collect();
+    let cw = ((w - GUTTER * fl(per_row - 1)) / fl(per_row)).min(FACT_W * 1.75);
+    let value_at: Vec<f64> = (0..per_row).map(|col| items.iter().skip(col).step_by(per_row).map(|f| write_width(ui, text::META, &f.name)).fold(0.0, f64::max) + 8.0).collect();
     for (i, f) in items.iter().enumerate() {
-        let (cx, cy) = (x + (i % per_row) as f64 * (cw + GUTTER), top + (i / per_row) as f64 * FACT_ROW);
-        let vx = value_at[i % per_row];
+        let (cx, cy) = (x + fl(i % per_row) * (cw + GUTTER), top + fl(i / per_row) * FACT_ROW);
+        let vx = value_at.get(i % per_row).copied().unwrap_or(8.0);
         write(ui, text::META, &f.name, Rect::new(cx, cy, vx, FACT_ROW), Align::Left);
         let value = bold(palette::GRAY_10);
         let vw = write(ui, fitted(ui, value, &f.value, cw - vx), &f.value, Rect::new(cx + vx, cy, cw - vx, FACT_ROW), Align::Left);
@@ -441,32 +409,32 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
     }
     hairline(ui, x, y, w);
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
-    let cw = full / items.len() as f64;
-    for (i, f) in items.iter().enumerate() {
-        let cx = left + i as f64 * cw;
-        if i > 0 {
+    let cw = full / fl(items.len());
+    for (at, fact) in items.iter().enumerate() {
+        let cx = left + fl(at) * cw;
+        if at > 0 {
             ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
         }
         let room = cw - CARD_PAD * 2.0;
         // A value that won't fit even at the narrowest width gives way to its short form, and
         // its tip then says the whole.
-        let name = format!("{} ", f.name);
+        let name = format!("{} ", fact.name);
         let narrowest = |value: &str| {
-            let (mut n, mut v) = (text::META, bold(palette::GRAY_10));
-            n.typo.width = crate::ui::theme::Width::Condensed;
-            v.typo.width = crate::ui::theme::Width::Condensed;
-            write_width(ui, n, &name) + write_width(ui, v, value)
+            let (mut quiet, mut strong) = (text::META, bold(palette::GRAY_10));
+            quiet.typo.width = crate::ui::theme::Width::Condensed;
+            strong.typo.width = crate::ui::theme::Width::Condensed;
+            write_width(ui, quiet, &name) + write_width(ui, strong, value)
         };
-        let short = f.short.as_ref().filter(|_| narrowest(&f.value) > room);
-        let pieces = [(name.clone(), false), (short.unwrap_or(&f.value).clone(), true)];
+        let short = fact.short.as_ref().filter(|_| narrowest(&fact.value) > room);
+        let pieces = [(name.clone(), false), (short.unwrap_or(&fact.value).clone(), true)];
         rich(ui, &pieces, cx + CARD_PAD, y, CARD_ROW, room, false);
         let tip = match short {
-            Some(_) if f.tip.is_empty() => f.value.clone(),
-            Some(_) => format!("{}\n{}", f.value, f.tip),
-            None => f.tip.clone(),
+            Some(_) if fact.tip.is_empty() => fact.value.clone(),
+            Some(_) => format!("{}\n{}", fact.value, fact.tip),
+            None => fact.tip.clone(),
         };
         if !tip.is_empty() {
-            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(cx, y, cw, CARD_ROW), None);
+            ui.hit(id(&format!("{key}.{}", fact.name)), Rect::new(cx, y, cw, CARD_ROW), None);
             ui.tip(&tip);
         }
     }
@@ -479,17 +447,17 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
 pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], foot: &str, x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
     let row_h = size::SMALL;
     let pad = CARD_PAD;
-    let h = pad + rows.len() as f64 * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
+    let height = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad + 1.0 + CARD_ROW - 8.0;
     ui.hit(id(&format!("{key}.outside")), Rect::new(page.0 - 30.0, -10000.0, page.1 + 60.0, 30000.0), Some(close));
-    let r = Rect::new(x, y, w, h);
-    popover_surface(ui, r);
-    ui.hit(id(&format!("{key}.card")), r, Some(crate::ui::ctx::action(|_| {})));
+    let card = Rect::new(x, y, w, height);
+    popover_surface(ui, card);
+    ui.hit(id(&format!("{key}.card")), card, Some(crate::ui::ctx::action(|_| {})));
     let mut cy = y + pad;
     for (terms, words) in rows {
         let mut bx = x + pad;
-        for t in *terms {
-            let bw = button_width(ui, t);
-            button(ui, &format!("{key}.{t}"), Rect::new(bx, cy, bw, row_h), t, true, Some(pick(t)));
+        for term in *terms {
+            let bw = button_width(ui, term);
+            button(ui, &format!("{key}.{term}"), Rect::new(bx, cy, bw, row_h), term, true, Some(pick(term)));
             bx += bw + 6.0;
         }
         let room = x + w - pad - bx - 8.0;
@@ -522,28 +490,28 @@ impl Item {
 /// `DETAIL_LINE` each, their names cut where `truncate` says. Returns the height.
 pub fn item_list(ui: &mut Ui, heading: Option<&str>, items: &[Item], truncate: Truncate, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y;
-    if let Some(h) = heading {
-        write(ui, fitted(ui, text::META, h, w), h, Rect::new(x, cy, w, DETAIL_LINE), Align::Left);
+    if let Some(words) = heading {
+        write(ui, fitted(ui, text::META, words, w), words, Rect::new(x, cy, w, DETAIL_LINE), Align::Left);
         cy += DETAIL_LINE;
     }
     for it in items {
-        let r = Rect::new(x, cy, w, DETAIL_LINE);
+        let line = Rect::new(x, cy, w, DETAIL_LINE);
         // A name cut short is said in full on hover, before the item's own tip.
         let typo = Typo::LABEL_13;
         let fw = if it.figure.is_empty() { 0.0 } else { ui.p.text_width(&it.figure, typo).min(w * 0.4) + 16.0 };
         let cut = ui.p.text_width(&it.name, typo) > w - fw + 0.5;
         let tip = match (cut, &it.tip) {
-            (true, Some(t)) => Some(format!("{}\n{t}", it.name)),
+            (true, Some(more)) => Some(format!("{}\n{more}", it.name)),
             (true, None) => Some(it.name.clone()),
-            (false, t) => t.clone(),
+            (false, tip) => tip.clone(),
         };
         if tip.is_some() || it.menu.is_some() {
-            ui.hit(id(&it.key), r, None);
-            if let Some(t) = &tip {
-                ui.tip(t);
+            ui.hit(id(&it.key), line, None);
+            if let Some(tip) = &tip {
+                ui.tip(tip);
             }
-            if let Some(m) = &it.menu {
-                ui.menu(m.clone());
+            if let Some(menu) = &it.menu {
+                ui.menu(menu.clone());
             }
         }
         detail_line(ui, &it.name, if it.dim { palette::GRAY_8 } else { palette::GRAY_10 }, &it.figure, truncate, x, cy, w);
@@ -623,7 +591,7 @@ pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit
         }
         cx += match bit {
             Bit::Text(t) => piece(ui, t, cx),
-            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, Some(click)),
+            Bit::Link(key, label, tip, click) => link_at(ui, key, label, typo, Rect::new(cx, r.y, 0.0, r.h), tip, click),
         };
     }
 }
@@ -679,10 +647,22 @@ pub fn spread_span(w: f64) -> (f64, f64) {
     (lead, (w - lead - VALUE_W - 16.0).max(40.0))
 }
 
+/// How a spread row's ticks are read: the scale they stand on, from its left end to its right, the
+/// ink of a tick given the highest reading on it, and what a tick says on hover given the span of
+/// the scale it covers.
+pub struct Scale<'a> {
+    pub range: (f64, f64),
+    pub ink: &'a dyn Fn(f64) -> Color,
+    pub tip: &'a dyn Fn(f64, f64) -> String,
+}
+
 /// Draws `r` in a row `CARD_ROW` tall at x, y across w, under a hairline unless it is the first,
-/// its spread on `scale` with `ink` and `tip` as `tick_spread` takes them. Returns its height.
-#[allow(clippy::too_many_arguments)]
-pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f64) -> Color, tip: &dyn Fn(f64, f64) -> String, first: bool, x: f64, y: f64, w: f64) -> f64 {
+/// its readings as a ruler of Velm's ticks on `scale`, rising from a baseline: a tick a reading
+/// falls on stands up, taller the more readings share it, lit in the ink of the highest of them;
+/// the needle's tick stands the full `SPREAD_H`. Pointed at, the nearest lit tick stays lit, the
+/// others step back, and the scale's `tip` says what is on it; a click does the row's. Returns
+/// the row's height.
+pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: &Scale, first: bool, x: f64, y: f64, w: f64) -> f64 {
     if !first {
         hairline(ui, x, y, w);
     }
@@ -702,14 +682,47 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f6
     let nw = write(ui, nstyle, r.name, Rect::new(x, y, name_room, CARD_ROW), Align::Left);
     let mut ax = x + nw + 8.0;
     if let Some(open) = r.open {
-        chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, ui.lit(hover)));
+        chevron(ui, open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, lit(hover)));
         ax += chevron_w;
     }
     let aroom = x + lead - 16.0 - ax;
     if !r.aside.is_empty() && fits(ui, text::META, &r.aside, aroom) {
         write(ui, text::META, &r.aside, Rect::new(ax, y, aroom, CARD_ROW), Align::Left);
     }
-    tick_spread(ui, &format!("{}.spread", r.key), &r.values, scale, r.needle, ink, tip, r.click.clone(), hover && r.click.is_some(), x + lead, mid + SPREAD_H / 2.0, span);
+    let ticks = Ticks::across(x + lead, span);
+    let bottom = mid + SPREAD_H / 2.0;
+    let (lo, hi) = (scale.range.0, scale.range.1.max(scale.range.0 + 1e-9));
+    let step = (hi - lo) / fl(ticks.n);
+    let bin = |v: f64| index((v - lo) / step).min(ticks.n - 1);
+    // Each tick's count and the highest reading on it.
+    let mut standing: Vec<(usize, f64)> = vec![(0, f64::NEG_INFINITY); ticks.n];
+    for &v in r.values.iter().filter(|v| v.is_finite()) {
+        if let Some(t) = standing.get_mut(bin(v)) {
+            *t = (t.0 + 1, t.1.max(v));
+        }
+    }
+    let needle = r.needle.filter(|v| v.is_finite()).map(bin);
+    let spread = Rect::new(ticks.left - 2.0, bottom - SPREAD_H - 4.0, fl(ticks.n) * 4.0 + 2.0, SPREAD_H + 8.0);
+    let _whole = note_whole(Rect::new(ticks.left, bottom - SPREAD_H, ticks.span(), SPREAD_H), "spread");
+    let (spread_hover, _) = ui.hit(id(&format!("{}.spread", r.key)), spread, r.click.clone());
+    // The lit tick nearest the pointer, within a few ticks of it.
+    let pointed = ui.mouse.filter(|_| spread_hover).and_then(|m| {
+        let at = ticks.place(m.x);
+        let near = |i: usize| (fl(i) - at).abs();
+        standing.iter().enumerate().filter(|(_, t)| t.0 > 0).map(|(i, _)| i).min_by(|&a, &b| near(a).total_cmp(&near(b))).filter(|&i| near(i) <= 3.0)
+    });
+    // On a row's hover tint, the track a step lighter, so it stays in sight.
+    let track = if hover && r.click.is_some() { palette::GRAY_5 } else { TRACK };
+    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, t)| t.0 == 0).map(|(i, _)| ticks.rect(i, bottom, 4.0)), 1.0, track);
+    for (i, &(count, top)) in standing.iter().enumerate().filter(|(_, t)| t.0 > 0) {
+        let tall = if needle == Some(i) { SPREAD_H } else { (6.0 + 2.0 * fl(count)).min(SPREAD_H - 4.0) };
+        let color = (scale.ink)(top);
+        ui.p.fill_round(ticks.rect(i, bottom, tall), 1.0, if pointed.is_some_and(|p| p != i) { color.alpha(0.4) } else { color });
+    }
+    if let Some(i) = pointed {
+        let from = lo + fl(i) * step;
+        ui.tip(&(scale.tip)(from, from + step));
+    }
     write(ui, text::BODY, &r.value, Rect::new(x + w - VALUE_W, y, VALUE_W, CARD_ROW), Align::Right);
     CARD_ROW
 }
@@ -719,7 +732,7 @@ pub fn spread_row(ui: &mut Ui, r: &SpreadRow, scale: (f64, f64), ink: &dyn Fn(f6
 /// between them, at x, y across w. Returns the height.
 pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x: f64, y: f64, w: f64) -> f64 {
     let gap = 28.0;
-    let width = |cols: usize| (w - gap * (cols - 1) as f64) / cols as f64;
+    let width = |cols: usize| (w - gap * fl(cols - 1)) / fl(cols);
     let typo = Typo::LABEL_13;
     let fits = |cw: f64| lines.iter().all(|(n, _, f)| ui.p.text_width(n, typo) + 16.0 + ui.p.text_width(f, typo) <= cw);
     let cols = (1..=cols.max(1)).rev().find(|&c| fits(width(c))).unwrap_or(1);
@@ -727,9 +740,9 @@ pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x
     let cw = width(cols);
     for (i, (name, ink, figure)) in lines.iter().enumerate() {
         let (col, row) = (i / per.max(1), i % per.max(1));
-        detail_line(ui, name, *ink, figure, Truncate::Tail, x + col as f64 * (cw + gap), y + row as f64 * DETAIL_LINE, cw);
+        detail_line(ui, name, *ink, figure, Truncate::Tail, x + fl(col) * (cw + gap), y + fl(row) * DETAIL_LINE, cw);
     }
-    per as f64 * DETAIL_LINE
+    fl(per) * DETAIL_LINE
 }
 
 /// One button of an `action_row`: its icon, its label (the icon alone when it has none), what it
@@ -750,30 +763,30 @@ pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x:
     let sh = size::TINY;
     let top = y + (CARD_ROW - sh) / 2.0;
     let mut right = x + w;
-    for a in actions.iter().rev() {
-        let bw = match (a.symbol, a.label) {
+    for act in actions.iter().rev() {
+        let bw = match (act.symbol, act.label) {
             (Some(_), None) => sh,
-            (Some(_), Some(l)) => button_icon_width(ui, l),
-            (None, Some(l)) => button_width(ui, l),
+            (Some(_), Some(label)) => button_icon_width(ui, label),
+            (None, Some(label)) => button_width(ui, label),
             (None, None) => continue,
         };
-        let r = Rect::new(right - bw, top, bw, sh);
-        match (a.symbol, a.label) {
-            (Some(s), None) => icon_only_button(ui, &a.key, r, s, a.click.clone()),
-            (s, Some(l)) => button_icon(ui, &a.key, r, s, l, a.click.is_some(), a.click.clone()),
+        let at = Rect::new(right - bw, top, bw, sh);
+        match (act.symbol, act.label) {
+            (Some(symbol), None) => icon_only_button(ui, &act.key, at, symbol, act.click.clone()),
+            (symbol, Some(label)) => button_icon(ui, &act.key, at, symbol, label, act.click.is_some(), act.click.clone()),
             (None, None) => false,
         };
-        if let Some(t) = &a.tip {
-            ui.tip(t);
+        if let Some(tip) = &act.tip {
+            ui.tip(tip);
         }
         right -= bw + 6.0;
     }
     let room = right - 10.0 - x;
     if !words.is_empty() && room > 24.0 {
-        let r = Rect::new(x, y, room, CARD_ROW);
-        ui.p.text_in(words, text::MUTED.typo, text::MUTED.ink, r, Align::Left, Truncate::Middle);
+        let at = Rect::new(x, y, room, CARD_ROW);
+        ui.p.text_in(words, text::MUTED.typo, text::MUTED.ink, at, Align::Left, Truncate::Middle);
         if ui.p.text_width(words, text::MUTED.typo) > room + 1.0 {
-            ui.hit(id(&format!("{key}.words")), r, None);
+            ui.hit(id(&format!("{key}.words")), at, None);
             ui.tip(words);
         }
     }

@@ -7,7 +7,6 @@ pub mod charts;
 pub mod fader;
 pub mod figures;
 pub mod forms;
-pub mod gallery;
 pub mod head;
 pub mod lead;
 pub mod load;

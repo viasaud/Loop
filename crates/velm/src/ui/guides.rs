@@ -11,12 +11,14 @@
 //! The marks inside a chart or a meter follow the data, so they are muted and only the whole
 //! chart's box is noted (`note_whole`).
 
+use super::num::{fl, whole};
 use super::ctx::Hit;
 use super::geom::Rect;
 use super::paint::Painter;
 use super::theme::Color;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 /// What one pass recorded: each edge, in half points, with what left it there.
 #[derive(Default)]
@@ -81,7 +83,7 @@ fn recording() -> bool {
 }
 
 fn key(v: f64) -> i64 {
-    (v * 2.0).round() as i64
+    whole((v * 2.0).round())
 }
 
 fn add(xs: &[f64], ys: &[f64], label: impl FnOnce() -> String) {
@@ -141,10 +143,10 @@ fn tips(g: &Guides, hits: &[Hit]) -> String {
         let r = h.rect;
         let inside: Vec<&str> = g.texts.iter().filter(|(_, x, y)| *x >= r.x - 1.0 && *x <= r.max_x() + 1.0 && *y >= r.y - 1.0 && *y <= r.max_y() + 1.0).map(|(t, _, _)| t.as_str()).collect();
         let repeats: Vec<&str> = inside.iter().copied().filter(|t| t.chars().any(char::is_alphanumeric) && t.chars().count() >= 2 && tip.contains(t)).collect();
-        out.push_str(&format!("{} {:?}\n", if repeats.is_empty() { " " } else { "!" }, tip));
-        out.push_str(&format!("    shows {inside:?}\n"));
+        writeln!(out, "{} {tip:?}", if repeats.is_empty() { " " } else { "!" }).ok();
+        writeln!(out, "    shows {inside:?}").ok();
         if !repeats.is_empty() {
-            out.push_str(&format!("    repeats {repeats:?}\n"));
+            writeln!(out, "    repeats {repeats:?}").ok();
         }
     }
     out
@@ -156,10 +158,10 @@ pub fn finish(p: &Painter, bounds: Rect, surface: &'static str, hits: &[Hit]) {
     g.tips = tips(&g, hits);
     let red = Color::rgba(1.0, 0.0, 0.0, 0.55);
     for k in g.xs.keys() {
-        p.fill_rect(Rect::new(*k as f64 / 2.0 - 0.25, bounds.y, 0.5, bounds.h), red);
+        p.fill_rect(Rect::new(fl(*k) / 2.0 - 0.25, bounds.y, 0.5, bounds.h), red);
     }
     for k in g.ys.keys() {
-        p.fill_rect(Rect::new(bounds.x, *k as f64 / 2.0 - 0.25, bounds.w, 0.5), red);
+        p.fill_rect(Rect::new(bounds.x, fl(*k) / 2.0 - 0.25, bounds.w, 0.5), red);
     }
     LAST.with(|l| l.borrow_mut().insert(surface, g));
 }
@@ -172,11 +174,11 @@ pub fn report(surface: &str) -> Option<String> {
         let g = l.get(surface)?;
         let mut out = format!("vertical {}\nhorizontal {}\ntotal {}\n", g.xs.len(), g.ys.len(), g.xs.len() + g.ys.len());
         for (name, map) in [("x", &g.xs), ("y", &g.ys)] {
-            out.push_str(&format!("\n# {name}\n"));
+            writeln!(out, "\n# {name}").ok();
             for (k, labels) in map {
                 let shown: Vec<&str> = labels.iter().take(6).map(String::as_str).collect();
                 let more = if labels.len() > 6 { format!(" (+{})", labels.len() - 6) } else { String::new() };
-                out.push_str(&format!("{name}={:<7} {}{more}\n", *k as f64 / 2.0, shown.join(" | ")));
+                writeln!(out, "{name}={:<7} {}{more}", fl(*k) / 2.0, shown.join(" | ")).ok();
             }
         }
         Some(out)

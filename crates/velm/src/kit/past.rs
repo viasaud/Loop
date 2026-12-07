@@ -2,7 +2,8 @@
 //! chart named under it, and the apps that used the most over the range or in the minute under the
 //! pointer.
 
-use super::*;
+use crate::ui::num::{fl, whole};
+use super::{aside, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
 use crate::ui::chart::{time_label, AXIS};
@@ -81,13 +82,18 @@ fn ticks(window: f64, start: f64) -> Vec<(f64, String)> {
     out
 }
 
+/// Whether an app's id is the path of its bundle.
+fn is_bundle(id: &str) -> bool {
+    std::path::Path::new(id).extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))
+}
+
 /// What the saved minutes can rank apps by, for a page's figure; None when they keep nothing
 /// of it (graphics, traffic) and the page lists the apps live instead.
 fn usage_of(metric: AppMetric) -> Option<(&'static str, fn(&AppUsage) -> f64, fn(&AppUsage) -> String)> {
     match metric {
-        AppMetric::Cpu => Some(("CPU time", |a| a.cpu_seconds, |a| if a.cpu_seconds < 60.0 { format!("{}s", a.cpu_seconds.round() as i64) } else { fmt::duration(a.cpu_seconds) })),
+        AppMetric::Cpu => Some(("CPU time", |a| a.cpu_seconds, |a| if a.cpu_seconds < 60.0 { format!("{}s", whole(a.cpu_seconds.round())) } else { fmt::duration(a.cpu_seconds) })),
         AppMetric::Memory => Some(("Memory", |a| a.average_memory(), |a| fmt::bytes_f(a.average_memory()))),
-        AppMetric::Disk => Some(("Disk", |a| a.disk_bytes, |a| fmt::storage(a.disk_bytes.max(0.0) as u64))),
+        AppMetric::Disk => Some(("Disk", |a| a.disk_bytes, |a| fmt::storage(u64::try_from(whole(a.disk_bytes)).unwrap_or(0)))),
         AppMetric::Gpu | AppMetric::Network => None,
     }
 }
@@ -107,7 +113,7 @@ struct Listed {
 /// `moment` (pointed at on the page's chart), the head saying which. Live and in a minute, each
 /// figure is the app's share of the Mac; over a range, what the saved minutes add up. A row opens
 /// the app on the Apps page. `key` names the card's rows. Returns the height.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "every page passes its own metric, range and place")]
 pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
     let (listed, aside_words, empty) = match (moment, usage_of(metric)) {
@@ -126,7 +132,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
             .iter()
             .map(|a| {
                 let mut row = Row::new(format!("{key}.app.{}", a.id), &a.name, a.value.clone());
-                row.mark = Mark::App(a.bundle.as_deref());
+                row.mark = Lead::App(a.bundle.as_deref());
                 row.click = st.app(&a.id).is_some().then(|| a.id.clone()).map(|i| crate::ui::ctx::action(move |app: &mut App| app.store.reveal_app(&i)));
                 row
             })
@@ -138,7 +144,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
 /// The apps now, by their share of the Mac, in an order held while the pointer is over them.
 fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
-    let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * (1 + CARD_APPS.div_ceil(2)) as f64);
+    let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * fl(1 + CARD_APPS.div_ceil(2)));
     let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area, true);
     let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text }).collect();
     (listed, String::new(), empty_text(app, metric))
@@ -149,12 +155,12 @@ fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, t
     let all = app.store.app_usage(range);
     let mut ranked: Vec<&AppUsage> = all.iter().flatten().filter(|a| value(a) > 0.0).collect();
     ranked.sort_by(|a, b| value(b).total_cmp(&value(a)).then(a.name.cmp(&b.name)));
-    let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: a.id.ends_with(".app").then(|| a.id.clone()), name: a.name.clone(), value: text(a) }).collect();
+    let listed = ranked.iter().take(CARD_APPS).map(|a| Listed { id: a.id.clone(), bundle: is_bundle(&a.id).then(|| a.id.clone()), name: a.name.clone(), value: text(a) }).collect();
     let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
     let words = match metric {
         AppMetric::Cpu => "CPU time",
         AppMetric::Disk => "Read and written",
-        _ => "Average",
+        AppMetric::Gpu | AppMetric::Memory | AppMetric::Network => "Average",
     };
     (listed, words.into(), empty)
 }
@@ -163,8 +169,8 @@ fn card_range_apps(app: &App, metric: AppMetric, range: ChartRange, (_, value, t
 fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
     let whole = match metric {
-        AppMetric::Memory => s.memory.total.max(1) as f64,
-        _ => cpu_capacity(s),
+        AppMetric::Memory => fl(s.memory.total.max(1)),
+        AppMetric::Cpu | AppMetric::Gpu | AppMetric::Disk | AppMetric::Network => cpu_capacity(s),
     };
     let finite = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
     // A rate has no whole to be a share of: it is said as it is.
@@ -172,22 +178,19 @@ fn card_minute_apps(app: &App, metric: AppMetric, range: ChartRange, moment: f64
         .store
         .apps_at(moment)
         .into_iter()
-        .map(|a| match metric {
-            AppMetric::Disk => {
-                let v = finite(a.disk);
-                let text = fmt::rate(v);
-                (a, v, text)
-            }
-            _ => {
-                let share = (finite(if metric == AppMetric::Memory { a.memory } else { a.cpu }) / whole).min(1.0);
-                let share = if share < 0.00005 { 0.0 } else { share };
-                (a, share, percent_text(share * 100.0))
-            }
+        .map(|a| if metric == AppMetric::Disk {
+            let v = finite(a.disk);
+            let text = fmt::rate(v);
+            (a, v, text)
+        } else {
+            let share = (finite(if metric == AppMetric::Memory { a.memory } else { a.cpu }) / whole).min(1.0);
+            let share = if share < 0.00005 { 0.0 } else { share };
+            (a, share, percent_text(share * 100.0))
         })
         .filter(|(_, v, _)| *v > 0.0)
         .collect();
     apps.sort_by(|a, b| b.1.total_cmp(&a.1));
     let when = time_label(moment, range.seconds());
-    let listed = apps.into_iter().take(CARD_APPS).map(|(a, _, value)| Listed { bundle: a.id.ends_with(".app").then(|| a.id.clone()), id: a.id, name: a.name, value }).collect();
+    let listed = apps.into_iter().take(CARD_APPS).map(|(a, _, value)| Listed { bundle: is_bundle(&a.id).then(|| a.id.clone()), id: a.id, name: a.name, value }).collect();
     (listed, when, format!("No app usage recorded at {}", time::format(moment, "%H:%M")))
 }

@@ -1,4 +1,4 @@
-//! Velm's typeface is OpenMono (Anomaly's build of Iosevka), for everything: labels, copy,
+//! Velm's typeface is `OpenMono` (Anomaly's build of Iosevka), for everything: labels, copy,
 //! headings, code and the menu bar item alike, in one fixed style: upright, with
 //! code ligatures (`calt`), the slashed zero (`cv01`) and the single-storey a (`cv02`). It comes
 //! in nine weights and several widths (a role asks for one, `Typo::width`), shipped inside the app as WOFF2 files under the SIL Open Font License
@@ -31,7 +31,7 @@ unsafe extern "C" {
     fn CTFontManagerRegisterFontsForURL(url: *const c_void, scope: u32, error: *mut *const c_void) -> u8;
 }
 
-/// OpenMono's weights: the `wght` value and its part of a face's name.
+/// `OpenMono`'s weights: the `wght` value and its part of a face's name.
 const WEIGHTS: [(u16, &str); 9] = [
     (100, "Thin"),
     (200, "ExtraLight"),
@@ -96,10 +96,10 @@ fn registered_face(name: &str, size: f64) -> Option<Retained<NSFont>> {
     NSFont::fontWithName_size(&ns_name, size)
 }
 
-/// The system font's weight nearest an OpenMono one, for whatever OpenMono lacks.
+/// The system font's weight nearest an `OpenMono` one, for whatever `OpenMono` lacks.
 fn system_weight_for(wght: u16) -> NSFontWeight {
     unsafe {
-        use objc2_app_kit::*;
+        use objc2_app_kit::{NSFontWeightUltraLight, NSFontWeightThin, NSFontWeightLight, NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightBlack};
         match wght {
             0..=149 => NSFontWeightUltraLight,
             150..=249 => NSFontWeightThin,
@@ -114,7 +114,7 @@ fn system_weight_for(wght: u16) -> NSFontWeight {
     }
 }
 
-/// The OpenMono face for a type style, in the fixed features.
+/// The `OpenMono` face for a type style, in the fixed features.
 pub fn font(typo: Typo) -> Retained<NSFont> {
     let key = typo.key();
     if let Some(f) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
@@ -130,7 +130,7 @@ pub fn font(typo: Typo) -> Retained<NSFont> {
 }
 
 /// The system face at a type style's size and weight, for the Mac's key symbols (`paint`):
-/// OpenMono draws ⇧ as a tall outline filling the line, unlike the menus' own.
+/// `OpenMono` draws ⇧ as a tall outline filling the line, unlike the menus' own.
 pub fn key_font(typo: Typo) -> Retained<NSFont> {
     NSFont::systemFontOfSize_weight(typo.size, system_weight_for(weight_for(typo.weight)))
 }
@@ -143,7 +143,8 @@ fn styled(base: &NSFont, system: &NSFont, size: f64, features: &[(&str, i32)]) -
         .iter()
         .map(|(tag, value)| {
             let (tag, value) = (NSString::from_str(tag), NSNumber::new_i32(*value));
-            NSDictionary::from_slices(&[&*tag_key, &*value_key], &[tag.as_ref() as &AnyObject, value.as_ref() as &AnyObject])
+            let values: [&AnyObject; 2] = [&tag, &value];
+            NSDictionary::from_slices(&[&*tag_key, &*value_key], &values)
         })
         .collect();
     let refs: Vec<&NSDictionary<NSString, AnyObject>> = settings.iter().map(|f| &**f).collect();
@@ -151,7 +152,8 @@ fn styled(base: &NSFont, system: &NSFont, size: f64, features: &[(&str, i32)]) -
     let cascade = NSArray::from_slice(&[&*system.fontDescriptor()]);
     let settings_key = NSString::from_str("NSCTFontFeatureSettingsAttribute");
     let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe {
-        NSDictionary::from_slices(&[&*settings_key, NSFontCascadeListAttribute], &[features.as_ref() as &AnyObject, cascade.as_ref() as &AnyObject])
+        let values: [&AnyObject; 2] = [&features, &cascade];
+        NSDictionary::from_slices(&[&*settings_key, NSFontCascadeListAttribute], &values)
     };
     let descriptor: Retained<NSFontDescriptor> = unsafe { base.fontDescriptor().fontDescriptorByAddingAttributes(&attrs) };
     NSFont::fontWithDescriptor_size(&descriptor, size).unwrap_or_else(|| base.retain())

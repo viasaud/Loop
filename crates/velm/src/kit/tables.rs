@@ -1,7 +1,8 @@
 //! Tables: a titled list on the app list's grid, its head, rows with what leads them and columns at
 //! their trailing edge, breakdowns by kind, and tables of facts.
 
-use super::*;
+use crate::ui::num::fl;
+use super::{app_icon, TICK_H, MeterFigure, COLUMN_W, COLUMN_GAP, figure_cell, percent_text};
 use crate::ui::ctx::{Ui, action, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Truncate};
@@ -23,6 +24,10 @@ pub enum Lead<'a> {
     Bare,
     /// A dot in a colour: the state of something running (live, idle, open to others).
     Dot(Color),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+    /// A tick in a colour alone, for a part of a whole drawn in that colour.
+    Swatch(Color),
 }
 
 impl Lead<'_> {
@@ -42,8 +47,10 @@ impl Lead<'_> {
         match self {
             Lead::Bare => 0.0,
             Lead::Dot(_) => Self::DOT + 12.0,
+            Lead::Share(..) => 12.0 + Self::BOX + 10.0,
+            Lead::Swatch(_) => 12.0,
             Lead::Keyed(..) => Self::KEY + Self::BOX + 10.0,
-            _ => Self::BOX + 10.0,
+            Lead::App(_) | Lead::Symbol(_) => Self::BOX + 10.0,
         }
     }
 
@@ -61,6 +68,11 @@ impl Lead<'_> {
             }
             Lead::Bare => {}
             Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
+            Lead::Share(bundle, color) => {
+                ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+                app_icon(ui, bundle, x + 12.0, mid, Self::BOX);
+            }
+            Lead::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
         }
     }
 }
@@ -88,12 +100,12 @@ impl Column {
 
 /// The room cells take, `gap` between each.
 pub fn cells_width(cells: &[Column], gap: f64) -> f64 {
-    cells.iter().map(Column::width).sum::<f64>() + gap * cells.len().saturating_sub(1) as f64
+    cells.iter().map(Column::width).sum::<f64>() + gap * fl(cells.len().saturating_sub(1))
 }
 
 /// Where `n` figure columns begin, ending at the right edge of `x + w`.
 pub fn figures_x(x: f64, w: f64, n: usize) -> f64 {
-    x + w - (n as f64 * COLUMN_W + n.saturating_sub(1) as f64 * COLUMN_GAP)
+    x + w - (fl(n) * COLUMN_W + fl(n.saturating_sub(1)) * COLUMN_GAP)
 }
 
 /// Cells left to right from `x`, `gap` apart, in a row `h` tall at `y`, their figures in `typo`.
@@ -204,9 +216,9 @@ pub fn breakdown(kinds: impl IntoIterator<Item = Space>, total: f64, amount: fn(
     let mut parts = Vec::new();
     for Space { name, bytes, color, tip, free } in kinds {
         if !free {
-            parts.push((bytes as f64 / total, color));
+            parts.push((fl(bytes) / total, color));
         }
-        rows.push(Kind::share(name, amount(bytes), tip, color, bytes as f64, total));
+        rows.push(Kind::share(name, amount(bytes), tip, color, fl(bytes), total));
     }
     (rows, parts)
 }

@@ -285,11 +285,11 @@ fn load_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let chart_y = y + 12.0;
-        let at = tick_chart(ui, "overview.chart", &columns, &format!("{:.0}%", top * 100.0), x, chart_y, w, CHART_H);
+        let at = tick_chart(ui, "overview.chart", &columns, &format!("{:.0}%", top * 100.0), Rect::new(x, chart_y, w, CHART_H));
         if !ui.dry() {
             pointed.set(at);
         }
-        let lanes = event_lane(ui, "overview.mark", &marks, start, end, x, chart_y, w, CHART_H);
+        let lanes = event_lane(ui, "overview.mark", &marks, (start, end), Rect::new(x, chart_y, w, CHART_H));
         let axis_y = chart_y + CHART_H + lanes;
         axis_y + past::axis(ui, window, end, x, axis_y, w) - y
     })

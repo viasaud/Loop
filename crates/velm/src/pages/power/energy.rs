@@ -3,7 +3,7 @@
 //! battery is shown, over that stretch. The ten that used the most are listed, and the rest are one
 //! row that opens the whole list. Read only while the page is drawn.
 
-use crate::kit::{card, row_columns, stack, Card, Mark, Row, flip, CARD_ROW, plural};
+use crate::kit::{card, row_columns, stack, Card, Lead, Row, flip, CARD_ROW, plural};
 use super::ChargeApp;
 use crate::app::App;
 use crate::ui::ctx::{action, id, Action, Ui};
@@ -114,7 +114,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
             .enumerate()
             .map(|(i, l)| {
                 let mut line = Row::new(l.key.clone(), &l.name, l.value.clone()).tip(l.tip.clone());
-                line.mark = Mark::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i));
+                line.mark = Lead::Share(l.id.as_deref().filter(|i| i.ends_with(".app")), swatch(i));
                 line.click = l.id.as_ref().filter(|i| app.store.app(i).is_some()).cloned().map(|i| action(move |app: &mut App| app.store.reveal_app(&i)));
                 line
             })

@@ -159,7 +159,7 @@ fn clock_card(ui: &mut Ui, states: Option<&GpuStates>, x: f64, y: f64, w: f64) -
     let head = Card::plain("Clock").control(&control).foot(&foot);
     let ends = (if max.is_some() { "0 MHz".to_string() } else { String::new() }, max.map(fmt::clock).unwrap_or_default());
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        pointed.set(tick_ruler(ui, "gpu.speeds", &marks, &top, (&ends.0, &ends.1), x, y + 16.0, w, RULER_H));
+        pointed.set(tick_ruler(ui, "gpu.speeds", &marks, &top, (&ends.0, &ends.1), Rect::new(x, y + 16.0, w, RULER_H)));
         if states.is_some_and(|s| s.on > 0.0) {
             ui.tip("How long the GPU ran at each speed while it was on");
         }

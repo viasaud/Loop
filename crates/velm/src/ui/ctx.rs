@@ -11,6 +11,12 @@ use std::rc::Rc;
 
 pub type Action = Rc<dyn Fn(&mut App)>;
 
+/// How lit a region is, 0 or 1: it lights and lets go the moment the pointer comes and goes, so a
+/// highlight never trails the pointer.
+pub fn lit(hovered: bool) -> f64 {
+    f64::from(u8::from(hovered))
+}
+
 pub fn action(f: impl Fn(&mut App) + 'static) -> Action {
     Rc::new(f)
 }
@@ -37,7 +43,6 @@ pub struct Hit {
 #[derive(Default)]
 pub struct ViewState {
     pub bounds: HashMap<u64, (f64, f64)>,
-    pub charts: HashMap<u64, super::chart::Hold>,
     pub held_order: HashMap<u64, Vec<String>>,
     /// What is on its way somewhere (`ui::motion`).
     pub tweens: super::motion::Tweens,
@@ -109,12 +114,6 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// How lit the region `id` is, 0 or 1: it lights and lets go the moment the pointer comes
-    /// and goes, so a highlight never trails the pointer.
-    pub fn lit(&self, hovered: bool) -> f64 {
-        if hovered { 1.0 } else { 0.0 }
-    }
-
     /// A colour or opacity under `key` on its way to `to`, over `seconds` (`ui::motion`).
     pub fn fade(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
         self.state.tweens.ease(key, to, if self.still { 0.0 } else { seconds })
@@ -157,7 +156,7 @@ mod tests {
             20.0
         });
         assert_eq!(ui.hits.len(), 1);
-        assert_eq!(ui.hits[0].tip.as_deref(), Some("above"));
-        assert!(ui.hits[0].menu.is_none());
+        assert_eq!(ui.hits.first().and_then(|hit| hit.tip.as_deref()), Some("above"));
+        assert!(ui.hits.first().is_some_and(|hit| hit.menu.is_none()));
     }
 }

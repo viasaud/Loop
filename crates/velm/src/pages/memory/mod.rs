@@ -12,7 +12,7 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Mark, Pointed, Row, SheetCell, Space, GUTTER, MAX_W, TICK_H, TRACK};
+use crate::kit::{breakdown, buckets, card, even_columns, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, split_unit, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Pointed, Row, SheetCell, Space, GUTTER, MAX_W, TICK_H, TRACK};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::time_label;
@@ -150,7 +150,7 @@ fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> f6
             .enumerate()
             .map(|(i, k)| {
                 let mut row = Row::new(format!("memory.kind.{}", k.name), &k.name, k.amount.clone()).tip(format!("{} of RAM. {}", k.figure.text, k.tip));
-                row.mark = Mark::Swatch(parts.get(i).map_or(TRACK, |p| p.1));
+                row.mark = Lead::Swatch(parts.get(i).map_or(TRACK, |p| p.1));
                 row
             })
             .collect();
