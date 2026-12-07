@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Seconds since 1970, the one clock every reading is stamped with.
 pub type Date = f64;
 
+#[must_use]
 pub fn now() -> Date {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
 }
@@ -22,29 +23,32 @@ pub const DISTANT_PAST: Date = -62_135_596_800.0;
 // MARK: - sysctl
 
 pub mod sysctl {
-    use super::*;
+    use super::{cf, c_void, c_int, errno};
 
     /// A number of four or eight bytes (the kernel's `int` or `long`), widened.
+    #[must_use]
     pub fn int(name: &str) -> Option<i64> {
         let (value, size) = read(name, 0i64)?;
-        Some(if size == 4 { value as i32 as i64 } else { value })
+        Some(if size == 4 { i64::from(value as i32) } else { value })
     }
 
+    #[must_use]
     pub fn string(name: &str) -> Option<String> {
         let bytes = bytes(name)?;
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         Some(String::from_utf8_lossy(&bytes[..end]).into_owned())
     }
 
+    #[must_use]
     pub fn bytes(name: &str) -> Option<Vec<u8>> {
         let c = cf::cstr(name);
         let mut size = 0usize;
         unsafe {
-            if libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+            if libc::sysctlbyname(c.as_ptr(), std::ptr::null_mut(), &raw mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
                 return None;
             }
             let mut buf = vec![0u8; size];
-            if libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) != 0 {
+            if libc::sysctlbyname(c.as_ptr(), buf.as_mut_ptr().cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0) != 0 {
                 return None;
             }
             buf.truncate(size);
@@ -63,7 +67,7 @@ pub mod sysctl {
         let mut value = initial;
         let mut size = std::mem::size_of::<T>();
         let r = unsafe {
-            libc::sysctlbyname(c.as_ptr(), &mut value as *mut T as *mut c_void, &mut size, std::ptr::null_mut(), 0)
+            libc::sysctlbyname(c.as_ptr(), (&raw mut value).cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0)
         };
         if r == 0 { Some((value, size)) } else { None }
     }
@@ -76,13 +80,13 @@ pub mod sysctl {
         for _ in 0..4 {
             let mut size = 0usize;
             let mut buf = unsafe {
-                if libc::sysctl(ptr, len, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
+                if libc::sysctl(ptr, len, std::ptr::null_mut(), &raw mut size, std::ptr::null_mut(), 0) != 0 || size == 0 {
                     return None;
                 }
                 vec![0u8; size + headroom]
             };
             size = buf.len();
-            if unsafe { libc::sysctl(ptr, len, buf.as_mut_ptr() as *mut c_void, &mut size, std::ptr::null_mut(), 0) } == 0 {
+            if unsafe { libc::sysctl(ptr, len, buf.as_mut_ptr().cast::<c_void>(), &raw mut size, std::ptr::null_mut(), 0) } == 0 {
                 buf.truncate(size);
                 return Some(buf);
             }
@@ -96,6 +100,7 @@ pub mod sysctl {
 }
 
 /// `N` bytes of `buf` from `at`, for `u32::from_le_bytes(sys::rd(b, at))` and the like.
+#[must_use]
 pub fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
     buf[at..at + N].try_into().unwrap()
 }
@@ -140,22 +145,24 @@ unsafe extern "C" {
 }
 
 pub mod ioreg {
-    use super::*;
+    use super::{io_object_t, Dict, CFMutableDictionaryRef, IORegistryEntryCreateCFProperties, cf, KERN_SUCCESS, Value, IORegistryEntryCreateCFProperty, IOServiceMatching, IOServiceGetMatchingServices, kIOMainPortDefault, IOIteratorNext, IOObjectRelease, IORegistryEntryGetChildIterator, IOServiceGetMatchingService, IORegistryEntryFromPath};
 
     /// All properties of a registry entry.
+    #[must_use]
     pub fn properties(entry: io_object_t) -> Dict {
         let mut props: CFMutableDictionaryRef = std::ptr::null_mut();
         unsafe {
-            if IORegistryEntryCreateCFProperties(entry, &mut props, cf::kCFAllocatorDefault, 0) != KERN_SUCCESS {
+            if IORegistryEntryCreateCFProperties(entry, &raw mut props, cf::kCFAllocatorDefault, 0) != KERN_SUCCESS {
                 return Dict::new();
             }
-            match cf::Owned::new(props as CFTypeRef).map(|o| o.value()) {
+            match cf::Owned::new(props.cast_const()).map(|o| o.value()) {
                 Some(Value::Dict(d)) => d,
                 _ => Dict::new(),
             }
         }
     }
 
+    #[must_use]
     pub fn property(entry: io_object_t, key: &str) -> Option<Value> {
         let k = cf::string(key);
         unsafe {
@@ -163,14 +170,14 @@ pub mod ioreg {
         }
     }
 
-    /// Visits every service matching an IOKit class name.
+    /// Visits every service matching an `IOKit` class name.
     pub fn for_each(class_name: &str, body: impl FnMut(io_object_t)) {
         let c = cf::cstr(class_name);
         unsafe {
             // The matching dictionary is consumed by the call.
             let matching = IOServiceMatching(c.as_ptr());
             let mut iter: io_object_t = 0;
-            if matching.is_null() || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &mut iter) != KERN_SUCCESS {
+            if matching.is_null() || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &raw mut iter) != KERN_SUCCESS {
                 return;
             }
             drain(iter, body);
@@ -190,12 +197,12 @@ pub mod ioreg {
         }
     }
 
-    /// Visits each child of an entry in a plane ("IOService", "IODeviceTree").
+    /// Visits each child of an entry in a plane ("`IOService`", "`IODeviceTree`").
     pub fn for_each_child(entry: io_object_t, plane: &str, body: impl FnMut(io_object_t)) {
         let p = cf::cstr(plane);
         unsafe {
             let mut iter: io_object_t = 0;
-            if IORegistryEntryGetChildIterator(entry, p.as_ptr(), &mut iter) != KERN_SUCCESS {
+            if IORegistryEntryGetChildIterator(entry, p.as_ptr(), &raw mut iter) != KERN_SUCCESS {
                 return;
             }
             drain(iter, body);
@@ -213,11 +220,13 @@ pub mod ioreg {
     }
 
     /// The single service matching a class name, released by the caller with `IOObjectRelease`.
+    #[must_use]
     pub fn service(class_name: &str) -> io_object_t {
         let c = cf::cstr(class_name);
         unsafe { IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(c.as_ptr())) }
     }
 
+    #[must_use]
     pub fn from_path(path: &str) -> io_object_t {
         let c = cf::cstr(path);
         unsafe { IORegistryEntryFromPath(kIOMainPortDefault, c.as_ptr()) }
@@ -323,6 +332,7 @@ const _: () = assert!(std::mem::size_of::<vm_statistics64>() == 416);
 
 /// Which revision of `vm_statistics64` the kernel filled, from the count of 32-bit words it
 /// handed back (`HOST_VM_INFO64_REV*_COUNT`).
+#[must_use]
 pub fn vm_revision(words: u32) -> u8 {
     let offset = |o: usize| (o / 4) as u32;
     match words {
@@ -369,6 +379,7 @@ unsafe extern "C" {
 /// `timeout` is stopped and counts as having printed nothing, so one stuck helper can never hold
 /// up every reading that queues behind it. Only a tool that exited of its own accord is
 /// believed, whatever its exit status.
+#[must_use]
 pub fn run_tool(path: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     let (pid, output) = spawn_piped(path, args)?;
     let child = Child { pid, deadline: Instant::now() + timeout };
@@ -401,22 +412,22 @@ fn spawn_piped(path: &str, args: &[&str]) -> Option<(libc::pid_t, Fd)> {
 
         let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
         let mut attributes: libc::posix_spawnattr_t = std::ptr::null_mut();
-        libc::posix_spawn_file_actions_init(&mut actions);
-        libc::posix_spawnattr_init(&mut attributes);
+        libc::posix_spawn_file_actions_init(&raw mut actions);
+        libc::posix_spawnattr_init(&raw mut attributes);
         let devnull = cf::cstr("/dev/null");
-        libc::posix_spawn_file_actions_addopen(&mut actions, 0, devnull.as_ptr(), libc::O_RDONLY, 0);
-        libc::posix_spawn_file_actions_adddup2(&mut actions, write_end, 1);
-        libc::posix_spawn_file_actions_addopen(&mut actions, 2, devnull.as_ptr(), libc::O_WRONLY, 0);
-        libc::posix_spawnattr_setflags(&mut attributes, 0x4000 /* POSIX_SPAWN_CLOEXEC_DEFAULT */);
+        libc::posix_spawn_file_actions_addopen(&raw mut actions, 0, devnull.as_ptr(), libc::O_RDONLY, 0);
+        libc::posix_spawn_file_actions_adddup2(&raw mut actions, write_end, 1);
+        libc::posix_spawn_file_actions_addopen(&raw mut actions, 2, devnull.as_ptr(), libc::O_WRONLY, 0);
+        libc::posix_spawnattr_setflags(&raw mut attributes, 0x4000 /* POSIX_SPAWN_CLOEXEC_DEFAULT */);
 
         let path_c = cf::cstr(path);
         let owned: Vec<std::ffi::CString> = std::iter::once(path).chain(args.iter().copied()).map(cf::cstr).collect();
-        let mut argv: Vec<*mut c_char> = owned.iter().map(|s| s.as_ptr() as *mut c_char).collect();
+        let mut argv: Vec<*mut c_char> = owned.iter().map(|s| s.as_ptr().cast_mut()).collect();
         argv.push(std::ptr::null_mut());
         let mut pid: libc::pid_t = 0;
-        let spawned = libc::posix_spawn(&mut pid, path_c.as_ptr(), &actions, &attributes, argv.as_ptr(), *_NSGetEnviron());
-        libc::posix_spawn_file_actions_destroy(&mut actions);
-        libc::posix_spawnattr_destroy(&mut attributes);
+        let spawned = libc::posix_spawn(&raw mut pid, path_c.as_ptr(), &raw const actions, &raw const attributes, argv.as_ptr(), *_NSGetEnviron());
+        libc::posix_spawn_file_actions_destroy(&raw mut actions);
+        libc::posix_spawnattr_destroy(&raw mut attributes);
         libc::close(write_end);
         (spawned == 0).then_some((pid, read_end))
     }
@@ -432,7 +443,7 @@ impl Child {
     /// Milliseconds left until the deadline, rounded up, for `poll`; 0 once it has passed.
     fn remaining(&self) -> c_int {
         let now = Instant::now();
-        if now >= self.deadline { 0 } else { ((self.deadline - now).as_millis() as i64 + 1).min(i32::MAX as i64) as c_int }
+        if now >= self.deadline { 0 } else { ((self.deadline - now).as_millis() as i64 + 1).min(i64::from(i32::MAX)) as c_int }
     }
 
     /// Stops the tool and collects it: it ran past its deadline.
@@ -440,7 +451,7 @@ impl Child {
         unsafe {
             libc::kill(self.pid, libc::SIGKILL);
             let mut status = 0;
-            while libc::waitpid(self.pid, &mut status, 0) == -1 && errno() == libc::EINTR {}
+            while libc::waitpid(self.pid, &raw mut status, 0) == -1 && errno() == libc::EINTR {}
         }
     }
 
@@ -452,7 +463,7 @@ impl Child {
         loop {
             let mut fd = libc::pollfd { fd: pipe.0, events: libc::POLLIN, revents: 0 };
             let wait = self.remaining();
-            let ready = if wait > 0 { unsafe { libc::poll(&mut fd, 1, wait) } } else { 0 };
+            let ready = if wait > 0 { unsafe { libc::poll(&raw mut fd, 1, wait) } } else { 0 };
             if ready < 0 && errno() == libc::EINTR {
                 continue;
             }
@@ -460,7 +471,7 @@ impl Child {
                 self.abandon();
                 return None;
             }
-            let count = unsafe { libc::read(pipe.0, chunk.as_mut_ptr() as *mut c_void, chunk.len()) };
+            let count = unsafe { libc::read(pipe.0, chunk.as_mut_ptr().cast::<c_void>(), chunk.len()) };
             if count < 0 && errno() == libc::EINTR {
                 continue;
             }
@@ -476,7 +487,7 @@ impl Child {
     fn exited(&self) -> bool {
         let mut status = 0;
         loop {
-            let result = unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) };
+            let result = unsafe { libc::waitpid(self.pid, &raw mut status, libc::WNOHANG) };
             if result == self.pid {
                 return status & 0x7f == 0;
             }
@@ -499,10 +510,12 @@ pub fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'stat
 }
 
 /// Runs a tool with a three-second deadline and returns its output as text.
+#[must_use]
 pub fn run_text(path: &str, args: &[&str]) -> Option<String> {
     run_tool(path, args, Duration::from_secs(3)).map(|d| String::from_utf8_lossy(&d).into_owned())
 }
 
+#[must_use]
 pub fn errno() -> c_int {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
@@ -514,6 +527,7 @@ pub struct FileLock(c_int);
 impl FileLock {
     /// None when another process holds it, or the lock file can't be made.
     #[allow(clippy::disallowed_methods)] // Opened with O_CLOEXEC.
+    #[must_use]
     pub fn take(path: &std::path::Path) -> Option<FileLock> {
         let name = cf::cstr(&format!("{}.lock", path.display()));
         let fd = unsafe { libc::open(name.as_ptr(), libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC, 0o644) };
@@ -544,27 +558,31 @@ pub fn trim_heap() {
 }
 
 /// Writes a file whole, through a temporary file beside it, so a reader never sees half of it.
+#[must_use]
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
     let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
     std::fs::write(&tmp, data).is_ok() && std::fs::rename(&tmp, path).is_ok()
 }
 
 /// A random (version 4) UUID, in capitals as Foundation writes it.
+#[must_use]
 pub fn new_uuid() -> String {
     let mut b = [0u8; 16];
-    unsafe { libc::arc4random_buf(b.as_mut_ptr() as *mut c_void, 16) };
+    unsafe { libc::arc4random_buf(b.as_mut_ptr().cast::<c_void>(), 16) };
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     uuid_text(&b)
 }
 
 /// Sixteen bytes as Foundation writes a UUID: hex in capitals, grouped 8-4-4-4-12.
+#[must_use]
 pub fn uuid_text(b: &[u8; 16]) -> String {
     let h: Vec<String> = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
 }
 
 /// The home directory of the person running Velm.
+#[must_use]
 pub fn home_dir() -> String {
     if let Ok(h) = std::env::var("HOME") && !h.is_empty() {
         return h;
@@ -579,6 +597,7 @@ pub fn home_dir() -> String {
 }
 
 /// The user name for a uid, cached by the caller where it matters.
+#[must_use]
 pub fn user_name(uid: u32) -> String {
     unsafe {
         let pw = libc::getpwuid(uid);
@@ -594,11 +613,13 @@ pub fn processor_count() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
+#[must_use]
 pub fn physical_memory() -> u64 {
     sysctl::int("hw.memsize").unwrap_or(0) as u64
 }
 
 /// The person Velm runs as.
+#[must_use]
 pub fn user_id() -> u32 {
     unsafe { libc::getuid() }
 }

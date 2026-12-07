@@ -51,11 +51,13 @@ impl PageId {
         all
     };
 
+    #[must_use]
     pub fn raw(self) -> &'static str {
         Self::NAMES.iter().find(|(p, _)| *p == self).map_or("", |(_, name)| name)
     }
 
     /// A page by name, or by a name it also goes by: its title, or a page since folded into it.
+    #[must_use]
     pub fn parse(s: &str) -> Option<PageId> {
         let s = match s {
             "energy" | "power" => "battery",
@@ -96,6 +98,7 @@ pub(crate) fn percent_decode(s: &str) -> String {
 }
 
 impl VelmLink {
+    #[must_use]
     pub fn parse(url: &str) -> Option<VelmLink> {
         let rest = url.strip_prefix("velm://")?;
         let (host, query) = match rest.find(['/', '?']) {

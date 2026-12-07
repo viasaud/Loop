@@ -1,6 +1,6 @@
 //! Disk throughput and mounted volumes.
 //!
-//! Every block device keeps its own counts (IOBlockStorageDriver's "Statistics"): bytes,
+//! Every block device keeps its own counts (`IOBlockStorageDriver`'s "Statistics"): bytes,
 //! requests, the time those requests took, errors and retries, since it appeared. Each is
 //! followed by its registry entry, so a drive plugged in adds only what it does from then on,
 //! and one taken out keeps what it did in the session's totals. Disk images are listed but left
@@ -129,7 +129,7 @@ impl DiskSampler {
             }
             readings.push((id, counters(&stats)));
         });
-        let at = (started + crate::sys::now()) / 2.0;
+        let at = f64::midpoint(started, crate::sys::now());
         let tally = self.tally(&readings, at, |id| fresh.remove(&id));
         snapshot.counted_at = at;
         snapshot.devices = tally.devices;
@@ -215,6 +215,7 @@ pub fn add_purgeable(volumes: &mut [(String, VolumeInfo)], purgeable: &[(String,
 }
 
 /// A driver's "Statistics" as counts.
+#[must_use]
 pub fn counters(stats: &Value) -> IoCounters {
     let n = |key: &str| stats.get(key).and_then(Value::as_u64).unwrap_or(0);
     IoCounters {
@@ -232,6 +233,7 @@ pub fn counters(stats: &Value) -> IoCounters {
 }
 
 /// Where a device is, from its protocol's characteristics.
+#[must_use]
 pub fn device_kind(interconnect: &str, location: &str) -> DeviceKind {
     if location == "File" || interconnect == "Virtual Interface" {
         DeviceKind::Image
@@ -258,7 +260,7 @@ fn media_identity(media: u32) -> (String, u64) {
     (bsd, ioreg::property(media, "Size").as_ref().and_then(Value::as_u64).unwrap_or(0))
 }
 
-/// A driver's device as IOKit describes it: the device is the driver's parent, the whole disk
+/// A driver's device as `IOKit` describes it: the device is the driver's parent, the whole disk
 /// its child. None for a driver with no device above it.
 fn describe(driver: u32) -> Option<BlockDevice> {
     let parent = parent(driver)?;
@@ -290,14 +292,14 @@ unsafe extern "C" {
 
 fn registry_id(entry: u32) -> Option<u64> {
     let mut id = 0u64;
-    (unsafe { IORegistryEntryGetRegistryEntryID(entry, &mut id) } == 0).then_some(id)
+    (unsafe { IORegistryEntryGetRegistryEntryID(entry, &raw mut id) } == 0).then_some(id)
 }
 
 /// An entry's parent in the service plane, released by the caller.
 fn parent(entry: u32) -> Option<u32> {
     let plane = cf::cstr("IOService");
     let mut out = 0u32;
-    (unsafe { IORegistryEntryGetParentEntry(entry, plane.as_ptr(), &mut out) } == 0 && out != 0).then_some(out)
+    (unsafe { IORegistryEntryGetParentEntry(entry, plane.as_ptr(), &raw mut out) } == 0 && out != 0).then_some(out)
 }
 
 fn conforms(entry: u32, class: &str) -> bool {
@@ -318,12 +320,9 @@ fn startup_chain() -> Option<(u32, u32)> {
     let mut driver = None;
     for _ in 0..16 {
         if conforms(entry, "IOBlockStorageDevice") {
-            return match driver {
-                Some(d) => Some((d, entry)),
-                None => {
-                    ioreg::release(entry);
-                    None
-                }
+            return if let Some(d) = driver { Some((d, entry)) } else {
+                ioreg::release(entry);
+                None
             };
         }
         let up = parent(entry);
@@ -353,12 +352,13 @@ fn startup_ids() -> (Option<u64>, Option<u64>) {
 }
 
 /// When the Mac started, from `kern.boottime`.
+#[must_use]
 pub fn boot_time() -> Date {
     let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of::<libc::timeval>();
     let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
-    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&mut tv as *mut libc::timeval).cast(), &mut size, std::ptr::null_mut(), 0) } == 0;
-    if ok { tv.tv_sec as f64 + tv.tv_usec as f64 / 1e6 } else { DISTANT_PAST }
+    let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 2, (&raw mut tv).cast(), &raw mut size, std::ptr::null_mut(), 0) } == 0;
+    if ok { tv.tv_sec as f64 + f64::from(tv.tv_usec) / 1e6 } else { DISTANT_PAST }
 }
 
 #[allow(non_upper_case_globals)]
@@ -378,7 +378,7 @@ unsafe extern "C" {
 fn resource(url: CFTypeRef, key: CFTypeRef) -> Option<Value> {
     let mut out: CFTypeRef = std::ptr::null();
     unsafe {
-        if CFURLCopyResourcePropertyForKey(url, key, &mut out, std::ptr::null_mut()) == 0 {
+        if CFURLCopyResourcePropertyForKey(url, key, &raw mut out, std::ptr::null_mut()) == 0 {
             return None;
         }
         cf::Owned::new(out).map(|o| o.value())
@@ -386,6 +386,7 @@ fn resource(url: CFTypeRef, key: CFTypeRef) -> Option<Value> {
 }
 
 /// Every mounted volume a person would see in Finder, the startup disk first.
+#[must_use]
 pub fn read_volumes() -> Vec<VolumeInfo> {
     volumes(true).into_iter().map(|(_, v)| v).collect()
 }
@@ -396,7 +397,7 @@ fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
     let mut result = Vec::new();
     unsafe {
         let mut mounts: *mut libc::statfs = std::ptr::null_mut();
-        let n = libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT);
+        let n = libc::getmntinfo(&raw mut mounts, libc::MNT_NOWAIT);
         if n <= 0 || mounts.is_null() {
             return result;
         }
@@ -442,8 +443,9 @@ fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
     result
 }
 
-/// The space one volume takes, by itself, within the container it shares (ATTR_VOL_SPACEUSED,
+/// The space one volume takes, by itself, within the container it shares (`ATTR_VOL_SPACEUSED`,
 /// what `df` reports per APFS volume). `path` is anywhere on the volume.
+#[must_use]
 pub fn space_used(path: &str) -> Option<u64> {
     #[repr(C, packed(4))]
     struct Reply {
@@ -456,7 +458,7 @@ pub fn space_used(path: &str) -> Option<u64> {
     list.volattr = libc::ATTR_VOL_INFO | libc::ATTR_VOL_SPACEUSED;
     let mut reply = Reply { length: 0, used: 0 };
     let size = std::mem::size_of::<Reply>();
-    let ok = unsafe { libc::getattrlist(c.as_ptr(), (&mut list as *mut libc::attrlist).cast(), (&mut reply as *mut Reply).cast(), size, 0) } == 0;
+    let ok = unsafe { libc::getattrlist(c.as_ptr(), (&raw mut list).cast(), (&raw mut reply).cast(), size, 0) } == 0;
     let used = reply.used;
     (ok && reply.length as usize >= size && used >= 0).then_some(used as u64)
 }
@@ -465,7 +467,7 @@ pub fn space_used(path: &str) -> Option<u64> {
 fn bsd_name(path: &str) -> Option<String> {
     let c = cf::cstr(path);
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statfs(c.as_ptr(), &mut fs) } != 0 {
+    if unsafe { libc::statfs(c.as_ptr(), &raw mut fs) } != 0 {
         return None;
     }
     let from = unsafe { CStr::from_ptr(fs.f_mntfromname.as_ptr()) }.to_string_lossy().into_owned();
@@ -474,6 +476,7 @@ fn bsd_name(path: &str) -> Option<String> {
 
 /// The startup disk's APFS volumes, each measured by itself: macOS's sealed volume at /, the
 /// Data volume and the VM volume. None before Catalina's split, or off APFS.
+#[must_use]
 pub fn read_startup_layout() -> Option<StartupLayout> {
     const DATA: &str = "/System/Volumes/Data";
     let data_device = bsd_name(DATA)?;
@@ -498,6 +501,7 @@ pub fn read_startup_layout() -> Option<StartupLayout> {
 /// The drive the Mac starts from: its model, how it connects and its size. Found by
 /// following the startup volume down to its block device; failing that, the first internal one
 /// that holds media, so a card reader is never taken for it.
+#[must_use]
 pub fn read_drive() -> Option<DriveInfo> {
     if let Some((driver, device)) = startup_chain() {
         let drive = drive_info(device, driver);
@@ -519,6 +523,7 @@ pub fn read_drive() -> Option<DriveInfo> {
 /// Of every drive, the one to call the Mac's own when the startup volume can't be followed down:
 /// the first internal one that holds media, else the first that does. One with no media (a card
 /// reader with no card in) is never it, nor is a disk image.
+#[must_use]
 pub fn pick_drive(candidates: Vec<DriveInfo>) -> Option<DriveInfo> {
     let usable = |d: &DriveInfo| d.size > 0 && d.interconnect != "Virtual Interface";
     let first_internal = candidates.iter().position(|d| usable(d) && d.internal);
@@ -526,7 +531,7 @@ pub fn pick_drive(candidates: Vec<DriveInfo>) -> Option<DriveInfo> {
     candidates.into_iter().nth(index)
 }
 
-/// A drive as IOKit describes its device and the whole disk under its driver.
+/// A drive as `IOKit` describes its device and the whole disk under its driver.
 fn drive_info(device: u32, driver: u32) -> Option<DriveInfo> {
     let protocol = ioreg::property(device, "Protocol Characteristics");
     let characteristics = ioreg::property(device, "Device Characteristics");

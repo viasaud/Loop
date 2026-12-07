@@ -188,7 +188,7 @@ fn a_disk_image_is_listed_but_never_counted() {
     assert_eq!(t.rates.unwrap().read_bytes, 1_052_672.0);
     assert_eq!(t.session.bytes_read, 1_052_672);
     let image = t.devices.iter().find(|d| d.kind == DeviceKind::Image).unwrap();
-    assert_eq!(image.rates.unwrap().read_bytes, (1 << 20) as f64);
+    assert_eq!(image.rates.unwrap().read_bytes, f64::from(1 << 20));
     // Listed after the drives.
     assert_eq!(t.devices.last().unwrap().kind, DeviceKind::Image);
 }
@@ -267,7 +267,7 @@ fn several_drives_add_up_and_their_latency_weighs_every_request() {
     let t = s.tally(&[(SSD, ssd), (STICK, stick)], 101.0, device);
     let r = t.rates.unwrap();
     assert_eq!(r.reads, 100.0);
-    assert_eq!(r.read_bytes, (90 * 4096 + 10 * 65_536) as f64);
+    assert_eq!(r.read_bytes, f64::from(90 * 4096 + 10 * 65_536));
     // (4.5 ms + 20 ms) over 100 requests.
     assert!((r.read_latency().unwrap() - 245e-6).abs() < 1e-12);
     assert!((r.read_queue - 0.0245).abs() < 1e-12);
@@ -293,7 +293,7 @@ fn the_startup_drive_is_marked_and_listed_first() {
 fn a_reader_with_no_card_in_is_not_listed() {
     let mut s = DiskSampler::default();
     let empty = |_| Some(BlockDevice { name: "Built In SDXC Reader".into(), ..Default::default() });
-    assert!(s.tally(&[(9, IoCounters::default())], 100.0, empty).devices.is_empty());
+    assert_eq!(s.tally(&[(9, IoCounters::default())], 100.0, empty).devices, [] as [velm_core::models::BlockDevice; 0]);
 }
 
 #[test]
@@ -501,11 +501,11 @@ fn every_devices_counts_are_its_drivers_own() {
     let mut sampler = DiskSampler::default();
     let snapshot = sampler.sample(sys::now());
     let after = ioreg_counts();
-    assert!(!snapshot.devices.is_empty());
+    assert_ne!(snapshot.devices, [] as [velm_core::models::BlockDevice; 0]);
     let whole = startup_whole_disk();
     assert_eq!(snapshot.devices.iter().filter(|d| d.startup).map(|d| d.bsd.as_str()).collect::<Vec<_>>(), [whole.as_str()]);
     for dev in &snapshot.devices {
-        let find = |list: &[(String, IoCounters)]| list.iter().find(|(b, _)| *b == dev.bsd).map(|(_, c)| *c).unwrap_or_else(|| panic!("{} in ioreg", dev.bsd));
+        let find = |list: &[(String, IoCounters)]| list.iter().find(|(b, _)| *b == dev.bsd).map_or_else(|| panic!("{} in ioreg", dev.bsd), |(_, c)| *c);
         let (a, b, v) = (find(&before), find(&after), dev.counters);
         // Each count only grows: Velm's, read between ioreg's two, must lie between them.
         for (name, lo, mid, hi) in [
@@ -677,8 +677,8 @@ fn the_health_log_agrees_with_the_drives_own_counts() {
     let ssd = snapshot.devices.iter().find(|d| d.startup).expect("startup drive");
     // A life's data units can never be fewer than this boot's bytes (each unit is 512,000
     // bytes, rounded up by the drive).
-    assert!(h.bytes_written + 512_000 >= ssd.counters.bytes_written as u128, "life {} < boot {}", h.bytes_written, ssd.counters.bytes_written);
-    assert!(h.bytes_read + 512_000 >= ssd.counters.bytes_read as u128, "life {} < boot {}", h.bytes_read, ssd.counters.bytes_read);
+    assert!(h.bytes_written + 512_000 >= u128::from(ssd.counters.bytes_written), "life {} < boot {}", h.bytes_written, ssd.counters.bytes_written);
+    assert!(h.bytes_read + 512_000 >= u128::from(ssd.counters.bytes_read), "life {} < boot {}", h.bytes_read, ssd.counters.bytes_read);
     if let Some(t) = h.temperature {
         assert!((0.0..=100.0).contains(&t), "{t} °C");
         // Whole kelvins, so the °C figure is a kelvin count less 273.15.

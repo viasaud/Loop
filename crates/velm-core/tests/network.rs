@@ -3,7 +3,7 @@
 //!
 //! A live counter moves while it is compared, so each tool's figure is read between two of
 //! Velm's: Velm's before ≤ the tool's ≤ Velm's after, which only exact counts pass. The live
-//! tests read the real machine (a sandbox can skip them with VELM_SKIP_LIVE_TESTS); one that
+//! tests read the real machine (a sandbox can skip them with `VELM_SKIP_LIVE_TESTS`); one that
 //! needs something this Mac lacks (Wi-Fi, a DHCP lease) says so and checks what Velm shows in
 //! its place instead.
 
@@ -140,7 +140,7 @@ fn wifi_names_and_proxies() {
 
     let mut p = Dict::new();
     p.insert("ExceptionsList".into(), Value::Array(vec![Value::Str("*.local".into())]));
-    assert!(proxies(&p).is_empty());
+    assert_eq!(proxies(&p), [] as [std::string::String; 0]);
     p.insert("HTTPSEnable".into(), Value::Int(1));
     p.insert("HTTPSProxy".into(), Value::Str("10.0.0.1".into()));
     p.insert("HTTPSPort".into(), Value::Int(8443));
@@ -279,8 +279,8 @@ fn routing_messages_at_their_edges() {
     // A message cut short ends the reading rather than reading past it.
     let mut cut = route_message(15, UP, 0b001, &[sockaddr_in([1, 2, 3, 4])]);
     cut.truncate(100);
-    assert!(parse_routes(&cut).is_empty());
-    assert!(parse_routes(&[]).is_empty());
+    assert_eq!(parse_routes(&cut), [] as [velm_core::network::RouteEntry; 0]);
+    assert_eq!(parse_routes(&[]), [] as [velm_core::network::RouteEntry; 0]);
 }
 
 #[test]
@@ -595,7 +595,7 @@ fn local_date(text: &str) -> f64 {
     let n: Vec<i32> = text.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     (tm.tm_mon, tm.tm_mday, tm.tm_year, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_isdst) = (n[0] - 1, n[1], n[2] - 1900, n[3], n[4], n[5], -1);
-    unsafe { libc::mktime(&mut tm) as f64 }
+    unsafe { libc::mktime(&raw mut tm) as f64 }
 }
 
 /// `ifconfig -a`, by interface: up, link active, its first IPv4 address and prefix, its IPv6
@@ -692,10 +692,10 @@ fn every_route_matches_route_get() {
     }
     use velm_core::network::{best_route, routes};
     let table = routes();
-    assert!(!table.is_empty());
+    assert_ne!(table, [] as [velm_core::network::RouteEntry; 0]);
     let name = |index: u16| {
         let mut buffer = [0 as libc::c_char; libc::IF_NAMESIZE];
-        let p = unsafe { libc::if_indextoname(index as u32, buffer.as_mut_ptr()) };
+        let p = unsafe { libc::if_indextoname(u32::from(index), buffer.as_mut_ptr()) };
         assert!(!p.is_null(), "no interface {index}");
         unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
     };

@@ -26,6 +26,7 @@ pub fn routes() -> Vec<RouteEntry> {
 
 /// Reads routing messages: each a `struct rt_msghdr`, then the addresses its `rtm_addrs` names,
 /// each padded to four bytes, an empty one taking four.
+#[must_use]
 pub fn parse_routes(buffer: &[u8]) -> Vec<RouteEntry> {
     const HEADER: usize = std::mem::size_of::<libc::rt_msghdr>();
     let mut out = Vec::new();
@@ -55,7 +56,7 @@ pub fn parse_routes(buffer: &[u8]) -> Vec<RouteEntry> {
             let len = message[cursor] as usize;
             let address = &message[cursor..(cursor + len).min(length)];
             cursor += if len == 0 { 4 } else { (len + 3) & !3 };
-            let inet = address.len() >= 8 && address[1] as i32 == libc::AF_INET;
+            let inet = address.len() >= 8 && i32::from(address[1]) == libc::AF_INET;
             let v4 = || u32::from_be_bytes([address[4], address[5], address[6], address[7]]);
             match slot {
                 0 if inet => destination = Some(v4()),
@@ -86,8 +87,9 @@ pub(super) fn mask_prefix(sockaddr: &[u8]) -> u8 {
 }
 
 /// The most specific route covering `address`, as the kernel would choose it.
+#[must_use]
 pub fn best_route(routes: &[RouteEntry], address: u32) -> Option<&RouteEntry> {
-    let mask = |prefix: u8| if prefix == 0 { 0 } else { u32::MAX << (32 - prefix.min(32) as u32) };
+    let mask = |prefix: u8| if prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(prefix.min(32))) };
     routes.iter().filter(|r| address & mask(r.prefix) == r.destination & mask(r.prefix)).max_by_key(|r| r.prefix)
 }
 

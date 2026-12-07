@@ -60,6 +60,7 @@ const FLAGS: &[&str] = &["suspended", "paused"];
 const KEYS: &[&str] = &["is", "not", "pid", "port", "user", "name"];
 
 impl ProcessQuery {
+    #[must_use]
     pub fn new(text: &str) -> ProcessQuery {
         let mut q = ProcessQuery::default();
         for token in tokenize(&normalise(text)) {
@@ -71,22 +72,26 @@ impl ProcessQuery {
         q
     }
 
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
 
     /// True when the filter names one process outright: by number, port or owner.
+    #[must_use]
     pub fn targets_members(&self) -> bool {
         self.terms.iter().any(|t| matches!(t, Term::Pid(_) | Term::Port(_) | Term::User(_)))
     }
 
     /// True when the filter has something that can single out one process of an app: a name, a
     /// number, a port or an owner. Figures and states describe the app as a whole.
+    #[must_use]
     pub fn has_identity_terms(&self) -> bool {
         self.terms.iter().any(|t| matches!(t, Term::Text(_) | Term::Pid(_) | Term::User(_) | Term::Port(_)))
     }
 
     /// Whether `s` passes the terms `scope` selects.
+    #[must_use]
     pub fn matches(&self, s: &QuerySubject, scope: Scope) -> bool {
         self.terms.iter().filter(|t| scope.includes(t)).all(|t| term_holds(t, s))
     }
@@ -148,6 +153,7 @@ fn term_holds(term: &Term, s: &QuerySubject) -> bool {
 
 /// "cpu > 10", "mem>1 GB" and "port: 3000" mean what they would without the spaces, so the
 /// spaces go.
+#[must_use]
 pub fn normalise(text: &str) -> String {
     // The typeface draws >= and <= as ≥ and ≤, so a filter copied from the screen may hold either.
     let text = text.replace('≥', ">=").replace('≤', "<=");
@@ -193,11 +199,13 @@ fn is_unit(word: &str) -> bool {
 }
 
 /// The filter's words as the filter reads them, for editing one of them in place.
+#[must_use]
 pub fn words(text: &str) -> Vec<String> {
     tokenize(&normalise(text))
 }
 
 /// Splits on spaces, keeping "quoted phrases" whole.
+#[must_use]
 pub fn tokenize(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -301,6 +309,7 @@ fn field_named(name: &str) -> Option<Field> {
 }
 
 /// "1GB", "500mb", "1.5g", "200k" and bare numbers (megabytes) all work.
+#[must_use]
 pub fn parse_size(text: &str) -> Option<f64> {
     let lower = text.to_lowercase().replace("/s", "");
     let digits: String = lower.chars().take_while(|c| c.is_numeric() || *c == '.').collect();
@@ -316,6 +325,7 @@ pub fn parse_size(text: &str) -> Option<f64> {
     }
 }
 
+#[must_use]
 pub fn parse_power(text: &str) -> Option<f64> {
     let lower = text.to_lowercase();
     if let Some(n) = lower.strip_suffix("mw") {
@@ -329,7 +339,7 @@ pub fn parse_power(text: &str) -> Option<f64> {
 
 /// A word is looked for in the name and in the file's own name. The folders above it only count
 /// when the word is itself a path ("/opt/homebrew"): otherwise "core" would match everything in
-/// CoreServices.
+/// `CoreServices`.
 fn text_matches(text: &str, s: &QuerySubject) -> bool {
     if s.name.to_lowercase().contains(text) {
         return true;

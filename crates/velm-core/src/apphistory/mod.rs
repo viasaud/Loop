@@ -151,7 +151,7 @@ pub struct AppHistoryStore {
 }
 
 pub fn default_directory() -> Option<PathBuf> {
-    crate::history::HistoryStore::default_path().and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    crate::history::HistoryStore::default_path().parent().map(std::path::Path::to_path_buf)
 }
 
 /// The running totals for the app on name line `ni`, started the first time it is met.
@@ -214,7 +214,7 @@ fn save_names(path: &Path, all: &[(String, String)], change: NameChange) {
         NameChange::None => {}
         NameChange::Added(added) if append(&added) => {}
         NameChange::Added(_) | NameChange::Renamed => {
-            sys::write_atomic(path, names_text(all).as_bytes());
+            let _ = sys::write_atomic(path, names_text(all).as_bytes());
         }
     }
 }
@@ -542,8 +542,8 @@ impl AppHistoryStore {
                 data.extend_from_slice(r);
             }
             inner.mapped = Mapped::None;
-            sys::write_atomic(rp, &data);
-            sys::write_atomic(np, names_text(&inner.names).as_bytes());
+            let _ = sys::write_atomic(rp, &data);
+            let _ = sys::write_atomic(np, names_text(&inner.names).as_bytes());
             inner.pending.clear();
             inner.mapped_size = -1;
             self.remap(inner);

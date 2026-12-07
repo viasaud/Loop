@@ -20,6 +20,7 @@ pub const AGENTS: &[(&str, &str)] = &[
     ("crush", "Crush"),
 ];
 
+#[must_use]
 pub fn agent_label(command: &str) -> Option<&'static str> {
     AGENTS.iter().find(|(k, _)| *k == command).map(|(_, v)| *v)
 }
@@ -27,6 +28,7 @@ pub fn agent_label(command: &str) -> Option<&'static str> {
 const INTERPRETERS: &[&str] = &["node", "bun", "deno", "python", "python3", "ruby"];
 
 /// The name of the app bundle a path runs from, without `.app`.
+#[must_use]
 pub fn app_name(path: &str) -> Option<String> {
     proc_kit::bundle_path(path).map(|b| proc_kit::deleting_extension(proc_kit::last_component(&b)).to_string())
 }

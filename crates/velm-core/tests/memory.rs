@@ -167,7 +167,7 @@ fn the_kinds_follow_activity_monitors_arithmetic() {
     assert_eq!(s.used(), s.app + s.wired + s.compressed);
     // Exactly what is installed, to the byte.
     assert_eq!(s.app + s.wired + s.compressed + s.cached + s.free + s.firmware, s.total);
-    assert_eq!(s.used_fraction(), (550 + 100 + 40) as f64 / 1090.0);
+    assert_eq!(s.used_fraction(), f64::from(550 + 100 + 40) / 1090.0);
 }
 
 #[test]

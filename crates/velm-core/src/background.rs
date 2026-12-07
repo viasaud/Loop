@@ -270,7 +270,7 @@ fn read_uncached(print: &str, me: u32, overrides: &Overrides) -> Vec<BackgroundI
         && let Some(p) = cache_path()
         && let Ok(data) = serde_json::to_vec(&Cache { version: CACHE_VERSION, fingerprint: print.to_string(), items: items.clone() })
     {
-        crate::sys::write_atomic(&p, &data);
+        let _ = crate::sys::write_atomic(&p, &data);
     }
     items
 }

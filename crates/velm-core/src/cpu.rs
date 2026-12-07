@@ -3,7 +3,7 @@
 //! The load comes from the kernel's tick counters (`host_processor_info`), which count whole
 //! 10 ms ticks (`kern.clockrate` stathz = 100): over a second, about 100 a core, so a core's
 //! share is good to about 1% and the whole Mac's to a few hundredths. While the CPU page is
-//! open the sampler adds the chip's own count of each core's time from IOReport (see
+//! open the sampler adds the chip's own count of each core's time from `IOReport` (see
 //! `ioreport`), which is the figure that page shows for a core. The finer flavor,
 //! `PROCESSOR_CPU_COUNTERS_INFO` (each core's time in mach units, cycles, instructions), answers
 //! `KERN_NO_ACCESS` without root.
@@ -71,6 +71,7 @@ impl CpuTopology {
 /// the top tier), each with its name and count: slower tiers come first in the kernel's CPU
 /// order. Tiers that don't add up to `count` CPUs say nothing sure, and every CPU is taken as a
 /// performance core.
+#[must_use]
 pub fn kinds_from_levels(levels: &[(String, usize)], count: usize) -> Vec<CoreKind> {
     if levels.iter().map(|l| l.1).sum::<usize>() != count {
         return vec![CoreKind::Performance; count];
@@ -79,6 +80,7 @@ pub fn kinds_from_levels(levels: &[(String, usize)], count: usize) -> Vec<CoreKi
 }
 
 /// Without the device tree's cluster numbers, one cluster per kind of core, numbered in order.
+#[must_use]
 pub fn clusters_by_kind(kinds: &[CoreKind]) -> Vec<u32> {
     let mut seen: Vec<CoreKind> = Vec::new();
     kinds
@@ -104,6 +106,7 @@ impl Default for CpuSampler {
 }
 
 impl CpuSampler {
+    #[must_use]
     pub fn new() -> CpuSampler {
         CpuSampler { topology: CpuTopology::detect(), previous: Vec::new() }
     }
@@ -145,11 +148,12 @@ impl CpuSampler {
 pub type Ticks = [u32; sys::CPU_STATE_MAX];
 
 /// Every logical CPU's tick counters now, in the kernel's CPU order.
+#[must_use]
 pub fn read_ticks() -> Option<Vec<Ticks>> {
     let mut cpu_count: u32 = 0;
     let mut info: *mut i32 = std::ptr::null_mut();
     let mut info_count: u32 = 0;
-    let ok = unsafe { sys::host_processor_info(sys::mach_host_self(), sys::PROCESSOR_CPU_LOAD_INFO, &mut cpu_count, &mut info, &mut info_count) };
+    let ok = unsafe { sys::host_processor_info(sys::mach_host_self(), sys::PROCESSOR_CPU_LOAD_INFO, &raw mut cpu_count, &raw mut info, &raw mut info_count) };
     if ok != sys::KERN_SUCCESS || info.is_null() {
         return None;
     }
@@ -186,6 +190,7 @@ pub struct TickShares {
 /// counts. A counter that wrapped between them counts on past the wrap. A core counted no ticks
 /// for has no share; the whole Mac's shares are of all the ticks, so a core counted more often
 /// weighs more, and with none at all the Mac is idle.
+#[must_use]
 pub fn tick_shares(previous: &[Ticks], current: &[Ticks]) -> Option<TickShares> {
     if previous.len() != current.len() || current.is_empty() {
         return None;
@@ -195,7 +200,7 @@ pub fn tick_shares(previous: &[Ticks], current: &[Ticks]) -> Option<TickShares> 
         .iter()
         .zip(current)
         .map(|(before, after)| {
-            let d = |s: usize| after[s].wrapping_sub(before[s]) as f64; // wraps: the kernel's 32-bit tick counts roll over
+            let d = |s: usize| f64::from(after[s].wrapping_sub(before[s])); // wraps: the kernel's 32-bit tick counts roll over
             let user = d(sys::CPU_STATE_USER) + d(sys::CPU_STATE_NICE);
             let system = d(sys::CPU_STATE_SYSTEM);
             let idle = d(sys::CPU_STATE_IDLE);

@@ -1,7 +1,7 @@
 //! Formatting, history, filters, parsers, grouping, insights and a live sample.
 
 use velm_core::format as fmt;
-use velm_core::history::{self, HistoryStore, MetricKey, MinuteRecord, RingBuffer};
+use velm_core::history::{self, HistoryStore, Keep, MetricKey, MinuteRecord, RingBuffer};
 use velm_core::insights::{Insight, InsightEngine, Severity};
 use velm_core::models::*;
 use velm_core::network::parse_nettop_line;
@@ -154,8 +154,6 @@ fn ring_buffer_keeps_newest_in_order() {
     }
     assert_eq!(buffer.elements(), vec![3, 4, 5]);
     assert_eq!(buffer.last(), Some(&5));
-    assert_eq!(buffer.suffix(2), vec![4, 5]);
-    assert_eq!(buffer.suffix(10), vec![3, 4, 5]);
 }
 
 #[test]
@@ -241,7 +239,7 @@ fn a_reading_that_was_missing_stays_missing() {
     assert!((record.value(MetricKey::Power) - 12.0).abs() < 0.001);
     assert!(record.value(MetricKey::Gpu).is_nan());
     // A missing minute leaves a gap in the series instead of a zero.
-    assert!(history::series(&store.snapshot(), MetricKey::Gpu, start - 60.0, 400, false).is_empty());
+    assert!(history::series(&store.snapshot(), MetricKey::Gpu, start - 60.0, 400, Keep::Highest).is_empty());
 }
 
 // MARK: - Filters

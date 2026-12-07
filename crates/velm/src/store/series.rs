@@ -132,7 +132,7 @@ impl Store {
             return c.1.clone();
         }
         let since = self.snapshot.date - range.seconds();
-        let points = history::series(&self.minute_records(), key, since, max_points, key == MetricKey::Battery);
+        let points = history::series(&self.minute_records(), key, since, max_points, if key == MetricKey::Battery { history::Keep::Lowest } else { history::Keep::Highest });
         self.history_cache.borrow_mut().insert(name, (stamp, points.clone()));
         points
     }

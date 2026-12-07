@@ -223,7 +223,7 @@ impl Store {
         if !bundled() {
             return None;
         }
-        HistoryStore::default_path().and_then(|p| p.parent().map(|d| d.join("alerts.json")))
+        HistoryStore::default_path().parent().map(|d| d.join("alerts.json"))
     }
 
     pub(super) fn load_events(&mut self) {
@@ -261,7 +261,7 @@ impl Store {
         self.events_dirty = false;
         let Some(path) = Self::events_path() else { return };
         if let Ok(data) = serde_json::to_vec(&self.events) {
-            sys::write_atomic(&path, &data);
+            let _ = sys::write_atomic(&path, &data);
         }
     }
 }

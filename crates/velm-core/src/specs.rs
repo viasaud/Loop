@@ -20,6 +20,7 @@ pub struct CoreKindSpec {
 
 impl CoreKindSpec {
     /// How many clusters these cores make, when the cluster size is known.
+    #[must_use]
     pub fn clusters(&self) -> Option<i64> {
         self.cores_per_l2.filter(|&n| n > 0).map(|n| (self.count + n - 1) / n)
     }
@@ -27,11 +28,11 @@ impl CoreKindSpec {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct MacSpecs {
-    /// "MacBook Pro (14-inch, M5 Pro)", from the device tree.
+    /// "`MacBook` Pro (14-inch, M5 Pro)", from the device tree.
     pub model_name: Option<String>,
     /// "Mac17,9" (hw.model).
     pub identifier: Option<String>,
-    /// "Apple M5 Pro" (machdep.cpu.brand_string).
+    /// "Apple M5 Pro" (`machdep.cpu.brand_string`).
     pub chip: Option<String>,
     /// "27.2.1" and "26B131".
     pub os_version: Option<String>,
@@ -72,7 +73,7 @@ fn device_string(path: &str, key: &str) -> Option<String> {
     value.filter(|s| !s.is_empty())
 }
 
-/// What the Overview calls the Mac by, as About This Mac does: its name, "MacBook Pro", and
+/// What the Overview calls the Mac by, as About This Mac does: its name, "`MacBook` Pro", and
 /// under it what tells it apart, "14-inch · M5 Pro · 24 GB · macOS 27.2.1".
 #[derive(Clone, Debug, PartialEq)]
 pub struct MacTitle {
@@ -81,6 +82,7 @@ pub struct MacTitle {
 }
 
 /// Three cheap lookups, without the rest of `read`.
+#[must_use]
 pub fn mac_title() -> Option<MacTitle> {
     let product = device_string("IODeviceTree:/product", "product-name").or_else(|| sysctl::string("hw.model").filter(|s| !s.is_empty()))?;
     let memory = sysctl::int("hw.memsize").filter(|m| *m > 0).map(|m| crate::format::capacity(m as u64));
@@ -88,7 +90,7 @@ pub fn mac_title() -> Option<MacTitle> {
     Some(title_from(&product, memory, os))
 }
 
-/// Splits Apple's "MacBook Pro (14-inch, M5 Pro)" into the name and the parts in brackets, and
+/// Splits Apple's "`MacBook` Pro (14-inch, M5 Pro)" into the name and the parts in brackets, and
 /// adds the memory and macOS to those parts.
 pub fn title_from(product: &str, memory: Option<String>, os: Option<String>) -> MacTitle {
     let (name, inner) = match product.strip_suffix(')').and_then(|p| p.split_once(" (")) {
@@ -100,6 +102,7 @@ pub fn title_from(product: &str, memory: Option<String>, os: Option<String>) -> 
     MacTitle { name: name.to_string(), details }
 }
 
+#[must_use]
 pub fn read() -> MacSpecs {
     let mut specs = MacSpecs {
         model_name: device_string("IODeviceTree:/product", "product-name"),
@@ -161,6 +164,7 @@ fn core_kinds() -> Vec<CoreKindSpec> {
 }
 
 /// The GPU's memory limit in megabytes; None where this macOS doesn't say.
+#[must_use]
 pub fn gpu_wire_limit_mb() -> Option<u64> {
     sysctl::int("iogpu.wired_limit_mb").and_then(|v| u64::try_from(v).ok())
 }
@@ -177,6 +181,7 @@ fn battery() -> Option<BatterySpecs> {
 
 /// The capacities from the smart battery's properties. Current macOS keeps them in a
 /// `BatteryData` dictionary; older releases put them at the top level.
+#[must_use]
 pub fn battery_specs(props: &Dict) -> Option<BatterySpecs> {
     let empty = Dict::new();
     let data = props.dict("BatteryData").unwrap_or(&empty);

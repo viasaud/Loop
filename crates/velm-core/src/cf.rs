@@ -1,6 +1,6 @@
 //! A small, owned view of Core Foundation property lists, and the FFI needed to read them.
 //!
-//! IOKit, the power-source API and a few system calls hand back CF objects. Everything Velm
+//! `IOKit`, the power-source API and a few system calls hand back CF objects. Everything Velm
 //! reads from them is turned into [`Value`] straight away, so no CF object outlives the call.
 
 #![allow(non_upper_case_globals, non_snake_case)]
@@ -76,9 +76,11 @@ pub struct Owned(pub CFTypeRef);
 
 impl Owned {
     /// Takes ownership of a +1 reference, or `None` for NULL.
+    #[must_use]
     pub fn new(ptr: CFTypeRef) -> Option<Owned> {
         if ptr.is_null() { None } else { Some(Owned(ptr)) }
     }
+    #[must_use]
     pub fn value(&self) -> Value {
         unsafe { Value::from_cf(self.0) }
     }
@@ -91,6 +93,7 @@ impl Drop for Owned {
 }
 
 /// A new CF string, owned.
+#[must_use]
 pub fn string(text: &str) -> Owned {
     unsafe {
         Owned(CFStringCreateWithBytes(
@@ -104,23 +107,26 @@ pub fn string(text: &str) -> Owned {
 }
 
 /// A file URL for a path, owned.
+#[must_use]
 pub fn file_url(path: &str, is_dir: bool) -> Option<Owned> {
     Owned::new(unsafe {
-        CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path.as_ptr(), path.len() as CFIndex, is_dir as u8)
+        CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path.as_ptr(), path.len() as CFIndex, u8::from(is_dir))
     })
 }
 
 /// A new CF number holding a 64-bit integer, owned.
+#[must_use]
 pub fn number(value: i64) -> Owned {
     unsafe {
-        Owned(CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value as *const i64 as *const c_void))
+        Owned(CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, (&raw const value).cast::<c_void>()))
     }
 }
 
 /// Reads a CF string into Rust.
 ///
 /// # Safety
-/// `s` must be a valid CFString.
+/// `s` must be a valid `CFString`.
+#[must_use]
 pub unsafe fn read_string(s: CFStringRef) -> String {
     unsafe {
         let len = CFStringGetLength(s);
@@ -158,6 +164,7 @@ impl Value {
     ///
     /// # Safety
     /// `cf` must be NULL or a valid CF object.
+    #[must_use]
     pub unsafe fn from_cf(cf: CFTypeRef) -> Value {
         unsafe {
             if cf.is_null() {
@@ -171,11 +178,11 @@ impl Value {
             } else if t == CFNumberGetTypeID() {
                 if CFNumberIsFloatType(cf) != 0 {
                     let mut v = 0f64;
-                    CFNumberGetValue(cf, kCFNumberFloat64Type, &mut v as *mut f64 as *mut c_void);
+                    CFNumberGetValue(cf, kCFNumberFloat64Type, (&raw mut v).cast::<c_void>());
                     Value::Float(v)
                 } else {
                     let mut v = 0i64;
-                    CFNumberGetValue(cf, kCFNumberSInt64Type, &mut v as *mut i64 as *mut c_void);
+                    CFNumberGetValue(cf, kCFNumberSInt64Type, (&raw mut v).cast::<c_void>());
                     Value::Int(v)
                 }
             } else if t == CFDictionaryGetTypeID() {
@@ -190,46 +197,52 @@ impl Value {
             } else if t == CFDateGetTypeID() {
                 Value::Date(CFDateGetAbsoluteTime(cf) + CF_EPOCH_OFFSET)
             } else if t == _CFKeyedArchiverUIDGetTypeID() {
-                Value::Uid(_CFKeyedArchiverUIDGetValue(cf) as u64)
+                Value::Uid(u64::from(_CFKeyedArchiverUIDGetValue(cf)))
             } else {
                 Value::Other
             }
         }
     }
 
+    #[must_use]
     pub fn get(&self, key: &str) -> Option<&Value> {
         match self {
             Value::Dict(d) => d.get(key),
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_dict(&self) -> Option<&Dict> {
         match self {
             Value::Dict(d) => Some(d),
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_array(&self) -> Option<&[Value]> {
         match self {
             Value::Array(a) => Some(a),
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_i64(&self) -> Option<i64> {
         match *self {
             Value::Int(i) => Some(i),
             Value::Float(f) if f.is_finite() => Some(f as i64),
-            Value::Bool(b) => Some(b as i64),
+            Value::Bool(b) => Some(i64::from(b)),
             _ => None,
         }
     }
     /// The number as unsigned, reading the 64 bits as they are (as `NSNumber.uint64Value` does).
+    #[must_use]
     pub fn as_u64(&self) -> Option<u64> {
         match *self {
             Value::Int(i) => Some(i as u64),
@@ -237,14 +250,16 @@ impl Value {
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
         match *self {
             Value::Int(i) => Some(i as f64),
             Value::Float(f) => Some(f),
-            Value::Bool(b) => Some(b as i64 as f64),
+            Value::Bool(b) => Some(i64::from(b) as f64),
             _ => None,
         }
     }
+    #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
         match *self {
             Value::Bool(b) => Some(b),
@@ -301,6 +316,7 @@ impl DictExt for Dict {
 }
 
 /// A C string for an FFI call. Interior NULs end the string.
+#[must_use]
 pub fn cstr(text: &str) -> CString {
     CString::new(text.split('\0').next().unwrap_or("")).unwrap_or_default()
 }
@@ -309,7 +325,8 @@ pub fn cstr(text: &str) -> CString {
 /// assertions, are keyed by number).
 ///
 /// # Safety
-/// `cf` must be a valid CFDictionary.
+/// `cf` must be a valid `CFDictionary`.
+#[must_use]
 pub unsafe fn dict_pairs(cf: CFTypeRef) -> Vec<(Value, Value)> {
     unsafe {
         if cf.is_null() || CFGetTypeID(cf) != CFDictionaryGetTypeID() {
@@ -340,6 +357,7 @@ unsafe extern "C" {
 }
 
 /// A property list (XML or binary) from bytes.
+#[must_use]
 pub fn plist_from_bytes(bytes: &[u8]) -> Option<Value> {
     unsafe {
         let data = Owned::new(CFDataCreate(kCFAllocatorDefault, bytes.as_ptr(), bytes.len() as CFIndex))?;
@@ -355,6 +373,7 @@ pub fn plist_from_bytes(bytes: &[u8]) -> Option<Value> {
 }
 
 /// A property list file, read as a dictionary (what `NSDictionary(contentsOfFile:)` reads).
+#[must_use]
 pub fn read_plist_dict(path: &str) -> Option<Dict> {
     match plist_from_bytes(&std::fs::read(path).ok()?)? {
         Value::Dict(d) => Some(d),

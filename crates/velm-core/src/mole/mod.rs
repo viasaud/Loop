@@ -52,37 +52,45 @@ impl Task {
             Task::Slim => ("slim", "Slim apps", "Remove Intel code that universal apps don't need on Apple silicon", "scissors"),
         }
     }
+    #[must_use]
     pub fn raw(self) -> &'static str {
         self.info().0
     }
+    #[must_use]
     pub fn title(self) -> &'static str {
         self.info().1
     }
+    #[must_use]
     pub fn detail(self) -> &'static str {
         self.info().2
     }
+    #[must_use]
     pub fn symbol(self) -> &'static str {
         self.info().3
     }
 }
 
 /// Where Mole's installer and Homebrew put it.
+#[must_use]
 pub fn candidates() -> Vec<String> {
     let home = sys::home_dir();
     let dirs = ["/opt/homebrew/bin".to_string(), "/usr/local/bin".into(), format!("{home}/.local/bin"), format!("{home}/bin")];
     dirs.iter().map(|d| format!("{d}/mole")).chain(dirs.iter().map(|d| format!("{d}/mo"))).collect()
 }
 
+#[must_use]
 pub fn is_executable(path: &str) -> bool {
     let c = crate::cf::cstr(path);
     std::path::Path::new(path).is_file() && unsafe { libc::access(c.as_ptr(), libc::X_OK) } == 0
 }
 
+#[must_use]
 pub fn locate() -> Option<String> {
     candidates().into_iter().find(|p| is_executable(p))
 }
 
 /// The installed copy, or None when there is none.
+#[must_use]
 pub fn detect() -> Option<Install> {
     let path = locate()?;
     let output = run(&path, &["--version"], Duration::from_secs(10)).map(|r| r.1).unwrap_or_default();
@@ -93,6 +101,7 @@ pub fn detect() -> Option<Install> {
 /// `~/.cache/mole/update_message` ("Update 1.76.0 available, run mo update"). Velm reads the
 /// notice and never asks the network itself. None when there is no notice, when it predates the
 /// installed copy, or when it offers this version or an older one.
+#[must_use]
 pub fn update_available(install: &Install) -> Option<String> {
     let cache = format!("{}/.cache/mole/update_message", sys::home_dir());
     let modified = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -125,7 +134,7 @@ pub fn check_for_update(install: &Install) {
     let script = r#"source "$1" && declare -F check_for_updates >/dev/null && check_for_updates"#; // network: Mole's own daily update lookup
     let path = "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
     let args = ["MOLE_TEST_MODE=1", "MOLE_SKIP_MAIN=1", "NO_COLOR=1", "TERM=dumb", path, "/bin/bash", "-c", script, "velm", &entry];
-    sys::run_tool("/usr/bin/env", &args, Duration::from_secs(10));
+    let _ = sys::run_tool("/usr/bin/env", &args, Duration::from_secs(10));
     // Mole stamps a lookup it starts with an hour's wait, and a day's once it has answered.
     let started = read();
     if started == before {
@@ -138,6 +147,7 @@ pub fn check_for_update(install: &Install) {
 }
 
 /// The version an update notice offers, when it is newer than `installed`.
+#[must_use]
 pub fn offered_update(notice: &str, installed: Option<&str>) -> Option<String> {
     let words: Vec<&str> = notice.split_whitespace().collect();
     let at = words.iter().position(|w| *w == "Update")?;
@@ -193,6 +203,7 @@ fn collect(name: &str, mut stream: impl Read + Send + 'static, into: Arc<Mutex<V
 /// colour removed.
 // Its own child process rather than `sys::run_tool`: the exit status matters, and both streams.
 #[allow(clippy::disallowed_methods)]
+#[must_use]
 pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
     let mut command = Command::new(path);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -274,6 +285,7 @@ pub fn plain(text: &str) -> String {
 
 /// What `--dry-run` says a job would do; Installer's opens its picker, which is read for the
 /// files it lists. Nothing is changed.
+#[must_use]
 pub fn preview(task: Task, path: &str) -> Option<String> {
     run(path, &[task.raw(), "--dry-run"], Duration::from_secs(120)).map(|r| r.1)
 }
@@ -404,10 +416,10 @@ pub fn parse_report(text: &str) -> Report {
         r.bytes = r.findings.iter().map(|f| f.bytes).sum();
     }
     if r.summary.is_empty() {
-        r.summary = if !r.findings.is_empty() {
-            format!("{} item{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" })
-        } else {
+        r.summary = if r.findings.is_empty() {
             "Nothing to clean".into()
+        } else {
+            format!("{} item{}", r.findings.len(), if r.findings.len() == 1 { "" } else { "s" })
         };
     }
     r
@@ -427,6 +439,7 @@ pub struct Session {
 }
 
 impl Session {
+    #[must_use]
     pub fn date(&self) -> Option<Date> {
         let t = &self.started_at;
         if t.len() < 19 {
@@ -437,9 +450,11 @@ impl Session {
     }
     /// Previews ("clean-dry-run") and pickers closed without choosing anything are logged too;
     /// neither changed the Mac.
+    #[must_use]
     pub fn is_real_run(&self) -> bool {
         !self.command.ends_with("dry-run") && (self.items > 0 || self.bytes() > 0 || self.failed_tasks.unwrap_or(0) > 0)
     }
+    #[must_use]
     pub fn bytes(&self) -> u64 {
         bytes(&self.size).unwrap_or(0)
     }
@@ -451,6 +466,7 @@ struct HistoryFile {
 }
 
 /// Mole's log of what it has cleaned, newest first.
+#[must_use]
 pub fn history(path: &str, limit: usize) -> Option<Vec<Session>> {
     let (_, out) = run(path, &["history", "--json", "--limit", &limit.to_string()], Duration::from_secs(30))?;
     parse_history(&out)
@@ -463,6 +479,7 @@ pub fn parse_history(text: &str) -> Option<Vec<Session>> {
 }
 
 /// "16.77GB" → 16770000000. Mole counts in thousands, as Finder does.
+#[must_use]
 pub fn bytes(text: &str) -> Option<u64> {
     let units = [("TB", 1e12), ("GB", 1e9), ("MB", 1e6), ("KB", 1e3), ("B", 1.0)];
     let trimmed = text.trim().to_uppercase();

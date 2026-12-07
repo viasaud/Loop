@@ -43,7 +43,7 @@ impl Store {
     fn matching(&self, pattern: &str) -> Vec<(String, Value)> {
         let p = cf::string(pattern);
         unsafe {
-            let Some(patterns) = cf::Owned::new(CFArrayCreate(std::ptr::null(), &p.0, 1, &kCFTypeArrayCallBacks)) else { return Vec::new() };
+            let Some(patterns) = cf::Owned::new(CFArrayCreate(std::ptr::null(), &raw const p.0, 1, &raw const kCFTypeArrayCallBacks)) else { return Vec::new() };
             let Some(found) = cf::Owned::new(SCDynamicStoreCopyMultiple(self.0 .0, std::ptr::null(), patterns.0)) else { return Vec::new() };
             cf::dict_pairs(found.0).into_iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v))).collect()
         }
@@ -88,12 +88,13 @@ impl Info {
     }
 }
 
-/// An address without its interface suffix (fe80::1%en0): it means nothing to a reader.
+/// An address without its interface suffix (`fe80::1%en0)`: it means nothing to a reader.
 fn unscoped(address: &str) -> &str {
     address.split('%').next().unwrap_or(address)
 }
 
 /// The proxies switched on, from `State:/Network/Global/Proxies`.
+#[must_use]
 pub fn proxies(p: &Dict) -> Vec<String> {
     let on = |key: &str| p.i64(key).unwrap_or(0) != 0;
     let mut out = Vec::new();

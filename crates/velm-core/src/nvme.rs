@@ -1,6 +1,6 @@
-//! The SSD's own health log (NVMe SMART / Health Information, log page 2): how worn it is,
+//! The SSD's own health log (`NVMe` SMART / Health Information, log page 2): how worn it is,
 //! how much has been written to it over its life, how long it has been on. macOS hands it to
-//! any user through the NVMeSMARTLib plug-in the drive's IOKit entry names, the way
+//! any user through the `NVMeSMARTLib` plug-in the drive's `IOKit` entry names, the way
 //! `smartctl` reads it; no root is needed. Read once each time the Specs page opens, and every
 //! half a minute while the Disk page is open.
 
@@ -34,13 +34,14 @@ pub struct DriveHealth {
 impl DriveHealth {
     /// Parses the 512-byte log page. Data units are thousands of 512-byte blocks; the
     /// temperature is in kelvins, 0 when the drive reports none.
+    #[must_use]
     pub fn parse(log: &[u8]) -> Option<DriveHealth> {
         if log.len() < 200 {
             return None;
         }
         let wide = |at: usize| u128::from_le_bytes(crate::sys::rd(log, at));
         let word = |at: usize| u32::from_le_bytes(crate::sys::rd(log, at));
-        let kelvin = |at: usize| Some(u16::from_le_bytes(crate::sys::rd(log, at))).filter(|k| *k > 0).map(|k| k as f64 - 273.15);
+        let kelvin = |at: usize| Some(u16::from_le_bytes(crate::sys::rd(log, at))).filter(|k| *k > 0).map(|k| f64::from(k) - 273.15);
         Some(DriveHealth {
             temperature: kelvin(1),
             warning_minutes: word(192),
@@ -59,6 +60,7 @@ impl DriveHealth {
     }
 
     /// What is wrong, in words, from the critical warning bits; empty when nothing is.
+    #[must_use]
     pub fn warnings(&self) -> Vec<&'static str> {
         [(0, "running out of spare space"), (1, "too hot"), (2, "reliability degraded"), (3, "read-only"), (4, "cache backup failed")]
             .into_iter()
@@ -72,7 +74,7 @@ impl DriveHealth {
 #[derive(Clone, Copy)]
 struct UuidBytes([u8; 16]);
 
-/// IOCFPlugInInterface, IOKit's plug-in vtable.
+/// `IOCFPlugInInterface`, `IOKit`'s plug-in vtable.
 #[repr(C)]
 struct PlugIn {
     _reserved: *mut c_void,
@@ -81,7 +83,7 @@ struct PlugIn {
     release: unsafe extern "C" fn(*mut c_void) -> u32,
 }
 
-/// IONVMeSMARTInterface, as NVMeSMARTLib lays it out.
+/// `IONVMeSMARTInterface`, as `NVMeSMARTLib` lays it out.
 #[repr(C)]
 struct SmartInterface {
     _reserved: *mut c_void,
@@ -118,7 +120,8 @@ const SMART_CLIENT: [u8; 16] = [0xAA, 0x0F, 0xA6, 0xF9, 0xC2, 0xD6, 0x45, 0x7F, 
 const PLUGIN_INTERFACE: [u8; 16] = [0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4, 0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F];
 const SMART_INTERFACE: [u8; 16] = [0xCC, 0xD1, 0xDB, 0x19, 0xFD, 0x9A, 0x4D, 0xAF, 0xBF, 0x95, 0x12, 0x45, 0x4B, 0x23, 0x0A, 0xB6];
 
-/// The health log of the first internal NVMe drive that offers one.
+/// The health log of the first internal `NVMe` drive that offers one.
+#[must_use]
 pub fn read_health() -> Option<DriveHealth> {
     let mut found = None;
     ioreg::for_each("IOBlockStorageDevice", |entry| {
@@ -131,6 +134,7 @@ pub fn read_health() -> Option<DriveHealth> {
 }
 
 /// The health log of one drive, by its device's registry entry ID; None when it keeps none.
+#[must_use]
 pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
     let entry = ioreg::first_match(unsafe { IORegistryEntryIDMatching(registry_id) })?;
     let capable = matches!(ioreg::property(entry, "NVMe SMART Capable"), Some(Value::Bool(true)));
@@ -147,7 +151,7 @@ pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 unsafe fn read_log(service: u32) -> Option<Vec<u8>> {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -163,11 +167,11 @@ unsafe fn read_log_once(service: u32) -> Option<Vec<u8>> {
     unsafe {
         let mut plugin: *mut *mut PlugIn = std::ptr::null_mut();
         let mut score = 0i32;
-        if IOCreatePlugInInterfaceForService(service, uuid(SMART_CLIENT), uuid(PLUGIN_INTERFACE), &mut plugin, &mut score) != 0 || plugin.is_null() || (*plugin).is_null() {
+        if IOCreatePlugInInterfaceForService(service, uuid(SMART_CLIENT), uuid(PLUGIN_INTERFACE), &raw mut plugin, &raw mut score) != 0 || plugin.is_null() || (*plugin).is_null() {
             return None;
         }
         let mut smart: *mut *mut SmartInterface = std::ptr::null_mut();
-        let ok = ((**plugin).query_interface)(plugin.cast(), UuidBytes(SMART_INTERFACE), (&mut smart as *mut *mut *mut SmartInterface).cast()) == 0;
+        let ok = ((**plugin).query_interface)(plugin.cast(), UuidBytes(SMART_INTERFACE), (&raw mut smart).cast()) == 0;
         let mut log = vec![0u8; 512];
         let read = ok && !smart.is_null() && !(*smart).is_null() && ((**smart).smart_read_data)(smart.cast(), log.as_mut_ptr()) == 0;
         if ok && !smart.is_null() && !(*smart).is_null() {
