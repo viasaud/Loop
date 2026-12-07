@@ -718,7 +718,7 @@ mod zone_tests {
     use super::*;
 
     fn zones() -> Vec<(f64, Color)> {
-        vec![(f64::NEG_INFINITY, Color::rgba(0.0, 1.0, 0.0, 1.0)), (0.6, Color::rgba(1.0, 1.0, 0.0, 1.0)), (0.75, Color::rgba(1.0, 0.5, 0.0, 1.0)), (0.9, Color::rgba(1.0, 0.0, 0.0, 1.0))]
+        vec![(f64::NEG_INFINITY, palette::GRAY_2), (0.6, palette::GRAY_3), (0.75, palette::GRAY_4), (0.9, palette::GRAY_5)]
     }
 
     #[test]
