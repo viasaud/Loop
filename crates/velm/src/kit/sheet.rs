@@ -27,7 +27,7 @@ pub struct SheetCell {
     pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
     /// A tick in the colour of the part the cell stands for, before its label, as a row's
-    /// `Mark::Swatch`: the key to a strip of parts drawn with the sheet.
+    /// `Lead::Swatch`: the key to a strip of parts drawn with the sheet.
     pub swatch: Option<Color>,
     /// What a click on the cell does: the whole cell is then a button, tinted under the pointer.
     pub click: Option<Action>,

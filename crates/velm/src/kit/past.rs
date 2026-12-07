@@ -3,7 +3,7 @@
 //! pointer.
 
 use crate::ui::num::{fl, whole};
-use super::{aside, Card, card, note, Row, Mark, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
+use super::{aside, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
 use crate::ui::chart::{time_label, AXIS};
@@ -132,7 +132,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
             .iter()
             .map(|a| {
                 let mut row = Row::new(format!("{key}.app.{}", a.id), &a.name, a.value.clone());
-                row.mark = Mark::App(a.bundle.as_deref());
+                row.mark = Lead::App(a.bundle.as_deref());
                 row.click = st.app(&a.id).is_some().then(|| a.id.clone()).map(|i| crate::ui::ctx::action(move |app: &mut App| app.store.reveal_app(&i)));
                 row
             })

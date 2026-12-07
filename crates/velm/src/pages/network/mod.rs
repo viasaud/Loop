@@ -27,7 +27,7 @@
 
 pub mod fake;
 
-use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, split_unit, sum_series, tick_count, words, Card, Fact, Mark, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, split_unit, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::time_label;
@@ -232,7 +232,7 @@ fn apps_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             .iter()
             .map(|a| {
                 let mut row = Row::new(format!("network.app.{}", a.id), &a.name, figure(a, AppMetric::Network, &st.snapshot).text);
-                row.mark = Mark::App(a.bundle_path.as_deref());
+                row.mark = Lead::App(a.bundle_path.as_deref());
                 row.tip = Some(format!("{} in, {} out", words::capitalized(&other_unit(a.net_in_rate)), other_unit(a.net_out_rate)));
                 let id = a.id.clone();
                 row.click = Some(action(move |app: &mut App| app.store.reveal_app(&id)));

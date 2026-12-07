@@ -2,7 +2,7 @@
 //! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
 //! of.
 
-use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, app_icon, TICK_H, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
+use super::{METER_GAP, METER_W, VALUE_W, Lead, hairline, tint_rect, CARD_ROW, TINT_RADIUS, fits, fitted, Fact, Column, figures_x, COLUMNS, COLUMN_GAP, COLUMN_W, CARD_TINT_OUT, TINT_INSET, cells_width, draw_cells, GUTTER, bold, CARD_PAD, rich, Ticks, SPREAD_H, TRACK};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
 use crate::ui::widgets::{row_button, write_width, write, sort_head_right, Tone, badge_width, badge, popover_surface, button_width, button, link_at, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
@@ -13,33 +13,10 @@ use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, metrics, role, size, text, Color, Typo};
 
-/// What leads a row.
-pub enum Mark<'a> {
-    None,
-    /// An app's icon, from its bundle.
-    App(Option<&'a str>),
-    /// An app's icon after a small square in a colour.
-    Share(Option<&'a str>, Color),
-    /// A tick in a colour alone, for a part of a whole drawn in that colour.
-    Swatch(Color),
-}
-
-impl Mark<'_> {
-    /// How far in from the row's edge its name starts.
-    fn inset(&self) -> f64 {
-        match self {
-            Mark::None => 0.0,
-            Mark::App(_) => Lead::BOX + 10.0,
-            Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
-            Mark::Swatch(_) => 12.0,
-        }
-    }
-}
-
 /// A row of a card: a name, perhaps something quieter after it, and a value at the right.
 pub struct Row<'a> {
     pub key: String,
-    pub mark: Mark<'a>,
+    pub mark: Lead<'a>,
     pub name: &'a str,
     /// The name's style: white as a list's item, quieter as the name of a fact beside its value.
     pub name_style: text::Style,
@@ -59,7 +36,7 @@ pub struct Row<'a> {
 
 impl<'a> Row<'a> {
     pub fn new(key: impl Into<String>, name: &'a str, value: impl Into<String>) -> Row<'a> {
-        Row { key: key.into(), mark: Mark::None, name, name_style: text::BODY, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
+        Row { key: key.into(), mark: Lead::Bare, name, name_style: text::BODY, aside: None, value: value.into(), fallback: None, value_style: text::MUTED, tip: None, cut_tip: None, click: None, rule: true }
     }
     pub fn tip(mut self, tip: impl Into<String>) -> Row<'a> {
         self.tip = Some(tip.into());
@@ -84,7 +61,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     }
     // Chosen before drawing: the value in the first of its forms that fits, else the shortest.
     let name_w = write_width(ui, r.name_style, r.name);
-    let lead = r.mark.inset();
+    let lead = r.mark.name_inset();
     let room = w - lead - name_w - 16.0;
     let fallback = r.fallback.as_ref().filter(|_| !fits(ui, r.value_style, &r.value, room));
     let value = fallback.unwrap_or(&r.value);
@@ -93,15 +70,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     let mut cut = fallback.is_some();
 
     let mid = y + CARD_ROW / 2.0;
-    match r.mark {
-        Mark::None => {}
-        Mark::App(bundle) => app_icon(ui, bundle, x, mid, Lead::BOX),
-        Mark::Share(bundle, color) => {
-            ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
-            app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
-        }
-        Mark::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
-    }
+    r.mark.draw(ui, x, mid);
     let nx = x + lead;
     let name_room = (w - lead - vw - 12.0).max(0.0);
     let nstyle = fitted(ui, r.name_style, r.name, name_room);

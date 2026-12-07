@@ -5,7 +5,7 @@
 
 use super::{ladder_steps, points_text, ChargePart, Holder, CELL_MIN};
 use crate::app::App;
-use crate::kit::{aside, card, even_columns, foot_ends, note, past, rich, row, sheet, split_reading, stack, tick_strip, Card, Fact, Figure, Mark, Row, SheetCell, CARD_ROW, TICK_H, TRACK};
+use crate::kit::{aside, card, even_columns, foot_ends, note, past, rich, row, sheet, split_reading, stack, tick_strip, Card, Fact, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::theme::{palette, text, Color};
 use velm_core::format as fmt;
@@ -34,7 +34,7 @@ pub fn since_unplugged(ui: &mut Ui, v: &Unplugged, x: f64, y: f64, w: f64) -> f6
         let mut cy = rows_y;
         for (i, p) in v.parts.iter().enumerate() {
             let mut r = Row::new(format!("power.part.{i}"), p.name, points_text(p.points)).tip(p.tip);
-            r.mark = Mark::Swatch(p.color);
+            r.mark = Lead::Swatch(p.color);
             r.aside = Some(p.sub.clone());
             r.cut_tip = Some(format!("{}. {}", p.tip, p.sub));
             r.rule = i > 0;
@@ -145,7 +145,7 @@ pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64)
             let held = h.since.map_or_else(|| "\u{2014}".into(), |s| fmt::duration(now - s));
             let reason = h.reasons.first().cloned();
             let mut r = Row::new(format!("power.blocker.{}", b.id()), &b.name, held);
-            r.mark = Mark::App(b.bundle_path.as_deref());
+            r.mark = Lead::App(b.bundle_path.as_deref());
             r.rule = i > 0;
             r.tip = Some(h.tip(now, None));
             r.cut_tip = Some(h.tip(now, reason.as_deref()));

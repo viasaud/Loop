@@ -24,6 +24,10 @@ pub enum Lead<'a> {
     Bare,
     /// A dot in a colour: the state of something running (live, idle, open to others).
     Dot(Color),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+    /// A tick in a colour alone, for a part of a whole drawn in that colour.
+    Swatch(Color),
 }
 
 impl Lead<'_> {
@@ -43,6 +47,8 @@ impl Lead<'_> {
         match self {
             Lead::Bare => 0.0,
             Lead::Dot(_) => Self::DOT + 12.0,
+            Lead::Share(..) => 12.0 + Self::BOX + 10.0,
+            Lead::Swatch(_) => 12.0,
             Lead::Keyed(..) => Self::KEY + Self::BOX + 10.0,
             Lead::App(_) | Lead::Symbol(_) => Self::BOX + 10.0,
         }
@@ -62,6 +68,11 @@ impl Lead<'_> {
             }
             Lead::Bare => {}
             Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
+            Lead::Share(bundle, color) => {
+                ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+                app_icon(ui, bundle, x + 12.0, mid, Self::BOX);
+            }
+            Lead::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
         }
     }
 }
