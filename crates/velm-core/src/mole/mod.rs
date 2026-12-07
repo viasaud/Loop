@@ -545,6 +545,7 @@ mod end_tests {
     }
 
     #[test]
+    #[allow(clippy::disallowed_methods, reason = "a stand-in for a Mole that ignores SIGTERM, ended by the test itself")]
     fn end_kills_a_mole_that_ignores_term() {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "trap '' TERM; while :; do sleep 1; done"]);
