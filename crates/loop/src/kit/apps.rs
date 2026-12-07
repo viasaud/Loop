@@ -1,0 +1,140 @@
+//! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
+//! of them.
+
+use crate::ui::num::fl;
+use super::{MeterFigure, percent_text};
+use crate::app::App;
+use crate::store::AppMetric;
+use crate::ui::ctx::{Ui, id};
+use crate::ui::icons;
+use crate::ui::geom::Rect;
+use crate::ui::theme::{Hue, HEALTHY_HUE};
+use loop_core::models::{AppGroup, Snapshot};
+
+pub fn cpu_capacity(s: &Snapshot) -> f64 {
+    fl(s.cpu.core_count()) * 100.0
+}
+
+/// What a full meter of an app's figure stands for.
+#[derive(Clone, Copy)]
+enum Scale {
+    /// A share of something the Mac has (its cores, its memory), shown as a load: yellow, then
+    /// red, past the load thresholds.
+    Share(fn(&Snapshot) -> f64),
+    /// A rate against the busiest app's, and at least this much: only some of the traffic can be
+    /// put down to an app, so the meters compare the apps with one another, in their hue.
+    Busiest(f64),
+}
+
+/// What a figure's meter measures against, one arm a figure, with no catch-all: a new one
+/// says here what its meter measures against, and borrows no other's.
+fn scale(metric: AppMetric) -> Scale {
+    match metric {
+        AppMetric::Cpu => Scale::Share(cpu_capacity),
+        AppMetric::Gpu => Scale::Share(|_| 100.0),
+        AppMetric::Memory => Scale::Share(|s| fl(s.memory.total.max(1))),
+        AppMetric::Disk => Scale::Busiest(64.0 * 1024.0),
+        AppMetric::Network => Scale::Busiest(16.0 * 1024.0),
+    }
+}
+
+/// What a full meter of an app's figure stands for, in this snapshot.
+pub fn full(column: AppMetric, s: &Snapshot) -> f64 {
+    match scale(column) {
+        Scale::Share(whole) => whole(s),
+        Scale::Busiest(least) => s.processes.apps.iter().map(|a| column.value(a)).fold(0.0, f64::max).max(least),
+    }
+}
+
+/// The hue an app's figure is drawn in: the healthy colour.
+pub fn hue(_: AppMetric) -> Hue {
+    HEALTHY_HUE
+}
+
+pub fn figure(app: &AppGroup, column: AppMetric, s: &Snapshot) -> MeterFigure {
+    let fraction = (column.value(app) / full(column, s)).min(1.0);
+    let share = fraction * 100.0;
+    if matches!(scale(column), Scale::Busiest(_)) {
+        // One app doing all of the traffic is no cause for alarm: a rate's meter keeps its hue.
+        let active = column.value(app) >= column.floor();
+        return MeterFigure { text: column.text(app), fraction: if active { fraction } else { 0.0 }, active, color: hue(column).main };
+    }
+    MeterFigure::load(percent_text(share), fraction, hue(column).main)
+}
+
+/// Two apps in the order of their names, ignoring case, then of their ids: without making a
+/// lowercase copy of each name, as a sort compares the same rows many times.
+pub fn by_name(a: &AppGroup, b: &AppGroup) -> std::cmp::Ordering {
+    fn lower(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars().flat_map(char::to_lowercase)
+    }
+    lower(&a.name).cmp(lower(&b.name)).then_with(|| a.id.cmp(&b.id))
+}
+
+/// The figure a list sorts by, rounded to what it shows: rows that read the same are a tie.
+/// `scale` is the column's `full`, found once for the whole list.
+pub fn rank(app: &AppGroup, column: AppMetric, scale: f64) -> f64 {
+    (column.value(app) / scale * 10_000.0).round()
+}
+
+pub const COLUMNS: [AppMetric; 3] = [AppMetric::Cpu, AppMetric::Gpu, AppMetric::Memory];
+
+pub fn column_title(c: AppMetric) -> &'static str {
+    if c == AppMetric::Memory { "Memory" } else { c.label() }
+}
+
+/// An app's icon; background services and icon-less helpers get a quiet glyph instead, drawn as
+/// an icon of the same size so its box is a bundle icon's box (`placeholder_icon`).
+pub fn app_icon(ui: &Ui, bundle: Option<&str>, x: f64, cy: f64, size: f64) {
+    if let Some(img) = bundle.and_then(|b| icons::bundle(b, size)).or_else(|| icons::placeholder(size)) {
+        ui.p.image(&img, Rect::new(x, cy - size / 2.0, size, size), 1.0);
+    }
+}
+
+/// The apps using the most of one thing, busiest first. While the pointer is over the list
+/// (`area`), the order holds still so a row does not move out from under it. `by_share` ranks
+/// by the share of the Mac as a `figure` shows it, and leaves out apps that show as idle.
+pub fn pick_top<'a>(app: &'a App, ui: &mut Ui, key: &str, metric: AppMetric, count: usize, area: Rect, by_share: bool) -> Vec<&'a AppGroup> {
+    let all = &app.store.snapshot.processes.apps;
+    let hovering = ui.hovered(area);
+    let k = id(key);
+    let held = if hovering { ui.state.held_order.get(&k).cloned() } else { None };
+    let mut shown: Vec<&AppGroup> = Vec::new();
+    if let Some(order) = &held {
+        shown = order.iter().filter_map(|i| all.iter().find(|a| &a.id == i)).collect();
+    }
+    if shown.is_empty() && by_share {
+        // Rounded to what the rows show, so rows that read the same tie and fall back to name.
+        // The scale is found once: for some figures it is the busiest app, a pass over them all.
+        let scale = full(metric, &app.store.snapshot);
+        let mut ranked: Vec<(&AppGroup, f64)> = all.iter().map(|a| (a, rank(a, metric, scale))).filter(|(_, r)| *r > 0.0).collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| by_name(a.0, b.0)));
+        shown = ranked.into_iter().take(count).map(|r| r.0).collect();
+    } else if shown.is_empty() {
+        let mut list: Vec<(&AppGroup, f64)> = all.iter().map(|a| (a, metric.value(a))).filter(|(_, v)| *v >= metric.floor()).collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| by_name(a.0, b.0)));
+        shown = list.into_iter().take(count).map(|l| l.0).collect();
+    }
+    if !ui.dry() {
+        if hovering {
+            ui.state.held_order.insert(k, shown.iter().map(|a| a.id.clone()).collect());
+        } else {
+            ui.state.held_order.remove(&k);
+        }
+    }
+    shown
+}
+
+/// What a list says when no app is using any of this.
+pub fn empty_text(app: &App, metric: AppMetric) -> String {
+    let store = &app.store;
+    if !store.has_data {
+        return "Waiting for the first reading".into();
+    }
+    if metric == AppMetric::Network && !store.app_traffic.ready() {
+        // Per-app traffic is a difference between polls, and needs a few before it is trusted.
+        let (so_far, needed) = store.app_traffic.progress();
+        return format!("Measuring each app's traffic ({so_far} of {needed} readings)");
+    }
+    metric.empty_text().into()
+}

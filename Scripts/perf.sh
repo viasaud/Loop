@@ -1,11 +1,11 @@
 #!/bin/bash
-# What Velm costs while it runs: processor time and memory, with only the menu bar item on show
+# What Loop costs while it runs: processor time and memory, with only the menu bar item on show
 # and with the window open on a few pages. Usage:
 #
-#   Scripts/perf.sh [path/to/velm ...]     (default: a fresh release build)
+#   Scripts/perf.sh [path/to/loop ...]     (default: a fresh release build)
 #
 # Each binary is run by itself, one state at a time: started, given WARM seconds to settle, then
-# measured over SECONDS_EACH. A binary run from outside a bundle reads Velm's history but never
+# measured over SECONDS_EACH. A binary run from outside a bundle reads Loop's history but never
 # writes it, so an installed copy's records are left alone; it does add a second menu bar item
 # while it runs. Pass several binaries (an older build first) to compare them side by side.
 #
@@ -19,8 +19,8 @@ SECONDS_EACH="${SECONDS_EACH:-30}"
 STATES=("menu bar:--hidden" "overview:--tab overview" "apps:--tab apps" "cpu:--tab cpu" "gpu:--tab gpu")
 
 if [ "$#" -eq 0 ]; then
-  cargo build --release -p velm --bin velm >&2
-  set -- target/release/velm
+  cargo build --release -p loop-app --bin loop >&2
+  set -- target/release/loop
 fi
 
 # Processor time a process has used, in seconds, from `ps` (M:SS.ss or H:MM:SS.ss).

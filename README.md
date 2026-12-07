@@ -1,62 +1,36 @@
 <p align="center">
-  <img src="Docs/icon.png" width="112" alt="">
+  <img src="Docs/icon.png" width="96" alt="">
 </p>
 
-<h1 align="center">Velm</h1>
+<h1 align="center">Loop</h1>
 
-<p align="center">
-  See what your Mac is doing, and why.<br>
-  <sub>Native&ensp;·&ensp;Private&ensp;·&ensp;Under 50 MB</sub>
-</p>
+<p align="center">See what your Mac is doing, and why.</p>
 
 <br>
 
-<p align="center">
-  <img src="Docs/cpu.png" width="880" alt="Velm's CPU page">
-</p>
+A native system monitor for Apple silicon. It lives in the menu bar and opens into a window.
 
-<br>
+- **Apps, not processes.** Helpers fold into the app behind them.
+- **Every sensor.** CPU, GPU, memory, disk, network, battery, temperatures and fans.
+- **A month of history.** Point at any minute to see what was busy.
+- **Sleep, explained.** What keeps the Mac awake, and what woke it.
+- **Battery, accounted for.** Each app's share since you unplugged.
+- **Nothing hidden.** Every login item, agent and daemon, and who signed it.
+- **For developers.** Listening ports, their projects, and coding agents at work.
 
-**Apps, not processes.** Helpers fold into the app behind them. Filter with `cpu>10`, `mem>1GB` or `port:3000`.
-
-**Every sensor.** Load per core, memory pressure, GPU, disk, network by app, battery health, temperatures and fans.
-
-**A month of history.** One reading a minute. Point at any moment to see what was busy.
-
-**Sleep, explained.** What is keeping the Mac awake now, and what woke it overnight.
-
-**Battery, accounted for.** Each app's share of the charge since you unplugged.
-
-**Nothing hidden.** Every login item, agent and daemon set to run, and who signed it.
-
-**Built for developers.** Listening ports with the project behind each, and the coding agents at work.
-
-<br>
-
-<p align="center">
-  <img src="Docs/apps.png" width="49%" alt="The Apps page">
-  <img src="Docs/battery.png" width="49%" alt="The Power page">
-</p>
-
-<br>
-
-## Private by design
-
-Velm makes no network connections. Nothing to install alongside it, no administrator prompts, and nothing you run ever leaves the Mac.
+No network connections. No administrator prompts. Nothing leaves your Mac.
 
 ## Install
 
-Apple silicon and macOS 26 or later. Build with [rustup](https://rustup.rs) and the Xcode Command Line Tools:
+Requires Apple silicon and macOS 26. Build with [rustup](https://rustup.rs) and the Xcode Command Line Tools:
 
 ```sh
 Scripts/build.sh
-ditto --norsrc --noextattr --noacl build/Velm.app /Applications/Velm.app
+ditto --norsrc --noextattr --noacl build/Loop.app /Applications/Loop.app
 ```
 
 <br>
 
 <p align="center">
-  <sub>
-    Designed with <a href="https://vercel.com/geist/introduction">Geist</a>&ensp;·&ensp;Icons by <a href="https://hugeicons.com">Hugeicons</a>&ensp;·&ensp;Cleaning by <a href="https://github.com/tw93/Mole">Mole</a>, when installed
-  </sub>
+  <sub>Icons by <a href="https://hugeicons.com">Hugeicons</a>&ensp;·&ensp;Cleaning by <a href="https://github.com/tw93/Mole">Mole</a></sub>
 </p>

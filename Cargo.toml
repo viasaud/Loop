@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/velm-core", "crates/velm"]
+members = ["crates/loop-core", "crates/loop"]
 
-# Velm's one version number: bump it here.
+# Loop's one version number: bump it here.
 [workspace.package]
-version = "1.23.25"
+version = "1.23.26"
 rust-version = "1.88"
 
 [profile.release]

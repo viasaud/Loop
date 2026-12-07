@@ -22,9 +22,9 @@
       "name": "Mark",
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.5
+        "opacity": 0.15
       },
-      "specular": true,
+      "specular": false,
       "translucency": {
         "enabled": false,
         "value": 0
