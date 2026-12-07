@@ -11,7 +11,7 @@
 //! The marks inside a chart or a meter follow the data, so they are muted and only the whole
 //! chart's box is noted (`note_whole`).
 
-use super::num::fl;
+use super::num::{fl, whole};
 use super::ctx::Hit;
 use super::geom::Rect;
 use super::paint::Painter;
@@ -82,7 +82,7 @@ fn recording() -> bool {
 }
 
 fn key(v: f64) -> i64 {
-    (v * 2.0).round() as i64
+    whole((v * 2.0).round())
 }
 
 fn add(xs: &[f64], ys: &[f64], label: impl FnOnce() -> String) {

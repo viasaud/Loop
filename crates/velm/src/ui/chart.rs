@@ -34,7 +34,7 @@ pub fn nice_ceiling(value: f64, base: f64) -> f64 {
     let exponent = (value.ln() / base.ln()).floor();
     let magnitude = base.powf(exponent);
     let fraction = value / magnitude;
-    let steps: &[f64] = if base == 1024.0 {
+    let steps: &[f64] = if base.total_cmp(&1024.0).is_eq() {
         &[1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0, 96.0, 128.0, 192.0, 256.0, 384.0, 512.0, 768.0, 1024.0]
     } else {
         &[1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]

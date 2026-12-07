@@ -93,7 +93,7 @@ pub mod palette {
 
     /// An accent at 8% (`#15` alpha) over the surface behind it: a wash, a subtle badge's fill.
     pub const fn tint(accent: Color) -> Color {
-        accent.alpha(0x15 as f64 / 255.0)
+        accent.alpha(21.0 / 255.0)
     }
 }
 

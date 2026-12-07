@@ -1,7 +1,7 @@
 //! The one custom view everything is drawn in: a flipped `NSView` that hands its drawing, mouse and
 //! key events to the app, tagged with which surface it is.
 
-use super::num::fl;
+use super::num::{fl, index};
 use super::geom::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
@@ -261,7 +261,7 @@ impl CanvasView {
         }
         let bounds = self.bounds();
         let scale = self.window().map_or(2.0, |w| w.backingScaleFactor());
-        let (w, h) = ((bounds.size.width * scale).round().max(1.0) as usize, (bounds.size.height * scale).round().max(1.0) as usize);
+        let (w, h) = (index((bounds.size.width * scale).round().max(1.0)), index((bounds.size.height * scale).round().max(1.0)));
         let mut buffers = self.ivars().buffers.borrow_mut();
         if buffers.iter().any(|b| b.width != w || b.height != h) {
             buffers.clear();

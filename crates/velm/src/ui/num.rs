@@ -18,6 +18,11 @@ pub fn index(x: f64) -> usize {
     x as usize
 }
 
+/// A pixel count from a coordinate: its whole part, saturating.
+pub fn to_px(x: f64) -> isize {
+    isize::try_from(whole(x)).unwrap_or(isize::MAX)
+}
+
 /// A coordinate as the whole number it truncates to, saturating.
 #[allow(clippy::as_conversions, clippy::cast_possible_truncation, reason = "the one saturating float to integer conversion")]
 pub fn whole(x: f64) -> i64 {

@@ -1,7 +1,7 @@
 //! Apps as the pages list them: each app's icon, its figures by metric, and the busiest apps by one
 //! of them.
 
-use crate::ui::num::fl;
+use crate::ui::num::{fl, to_px};
 use super::{MeterFigure, percent_text};
 use crate::app::App;
 use crate::store::AppMetric;
@@ -115,7 +115,7 @@ pub fn bundle_icon(path: &str, points: f64) -> Option<Retained<NSImage>> {
 /// pick at that size, which for a small size is often simpler artwork than the large one.
 fn small_icon(full: &NSImage, points: f64) -> Option<Retained<NSImage>> {
     use objc2_app_kit::NSAffineTransformNSAppKitAdditions;
-    let pixels = (points * 2.0).round().max(1.0) as isize;
+    let pixels = to_px((points * 2.0).round().max(1.0));
     let rep = crate::ui::paint::bitmap(pixels, pixels, None, |ctx| {
         ctx.setImageInterpolation(objc2_app_kit::NSImageInterpolation::High);
         // Drawn as a Retina screen would: points scaled to pixels, so the icon picks its 2x rendition.
@@ -154,7 +154,7 @@ fn placeholder_icon(points: f64) -> Option<Retained<NSImage>> {
         return i;
     }
     let size = NSSize::new(points, points);
-    let pixels = (points * 2.0).round().max(1.0) as isize;
+    let pixels = to_px((points * 2.0).round().max(1.0));
     let image = crate::ui::paint::bitmap(pixels, pixels, Some(size), |_| {
         let p = crate::ui::paint::Painter::new(false);
         let s = (points * 0.8).round();

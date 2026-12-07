@@ -369,7 +369,7 @@ pub fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> {
     a.iter()
         .enumerate()
         .map(|(i, p)| {
-            let other = b.get(i).filter(|q| q.date == p.date).map_or_else(|| nearest(b, p.date).unwrap_or(0.0), |q| q.value);
+            let other = b.get(i).filter(|q| q.date.total_cmp(&p.date).is_eq()).map_or_else(|| nearest(b, p.date).unwrap_or(0.0), |q| q.value);
             TimedValue { date: p.date, value: p.value + other }
         })
         .collect()
@@ -378,6 +378,7 @@ pub fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::even_columns;
     use velm_core::history::TimedValue;
 
     fn at(date: f64, value: f64) -> TimedValue {

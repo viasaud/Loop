@@ -4,6 +4,7 @@
 //! an open-source app can ship.
 
 use super::geom::{Point, Rect};
+use super::num::whole;
 use super::paint::Painter;
 use super::theme::{icon, Color};
 use objc2::rc::Retained;
@@ -50,7 +51,7 @@ fn system_symbol(name: &str, side: f64) -> Option<Retained<NSImage>> {
 /// The icon in one colour.
 pub fn tinted(name: &str, side: f64, color: Color) -> Option<Retained<NSImage>> {
     let [r, g, b, a] = color.components();
-    let packed = ((r * 255.0) as u32) << 24 | ((g * 255.0) as u32) << 16 | ((b * 255.0) as u32) << 8 | (a * 255.0) as u32;
+    let packed = [r, g, b, a].iter().fold(0_u32, |acc, v| acc << 8 | u32::try_from(whole(v * 255.0)).unwrap_or(0));
     let key = (name.to_string(), side.to_bits(), packed);
     if let Some(found) = TINTED.with(|t| t.borrow().get(&key).cloned()) {
         return found;

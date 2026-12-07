@@ -316,7 +316,7 @@ impl Painter {
         path.0.setLineWidth(width);
         path.0.setLineCapStyle(NSLineCapStyle::Butt);
         unsafe {
-            path.0.setLineDash_count_phase(dash.as_ptr(), dash.len() as isize, 0.0);
+            path.0.setLineDash_count_phase(dash.as_ptr(), isize::try_from(dash.len()).unwrap_or(0), 0.0);
         }
         path.0.stroke();
     }
@@ -521,7 +521,7 @@ impl Painter {
         let key = (text.to_string(), typo.key(), w.to_bits());
         let full = if let Some(h) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { h } else {
             let s = attributed_as(text, typo, color, None, Align::Left, true);
-            let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100000.0), opts, None).size.height.ceil();
+            let h = s.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100_000.0), opts, None).size.height.ceil();
             with_text_cache(|c| c.paragraphs.insert(key, h));
             h
         };
@@ -594,19 +594,20 @@ fn shown(text: &str, w: f64, room: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::num::to_px;
     use crate::ui::theme::Color;
 
     /// The pixels of shapes drawn by `draw` over an opaque ground, at `scale` pixels a point.
     fn pixels(scale: f64, draw: impl FnOnce(&Painter)) -> Vec<u8> {
         let (w, h) = (400.0, 300.0);
-        let rep = bitmap((w * scale) as isize, (h * scale) as isize, Some(objc2_foundation::NSSize::new(w, h)), |_| {
+        let rep = bitmap(to_px(w * scale), to_px(h * scale), Some(objc2_foundation::NSSize::new(w, h)), |_| {
             let p = Painter::new(false);
             Color::rgba(0.95, 0.95, 0.95, 1.0).ns().setFill();
             NSBezierPath::fillRect(Rect::new(0.0, 0.0, w, h).ns());
             draw(&p);
         })
-        .expect("a bitmap");
-        let len = (rep.bytesPerRow() * rep.pixelsHigh()) as usize;
+        .unwrap_or_else(|| panic!("a bitmap"));
+        let len = usize::try_from(rep.bytesPerRow() * rep.pixelsHigh()).unwrap_or(0);
         unsafe { std::slice::from_raw_parts(rep.bitmapData(), len) }.to_vec()
     }
 

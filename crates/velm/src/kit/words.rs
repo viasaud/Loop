@@ -95,17 +95,17 @@ pub fn and_list(items: &[String]) -> String {
 
 /// A count to the unit, its thousands separated.
 pub fn count(n: u64) -> String {
-    fmt::count(n.min(i64::MAX as u64) as i64)
+    fmt::count(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
 /// A count to the unit, as `count` writes it, of one the drive keeps in 128 bits.
 pub fn count128(n: u128) -> String {
-    fmt::count(n.min(i64::MAX as u128) as i64)
+    fmt::count(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
 /// A size the drive keeps in 128 bits, in the unit a person reads.
 pub fn big(b: u128) -> String {
-    fmt::storage(b.min(u128::from(u64::MAX)) as u64)
+    fmt::storage(u64::try_from(b).unwrap_or(u64::MAX))
 }
 
 /// Bytes to the byte.
@@ -180,7 +180,7 @@ pub fn fitted_path(ui: &Ui, style: text::Style, path: &str, room: f64) -> String
         return path.to_string();
     }
     let parts: Vec<&str> = path.split('/').collect();
-    (1..parts.len()).map(|i| format!("…/{}", parts[i..].join("/"))).find(|p| fits(ui, style, p, room)).unwrap_or_else(|| parts.last().copied().unwrap_or(path).to_string())
+    (1..parts.len()).map(|i| format!("…/{}", parts.get(i..).unwrap_or_default().join("/"))).find(|p| fits(ui, style, p, room)).unwrap_or_else(|| parts.last().copied().unwrap_or(path).to_string())
 }
 
 /// `style` stepped down `OpenMono`'s widths until `words` fit `room`, so a long text is never cut.
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn counts_are_written_out_in_full() {
         assert_eq!(exact_bytes(24 << 30), "25,769,803,776 bytes");
-        assert_eq!(count(u64::MAX), count(i64::MAX as u64), "too large to write is written as the most it can");
+        assert_eq!(count(u64::MAX), count(9_223_372_036_854_775_807), "too large to write is written as the most it can");
     }
 
     #[test]

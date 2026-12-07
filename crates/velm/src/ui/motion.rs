@@ -114,7 +114,7 @@ impl Tweens {
         let pass = self.pass;
         let t = self.values.entry(key).or_insert_with(|| Tween::settled(to, now, pass));
         t.seen = pass;
-        if t.to != to {
+        if t.to.total_cmp(&to).is_ne() {
             *t = if still { Tween::settled(to, now, pass) } else { Tween { from: t.value(now), to, start: now, seconds: played(seconds), seen: pass } };
         }
         if t.progress(now) < 1.0 {
