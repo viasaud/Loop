@@ -2,7 +2,7 @@
 //! as Velm's page and dialogs decided beforehand (`Job`), its progress handed back line by line,
 //! and a run that asks something unexpected stopped before it changes anything.
 
-use super::{environment, homebrew, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
+use super::{environment, forget, homebrew, spawn, plain, strip_escapes, App, Task, INSTALL_SCRIPT};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -221,9 +221,10 @@ fn spawn_captured(job: &Job) -> Option<(std::process::Child, std::process::Child
     // sudo's prompt in English, whatever the Mac's language, so Velm can recognise it.
     command.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8");
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().ok()?;
+    let mut child = spawn(&mut command)?;
     let (Some(input), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         child.kill().ok();
+        forget(&child);
         return None;
     };
     let buffer = Captured::default();
@@ -280,10 +281,12 @@ fn stop_child(child: &mut std::process::Child, input: &mut std::process::ChildSt
         input.write_all(&[0x03]).ok();
         std::thread::sleep(Duration::from_millis(400));
         if running(child) {
-            unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+            unsafe { libc::killpg(child.id().cast_signed(), libc::SIGTERM) };
         }
     }
-    child.wait().ok().and_then(|s| s.code()).unwrap_or(-1)
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    forget(child);
+    code
 }
 
 /// Runs a job on a pseudo-terminal (through `script`), so Mole behaves as it does for a person,
