@@ -21,32 +21,29 @@ pub const PAGE: Page = Page::new(PageId::Settings, "Settings", "gearshape", Grou
 #[derive(Default)]
 pub struct SettingsState {
     pub login_note: Option<String>,
-}
-
-thread_local! {
     /// The login item's status and when it was asked for.
-    static LOGIN: std::cell::Cell<Option<(SMAppServiceStatus, f64)>> = const { std::cell::Cell::new(None) };
+    login: std::cell::Cell<Option<(SMAppServiceStatus, f64)>>,
 }
 
 /// The login item's status. Asking is a round trip to a system service, milliseconds each time,
 /// so the answer is kept for a few seconds instead of asked on every pass.
-fn login_status() -> SMAppServiceStatus {
+fn login_status(state: &SettingsState) -> SMAppServiceStatus {
     let now = velm_core::sys::now();
-    if let Some((s, at)) = LOGIN.with(|l| l.get()) && now - at < 5.0 {
+    if let Some((s, at)) = state.login.get() && now - at < 5.0 {
         return s;
     }
     let s = unsafe { SMAppService::mainAppService().status() };
-    LOGIN.with(|l| l.set(Some((s, now))));
+    state.login.set(Some((s, now)));
     s
 }
 
-fn login_enabled() -> bool {
-    let s = login_status();
+fn login_enabled(state: &SettingsState) -> bool {
+    let s = login_status(state);
     s == SMAppServiceStatus::Enabled || s == SMAppServiceStatus::RequiresApproval
 }
 
-fn login_needs_approval() -> bool {
-    login_status() == SMAppServiceStatus::RequiresApproval
+fn login_needs_approval(state: &SettingsState) -> bool {
+    login_status(state) == SMAppServiceStatus::RequiresApproval
 }
 
 fn open_login_settings() {
@@ -54,10 +51,10 @@ fn open_login_settings() {
 }
 
 /// Turns the login item on or off. Returns what went wrong, in plain words, if macOS refuses.
-fn set_login(enabled: bool) -> Option<String> {
+fn set_login(state: &SettingsState, enabled: bool) -> Option<String> {
     let service = unsafe { SMAppService::mainAppService() };
     let result = unsafe { if enabled { service.registerAndReturnError() } else { service.unregisterAndReturnError() } };
-    LOGIN.with(|l| l.set(None));
+    state.login.set(None);
     result.err().map(|_| "macOS didn't allow that. Move Velm to the Applications folder and try again.".to_string())
 }
 
@@ -133,11 +130,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
     let battery = app.store.snapshot.battery.present;
-    let (enabled, approval) = (login_enabled(), login_needs_approval());
+    let (enabled, approval) = (login_enabled(&app.page_state.settings), login_needs_approval(&app.page_state.settings));
     section(ui, "gearshape", "General", None, x, y, w, |r| {
         let flip = action(move |app: &mut App| {
-            app.page_state.settings.login_note = set_login(!enabled);
-            if login_needs_approval() && !enabled {
+            app.page_state.settings.login_note = set_login(&app.page_state.settings, !enabled);
+            if login_needs_approval(&app.page_state.settings) && !enabled {
                 open_login_settings();
             }
         });

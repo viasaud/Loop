@@ -100,6 +100,8 @@ pub struct Store {
     /// What opens at login or runs in the background, for the Login Items page.
     pub background: crate::pages::background::BackgroundModel,
     pub mole: crate::pages::mole::MoleModel,
+    /// Each switch's state and when it was read (`Toggle::state`).
+    pub toggles_seen: crate::toggles::Seen,
 }
 
 impl Store {
@@ -153,6 +155,7 @@ impl Store {
             sleep_log: Fetch::default(),
             background: crate::pages::background::BackgroundModel::default(),
             mole: crate::pages::mole::MoleModel::default(),
+            toggles_seen: crate::toggles::Seen::default(),
         };
         store.load_events();
         store.load_discharge();

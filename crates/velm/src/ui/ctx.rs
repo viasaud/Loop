@@ -46,6 +46,12 @@ pub struct ViewState {
     pub held_order: HashMap<u64, Vec<String>>,
     /// What is on its way somewhere (`ui::motion`).
     pub tweens: super::motion::Tweens,
+    /// The native text fields the page asked for this pass, by name, where it wants them.
+    pub fields: HashMap<&'static str, Rect>,
+    /// The field holding the keyboard, as last placed, so its input draws its focus ring.
+    pub focused_field: Option<&'static str>,
+    /// While a list row is dragged: its place, and how far down it the pointer took it.
+    pub drag: Option<(usize, f64)>,
 }
 
 pub struct Ui<'a> {
