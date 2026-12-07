@@ -67,32 +67,29 @@ const KEY_GAP: f64 = 8.0;
 /// From a key's foot up to the top of its name, with its figure under it.
 const KEY_LINES: f64 = 42.0;
 
-/// Keys in one line across a card's row, all the same width, under a hairline. Returns the height.
+/// Keys in one line across a card's row, all the same width, under a hairline: each a key that is
+/// on or off, as a room is on a home panel, its icon at the top, mint while on, and its name and
+/// figure at the foot. One that can't be changed now is drawn in the grays of a disabled control.
+/// Returns the height.
 pub fn key_tiles(ui: &mut Ui, items: &[KeyTile], x: f64, y: f64, w: f64) -> f64 {
     hairline(ui, x, y, w);
-    let n = fl(items.len().max(1));
-    let tw = (w - KEY_GAP * (n - 1.0)) / n;
-    for (i, t) in items.iter().enumerate() {
-        key_tile(ui, t, Rect::new(x + fl(i) * (tw + KEY_GAP), y + KEY_ROW_PAD, tw, KEY_TILE_H));
+    let count = fl(items.len().max(1));
+    let tile_w = (w - KEY_GAP * (count - 1.0)) / count;
+    for (at, tile) in items.iter().enumerate() {
+        let r = Rect::new(x + fl(at) * (tile_w + KEY_GAP), y + KEY_ROW_PAD, tile_w, KEY_TILE_H);
+        press_plate(ui, &tile.key, r, TILE_RADIUS, true, tile.tip, tile.enabled.then(|| tile.click.clone()));
+        let (icon_ink, name_ink, value_ink) = match (tile.enabled, tile.on) {
+            (false, _) => (palette::GRAY_7, palette::GRAY_8, palette::GRAY_7),
+            (true, true) => (role::ACCENT, palette::GRAY_10, palette::GRAY_9),
+            (true, false) => (palette::GRAY_8, palette::GRAY_9, palette::GRAY_8),
+        };
+        let ix = r.x + TILE_PAD;
+        ui.p.symbol(tile.symbol, icon::SIZE, icon_ink, Point::new(ix + icon::SIZE / 2.0, r.y + TILE_PAD + icon::SIZE / 2.0));
+        let room = r.w - TILE_PAD * 2.0;
+        write(ui, text::BODY.ink(name_ink), tile.name, Rect::new(ix, r.max_y() - KEY_LINES, room, 20.0), Align::Left);
+        write(ui, text::META.ink(value_ink), &tile.value, Rect::new(ix, r.max_y() - KEY_LINES + 18.0, room, 16.0), Align::Left);
     }
     KEY_ROW_PAD + KEY_TILE_H + KEY_ROW_PAD
-}
-
-/// A key that is on or off, as a room is on a home panel: its icon at the top, mint while on, and
-/// its name and figure at the foot. One that can't be changed now is drawn in the grays of a
-/// disabled control.
-fn key_tile(ui: &mut Ui, t: &KeyTile, r: Rect) {
-    press_plate(ui, &t.key, r, TILE_RADIUS, true, t.tip, t.enabled.then(|| t.click.clone()));
-    let (icon_ink, name_ink, value_ink) = match (t.enabled, t.on) {
-        (false, _) => (palette::GRAY_7, palette::GRAY_8, palette::GRAY_7),
-        (true, true) => (role::ACCENT, palette::GRAY_10, palette::GRAY_9),
-        (true, false) => (palette::GRAY_8, palette::GRAY_9, palette::GRAY_8),
-    };
-    let ix = r.x + TILE_PAD;
-    ui.p.symbol(t.symbol, icon::SIZE, icon_ink, Point::new(ix + icon::SIZE / 2.0, r.y + TILE_PAD + icon::SIZE / 2.0));
-    let room = r.w - TILE_PAD * 2.0;
-    write(ui, text::BODY.ink(name_ink), t.name, Rect::new(ix, r.max_y() - KEY_LINES, room, 20.0), Align::Left);
-    write(ui, text::META.ink(value_ink), &t.value, Rect::new(ix, r.max_y() - KEY_LINES + 18.0, room, 16.0), Align::Left);
 }
 
 // MARK: Actions
@@ -123,9 +120,9 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> 
     if items.is_empty() {
         return 0.0;
     }
-    let key_w = (w - GUTTER * fl(ACTION_COLS - 1)) / ACTION_COLS as f64;
+    let key_w = (w - GUTTER * fl(ACTION_COLS - 1)) / fl(ACTION_COLS);
     let room = key_w - ACTION_INSET * 2.0 - icon::SIZE - size::UNIT * 2.0;
-    let fits = |style| items.iter().all(|t| write_width(ui, style, t.name) <= room);
+    let fits = |style| items.iter().all(|key| write_width(ui, style, key.name) <= room);
     let mut style = text::BODY;
     for width in [Width::SemiCondensed, Width::Condensed] {
         if fits(style) {
@@ -133,9 +130,15 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], x: f64, y: f64, w: f64) -> 
         }
         style.typo.width = width;
     }
-    for (i, t) in items.iter().enumerate() {
-        let (c, r) = (i % ACTION_COLS, i / ACTION_COLS);
-        action_key(ui, t, style, Rect::new(x + fl(c) * (key_w + GUTTER), y + ACTION_PAD + fl(r) * (ACTION_H + GUTTER), key_w, ACTION_H));
+    for (at, key) in items.iter().enumerate() {
+        let (col, row) = (at % ACTION_COLS, at / ACTION_COLS);
+        let r = Rect::new(x + fl(col) * (key_w + GUTTER), y + ACTION_PAD + fl(row) * (ACTION_H + GUTTER), key_w, ACTION_H);
+        press_plate(ui, &key.key, r, ACTION_RADIUS, false, key.tip, Some(key.click.clone()));
+        // Once it has run, a mint check stands in for its icon a moment.
+        let (symbol, ink) = if key.done { ("checkmark", role::ACCENT) } else { (key.symbol, palette::GRAY_10) };
+        ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.x + ACTION_INSET + icon::SIZE / 2.0, r.mid_y()));
+        let nx = r.x + ACTION_INSET + icon::SIZE + size::UNIT * 2.0;
+        write(ui, style, key.name, Rect::new(nx, r.y, r.max_x() - ACTION_INSET - nx, r.h), Align::Left);
     }
     action_keys_height(items.len())
 }
@@ -146,21 +149,6 @@ pub fn action_keys_height(count: usize) -> f64 {
         return 0.0;
     }
     ACTION_PAD + fl(count.div_ceil(ACTION_COLS)) * (ACTION_H + GUTTER) - GUTTER + ACTION_PAD
-}
-
-/// An action as a key: its icon and its name on a raised surface, lighter under the pointer, sunk
-/// while held. Once it has run, a mint check stands in for its icon a moment.
-fn action_key(ui: &mut Ui, t: &ActionKey, style: text::Style, r: Rect) {
-    press_plate(ui, &t.key, r, ACTION_RADIUS, false, t.tip, Some(t.click.clone()));
-    let center = Point::new(r.x + ACTION_INSET + icon::SIZE / 2.0, r.mid_y());
-    if t.done {
-        ui.p.symbol("checkmark", icon::SIZE, role::ACCENT, center);
-    } else {
-        ui.p.symbol(t.symbol, icon::SIZE, palette::GRAY_10, center);
-    }
-    let nx = r.x + ACTION_INSET + icon::SIZE + size::UNIT * 2.0;
-    let room = r.max_x() - ACTION_INSET - nx;
-    write(ui, style, t.name, Rect::new(nx, r.y, room, r.h), Align::Left);
 }
 
 /// A round key holding one icon, `r` across: raised, lighter under the pointer, sunk while held.

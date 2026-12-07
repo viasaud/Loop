@@ -44,7 +44,7 @@ impl Lead<'_> {
             Lead::Bare => 0.0,
             Lead::Dot(_) => Self::DOT + 12.0,
             Lead::Keyed(..) => Self::KEY + Self::BOX + 10.0,
-            _ => Self::BOX + 10.0,
+            Lead::App(_) | Lead::Symbol(_) => Self::BOX + 10.0,
         }
     }
 

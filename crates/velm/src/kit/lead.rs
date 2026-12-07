@@ -39,7 +39,9 @@ impl Stat {
     pub fn average(st: &Store, key: MetricKey, range: ChartRange, f: impl Fn(f64) -> String) -> Stat {
         let value = time_weighted(&st.series(key, range, usize::MAX)).map_or("—".into(), |t| f(t.0));
         let mut over = span(st, range, "over");
-        over[..1].make_ascii_uppercase();
+        if let Some(first) = over.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
         Stat::new(value, format!("{over}, weighted by time"))
     }
 }
@@ -62,11 +64,11 @@ pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
 /// The range choices, as the same Geist switch Settings uses for a choice, ending at `x_right`.
 /// Returns its width.
 pub fn range_tabs(ui: &mut Ui, page: Page, ranges: &[ChartRange], x_right: f64, y: f64, current: ChartRange) -> f64 {
-    let labels: Vec<String> = ranges.iter().map(|r| r.raw().to_string()).collect();
-    let selected = ranges.iter().position(|r| *r == current).unwrap_or(0);
+    let labels: Vec<String> = ranges.iter().map(|range| range.raw().to_string()).collect();
+    let selected = ranges.iter().position(|range| *range == current).unwrap_or(0);
     let ranges = ranges.to_vec();
     segments_at_right(ui, &format!("tabs.{}", page.raw()), x_right, y + size::SMALL / 2.0, &labels, selected, move |i| {
-        let range = ranges[i];
+        let range = ranges.get(i).copied().unwrap_or(current);
         action(move |app: &mut App| {
             app.store.ranges.insert(page, range);
         })

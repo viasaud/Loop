@@ -1,7 +1,7 @@
 //! A card that is a list to put in order: a tick for each row, its icon, its name and a grip to
 //! drag it by.
 
-use crate::ui::num::fl;
+use crate::ui::num::{fl, index};
 use crate::kit::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, CARD_TINT_OUT, TINT_RADIUS};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
@@ -49,85 +49,86 @@ const GRIP: f64 = 8.0;
 /// second's click (`app::pointer`); each click was made while the drag was drawn, so it knows
 /// which row was taken. While dragging, the row taken follows the pointer, lifted, and the rest
 /// slide to open its place.
-pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bool) -> Action, cx: f64, cy: f64, cw: f64) -> f64 {
+pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bool) -> Action, x: f64, y: f64, w: f64) -> f64 {
     let rows = &list.rows;
-    let n = rows.len();
-    let (x, w, top) = (cx + CARD_PAD, cw - CARD_PAD * 2.0, cy + CARD_ROW);
-    let h = CARD_ROW + fl(n) * CARD_ROW;
-    card_frame(ui, Rect::new(cx, cy, cw, h), true);
-    card_head(ui, list.symbol, list.title, None, cx, cy, cw);
-    let nw = write_width(ui, text::META, list.note);
-    write(ui, text::META, list.note, Rect::new(x + w - nw, cy, nw, CARD_ROW), Align::Right);
-    if n == 0 {
+    let count = rows.len();
+    let (left, width, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + CARD_ROW);
+    let height = CARD_ROW + fl(count) * CARD_ROW;
+    card_frame(ui, Rect::new(x, y, w, height), true);
+    card_head(ui, list.symbol, list.title, None, x, y, w);
+    let note_w = write_width(ui, text::META, list.note);
+    write(ui, text::META, list.note, Rect::new(left + width - note_w, y, note_w, CARD_ROW), Align::Right);
+    if count == 0 {
         return CARD_ROW;
     }
-    for k in 0..n {
-        hairline(ui, x, top + fl(k) * CARD_ROW, w);
+    for at in 0..count {
+        hairline(ui, left, top + fl(at) * CARD_ROW, width);
     }
     let drag_id = id(&format!("{}.drag", list.key));
-    let taken = taken_row(ui, drag_id, top, n);
-    let from = taken.map(|(f, _)| f);
+    let taken = taken_row(ui, drag_id, top, count);
+    let from = taken.map(|(row, _)| row);
     // A row stays among its own kind.
-    let kind = from.map(|f| {
-        let same: Vec<usize> = (0..n).filter(|&i| rows[i].group == rows[f].group).collect();
-        (same[0], same[same.len() - 1])
+    let kind = from.and_then(|row| {
+        let group = rows.get(row)?.group;
+        let same = || rows.iter().enumerate().filter(move |(_, other)| other.group == group).map(|(at, _)| at);
+        Some((same().next()?, same().last()?))
     });
-    let to = kind.zip(ui.mouse).map(|((lo, hi), m)| slot_at(m.y, top, n).clamp(lo, hi));
+    let to = kind.zip(ui.mouse).map(|((lo, hi), m)| slot_at(m.y, top, count).clamp(lo, hi));
 
     // One region a slot, its click a drop there, or a tick when it is where the press began.
-    for (k, row) in rows.iter().enumerate() {
-        let target = kind.map_or(k, |(lo, hi)| k.clamp(lo, hi));
+    for (at, row) in rows.iter().enumerate() {
+        let target = kind.map_or(at, |(lo, hi)| at.clamp(lo, hi));
         let click = match from {
-            Some(f) if f != k => place(f, target, k > f),
+            Some(taken) if taken != at => place(taken, target, at > taken),
             _ => row.tick.clone(),
         };
-        ui.hit(drag_id, Rect::new(x - CARD_TINT_OUT, top + fl(k) * CARD_ROW, w + CARD_TINT_OUT * 2.0, CARD_ROW), Some(click));
+        ui.hit(drag_id, Rect::new(left - CARD_TINT_OUT, top + fl(at) * CARD_ROW, width + CARD_TINT_OUT * 2.0, CARD_ROW), Some(click));
     }
 
     // Where each row is drawn: in order, or with the one taken moved to where it would drop.
-    let mut shown_order: Vec<usize> = (0..n).collect();
-    if let (Some(f), Some(to)) = (from, to) {
-        let item = shown_order.remove(f);
-        shown_order.insert(to, item);
+    let mut shown: Vec<(usize, &ReorderRow)> = rows.iter().enumerate().collect();
+    if let (Some(row), Some(to)) = (from, to) {
+        let item = shown.remove(row);
+        shown.insert(to, item);
     }
-    for (slot, &i) in shown_order.iter().enumerate() {
-        if from == Some(i) {
+    for (slot, &(at, row)) in shown.iter().enumerate() {
+        if from == Some(at) {
             continue;
         }
         let slot_y = top + fl(slot) * CARD_ROW;
-        let ry = ui.glide(id(&format!("{}.y.{}", list.key, rows[i].key)), slot_y, motion::CONTROL);
-        let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= x - CARD_TINT_OUT && m.x <= x + w + CARD_TINT_OUT);
+        let row_y = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), slot_y, motion::CONTROL);
+        let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= left - CARD_TINT_OUT && m.x <= left + width + CARD_TINT_OUT);
         let lit = ui.lit(hovered);
         if lit > 0.0 {
-            ui.p.fill_round(tint_rect(x, ry, w), TINT_RADIUS, palette::GRAY_4.alpha(lit));
+            ui.p.fill_round(tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4.alpha(lit));
         }
-        reorder_row(ui, list.key, &rows[i], taken.is_none(), x, ry, w);
+        reorder_row(ui, list.key, row, taken.is_none(), left, row_y, width);
     }
     // The row taken, over the rest, kept within the list.
-    if let (Some((f, grab)), Some(m)) = (taken, ui.mouse) {
-        let ry = (m.y - grab).clamp(top, top + fl(n - 1) * CARD_ROW);
+    if let (Some((_, grab)), Some(m), Some(row)) = (taken, ui.mouse, taken.and_then(|(at, _)| rows.get(at))) {
+        let row_y = (m.y - grab).clamp(top, top + fl(count - 1) * CARD_ROW);
         // Placed at once when it is let go, rather than gliding back from where it was.
-        let _ = ui.glide(id(&format!("{}.y.{}", list.key, rows[f].key)), ry, 0.0);
-        raised(ui, tint_rect(x, ry, w), TINT_RADIUS, palette::GRAY_4);
-        reorder_row(ui, list.key, &rows[f], false, x, ry, w);
+        let _ = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), row_y, 0.0);
+        raised(ui, tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4);
+        reorder_row(ui, list.key, row, false, left, row_y, width);
     }
-    h
+    height
 }
 
-/// The row of `n`, the first at `top`, that `py` is on; the nearest end's when it is past them.
-fn slot_at(py: f64, top: f64, n: usize) -> usize {
-    (((py - top) / CARD_ROW).floor().max(0.0) as usize).min(n - 1)
+/// The row of `count`, the first at `top`, that `py` is on; the nearest end's when it is past them.
+fn slot_at(py: f64, top: f64, count: usize) -> usize {
+    index((py - top) / CARD_ROW).min(count - 1)
 }
 
 /// The row taken and where on it, while a press that began on a row is held.
-fn taken_row(ui: &Ui, drag_id: u64, top: f64, n: usize) -> Option<(usize, f64)> {
+fn taken_row(ui: &Ui, drag_id: u64, top: f64, count: usize) -> Option<(usize, f64)> {
     let held = ui.pressed == Some(drag_id);
     let taken = if held {
-        DRAG.with(Cell::get).or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, n), m.y - top - fl(slot_at(m.y, top, n)) * CARD_ROW)))
+        DRAG.with(Cell::get).or_else(|| ui.mouse.map(|m| (slot_at(m.y, top, count), m.y - top - fl(slot_at(m.y, top, count)) * CARD_ROW)))
     } else {
         None
     };
-    DRAG.with(|d| d.set(taken));
+    DRAG.with(|drag| drag.set(taken));
     taken
 }
 

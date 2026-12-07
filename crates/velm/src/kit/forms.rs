@@ -22,7 +22,7 @@ const INDENT: f64 = size::UNIT * 4.0;
 pub const CONTROL_ROOM: f64 = TOGGLE_W + size::GAP_HALF;
 
 pub fn strings(labels: &[&str]) -> Vec<String> {
-    labels.iter().map(std::string::ToString::to_string).collect()
+    labels.iter().map(ToString::to_string).collect()
 }
 
 /// A `Settings` field named once: its value now, and the function that sets it.
@@ -67,35 +67,31 @@ pub struct SwitchCell<'a> {
     pub click: Action,
 }
 
-/// A switch as a row in its column: its icon, mint while it is on, its name, and its switch. A
-/// click anywhere on it flips it. One that can't be changed now is drawn in gray 8.
-pub fn cell(ui: &mut Ui, c: &SwitchCell, x: f64, y: f64, w: f64) {
-    let click = c.enabled.then(|| c.click.clone());
-    row_button(ui, &format!("{}.row", c.key), tint_rect(x, y, w), TINT_RADIUS, click);
-    if let Some(t) = c.tip {
-        ui.tip(t);
-    }
-    let mid = y + CARD_ROW / 2.0;
-    let icon_ink = if !c.enabled { palette::GRAY_7 } else if c.on { role::ACCENT } else { palette::GRAY_9 };
-    ui.p.symbol(c.symbol, icon::SIZE, icon_ink, Point::new(x + icon::SIZE / 2.0, mid));
-    let nx = x + icon::SIZE + size::UNIT * 2.0;
-    let style = if c.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
-    write(ui, style, c.name, Rect::new(nx, y, x + w - CONTROL_ROOM - nx, CARD_ROW), Align::Left);
-    toggle_at_right(ui, &c.key, x + w, mid, c.on, c.enabled, c.click.clone());
-}
-
 /// Switches in two columns, a hairline over each line and one down between the columns, from the
-/// inner x, y and width of a card. Returns the height.
+/// inner x, y and width of a card. Each is a row in its column: its icon, mint while it is on, its
+/// name, and its switch; a click anywhere on it flips it, and one that can't be changed now is
+/// drawn in gray 8. Returns the height.
 pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
     let lines = items.len().div_ceil(2);
     let col_w = (w - CARD_PAD * 2.0) / 2.0;
-    for (i, c) in items.iter().enumerate() {
-        let (col, line) = (i % 2, i / 2);
-        let ry = y + fl(line) * CARD_ROW;
+    for (at, switch) in items.iter().enumerate() {
+        let (col, line) = (at % 2, at / 2);
+        let row_y = y + fl(line) * CARD_ROW;
         if col == 0 {
-            hairline(ui, x, ry, w);
+            hairline(ui, x, row_y, w);
         }
-        cell(ui, c, x + fl(col) * (col_w + CARD_PAD * 2.0), ry, col_w);
+        let cx = x + fl(col) * (col_w + CARD_PAD * 2.0);
+        row_button(ui, &format!("{}.row", switch.key), tint_rect(cx, row_y, col_w), TINT_RADIUS, switch.enabled.then(|| switch.click.clone()));
+        if let Some(tip) = switch.tip {
+            ui.tip(tip);
+        }
+        let mid = row_y + CARD_ROW / 2.0;
+        let icon_ink = if !switch.enabled { palette::GRAY_7 } else if switch.on { role::ACCENT } else { palette::GRAY_9 };
+        ui.p.symbol(switch.symbol, icon::SIZE, icon_ink, Point::new(cx + icon::SIZE / 2.0, mid));
+        let nx = cx + icon::SIZE + size::UNIT * 2.0;
+        let style = if switch.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
+        write(ui, style, switch.name, Rect::new(nx, row_y, cx + col_w - CONTROL_ROOM - nx, CARD_ROW), Align::Left);
+        toggle_at_right(ui, &switch.key, cx + col_w, mid, switch.on, switch.enabled, switch.click.clone());
     }
     if lines > 0 {
         ui.p.vline(x + col_w + CARD_PAD, y, fl(lines) * CARD_ROW, palette::GRAY_4);
@@ -166,9 +162,9 @@ impl Rows<'_, '_> {
     pub fn choice<T: PartialEq + Copy + 'static>(&mut self, name: &str, tip: Option<&str>, key: &str, labels: &[&str], values: &[T], (current, set): (T, fn(&mut Settings, T)), fallback: usize, sub: bool) {
         let selected = values.iter().position(|v| *v == current).unwrap_or(fallback);
         self.row(key, name, tip, sub, None, |ui, right, mid| {
-            let pick = |i: usize| {
-                let v = values[i];
-                change(move |s| set(s, v))
+            let pick = |at: usize| {
+                let value = values.get(at).copied().unwrap_or(current);
+                change(move |s| set(s, value))
             };
             if labels.len() <= 3 {
                 segments_at_right(ui, key, right, mid, &strings(labels), selected, pick);
