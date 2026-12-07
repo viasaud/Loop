@@ -1,12 +1,3 @@
-//! The network page: how much is moving in and out now and over the range, the connection
-//! and the apps doing the talking, then each interface's traffic, the Wi-Fi radio's signal
-//! and channel, and errors and drops while there are any. What only a network administrator
-//! could use (multicast counts, packet sizes, the DHCP lease, socket counts) is left out.
-//!
-//! Every figure comes from the kernel or the configuration daemon, and each row's tip gives
-//! its exact count. The details under the line are read only while this page is on
-//! show (`SamplerOptions::network_detail`).
-
 //! The network page, in the shared kit's cards. Top to bottom:
 //!
 //! - the traffic: download and upload now and what the Mac has received and sent as a sheet of
@@ -27,7 +18,7 @@
 
 pub mod fake;
 
-use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, split_unit, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
+use crate::kit::{aside, buckets, card, count, empty_text, even_columns, exact_bytes, fact_columns, figure, foot_ends, held_peak, mirror_chart, note, page_title, per_second, pick_top, range_tabs, rate_top, row_columns, sheet, shown_steps, sum_series, tick_count, words, Card, Fact, Lead, Row, SheetCell, CARD_ROW, GUTTER, MAX_W};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -44,7 +35,7 @@ use velm_core::link::PageId;
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     fake: fake::enable,
-    figure: |st| crate::kit::flow_network(&st.snapshot.network).0,
+    figure: |st| fmt::net_rate(st.snapshot.network.down_rate + st.snapshot.network.up_rate),
     reads: Reads { app_traffic: true, network_detail: true, ..Reads::NONE },
     ..Page::new(PageId::Network, "Network", "arrow.up.arrow.down", Group::Hardware, render)
 };
@@ -195,18 +186,8 @@ fn total_cell(n: &NetworkSnapshot, label: &str, total: u64, session: u64, link: 
 // MARK: Errors
 
 /// Errors and drops a second, while there are any: a cell each, red for errors and yellow for drops.
-fn trouble_card(ui: &mut Ui, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
-    let cells: Vec<SheetCell> = facts
-        .iter()
-        .map(|f| {
-            let mut c = SheetCell::new(f.name.clone(), vec![split_unit(&f.value)]);
-            c.ink = if f.name == "Errors" { role::ERROR } else { role::WARNING };
-            c.tip = Some(f.tip.clone());
-            c
-        })
-        .collect();
-    let head = Card::new("exclamationmark.triangle", "Errors");
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| sheet(ui, &cells, cells.len(), x, y, w))
+fn trouble_card(ui: &mut Ui, cells: &[SheetCell], x: f64, y: f64, w: f64) -> f64 {
+    card(ui, &Card::new("exclamationmark.triangle", "Errors"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, cells, cells.len(), x, y, w))
 }
 
 // MARK: Apps
@@ -326,14 +307,14 @@ fn radio_cells(w: &WifiInfo) -> Vec<SheetCell> {
     let mut cells = Vec::new();
     if let Some(rssi) = w.rssi {
         let mut c = SheetCell::new("Signal", vec![(rssi.to_string(), "dBm".into())]);
-        c.ladder = Some((signal_steps(rssi), signal_ink(rssi)));
+        c.ladder = Some((signal_steps(rssi), graded(rssi, -70, -80)));
         c.tip = Some(format!("{} signal on {iface}. Excellent is −50 or higher, strong down to −60, good down to −70, weak down to −80, and anything lower poor", words::capitalized(signal_word(rssi))));
         cells.push(c);
     }
     if let (Some(rssi), Some(noise)) = (w.rssi, w.noise) {
         let snr = rssi - noise;
         let mut c = SheetCell::new("Signal-to-noise", vec![(snr.to_string(), "dB".into())]);
-        c.ladder = Some((((snr as f64 / 4.0).round() as usize).min(10), snr_ink(snr)));
+        c.ladder = Some((((snr as f64 / 4.0).round() as usize).min(10), graded(snr, 25, 15)));
         c.tip = Some(format!("How far the signal rises above the channel's noise floor of {}. At 25 or more the fastest rates hold; under 15, little gets through", noise.to_string().replace('-', "−")));
         cells.push(c);
     }
@@ -355,22 +336,9 @@ fn signal_steps(dbm: i64) -> usize {
     ((dbm + 90).clamp(0, 50) as f64 / 5.0).round() as usize
 }
 
-/// A signal's colour by its state: healthy down to good, then weak, then poor.
-fn signal_ink(dbm: i64) -> Color {
-    match dbm {
-        d if d >= -70 => role::HEALTHY,
-        d if d >= -80 => role::WARNING,
-        _ => role::ERROR,
-    }
-}
-
-/// A noise margin's colour: healthy from 25 dB, where the fastest rates hold, poor under 15.
-fn snr_ink(db: i64) -> Color {
-    match db {
-        d if d >= 25 => role::HEALTHY,
-        d if d >= 15 => role::WARNING,
-        _ => role::ERROR,
-    }
+/// A reading's colour: healthy from `healthy`, warning from `warning`, else poor.
+fn graded(value: i64, healthy: i64, warning: i64) -> Color {
+    if value >= healthy { role::HEALTHY } else if value >= warning { role::WARNING } else { role::ERROR }
 }
 
 /// The radio's standard, its security, when it joined and whether Bluetooth shares it: the rows
@@ -416,11 +384,6 @@ fn held_average(points: &[TimedValue], start: f64, end: f64) -> Option<f64> {
 }
 
 // MARK: Facts
-
-/// Errors or drops since the hardware links' counts began, as the tips of the trouble rows end.
-fn since_attached(inbound: u64, outbound: u64) -> String {
-    format!("{}: {} in, {} out", words::capitalized(SINCE_ATTACHED), count(inbound), count(outbound))
-}
 
 /// When the hardware links' counts begin, as the totals' and the errors' tips say it.
 const SINCE_ATTACHED: &str = "since the Mac started or each interface was connected";
@@ -532,11 +495,12 @@ fn by_link(n: &NetworkSnapshot, bytes: fn(&LinkCounters) -> u64) -> String {
 /// totals is in their tooltips (`by_link`).
 fn interface_cells(n: &NetworkSnapshot) -> Vec<SheetCell> {
     let rate = |i: &NetworkInterface| i.rates.bytes_in + i.rates.bytes_out;
+    let moving = |i: &NetworkInterface| !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
     let busiest = n.interfaces.iter().map(rate).fold(1024.0, f64::max);
     n.interfaces
         .iter()
         .filter(|i| {
-            let moving = !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
+            let moving = moving(i);
             // AirDrop's and Continuity's links are up whenever Wi-Fi is, and idle nearly always:
             // a cell only while they carry something. A wired link up without an address is a
             // fault worth seeing, so it keeps its cell.
@@ -546,8 +510,7 @@ fn interface_cells(n: &NetworkSnapshot) -> Vec<SheetCell> {
             i.active || i.ipv4.is_some() || (i.counted && moving)
         })
         .map(|i| {
-            let r = rate(i);
-            let moving = !words::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
+            let (r, moving) = (rate(i), moving(i));
             let figure = if i.counters.is_some() { fmt::net_rate_reading(r) } else { ("—".into(), String::new()) };
             let mut c = SheetCell::new(named(i), vec![figure]);
             c.ink = if moving { palette::GRAY_10 } else { palette::GRAY_9 };
@@ -608,19 +571,23 @@ fn signal_word(dbm: i64) -> &'static str {
 
 /// Errors and drops on the counted links, only while they are happening: a lifetime count can't
 /// be told good from bad, a rate now can. Nothing, while nothing goes wrong.
-fn trouble(n: &NetworkSnapshot) -> Vec<Fact> {
+fn trouble(n: &NetworkSnapshot) -> Vec<SheetCell> {
     let (t, r) = (&n.totals, &n.rates);
     let over = if n.interval > 0.0 { format!(" over the last {:.2} s", n.interval) } else { String::new() };
-    let mut f = Vec::new();
+    let cell = |label: &str, rate: f64, ink: Color, what: &str, (inbound, outbound): (u64, u64)| {
+        let mut c = SheetCell::new(label, vec![(per_second(rate), "/s".into())]);
+        c.ink = ink;
+        c.tip = Some(format!("Packets a second {what}, measured{over}. {}: {} in, {} out", words::capitalized(SINCE_ATTACHED), count(inbound), count(outbound)));
+        c
+    };
+    let mut cells = Vec::new();
     if r.errors > 0.0 {
-        let tip = format!("Packets a second that couldn't be received or sent, measured{over}. {}", since_attached(t.errors_in, t.errors_out));
-        f.push(Fact::new("Errors", format!("{}/s", per_second(r.errors)), tip));
+        cells.push(cell("Errors", r.errors, role::ERROR, "that couldn't be received or sent", (t.errors_in, t.errors_out)));
     }
     if r.drops > 0.0 {
-        let tip = format!("Packets a second dropped on arrival, or on the way out because an interface's send queue was full, measured{over}. {}", since_attached(t.drops_in, t.drops_out));
-        f.push(Fact::new("Dropped", format!("{}/s", per_second(r.drops)), tip));
+        cells.push(cell("Dropped", r.drops, role::WARNING, "dropped on arrival, or on the way out because an interface's send queue was full", (t.drops_in, t.drops_out)));
     }
-    f
+    cells
 }
 
 #[cfg(test)]

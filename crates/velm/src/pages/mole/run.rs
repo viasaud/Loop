@@ -222,12 +222,12 @@ pub fn run_from_menu(app: &mut App, t: Task) {
 
 /// The menu's words for a job: what it does, or what it is doing.
 pub fn menu_title(app: &App, t: Task) -> (String, bool) {
-    let busy = app.store.mole.busy();
-    let doing = app.store.mole.is_running(&Work::Task(t));
-    match (t, doing) {
-        (Task::Clean, true) => ("Cleaning Mac".into(), false),
-        (Task::Optimize, true) => ("Optimizing Mac".into(), false),
-        (Task::Clean, false) => ("Clean Mac".into(), !busy),
-        _ => ("Optimize Mac".into(), !busy),
-    }
+    let m = &app.store.mole;
+    let title = match (t, m.is_running(&Work::Task(t))) {
+        (Task::Clean, true) => "Cleaning Mac",
+        (Task::Optimize, true) => "Optimizing Mac",
+        (Task::Clean, false) => "Clean Mac",
+        _ => "Optimize Mac",
+    };
+    (title.into(), !m.busy())
 }

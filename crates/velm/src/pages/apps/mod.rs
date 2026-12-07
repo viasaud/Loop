@@ -317,18 +317,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - GUTTER - y
 }
 
-/// The columns shown in a card `w` wide inside (see `kit::fitting_columns`).
-fn shown_columns(app: &App, w: f64) -> Vec<AppMetric> {
-    kit::fitting_columns((!app.store.apps.by_name).then(|| metric(app)), w)
-}
-
-/// A new order is asked for: the one held for the pointer goes, and none is held until the
-/// list has been laid out in the new one.
-fn resort(app: &mut App) {
-    app.page_state.apps.held = None;
-    app.page_state.apps.order.clear();
-}
-
 /// The column names over a section's figures: a click sorts by that column, and on the column
 /// sorted by, by name.
 fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static>> {
@@ -340,7 +328,9 @@ fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static
             let click = action(move |app: &mut App| {
                 app.store.apps.by_name = on;
                 app.store.apps.metric = c;
-                resort(app);
+                // The order held for the pointer goes, and none is held until the list is laid out anew.
+                app.page_state.apps.held = None;
+                app.page_state.apps.order.clear();
             });
             kit::Head { name: column_title(c), right, sorted: on, click, tip: on.then(|| "Sort by name".to_string()) }
         })
@@ -355,7 +345,7 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, kind: AppSection, apps: &[&
     let title = section_title(kind);
     let key = format!("apps.section.{title}");
     let (ix, iw) = (x + CARD_PAD, w - CARD_PAD * 2.0);
-    let cols = shown_columns(app, iw);
+    let cols = kit::fitting_columns((!app.store.apps.by_name).then(|| metric(app)), iw);
     let cols = &cols[..];
     let control = |ui: &mut Ui, _right: f64, mid: f64| {
         if open {

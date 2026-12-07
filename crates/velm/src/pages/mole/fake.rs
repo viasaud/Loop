@@ -125,27 +125,25 @@ fn result(ok: bool, text: &str, tip: &str) -> Result {
 
 fn model(case: &str) -> MoleModel {
     let mut m = MoleModel::default();
-    let long = case == "long";
     if case == "looking" {
         return m;
     }
+    let running = |work, line: &str| Some(Run { work, line: line.into(), stop: StopFlag::default() });
+    let missing = matches!(case, "missing" | "installing" | "install-failed");
     let install = Install { path: "/opt/homebrew/bin/mo".into(), version: Some("1.75.0".into()) };
     let update = matches!(case, "update" | "updating" | "update-failed").then(|| "1.76.0".to_string());
-    let missing = matches!(case, "missing" | "installing" | "install-failed");
     m.probe.replace(Probe { install: (!missing).then_some(install), update });
     match case {
-        "installing" => m.run = Some(Run { work: Work::Install, line: "Downloading Mole".into(), stop: StopFlag::default() }),
-        "install-failed" => {
-            m.results.insert(Work::Install, result(false, "Homebrew couldn't download Mole", "curl: (6) Could not resolve host"));
-        }
+        "installing" => m.run = running(Work::Install, "Downloading Mole"),
+        "install-failed" => m.results.extend([(Work::Install, result(false, "Homebrew couldn't download Mole", "curl: (6) Could not resolve host"))]),
         _ => {}
     }
     if missing {
         return m;
     }
+    let (long, nothing) = (case == "long", case == "nothing");
     let mut dry = DryRuns::default();
     dry.begin(&Task::ALL);
-    let nothing = case == "nothing";
     for t in [Task::Purge, Task::Installer, Task::Optimize, Task::Slim, Task::Clean] {
         if case == "scanning" && matches!(t, Task::Slim | Task::Clean) {
             continue;
@@ -159,26 +157,25 @@ fn model(case: &str) -> MoleModel {
     } else {
         m.apps.replace(if nothing { Vec::new() } else { apps(long) });
     }
-    let xcode = "/Applications/Xcode.app".to_string();
+    let (clean, optimize) = (Work::Task(Task::Clean), Work::Task(Task::Optimize));
     match case {
         "results" | "long" => {
+            let xcode = "/Applications/Xcode.app".to_string();
             m.open.insert(Task::Clean);
             m.chosen_app = Some(xcode.clone());
             m.plans.entry(xcode).or_default().replace(plan(long));
         }
-        "updating" => m.run = Some(Run { work: Work::Update, line: "Downloading Mole 1.76.0".into(), stop: StopFlag::default() }),
-        "update-failed" => {
-            m.results.insert(Work::Update, result(false, "Couldn't update", "Error: Permission denied"));
-        }
-        "running" => m.run = Some(Run { work: Work::Task(Task::Clean), line: "Cleaning browser caches".into(), stop: StopFlag::default() }),
+        "updating" => m.run = running(Work::Update, "Downloading Mole 1.76.0"),
+        "update-failed" => m.results.extend([(Work::Update, result(false, "Couldn't update", "Error: Permission denied"))]),
+        "running" => m.run = running(clean, "Cleaning browser caches"),
         "done" => {
-            m.results.insert(Work::Task(Task::Clean), result(true, "Freed 3.3 GB", "Removed: 3.26GB · 1,329 items\nFree space: 782.55GB (+3.3GB)"));
+            m.results.extend([(clean, result(true, "Freed 3.3 GB", "Removed: 3.26GB · 1,329 items\nFree space: 782.55GB (+3.3GB)"))]);
             m.removed = Some(("Figma".into(), result(true, "Figma was moved to the Trash", "")));
         }
-        "failed" => {
-            m.results.insert(Work::Task(Task::Clean), result(false, "Cancelled because no password was entered", "Mole asked for an administrator password"));
-            m.results.insert(Work::Task(Task::Optimize), result(false, "Mole took too long and was stopped", ""));
-        }
+        "failed" => m.results.extend([
+            (clean, result(false, "Cancelled because no password was entered", "Mole asked for an administrator password")),
+            (optimize, result(false, "Mole took too long and was stopped", "")),
+        ]),
         "filter" => m.filter = "com.".into(),
         "nomatch" => m.filter = "zzz".into(),
         "all" => m.show_all = true,

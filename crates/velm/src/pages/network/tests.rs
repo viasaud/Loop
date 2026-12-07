@@ -246,8 +246,8 @@ fn the_radio_in_each_state() {
 #[test]
 fn the_radio_at_its_edges() {
     assert_eq!((signal_steps(-95), signal_steps(-90), signal_steps(-65), signal_steps(-40), signal_steps(-20)), (0, 0, 5, 10, 10));
-    assert_eq!((signal_ink(-70), signal_ink(-71), signal_ink(-80), signal_ink(-81)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
-    assert_eq!((snr_ink(25), snr_ink(24), snr_ink(15), snr_ink(14)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
+    assert_eq!((graded(-70, -70, -80), graded(-71, -70, -80), graded(-80, -70, -80), graded(-81, -70, -80)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
+    assert_eq!((graded(25, 25, 15), graded(24, 25, 15), graded(15, 25, 15), graded(14, 25, 15)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
     assert_eq!((generation("802.11ax (Wi-Fi 6E)"), generation("802.11a")), ("Wi-Fi 6E", "802.11a"));
 }
 
@@ -271,10 +271,12 @@ fn errors_and_drops_only_while_they_happen() {
     n.rates = LinkRates { drops: 3.26, ..Default::default() };
     n.interval = 1.0;
     let f = trouble(&n);
-    assert_eq!(values(&f), [("Dropped", "3.3/s")]);
-    assert!(f[0].tip.contains("each interface was connected: 0 in, 106,478 out") && f[0].tip.contains("over the last 1.00 s"));
+    assert_eq!(labels(&f), ["Dropped"]);
+    let tip = f[0].tip.as_deref().unwrap();
+    assert!(tip.contains("each interface was connected: 0 in, 106,478 out") && tip.contains("over the last 1.00 s"));
     n.rates.errors = 12.0;
-    assert_eq!(values(&trouble(&n)), [("Errors", "12/s"), ("Dropped", "3.3/s")]);
+    let f = trouble(&n);
+    assert_eq!((labels(&f), f[0].figure[0].clone(), f[1].figure[0].clone()), (vec!["Errors", "Dropped"], ("12".into(), "/s".into()), ("3.3".into(), "/s".into())));
 }
 
 #[test]

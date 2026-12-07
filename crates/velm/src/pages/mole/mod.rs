@@ -184,7 +184,7 @@ fn mole_control(app: &App, ui: &mut Ui, right: f64, y: f64) {
     let (words, style, tip) = match (updating, failed) {
         (true, _) => (words::bare(m.progress()), text::MUTED, None),
         (false, Some(r)) => (r.text.clone(), text::MUTED.ink(role::ERROR), Some(r.tip.clone())),
-        _ => (version, text::MUTED, Some(format!("Installed at {}. Click to open Mole's page on GitHub.", fmt_path(&install.path)))),
+        _ => (version, text::MUTED, Some(format!("Installed at {}. Click to open Mole's page on GitHub.", velm_core::format::abbreviate_home(&install.path)))),
     };
     let room = (edge - (right - 360.0)).max(0.0);
     let ww = write_width(ui, style, &words).min(room);
@@ -197,10 +197,6 @@ fn mole_control(app: &App, ui: &mut Ui, right: f64, y: f64) {
     }
     let style = if click.is_some() { style.ink(palette::GRAY_9.mix(palette::GRAY_10, lit(hover))) } else { style };
     write(ui, crate::kit::fitted(ui, style, &words, room), &words, r, Align::Right);
-}
-
-fn fmt_path(p: &str) -> String {
-    velm_core::format::abbreviate_home(p)
 }
 
 /// Before Mole is installed: one card that says so, with the button that installs it here, then
