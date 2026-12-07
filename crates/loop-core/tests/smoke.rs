@@ -14,7 +14,7 @@ use loop_core::network::NetworkSampler;
 use loop_core::processes::{self, ProcessSampler};
 use loop_core::sampler::{Sampler, SamplerOptions};
 use loop_core::sensors::{SensorSampler, SensorScope, Smc};
-use loop_core::{gputime, network, nvme, specs, sys};
+use loop_core::{network, nvme, processes::gputime, specs, sys};
 
 fn unit(x: f64) -> bool {
     (-1e-9..=1.0 + 1e-9).contains(&x)

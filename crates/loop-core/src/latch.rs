@@ -7,7 +7,7 @@
 //! ```text
 //!          Over               lasted raise_after
 //!   Idle ───────▶ Pending ───────────────────────▶ Raised
-//!    ▲               │ Band (unless band_counts)      │
+//!    ▲               │ Band (if OnlyHolds)      │
 //!    ├───────────────┘                                │
 //!    └─ under, release_after since it last held (either) ┘
 //! ```
@@ -33,10 +33,17 @@ pub struct Rule {
     /// Seconds from the last reading that held it (over, or in the band) to a reading under that
     /// lets it go; 0 lets go on the first reading under.
     pub release_after: f64,
-    /// Whether readings in the band keep counting towards `raise_after` (a load swinging around
-    /// its limit is one busy stretch), or only keep an alert that is already raised (a sensor
-    /// has to stay over its limit to raise it, not near it).
-    pub band_counts: bool,
+    pub band: BandRule,
+}
+
+/// What a reading in the band does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandRule {
+    /// Keeps counting towards `raise_after`: a load swinging around its limit is one busy stretch.
+    Counts,
+    /// Only keeps an alert that is already raised: a sensor has to stay over its limit to raise
+    /// it, not near it.
+    OnlyHolds,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -56,8 +63,10 @@ impl Latch {
             (Idle, Level::Over) => Pending { since: now, held: now },
             (Idle, _) => Idle,
             (Pending { since, .. }, Level::Over) => Pending { since, held: now },
-            (Pending { since, .. }, Level::Band) if rule.band_counts => Pending { since, held: now },
-            (Pending { .. }, Level::Band) => Idle,
+            (Pending { since, .. }, Level::Band) => match rule.band {
+                BandRule::Counts => Pending { since, held: now },
+                BandRule::OnlyHolds => Idle,
+            },
             (Raised { since, .. }, Level::Over | Level::Band) => Raised { since, held: now },
             (Pending { held, .. } | Raised { held, .. }, Level::Under) if now - held >= rule.release_after => Idle,
             (state, Level::Under) => state,
@@ -113,9 +122,9 @@ mod tests {
     use super::*;
     use Level::{Band, Over, Under};
 
-    const SWINGING_LOAD: Rule = Rule { raise_after: 120.0, release_after: 10.0, band_counts: true };
-    const HOT_SENSOR: Rule = Rule { raise_after: 30.0, release_after: 0.0, band_counts: false };
-    const AT_ONCE: Rule = Rule { raise_after: 0.0, release_after: 0.0, band_counts: false };
+    const SWINGING_LOAD: Rule = Rule { raise_after: 120.0, release_after: 10.0, band: BandRule::Counts };
+    const HOT_SENSOR: Rule = Rule { raise_after: 30.0, release_after: 0.0, band: BandRule::OnlyHolds };
+    const AT_ONCE: Rule = Rule { raise_after: 0.0, release_after: 0.0, band: BandRule::OnlyHolds };
 
     fn run(rule: Rule, readings: &[(f64, Level)]) -> Vec<Option<Date>> {
         let mut l = Latch::default();

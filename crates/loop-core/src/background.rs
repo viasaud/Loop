@@ -2,7 +2,7 @@
 //! Login Items & Extensions, plus any launch agent or daemon in the usual folders.
 
 use crate::cf::{self, Dict, DictExt, Value};
-use crate::inspector;
+use crate::inspector::{self, Signer, SigningInfo};
 use crate::processes as proc_kit;
 use crate::sys::{self, Date};
 use serde::{Deserialize, Serialize};
@@ -426,36 +426,42 @@ fn clean_url(url: &str) -> String {
 
 // MARK: launchd's switches
 
+/// What launchd has switched a job to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    Off,
+    On,
+}
+
 /// The jobs switched on or off with `launchctl`: the system domain's, then this person's.
 #[derive(Clone, Debug, Default)]
 pub struct Overrides {
-    pub system: HashMap<String, bool>,
-    pub user: HashMap<String, bool>,
+    pub system: HashMap<String, Switch>,
+    pub user: HashMap<String, Switch>,
 }
 
 impl Overrides {
     /// The switches in a fixed order, for telling one set from another.
     pub fn digest(&self) -> String {
-        let mut all: Vec<String> = self.system.iter().map(|(k, v)| format!("s:{k}={v}")).chain(self.user.iter().map(|(k, v)| format!("u:{k}={v}"))).collect();
+        let mut all: Vec<String> =
+            [("s", &self.system), ("u", &self.user)].into_iter().flat_map(|(d, m)| m.iter().map(move |(k, v)| format!("{d}:{k}={v:?}"))).collect();
         all.sort();
         all.join(",")
     }
 }
 
 /// `launchctl print-disabled`'s list: `"label" => disabled` (or `true`) for a job switched off.
-pub fn parse_overrides(text: &str) -> HashMap<String, bool> {
+pub fn parse_overrides(text: &str) -> HashMap<String, Switch> {
     text.lines()
         .filter_map(|line| {
-            let line = line.trim();
-            let rest = line.strip_prefix('"')?;
+            let rest = line.trim().strip_prefix('"')?;
             let (label, state) = rest.split_once('"')?;
-            let state = state.trim().strip_prefix("=>")?.trim();
-            let off = match state {
-                "disabled" | "true" => true,
-                "enabled" | "false" => false,
+            let switch = match state.trim().strip_prefix("=>")?.trim() {
+                "disabled" | "true" => Switch::Off,
+                "enabled" | "false" => Switch::On,
                 _ => return None,
             };
-            Some((label.to_string(), off))
+            Some((label.to_string(), switch))
         })
         .collect()
 }
@@ -477,8 +483,8 @@ pub fn apply_overrides(items: Vec<BackgroundItem>, o: &Overrides) -> Vec<Backgro
             let Some(label) = i.label.as_deref() else { return i };
             let map = if i.kind == ItemKind::Daemon { &o.system } else { &o.user };
             match map.get(label) {
-                Some(true) if i.state != ItemState::OffInSettings => i.state = ItemState::Disabled,
-                Some(false) if i.state == ItemState::NotInUse && i.is_legacy => i.state = ItemState::On,
+                Some(Switch::Off) if i.state != ItemState::OffInSettings => i.state = ItemState::Disabled,
+                Some(Switch::On) if i.state == ItemState::NotInUse && i.is_legacy => i.state = ItemState::On,
                 _ => {}
             }
             i
@@ -757,19 +763,14 @@ pub fn resolve(item: BackgroundItem) -> BackgroundItem {
     let mut unsigned = false;
     if developer.is_none() || team.is_none() {
         let path = executable.clone().or_else(|| if item.kind == ItemKind::LoginItem { item.url.clone() } else { None });
-        if let Some(signing) = path.as_deref().and_then(inspector::signing_for_path) {
-            unsigned = !signing.is_signed;
-            if signing.is_apple {
-                developer = developer.or(Some("Apple".into()));
-            } else if let Some(authority) = &signing.authority {
-                // "Developer ID Application: Name (TEAMID)" → "Name"
-                let mut name = authority.replace("Developer ID Application: ", "").replace("Apple Development: ", "");
-                if let Some(open) = name.rfind(" (") {
-                    name.truncate(open);
-                }
-                developer = developer.or(Some(name));
+        if let Some(SigningInfo { team_id, signer }) = path.as_deref().and_then(inspector::signing_for_path) {
+            unsigned = signer == Signer::Unsigned;
+            match signer {
+                Signer::Apple => developer = developer.or(Some("Apple".into())),
+                Signer::Developer(name) => developer = developer.or(Some(name)),
+                Signer::Unnamed | Signer::Unsigned => {}
             }
-            team = team.or(signing.team_id);
+            team = team.or(team_id);
         }
     }
     BackgroundItem { developer, team_id: team, executable_path: executable, is_unsigned: unsigned, label, ..item }

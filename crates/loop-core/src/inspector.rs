@@ -6,12 +6,22 @@ use crate::processes as proc_kit;
 use crate::sys::{self, Date};
 use std::ffi::c_int;
 
+/// Who vouches for a program.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum Signer {
+    Apple,
+    /// A developer's certificate, by the name on it.
+    Developer(String),
+    /// Signed, but with no certificate to name anyone.
+    Unnamed,
+    #[default]
+    Unsigned,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SigningInfo {
     pub team_id: Option<String>,
-    pub authority: Option<String>,
-    pub is_apple: bool,
-    pub is_signed: bool,
+    pub signer: Signer,
 }
 
 #[link(name = "Security", kind = "framework")]
@@ -46,18 +56,29 @@ unsafe fn signing_static(code: CFTypeRef) -> Option<SigningInfo> {
         }
         let raw = cf::Owned::new(raw)?;
         let Value::Dict(info) = raw.value() else { return None };
-        let mut r = SigningInfo { team_id: info.str("teamid").map(str::to_owned), is_signed: info.str("identifier").is_some(), ..Default::default() };
+        let signed = info.str("identifier").is_some();
         let key = cf::string("certificates");
         let certs = cf::CFDictionaryGetValue(raw.0, key.0);
-        if !certs.is_null() && cf::CFArrayGetCount(certs) > 0 {
+        let summary = if !certs.is_null() && cf::CFArrayGetCount(certs) > 0 {
             let leaf = cf::CFArrayGetValueAtIndex(certs, 0);
-            if let Some(s) = cf::Owned::new(SecCertificateCopySubjectSummary(leaf)) {
-                let summary = cf::read_string(s.0);
-                r.is_apple = summary == "Software Signing" || summary == "Apple Mac OS Application Signing";
-                r.authority = Some(summary);
+            cf::Owned::new(SecCertificateCopySubjectSummary(leaf)).map(|s| cf::read_string(s.0))
+        } else {
+            None
+        };
+        let signer = match summary {
+            _ if !signed => Signer::Unsigned,
+            None => Signer::Unnamed,
+            Some(s) if s == "Software Signing" || s == "Apple Mac OS Application Signing" => Signer::Apple,
+            Some(authority) => {
+                // "Developer ID Application: Name (TEAMID)" → "Name"
+                let mut name = authority.replace("Developer ID Application: ", "").replace("Apple Development: ", "");
+                if let Some(open) = name.rfind(" (") {
+                    name.truncate(open);
+                }
+                Signer::Developer(name)
             }
-        }
-        Some(r)
+        };
+        Some(SigningInfo { team_id: info.str("teamid").map(str::to_owned), signer })
     }
 }
 

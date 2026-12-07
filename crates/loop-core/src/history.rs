@@ -208,7 +208,7 @@ impl Inner {
     }
 }
 
-fn seconds(days: i64) -> f64 {
+pub(crate) fn seconds(days: i64) -> f64 {
     days.max(1) as f64 * 86400.0
 }
 
