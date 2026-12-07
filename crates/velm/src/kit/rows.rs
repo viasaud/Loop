@@ -333,16 +333,9 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
     (h, opened)
 }
 
-/// One fact of a strip: what it is, its value, and what it means on hover.
-pub struct StripFact {
-    pub label: String,
-    pub value: String,
-    pub tip: Option<String>,
-}
-
 /// Facts side by side in one row `CARD_ROW` tall, edge to edge across a card, each its name and
-/// its value after it, a hairline over the row. Returns the height.
-pub fn facts(ui: &mut Ui, key: &str, items: &[StripFact], x: f64, y: f64, w: f64) -> f64 {
+/// its value after it, a hairline over the row, and what it means on hover. Returns the height.
+pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> f64 {
     if items.is_empty() {
         return 0.0;
     }
@@ -355,11 +348,11 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[StripFact], x: f64, y: f64, w: f64
             ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
         }
         let room = cw - CARD_PAD * 2.0;
-        let pieces = [(format!("{} ", f.label), false), (f.value.clone(), true)];
+        let pieces = [(format!("{} ", f.name), false), (f.value.clone(), true)];
         rich(ui, &pieces, cx + CARD_PAD, y, CARD_ROW, room, false);
-        if let Some(t) = &f.tip {
-            ui.hit(id(&format!("{key}.{}", f.label)), Rect::new(cx, y, cw, CARD_ROW), None);
-            ui.tip(t);
+        if !f.tip.is_empty() {
+            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(cx, y, cw, CARD_ROW), None);
+            ui.tip(&f.tip);
         }
     }
     CARD_ROW

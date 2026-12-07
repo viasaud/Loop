@@ -462,14 +462,14 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
 }
 
 /// An app's power, disk and network figures, and how long it has run.
-fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::StripFact> {
+fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::Fact> {
     let unread = "Not shown for processes Velm isn't allowed to read.";
     let guarded = |v: String| if a.is_restricted() { "—".to_string() } else { v };
     vec![
-        crate::kit::StripFact { label: "Power".into(), value: guarded(fmt::power(a.power)), tip: Some(format!("As macOS measures it. {unread}")) },
-        crate::kit::StripFact { label: "Disk".into(), value: guarded(fmt::rate(a.disk_rate)), tip: Some(format!("Read from and written to disk per second. {unread}")) },
-        crate::kit::StripFact { label: "Network".into(), value: fmt::net_rate(a.net_rate()), tip: Some("Received and sent over the network per second".into()) },
-        crate::kit::StripFact { label: "Running".into(), value: fmt::duration(now - a.start_time), tip: Some(format!("Started at {}", fmt::when(a.start_time, now))) },
+        crate::kit::Fact::new("Power", guarded(fmt::power(a.power)), format!("As macOS measures it. {unread}")),
+        crate::kit::Fact::new("Disk", guarded(fmt::rate(a.disk_rate)), format!("Read from and written to disk per second. {unread}")),
+        crate::kit::Fact::new("Network", fmt::net_rate(a.net_rate()), "Received and sent over the network per second"),
+        crate::kit::Fact::new("Running", fmt::duration(now - a.start_time), format!("Started at {}", fmt::when(a.start_time, now))),
     ]
 }
 

@@ -298,7 +298,8 @@ pub fn fact_rows(ui: &mut Ui, title: &str, facts: &[(String, String)], x: f64, y
     table(ui, title, None, "", facts, x, y, w, |ui, (name, value), cy| fact_row(ui, name, value, x, cy, w))
 }
 
-/// One fact of a `fact_table`: its name, its value, and on hover where the value comes from.
+/// One fact of a `fact_table` or a strip of `facts`: its name, its value, and on hover where the
+/// value comes from or what it means (nothing, when empty).
 pub struct Fact {
     pub name: String,
     pub value: String,

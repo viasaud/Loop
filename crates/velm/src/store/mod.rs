@@ -1,7 +1,9 @@
 //! The single source of truth for the interface. Lives on the main thread; a sampling thread
 //! takes the readings and hands each one over.
 //!
-//! - `choices`: what the pages let a person choose (chart ranges, the Apps page's metric).
+//! - `choices`: what the pages let a person choose (chart ranges, the metric apps rank by).
+//!
+//! A page's own state that others reach (`apps`, `background`, `mole`) is defined in its folder.
 //! - `sampling`: the sampling thread and what it is told to read.
 //! - `alerts`: the alert log and its notifications.
 //! - `series`: chart points from live readings and saved minutes.
