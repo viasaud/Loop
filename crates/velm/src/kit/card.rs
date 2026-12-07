@@ -6,7 +6,7 @@ use crate::ui::widgets::*;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, Path};
-use crate::ui::theme::{palette, depth, icon, material, metrics, size, text};
+use crate::ui::theme::{palette, depth, icon, size, text};
 
 /// The widest a settings page runs: past this a name and its control drift apart.
 pub const MAX_W: f64 = 640.0;
@@ -274,22 +274,3 @@ pub fn card_shadow(ui: &Ui, r: Rect, radius: f64) {
     ui.p.shadow_round(r, radius, &depth::CARD_SHADOW);
 }
 
-/// `material-base`: a surface for everyday use, the page's own background inside its border.
-pub fn card_surface(ui: &Ui, r: Rect) {
-    card_shadow(ui, r, material::BASE_RADIUS);
-    ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2);
-    material_border(ui, r, material::BASE_RADIUS);
-}
-
-/// A card whose height is its content's: measured, then drawn. `content` gets the inner
-/// rectangle's x, y and width and returns the height it used.
-pub fn surface_card(ui: &mut Ui, x: f64, y: f64, w: f64, min_h: f64, content: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let pad = metrics::CARD_PADDING;
-    let inner = ui.measure(|ui| content(ui, x + pad, y + pad, w - pad * 2.0));
-    let h = (inner + pad * 2.0).max(min_h);
-    if !ui.dry() {
-        card_surface(ui, Rect::new(x, y, w, h));
-        content(ui, x + pad, y + pad, w - pad * 2.0);
-    }
-    h
-}

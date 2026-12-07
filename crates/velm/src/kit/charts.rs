@@ -5,7 +5,7 @@ use super::*;
 use crate::ui::widgets::*;
 use crate::store::ChartRange;
 use crate::ui::chart::{step_chart, time_label, Scale, Series, TimeChart};
-use crate::ui::ctx::{Ui, id};
+use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, role, text, Color, Hue};
@@ -62,6 +62,84 @@ pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, x: 
         }
     }
     pointed
+}
+
+/// Something that happened over a stretch of a chart's time: when it began, when it ended (None
+/// while it goes on), its state's colour, what it says on hover and what a click on it does.
+pub struct EventMark {
+    pub key: String,
+    pub from: f64,
+    pub to: Option<f64>,
+    pub ink: Color,
+    pub tip: String,
+    pub click: Option<Action>,
+}
+
+/// The room one lane of `event_lane` takes under a chart.
+pub const EVENT_LANE: f64 = 12.0;
+
+/// The most lanes `event_lane` stacks; marks past them share the last.
+const MOST_LANES: usize = 3;
+
+/// `marks` under a tick chart drawn by `tick_chart` at x, `chart_y` across w and `chart_h` tall,
+/// over the window from `start` to `end`: each a pill along a lane under the ticks from when it
+/// began to when it ended (to the chart's right edge while it goes on), a dot where it began, and
+/// a hairline from the dot up through the ticks, so the chart shows what was happening then. One
+/// that is over is drawn quieter than one going on; pointed at, a mark lights and says its tip.
+/// Marks that would touch take lanes of their own. Returns the lanes' height, none without marks.
+#[allow(clippy::too_many_arguments)]
+pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], start: f64, end: f64, x: f64, chart_y: f64, w: f64, chart_h: f64) -> f64 {
+    let n = tick_count(w);
+    let span_w = n as f64 * 4.0 - 2.0;
+    let left = x + (w - span_w) / 2.0;
+    let x_of = |t: f64| left + ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * span_w;
+    let mut order: Vec<&EventMark> = marks.iter().filter(|m| m.to.is_none_or(|t| t >= start) && m.from <= end).collect();
+    if order.is_empty() {
+        return 0.0;
+    }
+    order.sort_by(|a, b| a.from.total_cmp(&b.from));
+    // Each mark in the first lane it leaves a gap in.
+    let mut ends: Vec<f64> = Vec::new();
+    let placed: Vec<(&EventMark, usize, f64, f64)> = order
+        .into_iter()
+        .map(|m| {
+            let (a, b) = (x_of(m.from), x_of(m.to.unwrap_or(end)));
+            let b = b.max(a + 6.0).min(left + span_w).max(a);
+            let lane = ends.iter().position(|e| a > e + 6.0).unwrap_or_else(|| {
+                ends.push(f64::NEG_INFINITY);
+                ends.len() - 1
+            });
+            let lane = lane.min(MOST_LANES - 1);
+            ends[lane] = ends[lane].max(b);
+            (m, lane, a, b)
+        })
+        .collect();
+    let lanes = ends.len().min(MOST_LANES);
+    let top = chart_y + TICK_CHART_LABEL;
+    let lane_y = chart_y + chart_h + 4.0;
+    for (m, lane, a, b) in placed {
+        let mid = (lane_y + lane as f64 * EVENT_LANE + EVENT_LANE / 2.0).round();
+        let area = Rect::new(a - 4.0, mid - EVENT_LANE / 2.0, b - a + 8.0, EVENT_LANE);
+        let (hover, _) = ui.hit(id(&format!("{key}.{}", m.key)), area, m.click.clone());
+        if !m.tip.is_empty() {
+            ui.tip(&m.tip);
+        }
+        let lit = ui.lit(hover);
+        let rest = if m.to.is_none() { 1.0 } else { 0.5 };
+        let ink = m.ink.alpha(rest + (1.0 - rest) * lit);
+        if ui.dry() {
+            continue;
+        }
+        let began = m.from >= start;
+        if began {
+            ui.p.vline(a, top, mid - top, m.ink.alpha(0.25 + 0.5 * lit));
+        }
+        ui.p.fill_round(Rect::new(a, mid - 1.5, b - a, 3.0), 1.5, ink);
+        if began {
+            ui.p.fill_round(Rect::new(a - 3.0, mid - 3.0, 6.0, 6.0), 3.0, ink);
+        }
+    }
+    4.0 + lanes as f64 * EVENT_LANE
 }
 
 /// A stepped series (each point holding until the next, the last until `end`) as `n` equal

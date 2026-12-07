@@ -1,6 +1,6 @@
 //! Development aid, debug builds only: `velm --snapshot <folder> [--size 920x780]
 //! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300]
-//! [--gallery] [--specs-case m1|max|ultra|bare] [--guides]`
+//! [--gallery] [--specs-case m1|max|ultra|bare] [--overview-case alerts|long|bare] [--guides]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
 //! for that many seconds; with the pages' charts over that range, and the pointer resting at that point of the page. The menu bar item and the whole
 //! window (also under a sample menu and tooltip) are saved too, then Velm quits. With `--guides`,
@@ -72,6 +72,9 @@ pub(super) fn start(app: &mut App, args: &[String]) {
     }
     if let Some(case) = arg(args, "--memory-case") {
         crate::pages::memory::fake::enable(case);
+    }
+    if let Some(case) = arg(args, "--overview-case") {
+        crate::pages::overview::fake::enable(case);
     }
     if let Some(case) = arg(args, "--specs-case") {
         crate::pages::specs::fake::enable(case);

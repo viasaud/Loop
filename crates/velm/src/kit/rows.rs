@@ -5,6 +5,7 @@
 use super::*;
 use crate::ui::widgets::*;
 use crate::ui::motion;
+use crate::store::AppMetric;
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::{Rect, Point};
 use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
@@ -217,6 +218,27 @@ impl<'a> Line<'a> {
 /// Where a line's columns begin: `n` figure columns ending at the line's right edge.
 pub fn columns_x(x: f64, w: f64, n: usize) -> f64 {
     figures_x(x, w, n)
+}
+
+/// The least room a list's figure columns leave an app's name.
+const NAME_ROOM: f64 = 110.0;
+
+/// The figure columns a list of apps shows in a card `w` wide inside: all of them, less those
+/// that would crowd the names, from the right, never the one the list is sorted by.
+pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
+    let mut cols = COLUMNS.to_vec();
+    let room = |n: usize| columns_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
+    while cols.len() > 1 && room(cols.len()) < NAME_ROOM {
+        let Some(i) = cols.iter().rposition(|c| Some(*c) != sorted) else { break };
+        cols.remove(i);
+    }
+    cols
+}
+
+/// The right edge of each of `n` figure columns, in a card's inner x and width.
+pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
+    let cols_x = columns_x(x, w, n);
+    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + COLUMN_W).collect()
 }
 
 /// Words set where figure columns set their figures, one column each: under a list's figures, in

@@ -7,7 +7,7 @@ mod model;
 
 pub use model::{AppSection, AppsModel, Selection};
 
-use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, COLUMN_GAP, COLUMN_W, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
+use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Column, Lead, COLUMNS, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
@@ -316,26 +316,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - GUTTER - y
 }
 
-/// The least room the columns leave an app's name.
-const NAME_ROOM: f64 = 110.0;
-
-/// The columns shown in a card `w` wide inside: all of them, less those that would crowd the
-/// names, from the right, never the one the list is sorted by.
+/// The columns shown in a card `w` wide inside (see `kit::fitting_columns`).
 fn shown_columns(app: &App, w: f64) -> Vec<AppMetric> {
-    let sorted = (!app.store.apps.by_name).then(|| metric(app));
-    let mut cols = COLUMNS.to_vec();
-    let room = |n: usize| kit::columns_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
-    while cols.len() > 1 && room(cols.len()) < NAME_ROOM {
-        let Some(i) = cols.iter().rposition(|c| Some(*c) != sorted) else { break };
-        cols.remove(i);
-    }
-    cols
-}
-
-/// The right edge of each of `n` figure columns, in a card's inner x and width.
-fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
-    let cols_x = kit::columns_x(x, w, n);
-    (0..n).map(|i| cols_x + i as f64 * (COLUMN_W + COLUMN_GAP) + COLUMN_W).collect()
+    kit::fitting_columns((!app.store.apps.by_name).then(|| metric(app)), w)
 }
 
 /// A new order is asked for: the one held for the pointer goes, and none is held until the
@@ -350,7 +333,7 @@ fn resort(app: &mut App) {
 fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static>> {
     let sorted = (!app.store.apps.by_name).then(|| metric(app));
     cols.iter()
-        .zip(column_rights(x, w, cols.len()))
+        .zip(kit::column_rights(x, w, cols.len()))
         .map(|(c, right)| {
             let (c, on) = (*c, sorted == Some(*c));
             let click = action(move |app: &mut App| {
@@ -677,6 +660,7 @@ pub fn key(app: &mut App, code: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::{COLUMN_GAP, COLUMN_W};
 
     /// Every figure column fits beside the apps' names at the window's width, inside the
     /// section's card: about a dozen characters of a name (100 points) are left. A fourth column leaves

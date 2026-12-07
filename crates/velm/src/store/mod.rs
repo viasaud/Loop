@@ -35,7 +35,7 @@ use velm_core::appenergy::{AppEnergyStore, WeekEnergy};
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage};
 use velm_core::discharge::DischargeSession;
 use velm_core::history::{HistoryStore, MetricKey, RingBuffer, TimedValue};
-use velm_core::insights::{Health, Insight, Severity};
+use velm_core::insights::{Health, Insight};
 use velm_core::link::PageId as Page;
 use velm_core::models::{AppGroup, Pid, ProcessSample, Snapshot};
 use velm_core::sampler::Sampler;
@@ -284,15 +284,6 @@ impl Store {
     pub fn processes_in(&self, app: &AppGroup) -> Vec<&ProcessSample> {
         let pids: HashSet<Pid> = app.pids.iter().copied().collect();
         self.snapshot.processes.processes.iter().filter(|p| pids.contains(&p.pid)).collect()
-    }
-
-    /// The most serious active alert, at warning or above, whose id starts with any of these.
-    pub fn alert_on(&self, prefixes: &[&str]) -> Option<Severity> {
-        self.insights
-            .iter()
-            .filter(|i| i.severity >= Severity::Warning && prefixes.iter().any(|p| i.id.starts_with(p)))
-            .map(|i| i.severity)
-            .max()
     }
 
     // MARK: Pages
