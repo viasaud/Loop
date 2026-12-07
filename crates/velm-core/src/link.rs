@@ -10,7 +10,7 @@ pub enum PageId {
     Gpu,
     Disk,
     Network,
-    Battery,
+    Power,
     Sensors,
     Specs,
     Developer,
@@ -30,7 +30,7 @@ impl PageId {
         (PageId::Gpu, "gpu"),
         (PageId::Disk, "disk"),
         (PageId::Network, "network"),
-        (PageId::Battery, "battery"),
+        (PageId::Power, "power"),
         (PageId::Sensors, "sensors"),
         (PageId::Specs, "specs"),
         (PageId::Developer, "developer"),
@@ -58,7 +58,7 @@ impl PageId {
     /// A page by name, or by a name it also goes by: its title, or a page since folded into it.
     pub fn parse(s: &str) -> Option<PageId> {
         let s = match s {
-            "energy" | "power" => "battery",
+            "energy" | "battery" => "power",
             "toggles" => "tweaks",
             "cleanup" => "mole",
             "code" => "developer",

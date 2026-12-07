@@ -299,12 +299,6 @@ impl SensorSampler {
         snapshot
     }
 
-    /// The HID services that gave no temperature when last asked (unpowered power stages, the
-    /// light sensor's own thermometer), by vendor name and SMC key: listed, never shown.
-    pub fn silent_services(&self) -> Vec<(String, String)> {
-        self.services.iter().filter(|s| s.last.celsius.is_none()).map(|s| (s.raw.clone(), s.key.clone())).collect()
-    }
-
     /// Watts the whole system is drawing according to the SMC, when the key exists.
     pub fn system_power(&mut self) -> Option<f64> {
         self.smc.as_mut()?.read_number("PSTR").filter(|&v| v > 0.0 && v < 1000.0)

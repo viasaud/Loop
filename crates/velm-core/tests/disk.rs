@@ -16,8 +16,7 @@ fn disk_counts_give_rates_latency_and_queue_and_add_without_wrapping() {
     assert_eq!((change.bytes_read, change.reads, change.read_ns), (40_960, 10, 1_000_000));
     let r = IoRates::over(&change, 2.0);
     assert_eq!((r.read_bytes, r.reads), (20_480.0, 5.0));
-    assert!((r.read_latency().unwrap() - 100e-6).abs() < 1e-12 && (r.read_queue - 0.0005).abs() < 1e-12);
-    assert_eq!(r.write_latency(), None);
+    assert!((r.latency().unwrap() - 100e-6).abs() < 1e-12 && (r.read_queue - 0.0005).abs() < 1e-12);
     assert_eq!(before.since(&after), None, "a count that went back is a device reset");
     // 10 reads of 100 µs and 30 writes of 20 µs: 40 µs each, not an average of the two averages.
     let d = IoCounters { reads: 10, read_ns: 1_000_000, writes: 30, write_ns: 600_000, ..Default::default() };
@@ -155,7 +154,7 @@ fn several_drives_add_up_and_their_latency_weighs_every_request() {
     let stick = IoCounters { reads: 10, read_ns: 10 * 2_000_000, bytes_read: 10 * 65_536, ..Default::default() };
     let r = s.tally(&[(SSD, ssd), (STICK, stick)], 101.0, device).rates.unwrap();
     assert_eq!((r.reads, r.read_bytes), (100.0, f64::from(90 * 4096 + 10 * 65_536)));
-    assert!((r.read_latency().unwrap() - 245e-6).abs() < 1e-12 && (r.read_queue - 0.0245).abs() < 1e-12);
+    assert!((r.latency().unwrap() - 245e-6).abs() < 1e-12 && (r.read_queue - 0.0245).abs() < 1e-12);
     let errors = IoCounters { write_errors: 2, read_retries: 5, ..ssd };
     let t = s.tally(&[(SSD, errors), (STICK, stick)], 102.0, device);
     assert_eq!((t.session.errors(), t.session.retries(), t.session.read_ns), (2, 5, 90 * 50_000 + 10 * 2_000_000));

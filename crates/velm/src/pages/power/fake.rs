@@ -1,5 +1,5 @@
 //! Development aid, debug builds only: the Power page drawn from a made-up battery, so states this
-//! Mac is rarely in can be checked. `--snapshot <folder> --only battery --battery-case <case>`,
+//! Mac is rarely in can be checked. `--snapshot <folder> --only power --power-case <case>`,
 //! where case is `unplugged` (on battery, drawing 9 W), `low` (unplugged and nearly flat) or
 //! `desktop` (no battery, the Mac drawing 14 W).
 

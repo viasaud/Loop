@@ -57,7 +57,6 @@ fn every_reader_runs_on_this_mac() {
 
     let d = disk.sample(t);
     assert!(d.boot().is_some_and(|b| b.total > 0));
-    assert!(!disk::read_volumes().is_empty());
     assert!(disk::read_drive().is_some());
     assert!(disk::read_startup_layout().is_some());
     if let Some(h) = nvme::read_health() {

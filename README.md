@@ -35,7 +35,7 @@
 
 <p align="center">
   <img src="Docs/apps.png" width="49%" alt="The Apps page">
-  <img src="Docs/battery.png" width="49%" alt="The Battery page">
+  <img src="Docs/battery.png" width="49%" alt="The Power page">
 </p>
 
 <br>

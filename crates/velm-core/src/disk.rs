@@ -390,11 +390,6 @@ fn resource(url: CFTypeRef, key: CFTypeRef) -> Option<Value> {
     }
 }
 
-/// Every mounted volume a person would see in Finder, the startup disk first.
-pub fn read_volumes() -> Vec<VolumeInfo> {
-    volumes(true).into_iter().map(|(_, v)| v).collect()
-}
-
 /// Every volume a person would see, with its mount point, the startup disk first. Without
 /// `purgeable`, what macOS could purge is not asked, and `available` is the free space alone.
 fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {

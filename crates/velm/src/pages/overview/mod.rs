@@ -140,7 +140,7 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
     let (st, s) = (&seen.app.store, &*seen.snapshot);
     if seen.bare {
         // Nothing read yet: every reading's place, empty, so the sheet doesn't shift when they come.
-        let pages = [("CPU", PageId::Cpu), ("Memory", PageId::Memory), ("GPU", PageId::Gpu), ("Network", PageId::Network), ("Disk", PageId::Disk), ("Storage", PageId::Disk), ("Battery", PageId::Battery), ("Temperature", PageId::Sensors)];
+        let pages = [("CPU", PageId::Cpu), ("Memory", PageId::Memory), ("GPU", PageId::Gpu), ("Network", PageId::Network), ("Disk", PageId::Disk), ("Storage", PageId::Disk), ("Battery", PageId::Power), ("Temperature", PageId::Sensors)];
         return pages.into_iter().map(|(label, page)| cell(label, page, None, None, None)).collect();
     }
     let healthy = HEALTHY_HUE.main;
@@ -189,9 +189,9 @@ fn power_cell(seen: &Seen) -> SheetCell {
     let b = &seen.snapshot.battery;
     if b.present {
         let shown = Some(((b.percent.to_string(), "%".into()), b.percent as f64 / 100.0, HEALTHY_HUE.main));
-        return cell("Battery", PageId::Battery, shown, seen.alert_on(&["battery"]), Some(battery_state(b.on_ac, b.is_charging, b.fully_charged, b.minutes_remaining)));
+        return cell("Battery", PageId::Power, shown, seen.alert_on(&["battery"]), Some(battery_state(b.on_ac, b.is_charging, b.fully_charged, b.minutes_remaining)));
     }
-    cell("Power", PageId::Battery, b.system_power.map(|w| (fmt::power_reading(w), w / POWER_FULL, HEALTHY_HUE.main)), None, None)
+    cell("Power", PageId::Power, b.system_power.map(|w| (fmt::power_reading(w), w / POWER_FULL, HEALTHY_HUE.main)), None, None)
 }
 
 /// What a desktop Mac's gauge stands for when full, in watts.

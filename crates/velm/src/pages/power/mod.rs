@@ -57,7 +57,7 @@ pub const PAGE: Page = Page {
     explains: |alert| alert.starts_with("battery"),
     // A battery's charge moves too slowly for the shortest ranges.
     live_ranges: |st| if st.snapshot.battery.present { &[ChartRange::Hour] } else { &ChartRange::LIVE },
-    ..Page::new(PageId::Battery, "Power", "powerplug", Group::Hardware, render)
+    ..Page::new(PageId::Power, "Power", "powerplug", Group::Hardware, render)
 };
 
 /// The colours of where the charge went, as the memory page colours its kinds.
@@ -67,8 +67,8 @@ const UNTRACKED: Color = PARTS[2];
 const ASLEEP: Color = PARTS[3];
 
 fn charge_range(app: &App) -> ChartRange {
-    let ranges = app.store.page_ranges(PageId::Battery);
-    let chosen = app.store.ranges.get(&PageId::Battery).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
+    let ranges = app.store.page_ranges(PageId::Power);
+    let chosen = app.store.ranges.get(&PageId::Power).copied().unwrap_or(if app.store.recorded_span() > 3600.0 { ChartRange::Day } else { ChartRange::Hour });
     if ranges.contains(&chosen) { chosen } else { *ranges.last().unwrap_or(&ChartRange::Hour) }
 }
 
@@ -222,8 +222,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     cy += GUTTER;
 
-    let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Battery) };
-    let ranges = st.page_ranges(PageId::Battery);
+    let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Power) };
+    let ranges = st.page_ranges(PageId::Power);
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
     cy += charge_card(app, ui, &b, range, &ranges, session.as_ref(), x, cy, w) + GUTTER;
 
@@ -282,7 +282,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, r
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
     let totals = (!has_battery).then(|| power_totals(st, range));
     let control = |ui: &mut Ui, right: f64, mid: f64| {
-        crate::kit::range_tabs(ui, PageId::Battery, ranges, right, mid - 16.0, range);
+        crate::kit::range_tabs(ui, PageId::Power, ranges, right, mid - 16.0, range);
     };
     // The foot: what the Mac drew over the range, on average and at most.
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {

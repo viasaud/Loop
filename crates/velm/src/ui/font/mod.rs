@@ -1,12 +1,13 @@
 //! Velm's typeface is `OpenMono` (Anomaly's build of Iosevka), for everything: labels, copy,
 //! headings, code and the menu bar item alike, in one fixed style: upright, with
 //! code ligatures (`calt`), the slashed zero (`cv01`) and the single-storey a (`cv02`). It comes
-//! in nine weights and several widths (a role asks for one, `Typo::width`), shipped inside the app as WOFF2 files under the SIL Open Font License
-//! (Resources/Fonts/OFL.txt), a fifth of the TrueType files' size; each weight drawn is copied
+//! in the five weights Velm's roles use, Light to Bold, at three widths (`Typo::width`), shipped
+//! inside the app as WOFF2 files under the SIL Open Font License (Resources/Fonts/OFL.txt), a
+//! fifth of the TrueType files' size; each face drawn is copied
 //! out as TrueType once, which Core Text maps rather than unpacks (`decoded`).
 //!
 //! There is no variable font, so each weight is its own file, registered with Core Text the
-//! first time it is drawn: a launch registers the three or four the window uses, not all nine.
+//! first time it is drawn: a launch registers the few the window uses, not all fifteen.
 //! A Geist weight between two files (Strong copy's 550) takes the lighter. Whatever the face
 //! lacks ("⌘") comes from the system font.
 
@@ -32,25 +33,21 @@ unsafe extern "C" {
 }
 
 /// `OpenMono`'s weights: the `wght` value and its part of a face's name.
-const WEIGHTS: [(u16, &str); 9] = [
-    (100, "Thin"),
-    (200, "ExtraLight"),
+const WEIGHTS: [(u16, &str); 5] = [
     (300, "Light"),
     (400, ""),
     (500, "Medium"),
     (600, "SemiBold"),
     (700, "Bold"),
-    (800, "ExtraBold"),
-    (900, "Black"),
 ];
 
 /// The OpenType features set on every face: code ligatures (`calt`), the slashed zero (`cv01`)
 /// and the single-storey a (`cv02`).
 const FEATURES: [(&str, i32); 3] = [("calt", 1), ("cv01", 1), ("cv02", 1)];
 
-/// The weight a Geist class of `wght` is drawn at: rounded down to one of the nine files.
+/// The weight a Geist class of `wght` is drawn at: rounded down to one of the five files.
 fn weight_for(wght: u16) -> u16 {
-    (wght / 100 * 100).clamp(100, 900)
+    (wght / 100 * 100).clamp(300, 700)
 }
 
 /// The part of a face's name that says its width: Normal has none.
@@ -180,8 +177,8 @@ mod tests {
 
     #[test]
     fn weights_are_clamped_to_the_files() {
-        assert_eq!(face(50, Width::Normal), "OpenMono-Thin");
-        assert_eq!(face(1200, Width::Normal), "OpenMono-Black");
+        assert_eq!(face(50, Width::Normal), "OpenMono-Light");
+        assert_eq!(face(1200, Width::Normal), "OpenMono-Bold");
     }
 
     #[test]

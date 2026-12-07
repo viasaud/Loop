@@ -71,7 +71,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         }
     }
     // The window opened, and each page drawn, now and again shortly before saving, so what its
-    // pages read in the background (the Battery page's apps and sleep blockers) is in by the
+    // pages read in the background (the Power page's apps and sleep blockers) is in by the
     // time it is saved. A launch with `--hidden` has no window to draw in until then, and some
     // of it can only start once the readings it sums are in.
     for at in [2.0, (wait - 3.0).max(2.5)] {

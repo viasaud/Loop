@@ -242,8 +242,6 @@ pub const CPU_STATE_SYSTEM: usize = 1;
 pub const CPU_STATE_IDLE: usize = 2;
 pub const CPU_STATE_NICE: usize = 3;
 pub const HOST_VM_INFO64: c_int = 4;
-/// `host_statistics`' whole-Mac tick counters: every CPU's user, system, idle and nice together.
-pub const HOST_CPU_LOAD_INFO: c_int = 3;
 
 /// The kernel's page counts, as `<mach/vm_statistics.h>` declares them in macOS 27 (revision
 /// 6). An older kernel fills only the front of it and says how much in the count it hands back:
@@ -355,7 +353,6 @@ unsafe extern "C" {
     ) -> kern_return_t;
     pub fn vm_deallocate(task: mach_port_t, address: usize, size: usize) -> kern_return_t;
     pub fn host_statistics64(host: mach_port_t, flavor: c_int, info: *mut integer_t, count: *mut u32) -> kern_return_t;
-    pub fn host_statistics(host: mach_port_t, flavor: c_int, info: *mut integer_t, count: *mut u32) -> kern_return_t;
     pub fn host_page_size(host: mach_port_t, size: *mut usize) -> kern_return_t;
     pub fn mach_timebase_info(info: *mut [u32; 2]) -> kern_return_t;
 }

@@ -521,13 +521,7 @@ impl IoRates {
         self.reads + self.writes
     }
 
-    /// Seconds a request took on average, reads, writes and both; None with no requests.
-    pub fn read_latency(&self) -> Option<f64> {
-        (self.reads > 0.0).then(|| self.read_queue / self.reads)
-    }
-    pub fn write_latency(&self) -> Option<f64> {
-        (self.writes > 0.0).then(|| self.write_queue / self.writes)
-    }
+    /// Seconds a request took on average; None with no requests.
     pub fn latency(&self) -> Option<f64> {
         (self.ops() > 0.0).then(|| (self.read_queue + self.write_queue) / self.ops())
     }
