@@ -11,7 +11,7 @@
 //! The marks inside a chart or a meter follow the data, so they are muted and only the whole
 //! chart's box is noted (`note_whole`).
 
-use super::num::{fl, whole};
+use super::num::{fli, whole};
 use super::ctx::Hit;
 use super::geom::Rect;
 use super::paint::Painter;
@@ -158,10 +158,10 @@ pub fn finish(p: &Painter, bounds: Rect, surface: &'static str, hits: &[Hit]) {
     g.tips = tips(&g, hits);
     let red = Color::rgba(1.0, 0.0, 0.0, 0.55);
     for k in g.xs.keys() {
-        p.fill_rect(Rect::new(fl(*k) / 2.0 - 0.25, bounds.y, 0.5, bounds.h), red);
+        p.fill_rect(Rect::new(fli(*k) / 2.0 - 0.25, bounds.y, 0.5, bounds.h), red);
     }
     for k in g.ys.keys() {
-        p.fill_rect(Rect::new(bounds.x, fl(*k) / 2.0 - 0.25, bounds.w, 0.5), red);
+        p.fill_rect(Rect::new(bounds.x, fli(*k) / 2.0 - 0.25, bounds.w, 0.5), red);
     }
     LAST.with(|l| l.borrow_mut().insert(surface, g));
 }
@@ -178,7 +178,7 @@ pub fn report(surface: &str) -> Option<String> {
             for (k, labels) in map {
                 let shown: Vec<&str> = labels.iter().take(6).map(String::as_str).collect();
                 let more = if labels.len() > 6 { format!(" (+{})", labels.len() - 6) } else { String::new() };
-                writeln!(out, "{name}={:<7} {}{more}", fl(*k) / 2.0, shown.join(" | ")).ok();
+                writeln!(out, "{name}={:<7} {}{more}", fli(*k) / 2.0, shown.join(" | ")).ok();
             }
         }
         Some(out)

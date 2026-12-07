@@ -1,15 +1,33 @@
 //! The one place a count becomes a coordinate and back: pixel maths is in `f64`, counts and
 //! indices in `usize`, and `as` between them is written here once, saturating, never elsewhere.
 
-/// A count (or any unsigned number) as a coordinate, rounded to nearest as `as` would.
-pub fn fl(n: impl TryInto<u64>) -> f64 {
-    let n = n.try_into().unwrap_or(u64::MAX);
-    f64::from(u32::try_from(n >> 32).unwrap_or(u32::MAX)) * 4_294_967_296.0 + f64::from(u32::try_from(n & 0xFFFF_FFFF).unwrap_or(u32::MAX))
+/// The unsigned numbers [`fl`] takes, so a negative one can't reach it and come out huge.
+pub trait Unsigned {
+    fn wide(self) -> u64;
+}
+
+impl Unsigned for u64 {
+    fn wide(self) -> u64 {
+        self
+    }
+}
+
+impl Unsigned for usize {
+    fn wide(self) -> u64 {
+        u64::try_from(self).unwrap_or(u64::MAX)
+    }
+}
+
+/// A count as a coordinate.
+#[allow(clippy::as_conversions, clippy::cast_precision_loss, reason = "the one count to coordinate conversion")]
+pub fn fl(n: impl Unsigned) -> f64 {
+    n.wide() as f64
 }
 
 /// A whole number as a coordinate.
+#[allow(clippy::as_conversions, clippy::cast_precision_loss, reason = "the one whole number to coordinate conversion")]
 pub fn fli(n: i64) -> f64 {
-    f64::from(i32::try_from(n).unwrap_or(if n < 0 { i32::MIN } else { i32::MAX }))
+    n as f64
 }
 
 /// The index a coordinate falls on: its whole part, 0 below 0.
