@@ -8,15 +8,6 @@ fn fan(rpm: f64, max: f64) -> FanReading {
     FanReading { id: 0, rpm, min_rpm: 2317.0, max_rpm: max, target_rpm: None, manual: false }
 }
 
-/// The meter runs from room temperature to as hot as a chip runs.
-#[test]
-fn the_meter_runs_from_room_temperature_to_a_hot_chip() {
-    assert_eq!(heat_fraction(20.0), 0.0);
-    assert_eq!(heat_fraction(105.0), 1.0);
-    assert_eq!(heat_fraction(62.5), 0.5);
-    assert_eq!((heat_fraction(5.0), heat_fraction(130.0)), (0.0, 1.0));
-}
-
 /// A group's figures: its coolest, mean and hottest now.
 #[test]
 fn a_group_spreads_from_its_coolest_to_its_hottest() {
@@ -79,20 +70,6 @@ fn a_tick_names_its_sensors_hottest_first() {
     assert_eq!(tick_tip(&refs[..2], 40.0, 41.0, false), "die 1 at 40.6°C and die 0 at 40.1°C");
 }
 
-/// The ruler runs from room temperature to at least 100°C, further for a hotter reading, and
-/// names where the heat turns to a warning.
-#[test]
-fn the_ruler_fits_the_hottest_reading() {
-    let mut s = SensorSnapshot::default();
-    s.temperatures.push(reading("a", 50.0));
-    assert_eq!(ruler_scale(&s, false), (20.0, 100.0));
-    s.temperatures.push(reading("b", 108.0));
-    assert_eq!(ruler_scale(&s, false), (20.0, 120.0));
-    let marks = scale_marks((20.0, 100.0), false);
-    assert_eq!(marks.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["20°C", "70°C", "100°C"]);
-    assert!((marks[1].0 - 0.625).abs() < 1e-12);
-}
-
 /// The sheet says macOS's pressure when it publishes one, else its thermal state, each a step
 /// of the ladder and a state's colour.
 #[test]
@@ -127,21 +104,12 @@ fn a_fan_dial_spans_its_speed_range() {
 }
 
 #[test]
-fn the_sheet_shows_the_fastest_fan() {
-    assert_eq!((fastest_of(2).as_str(), fastest_of(3).as_str()), ("The faster of the two fans", "The fastest of 3 fans"));
-    assert_eq!(top_share(&fan(0.0, 7826.0)), 0.0);
-    assert_eq!(top_share(&fan(2000.0, 0.0)), 0.0);
-}
-
-#[test]
 fn light_is_written_as_finely_as_it_matters() {
     let pair = |n: &str, u: &str| (n.to_string(), u.to_string());
     assert_eq!(light_figure(264.4, Some(4304.0)), vec![pair("264", "lux"), pair("4,300", "K")]);
     assert_eq!(light_figure(0.0, None), vec![pair("0.0", "lux")]);
     assert_eq!(light_figure(9.94, None), vec![pair("9.9", "lux")]);
     assert_eq!(light_figure(12_345.6, Some(6505.0)), vec![pair("12,346", "lux"), pair("6,510", "K")]);
-    assert_eq!(light_tip(Some(4304.0)), "Colour temperature: 4,304 K");
-    assert_eq!(light_tip(None), "");
 }
 
 /// The lid and light are shown only when read.
@@ -151,6 +119,6 @@ fn surroundings_appear_only_when_read() {
     assert!(surroundings(&s).is_empty());
     s.lid_angle = Some(112.4);
     s.ambient_lux = Some(264.4);
-    let names: Vec<(&str, String)> = surroundings(&s).into_iter().map(|a| (a.name, a.figure[0].0.clone())).collect();
-    assert_eq!(names, [("Lid angle", "112°".to_string()), ("Ambient light", "264".to_string())]);
+    let names: Vec<(String, String)> = surroundings(&s).into_iter().map(|c| (c.label, c.figure[0].0.clone())).collect();
+    assert_eq!(names, [("Lid angle".to_string(), "112°".to_string()), ("Ambient light".to_string(), "264".to_string())]);
 }

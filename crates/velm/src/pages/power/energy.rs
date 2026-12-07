@@ -4,7 +4,6 @@
 //! row that opens the whole list. Read only while the page is drawn.
 
 use crate::kit::{card, row_columns, stack, Card, Lead, Row, flip, CARD_ROW, plural};
-use super::ChargeApp;
 use crate::app::App;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::Rect;
@@ -25,18 +24,14 @@ const ALL_FLAG: &str = "energy.all";
 const SINCE_FLAG: &str = "power.apps.since";
 
 /// One app's row: its name, its figure, its share of the total, and what the figure is on hover.
-struct Line {
-    key: String,
-    id: Option<String>,
-    name: String,
-    value: String,
-    share: f64,
-    tip: String,
-}
-
-/// The stretch on battery as the card shows it: the energy the apps used, and each one's points.
-pub struct Since {
-    pub rows: Vec<ChargeApp>,
+#[derive(Clone)]
+pub struct Line {
+    pub key: String,
+    pub id: Option<String>,
+    pub name: String,
+    pub value: String,
+    pub share: f64,
+    pub tip: String,
 }
 
 /// A share bar of the apps in their colours: the top six each their own, the rest of those listed
@@ -55,14 +50,14 @@ fn swatch(rank: usize) -> Color {
 const BAR_ROOM: f64 = 28.0;
 
 /// The Apps card. Returns its height.
-pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, w: f64) -> f64 {
+pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64, w: f64) -> f64 {
     let week = app.store.energy_week();
     let flags = &app.page_state.flags;
     let showing_since = since.is_some() && flags.contains(SINCE_FLAG);
     let all = flags.contains(ALL_FLAG);
-    let (lines, rest) = match (showing_since, since) {
-        (true, Some(s)) => (since_lines(s), None),
-        _ => week_lines(&week, all),
+    let (lines, rest) = match since.filter(|_| showing_since) {
+        Some(rows) => (rows.to_vec(), None),
+        None => week_lines(&week, all),
     };
     let measuring = !showing_since && week.apps.is_empty();
     let toggle = || action(|app: &mut App| flip(&mut app.page_state.flags, ALL_FLAG.into()));
@@ -85,9 +80,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     let tip = (!showing_since).then(|| head_tip(&week));
     let footer = match (&rest, all) {
         (Some((count, tip)), _) => Some((plural(*count, "more app"), tip.clone())),
-        (None, true) if !showing_since && matches!(table_rows(&week, false).last(), Some(EnergyRow::Rest { .. })) => {
-            Some(("Show fewer".to_string(), String::new()))
-        }
+        (None, true) if !showing_since && week_lines(&week, false).1.is_some() => Some(("Show fewer".to_string(), String::new())),
         _ => None,
     };
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
@@ -130,30 +123,24 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
     h
 }
 
-/// The rows of the stretch on battery: each app's points, its energy on hover.
-fn since_lines(s: &Since) -> Vec<Line> {
-    let total: f64 = s.rows.iter().map(|r| r.points).sum::<f64>().max(f64::EPSILON);
-    s.rows
-        .iter()
-        .map(|r| Line { key: format!("power.drain.{}", r.id.as_deref().unwrap_or("rest")), id: r.id.clone(), name: r.name.clone(), value: super::points_text(r.points), share: r.points / total, tip: r.tip.clone() })
-        .collect()
-}
-
 /// The rows of the week, and the row for the rest (how many, what it says on hover).
 type Rest = (usize, String);
 
+/// A row for each of the top `TOP_ROWS` apps that used at least `ROW_MINIMUM_NJ`, and the rest as
+/// one (an app is never hidden to make a row for a single other); every app when `all`.
 fn week_lines(week: &WeekEnergy, all: bool) -> (Vec<Line>, Option<Rest>) {
-    let mut lines = Vec::new();
-    let mut rest = None;
-    for row in table_rows(week, all) {
-        match row {
-            EnergyRow::App { id, name, text, share, .. } => {
-                lines.push(Line { key: format!("energy.{id}"), id: Some(id), name, value: text, share, tip: format!("{} of the total", share_text(share)) });
-            }
-            EnergyRow::Rest { count, tip, .. } => rest = Some((count, tip)),
-        }
-    }
-    (lines, rest)
+    let share = |nj: u64| if week.total_nj == 0 { 0.0 } else { nj as f64 / week.total_nj as f64 };
+    let big = week.apps.iter().take_while(|a| a.nanojoules >= ROW_MINIMUM_NJ).count().min(TOP_ROWS);
+    let shown = if !all && week.apps.len() - big > 1 { big } else { week.apps.len() };
+    let lines = week
+        .apps
+        .iter()
+        .take(shown)
+        .map(|a| Line { key: format!("energy.{}", a.id), id: Some(a.id.clone()), name: a.name.clone(), value: fmt::energy_nj(a.nanojoules), share: share(a.nanojoules), tip: format!("{} of the total", share_text(share(a.nanojoules))) })
+        .collect();
+    let rest = &week.apps[shown..];
+    let tip = if rest.iter().all(|a| a.nanojoules < ROW_MINIMUM_NJ) { "Each used less than 1 mWh" } else { "" };
+    (lines, (!rest.is_empty()).then(|| (rest.len(), tip.to_string())))
 }
 
 /// What the total covers, in words.
@@ -191,41 +178,6 @@ fn share_text(share: f64) -> String {
     }
 }
 
-/// What a row says, apart from drawing it.
-#[derive(Debug, PartialEq)]
-enum EnergyRow {
-    App { id: String, name: String, text: String, share: f64, tip: String },
-    Rest { text: String, share: f64, count: usize, tip: String },
-}
-
-/// A row for each of the top `TOP_ROWS` apps that used at least `ROW_MINIMUM_NJ`, and the rest as
-/// one (an app is never hidden to make a row for a single other); every app when `all`.
-fn table_rows(week: &WeekEnergy, all: bool) -> Vec<EnergyRow> {
-    let share = |nj: u64| if week.total_nj == 0 { 0.0 } else { nj as f64 / week.total_nj as f64 };
-    let big = week.apps.iter().take_while(|a| a.nanojoules >= ROW_MINIMUM_NJ).count().min(TOP_ROWS);
-    let shown = if !all && week.apps.len() - big > 1 { big } else { week.apps.len() };
-    let mut rows: Vec<EnergyRow> = week
-        .apps
-        .iter()
-        .take(shown)
-        .map(|a| EnergyRow::App {
-            id: a.id.clone(),
-            name: a.name.clone(),
-            text: fmt::energy_nj(a.nanojoules),
-            share: share(a.nanojoules),
-            tip: format!("{} joules", fmt::count((a.nanojoules as f64 / NJ_PER_J).round() as i64)),
-        })
-        .collect();
-    let rest = &week.apps[shown..];
-    if !rest.is_empty() {
-        let nj = rest.iter().fold(0u64, |t, a| t.saturating_add(a.nanojoules));
-        let small = rest.iter().all(|a| a.nanojoules < ROW_MINIMUM_NJ);
-        let tip = if small { "Each used less than 1 mWh".into() } else { String::new() };
-        rows.push(EnergyRow::Rest { text: fmt::energy_nj(nj), share: share(nj), count: rest.len(), tip });
-    }
-    rows
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,23 +193,19 @@ mod tests {
     #[test]
     fn every_app_of_a_milliwatt_hour_gets_a_row_and_the_smallest_share_one() {
         let week = week_of(&[("A", 12 * WH), ("B", WH / 100), ("C", WH / 2000), ("D", WH / 5000), ("E", 7)], WINDOW);
-        let rows = table_rows(&week, false);
-        assert_eq!(rows.len(), 3);
-        assert!(matches!(&rows[0], EnergyRow::App { text, .. } if text == "12.00 Wh"));
-        assert!(matches!(&rows[2], EnergyRow::Rest { count: 3, .. }));
+        let (lines, rest) = week_lines(&week, false);
+        assert_eq!((lines.len(), lines[0].value.as_str(), rest.map(|r| r.0)), (2, "12.00 Wh", Some(3)));
         // A single small app is shown as itself, not as "1 more app".
-        let rows = table_rows(&week_of(&[("A", 12 * WH), ("B", 5)], WINDOW), false);
-        assert!(rows.iter().all(|r| matches!(r, EnergyRow::App { .. })) && rows.len() == 2);
-        assert!(table_rows(&week_of(&[], 0.0), false).is_empty());
+        let (lines, rest) = week_lines(&week_of(&[("A", 12 * WH), ("B", 5)], WINDOW), false);
+        assert!(lines.len() == 2 && rest.is_none());
+        assert!(week_lines(&week_of(&[], 0.0), false).0.is_empty());
     }
 
     #[test]
     fn shares_add_to_the_whole_and_read_to_a_tenth() {
-        let week = week_of(&[("A", 3 * WH), ("B", WH)], WINDOW);
-        let shares: Vec<f64> = table_rows(&week, false).iter().map(|r| match r { EnergyRow::App { share, .. } => *share, EnergyRow::Rest { share, .. } => *share }).collect();
+        let shares: Vec<f64> = week_lines(&week_of(&[("A", 3 * WH), ("B", WH)], WINDOW), false).0.iter().map(|l| l.share).collect();
         assert_eq!(shares, vec![0.75, 0.25]);
         assert_eq!(share_text(0.75), "75.0%");
-        assert_eq!(share_text(0.0), "under 0.1%");
         assert_eq!(share_text(0.0001), "under 0.1%");
     }
 

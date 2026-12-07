@@ -1,18 +1,7 @@
-//! The CPU page: the load now and over the range, each cluster's cores, and the apps behind it,
-//! in the shared page kit's cards. Top to bottom:
-//!
-//! - the load: the total, user and system shares, the load average and the CPU's power as a sheet
-//!   of figures, then a chart of ticks over the range with user and system in each column, and
-//!   the range's peak and average in the foot. Pointed at, the chart's moment fills the figures
-//!   and the apps;
-//! - a card for each cluster, its clock in the head and a cell for each core with a ladder;
-//! - the apps that used the most, now, over the range, or in the minute pointed at (the kit's
-//!   apps card).
-//!
-//! How busy the Mac and each core is comes from the kernel's tick counts, which is what Activity
-//! Monitor shows and what the apps add up to, given to the precision the ticks have. While this
-//! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
-//! and whether an idle core was awake or asleep with its cluster.
+//! The CPU page: the load now and over the range (figures, then a chart of user and system time),
+//! a card per cluster with a cell for each core, and the apps behind the load. A core's load comes
+//! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
+//! read only while this page is open.
 
 use crate::kit::{CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, page_title, past, share_reading, share_text, share_top, sheet, Card, Load, LoadChart, Pointed, SheetCell, TickColumn};
 use crate::app::App;
@@ -158,7 +147,7 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
 fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
     let share = core.total().clamp(0.0, 1.0);
     let ink = if share < 0.005 { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
-    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![core_share(share)]);
+    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![fmt::percent_reading(share * 100.0, 0)]);
     c.ink = if share < 0.005 { palette::GRAY_9 } else { palette::GRAY_10 };
     c.ladder = Some(((share * 10.0).round() as usize, ink));
     c.tip = core_tip(core);
@@ -179,12 +168,6 @@ fn core_tip(core: &CoreLoad) -> Option<String> {
 }
 
 // MARK: Cluster logic
-
-/// How busy a core was, to the whole percent: the kernel's ticks are 10 ms each, about a hundred
-/// a core in a second, so a core's share is good to about 1% and no finer.
-fn core_share(share: f64) -> fmt::Reading {
-    fmt::percent_reading(share.clamp(0.0, 1.0) * 100.0, 0)
-}
 
 /// Each cluster once, with its kind, in the order its first core comes.
 fn clusters_in_order(cores: &[CoreLoad]) -> Vec<(u32, CoreKind)> {
@@ -236,15 +219,6 @@ mod tests {
 
     fn counted(active: f64, down: f64, mhz: Option<f64>) -> Option<CoreResidency> {
         Some(CoreResidency { active, down, mhz, span: 1.0 })
-    }
-
-    #[test]
-    fn a_cores_figure_keeps_the_precision_its_ticks_have() {
-        // A core's hundred ticks a second: whole percents.
-        assert_eq!(fmt::joined(&core_share(0.123_456)), "12%");
-        assert_eq!(fmt::joined(&core_share(0.004)), "0%");
-        assert_eq!(fmt::joined(&core_share(1.2)), "100%");
-        assert_eq!(fmt::joined(&core_share(-0.1)), "0%");
     }
 
     #[test]
