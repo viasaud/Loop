@@ -257,6 +257,25 @@ pub fn parse_sleep_log(data: &[u8], since: Date) -> Vec<PowerEvent> {
     parser.events
 }
 
+/// The three kinds of entry in the power log that become events, named as the log names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    Sleep,
+    Wake,
+    DarkWake,
+}
+
+impl Transition {
+    pub fn from_name(name: &str) -> Option<Transition> {
+        match name {
+            "Sleep" => Some(Transition::Sleep),
+            "Wake" => Some(Transition::Wake),
+            "DarkWake" => Some(Transition::DarkWake),
+            _ => None,
+        }
+    }
+}
+
 pub struct Parser {
     pub since: Date,
     pub events: Vec<PowerEvent>,
@@ -306,29 +325,25 @@ impl Parser {
         let head = &line[..tab];
         let kind = head.get(26..).unwrap_or("").trim();
         let details = line[tab + 1..].trim();
-        match kind {
-            "Wake Requests" => {
-                self.next_request = scheduled_request(details);
-                return;
-            }
-            "Sleep" | "Wake" | "DarkWake" => {}
-            _ => return,
+        if kind == "Wake Requests" {
+            self.next_request = scheduled_request(details);
+            return;
         }
+        let Some(transition) = Transition::from_name(kind) else { return };
         let Some(date) = parse_log_date(&line[..25]) else { return };
         let (charge, battery) = charge(details);
-        let kind = kind.to_string();
-        self.record(&kind, date, details, charge, battery);
+        self.record(transition, date, details, charge, battery);
     }
 
     /// One sleep or wake, however it was read.
-    pub fn record(&mut self, kind: &str, date: Date, details: &str, charge: Option<i64>, on_battery: Option<bool>) {
+    pub fn record(&mut self, kind: Transition, date: Date, details: &str, charge: Option<i64>, on_battery: Option<bool>) {
         if date < self.since {
-            if kind != "Sleep" {
+            if kind != Transition::Sleep {
                 self.next_request = None;
             }
             return;
         }
-        if kind == "Sleep" {
+        if kind == Transition::Sleep {
             if !details.starts_with("Entering Sleep") {
                 return;
             }
@@ -339,7 +354,7 @@ impl Parser {
         } else {
             let reason = due_to(details).unwrap_or_else(|| details.to_string());
             // A dark wake that the person then turned into a full one is a wake by them.
-            let full = kind == "Wake" || details.starts_with("DarkWake to FullWake");
+            let full = kind == Transition::Wake || details.starts_with("DarkWake to FullWake");
             let mut e = PowerEvent::new(date, if full { PowerEventKind::Wake } else { PowerEventKind::DarkWake }, &reason);
             e.charge = charge;
             e.on_battery = on_battery;
@@ -372,12 +387,12 @@ impl Parser {
                     _ => self.next_request = None,
                 }
             }
-            "Sleep" | "Wake" | "DarkWake" => {
+            _ => {
+                let Some(transition) = Transition::from_name(domain) else { return };
                 let battery = fields.get("powersource").and_then(|s| on_battery(s));
                 let charge = fields.get("batterypercentage").and_then(|c| c.parse().ok());
-                self.record(domain, date, message.unwrap_or(""), charge, battery);
+                self.record(transition, date, message.unwrap_or(""), charge, battery);
             }
-            _ => {}
         }
     }
 }

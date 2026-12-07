@@ -39,7 +39,7 @@ impl NetTopMonitor {
     }
 
     fn due(&self, now: Date, minimum_interval: f64) -> bool {
-        !matches!(self.attempted, Some(p) if now - p < minimum_interval && p <= now)
+        self.attempted.is_none_or(|p| crate::time::due(now, p, minimum_interval))
     }
 
     /// Takes in one run's connections, read at `at`.

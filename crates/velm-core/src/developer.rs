@@ -58,7 +58,7 @@ impl Default for DeveloperSampler {
 
 impl DeveloperSampler {
     pub fn sample(&mut self, processes: &ProcessSnapshot, now: Date, minimum_interval: f64) -> DeveloperSnapshot {
-        if now - self.refreshed < minimum_interval {
+        if !crate::time::due(now, self.refreshed, minimum_interval) {
             return self.refresh_usage(processes, now);
         }
         self.refreshed = now;

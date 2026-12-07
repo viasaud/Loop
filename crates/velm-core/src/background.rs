@@ -394,8 +394,8 @@ fn collect_records(item: &Value, uid: i64, parent: Option<&str>, out: &mut Vec<R
     let text = |key: &str| d.str(key).filter(|v| !v.is_empty()).map(str::to_owned);
     let record = Record {
         uid,
-        kind: d.i64("type").unwrap_or(0),
-        disposition: d.i64("disposition").unwrap_or(0),
+        kind: RecordKind::from_bits(d.i64("type").unwrap_or(0)),
+        disposition: Disposition::from_bits(d.i64("disposition").unwrap_or(0)),
         identifier: text("identifier"),
         name: text("name"),
         developer: text("developerName"),
@@ -544,15 +544,73 @@ pub fn shell_quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', "'\\''"))
 }
 
+/// What a record is, decoded once from the store's `type` bits: 0x2 an app, 0x4 a login item,
+/// 0x8 an agent, 0x10 a daemon, 0x2000 background tasks, 0x10000 one dropped in a launch folder
+/// the old way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordKind {
+    /// Bit 0x2 is set, so the record can be the parent of other items.
+    pub is_app: bool,
+    pub class: RecordClass,
+    pub is_legacy: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecordClass {
+    /// Exactly 0x2 and nothing else: a login item only in the person's own list.
+    AppOnly,
+    Item(ItemKind),
+    /// Dock tiles, Quick Look and Spotlight plug-ins and the like.
+    #[default]
+    Other,
+}
+
+impl RecordKind {
+    pub fn from_bits(bits: i64) -> RecordKind {
+        let class = if bits == 0x2 {
+            RecordClass::AppOnly
+        } else if bits & 0x4 != 0 {
+            RecordClass::Item(ItemKind::LoginItem)
+        } else if bits & 0x8 != 0 {
+            RecordClass::Item(ItemKind::Agent)
+        } else if bits & 0x10 != 0 {
+            RecordClass::Item(ItemKind::Daemon)
+        } else if bits & 0x2000 != 0 {
+            RecordClass::Item(ItemKind::BackgroundTask)
+        } else {
+            RecordClass::Other
+        };
+        RecordKind { is_app: bits & 0x2 != 0, class, is_legacy: bits & 0x10000 != 0 }
+    }
+}
+
+/// Whether a record is switched on (bit 0x1) and allowed (bit 0x2), decoded once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Disposition {
+    pub switched_on: bool,
+    pub allowed: bool,
+}
+
+impl Disposition {
+    pub fn from_bits(bits: i64) -> Disposition {
+        Disposition { switched_on: bits & 0x1 != 0, allowed: bits & 0x2 != 0 }
+    }
+
+    fn state(self) -> ItemState {
+        match (self.switched_on, self.allowed) {
+            (false, _) => ItemState::NotInUse,
+            (true, true) => ItemState::On,
+            (true, false) => ItemState::OffInSettings,
+        }
+    }
+}
+
 /// One item in macOS's store.
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     pub uid: i64,
-    /// Bits saying what it is: 0x2 an app, 0x4 a login item, 0x8 an agent, 0x10 a daemon,
-    /// 0x2000 background tasks, 0x10000 one dropped in a launch folder the old way.
-    pub kind: i64,
-    /// Bits saying whether it is switched on (0x1) and allowed (0x2).
-    pub disposition: i64,
+    pub kind: RecordKind,
+    pub disposition: Disposition,
     pub identifier: Option<String>,
     pub name: Option<String>,
     pub developer: Option<String>,
@@ -575,7 +633,7 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
     let me = i64::from(uid);
     // Parents, so an item can say which app it came with.
     let mut parents: HashMap<&str, &Record> = HashMap::new();
-    for r in all.iter().filter(|r| r.kind & 0x2 != 0) {
+    for r in all.iter().filter(|r| r.kind.is_app) {
         if let Some(id) = r.identifier.as_deref() && (!parents.contains_key(id) || r.uid == me) {
             parents.insert(id, r);
         }
@@ -586,37 +644,23 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
     let ordered: Vec<&Record> =
         all.iter().filter(|r| r.uid == me).chain(all.iter().filter(|r| r.uid != me && (r.uid == -2 || r.uid == 0))).collect();
     for record in ordered {
-        let t = record.kind;
-        let kind = if t == 0x2 {
-            // An app record is a login item only in the person's own list, and only once its
-            // developer has registered it; in the shared lists it is just a parent.
-            if record.uid != me {
-                continue;
+        let kind = match record.kind.class {
+            RecordClass::AppOnly => {
+                // An app record is a login item only in the person's own list, and only once its
+                // developer has registered it; in the shared lists it is just a parent.
+                if record.uid != me {
+                    continue;
+                }
+                ItemKind::LoginItem
             }
-            ItemKind::LoginItem
-        } else if t & 0x4 != 0 {
-            ItemKind::LoginItem
-        } else if t & 0x8 != 0 {
-            ItemKind::Agent
-        } else if t & 0x10 != 0 {
-            ItemKind::Daemon
-        } else if t & 0x2000 != 0 {
-            ItemKind::BackgroundTask
-        } else {
-            // Dock tiles, Quick Look and Spotlight plug-ins and the like.
-            continue;
+            RecordClass::Item(kind) => kind,
+            RecordClass::Other => continue,
         };
         let identifier = record.identifier.clone().unwrap_or_else(sys::new_uuid);
         if !seen.insert(identifier.clone()) {
             continue;
         }
-        let state = if record.disposition & 0x1 == 0 {
-            ItemState::NotInUse
-        } else if record.disposition & 0x2 != 0 {
-            ItemState::On
-        } else {
-            ItemState::OffInSettings
-        };
+        let state = record.disposition.state();
         // A login item that was never turned on is not a login item.
         if kind == ItemKind::LoginItem && state == ItemState::NotInUse {
             continue;
@@ -643,7 +687,7 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
         item.parent_name = parent.and_then(|p| p.name.clone());
         item.parent_path = parent_path;
         item.last_used = record.last_use;
-        item.is_legacy = t & 0x10000 != 0;
+        item.is_legacy = record.kind.is_legacy;
         items.push(item);
     }
     items
@@ -729,4 +773,38 @@ pub fn resolve(item: BackgroundItem) -> BackgroundItem {
         }
     }
     BackgroundItem { developer, team_id: team, executable_path: executable, is_unsigned: unsigned, label, ..item }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exactly_an_app_is_its_own_class_but_an_app_bit_alone_is_not_enough() {
+        let app = RecordKind::from_bits(0x2);
+        assert_eq!((app.is_app, app.class), (true, RecordClass::AppOnly));
+        // Bit 0x2 beside another bit is an app that is also something else.
+        let both = RecordKind::from_bits(0x2 | 0x8);
+        assert_eq!((both.is_app, both.class), (true, RecordClass::Item(ItemKind::Agent)));
+    }
+
+    #[test]
+    fn classes_are_taken_in_order() {
+        let class = |bits| RecordKind::from_bits(bits).class;
+        assert_eq!(class(0x4 | 0x8), RecordClass::Item(ItemKind::LoginItem));
+        assert_eq!(class(0x8 | 0x10), RecordClass::Item(ItemKind::Agent));
+        assert_eq!(class(0x10), RecordClass::Item(ItemKind::Daemon));
+        assert_eq!(class(0x2000), RecordClass::Item(ItemKind::BackgroundTask));
+        assert_eq!(class(0), RecordClass::Other);
+        assert_eq!(class(0x10000), RecordClass::Other);
+        assert!(RecordKind::from_bits(0x10000 | 0x8).is_legacy);
+    }
+
+    #[test]
+    fn disposition_gives_the_state() {
+        assert_eq!(Disposition::from_bits(0).state(), ItemState::NotInUse);
+        assert_eq!(Disposition::from_bits(0x2).state(), ItemState::NotInUse);
+        assert_eq!(Disposition::from_bits(0x1).state(), ItemState::OffInSettings);
+        assert_eq!(Disposition::from_bits(0x3).state(), ItemState::On);
+    }
 }

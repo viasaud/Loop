@@ -109,3 +109,28 @@ pub mod swift_date {
         }
     }
 }
+
+/// Whether `interval` seconds have passed since `last`. A clock set back (by hand, or by a time
+/// sync) puts `last` in the future; that counts as due, or every reading would stand still until
+/// the clock caught up.
+pub fn due(now: Date, last: Date, interval: f64) -> bool {
+    let since = now - last;
+    !(0.0..interval).contains(&since)
+}
+
+#[cfg(test)]
+mod due_tests {
+    use super::due;
+
+    #[test]
+    fn due_after_the_interval_not_before() {
+        assert!(!due(105.0, 100.0, 10.0));
+        assert!(due(110.0, 100.0, 10.0));
+        assert!(due(200.0, 100.0, 10.0));
+    }
+
+    #[test]
+    fn a_clock_set_back_is_due() {
+        assert!(due(50.0, 100.0, 10.0));
+    }
+}

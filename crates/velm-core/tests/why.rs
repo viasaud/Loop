@@ -1,7 +1,7 @@
 //! App history, the power log and background items: the readings that answer "why".
 
 use velm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage, SLOTS};
-use velm_core::background::{self, BackgroundItem, ItemKind, ItemState, Record};
+use velm_core::background::{self, BackgroundItem, Disposition, ItemKind, ItemState, Record, RecordKind};
 use velm_core::models::AppGroup;
 use velm_core::powerlog::{self, PowerLogStore};
 use velm_core::sleep::{self, PowerEventKind, SleepSummary, WakeCause};
@@ -159,7 +159,7 @@ fn sleeps_and_wakes_are_read_with_their_causes_summed_and_windowed() {
 // MARK: - Background items
 
 fn record(uid: i64, kind: i64, disposition: i64, identifier: &str, name: &str) -> Record {
-    Record { uid, kind, disposition, identifier: Some(identifier.into()), name: Some(name.into()), ..Default::default() }
+    Record { uid, kind: RecordKind::from_bits(kind), disposition: Disposition::from_bits(disposition), identifier: Some(identifier.into()), name: Some(name.into()), ..Default::default() }
 }
 
 /// Two stores' worth: nobody's (-2), holding Mullvad's app and its daemon, and the person's own.

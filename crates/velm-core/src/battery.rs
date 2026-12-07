@@ -41,7 +41,7 @@ impl BatterySampler {
     /// With `detail` (the Battery page open) the pack and its cells are read too, at
     /// once when the page has just opened.
     pub fn sample(&mut self, now: Date, detail: bool) -> BatterySnapshot {
-        if now - self.refreshed < 5.0 && detail == self.cached_detail {
+        if !crate::time::due(now, self.refreshed, 5.0) && detail == self.cached_detail {
             return self.cached.clone();
         }
         self.refreshed = now;

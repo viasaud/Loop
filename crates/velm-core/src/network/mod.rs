@@ -346,7 +346,7 @@ const WIFI_SIGNAL: f64 = 2.0;
 impl NetworkSampler {
     /// The network now. `detail`: also read what only the Network page shows.
     pub fn sample(&mut self, now: Date, detail: bool) -> NetworkSnapshot {
-        if now - self.info_refreshed > REFRESH || self.info_refreshed > now || (detail && !self.refreshed_detail) {
+        if crate::time::due(now, self.info_refreshed, REFRESH) || (detail && !self.refreshed_detail) {
             self.refresh(detail);
             self.info_refreshed = now;
         }

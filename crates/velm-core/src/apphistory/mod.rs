@@ -464,7 +464,7 @@ impl AppHistoryStore {
     /// it never needs to look; any other (a second copy of Velm) checks at most
     /// every half minute whether the file has grown.
     fn refresh(&self, inner: &mut Inner) {
-        if self.is_writable || sys::now() - inner.last_checked <= 30.0 {
+        if self.is_writable || !crate::time::due(sys::now(), inner.last_checked, 30.0) {
             return;
         }
         inner.last_checked = sys::now();

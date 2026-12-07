@@ -469,7 +469,7 @@ impl AppEnergyStore {
     /// or was rewritten.
     fn refresh(&self, inner: &mut Inner, now: Date) {
         let Some(path) = &self.path else { return };
-        if self.is_writable || now - inner.last_checked < 30.0 {
+        if self.is_writable || !crate::time::due(now, inner.last_checked, 30.0) {
             return;
         }
         inner.last_checked = now;
