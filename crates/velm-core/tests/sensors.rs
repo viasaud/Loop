@@ -479,9 +479,11 @@ fn the_app_gets_every_sensor() {
     }
     let own = read(live.as_mut().unwrap());
     let names = |t: &[TemperatureReading]| t.iter().map(|t| t.name.clone()).collect::<HashSet<_>>();
-    assert_eq!(names(&s.sensors.temperatures), names(&own.temperatures));
+    // The pack's and the drive's own readings come from the sampler, beside the sensors.
+    let sensors: Vec<TemperatureReading> = s.sensors.temperatures.iter().filter(|t| !t.own).cloned().collect();
+    assert_eq!(names(&sensors), names(&own.temperatures));
     if s.battery.present && let Some(t) = s.battery.temperature {
-        let rows: Vec<f64> = s.sensors.temperatures.iter().filter(|r| r.group == SensorGroup::Battery).map(|r| r.celsius).collect();
+        let rows: Vec<f64> = s.sensors.temperatures.iter().filter(|r| r.group == SensorGroup::Battery && !r.own).map(|r| r.celsius).collect();
         if BatterySampler::default().sample(sys::now(), false).temperature.is_none() {
             assert_eq!(rows.first().copied(), Some(t), "the battery's temperature is its first row");
         }

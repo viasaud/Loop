@@ -1,132 +1,15 @@
-//! What the Power page is drawn with, all of it Velm's own language: a card (the Settings card
-//! with a footer and a minimum height, so two beside each other stand equally high), a 40 pt row
-//! under a hairline, bars, a day of ticks, a ladder, and tiles that read one figure.
+//! What only the Power page is drawn with: a 40 pt row under a hairline, a day of ticks, a battery,
+//! tiles that read one figure, and the USB-C ports. The card, ladder and figures it shares with
+//! Specs are in `pages::kit`.
 
 use crate::pages::common::{app_icon, Lead};
-use crate::pages::form::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, GUTTER, TINT_RADIUS};
+use crate::pages::form::{hairline, tint_rect, CARD_ROW, GUTTER, TINT_RADIUS};
+use crate::pages::kit::{card, draw_figure, fitted, fits, rich, stack, Card, Figure};
 use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{baseline, Align, Truncate};
-use crate::ui::theme::{icon, palette, size, text, Color, Width};
+use crate::ui::paint::{Align, Truncate};
+use crate::ui::theme::{icon, palette, text, Color};
 use crate::ui::widgets::{raised, row_button, write, write_width};
-
-/// What a card is made of: the icon and name of its head, what the head says at its right, and
-/// what stands at the foot, a row of its own pinned to the card's bottom.
-pub struct Card<'a> {
-    symbol: &'a str,
-    name: &'a str,
-    control: Option<&'a dyn Fn(&mut Ui, f64, f64)>,
-    badge: bool,
-    foot: Option<&'a dyn Fn(&mut Ui, f64, f64, f64)>,
-}
-
-impl<'a> Card<'a> {
-    pub fn new(symbol: &'a str, name: &'a str) -> Card<'a> {
-        Card { symbol, name, control: None, badge: false, foot: None }
-    }
-    /// A control at the head's right, drawn given the right edge and the head's middle.
-    pub fn control(mut self, control: &'a dyn Fn(&mut Ui, f64, f64)) -> Card<'a> {
-        self.control = Some(control);
-        self
-    }
-    /// The icon in a ring, for the page's leading card.
-    pub fn badge(mut self) -> Card<'a> {
-        self.badge = true;
-        self
-    }
-    /// A foot, drawn given the inner x, y and width of its row.
-    pub fn foot(mut self, foot: &'a dyn Fn(&mut Ui, f64, f64, f64)) -> Card<'a> {
-        self.foot = Some(foot);
-        self
-    }
-}
-
-/// A card at x, y across w, at least `min_h` tall: its head, a hairline under it, then what `body`
-/// draws from the inner x, y and width (it returns its height), then the foot. Returns the height.
-pub fn card(ui: &mut Ui, c: &Card, x: f64, y: f64, w: f64, min_h: f64, body: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
-    let (ix, iw, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + CARD_ROW);
-    let foot_h = if c.foot.is_some() { CARD_ROW } else { 0.0 };
-    let h = (CARD_ROW + ui.measure(|ui| body(ui, ix, top, iw)) + foot_h).max(min_h);
-    card_frame(ui, Rect::new(x, y, w, h));
-    if c.badge {
-        badge_head(ui, c.symbol, c.name, x, y);
-    } else {
-        card_head(ui, c.symbol, c.name, None, x, y, w);
-    }
-    if let Some(control) = c.control {
-        control(ui, x + w - CARD_PAD, y + CARD_ROW / 2.0);
-    }
-    hairline(ui, ix, top, iw);
-    body(ui, ix, top, iw);
-    if let Some(foot) = c.foot {
-        let fy = y + h - CARD_ROW;
-        hairline(ui, ix, fy, iw);
-        foot(ui, ix, fy, iw);
-    }
-    h
-}
-
-/// A head whose icon sits in a 26 point ring.
-fn badge_head(ui: &Ui, symbol: &str, name: &str, x: f64, y: f64) {
-    let mid = y + CARD_ROW / 2.0;
-    let centre = Point::new(x + CARD_PAD + 13.0, mid);
-    ui.p.stroke_round(Rect::new(centre.x - 12.5, mid - 12.5, 25.0, 25.0), 12.5, palette::GRAY_5, 1.0);
-    ui.p.symbol(symbol, 12.0, palette::GRAY_9, centre);
-    let nx = x + CARD_PAD + 26.0 + size::GAP_HALF - 2.0;
-    write(ui, text::TITLE, name, Rect::new(nx, y, 240.0, CARD_ROW), Align::Left);
-}
-
-/// A foot's words: each piece in META, the ones marked in white at weight 500. Stepped down the
-/// face's widths if they don't fit `room`. `right`: x is the right edge, not the left.
-pub fn rich(ui: &Ui, pieces: &[(String, bool)], x: f64, y: f64, h: f64, room: f64, right: bool) -> f64 {
-    let total = |narrow: Option<Width>| -> f64 { pieces.iter().map(|(p, b)| write_width(ui, piece_style(*b, narrow), p)).sum() };
-    let narrow = if total(None) <= room {
-        None
-    } else if total(Some(Width::SemiCondensed)) <= room {
-        Some(Width::SemiCondensed)
-    } else {
-        Some(Width::Condensed)
-    };
-    let mut cx = if right { x - total(narrow) } else { x };
-    for (p, b) in pieces {
-        cx += write(ui, piece_style(*b, narrow), p, Rect::new(cx, y, room, h), Align::Left);
-    }
-    total(narrow)
-}
-
-/// META at weight 500 in `ink`: a figure in a line of quiet words.
-pub fn bold(ink: Color) -> text::Style {
-    let mut s = text::META.ink(ink);
-    s.typo.weight = 500;
-    s
-}
-
-fn piece_style(bold_piece: bool, width: Option<Width>) -> text::Style {
-    let mut s = if bold_piece { bold(palette::GRAY_10) } else { text::META };
-    if let Some(w) = width {
-        s.typo.width = w;
-    }
-    s
-}
-
-/// `style` stepped down OpenMono's widths until `words` fit `room`, so a long text is never cut.
-pub fn fitted(ui: &Ui, mut style: text::Style, words: &str, room: f64) -> text::Style {
-    for width in [Width::SemiCondensed, Width::Condensed] {
-        if write_width(ui, style, words) <= room {
-            break;
-        }
-        style.typo.width = width;
-    }
-    style
-}
-
-/// Whether `words` fit `room` in `style` once stepped down as far as they can.
-pub fn fits(ui: &Ui, style: text::Style, words: &str, room: f64) -> bool {
-    let mut narrow = style;
-    narrow.typo.width = Width::Condensed;
-    write_width(ui, narrow, words) <= room
-}
-
 // MARK: Rows
 
 /// What leads a row.
@@ -243,31 +126,8 @@ pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
     CARD_ROW
 }
 
-// MARK: Bars, cells and ladders
 
-/// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
-/// 100 and a colour each). At x, y across w.
-pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
-    use crate::pages::common::{TICK_H, TRACK};
-    // Velm's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a
-    // bar of height h would sit. Each part lights its share of them, at least one if it has any.
-    let n = ((w + 2.0) / 4.0).floor().max(1.0) as usize;
-    let left = x + (w - (n as f64 * 4.0 - 2.0)) / 2.0;
-    let top = y + h / 2.0 - TICK_H / 2.0;
-    let tick = |i: usize| Rect::new(left + i as f64 * 4.0, top, 2.0, TICK_H);
-    let mut at = 0usize;
-    let mut sum = 0.0;
-    for (v, color) in parts {
-        if *v <= 0.0 {
-            continue;
-        }
-        sum += v;
-        let end = ((sum / 100.0 * n as f64).round() as usize).max(at + 1).min(n);
-        ui.p.fill_rounds((at..end).map(tick), 1.0, *color);
-        at = end;
-    }
-    ui.p.fill_rounds((at..n).map(tick), 1.0, TRACK);
-}
+// MARK: Ticks
 
 /// A day as one row of Velm's ticks, oldest at the left and now at the right: each tick a slice
 /// of the day, lit in mint where the Mac slept through most of it, the track gray where it was
@@ -285,15 +145,6 @@ pub fn day_ticks(ui: &Ui, x: f64, y: f64, w: f64, asleep: &[bool]) -> (f64, f64)
 }
 pub const DAY_TICK_H: f64 = 24.0;
 
-/// A ladder of ten steps, 8 by 2 points with two between, climbing from y_bottom, `filled` of them
-/// in mint and the rest in gray 5. Its height is `LADDER_H`.
-pub fn ladder(ui: &Ui, x: f64, y_bottom: f64, filled: usize) {
-    for i in 0..10 {
-        let r = Rect::new(x, y_bottom - 2.0 - i as f64 * 4.0, 8.0, 2.0);
-        ui.p.fill_round(r, 1.0, if i < filled { palette::MINT } else { palette::GRAY_5 });
-    }
-}
-pub const LADDER_H: f64 = 38.0;
 
 /// A battery drawn 52 by 26, its inside filled `fraction` of the way in gray 6. At x, y.
 pub fn battery_glyph(ui: &Ui, x: f64, y: f64, fraction: f64) {
@@ -302,38 +153,6 @@ pub fn battery_glyph(ui: &Ui, x: f64, y: f64, fraction: f64) {
     ui.p.line(Point::new(x + 48.0, y + 10.0), Point::new(x + 48.0, y + 16.0), palette::GRAY_8, 2.0);
 }
 
-// MARK: Figures and tiles
-
-/// A figure: each number in FIGURE with its unit after it in META, as pairs of the two.
-pub type Figure = Vec<(String, String)>;
-
-/// A number and its unit from a formatted reading such as "12.0 W" or "30°C".
-pub fn split_unit(reading: &str) -> (String, String) {
-    let at = reading.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '+' | '\u{2212}' | '-'))).unwrap_or(reading.len());
-    (reading[..at].trim().to_string(), reading[at..].trim().to_string())
-}
-
-/// How wide `figure` draws.
-pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
-    let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { 3.0 + write_width(ui, text::META, u) }).collect();
-    parts.iter().sum::<f64>() + 6.0 * figure.len().saturating_sub(1) as f64
-}
-
-/// Draws `figure` with the top of its 28 point line at y, from x. Returns its width.
-pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64) -> f64 {
-    let lift = baseline(text::FIGURE.typo) - baseline(text::META.typo);
-    let mut cx = x;
-    for (i, (n, u)) in figure.iter().enumerate() {
-        if i > 0 {
-            cx += 6.0;
-        }
-        cx += write(ui, text::FIGURE.ink(ink), n, Rect::new(cx, y, 200.0, 28.0), Align::Left);
-        if !u.is_empty() {
-            cx += 3.0 + write(ui, text::META, u, Rect::new(cx + 3.0, y + lift, 80.0, 16.0), Align::Left);
-        }
-    }
-    cx - x
-}
 
 /// A tile's height, corners and padding.
 pub const READOUT_H: f64 = 90.0;
@@ -345,8 +164,8 @@ fn surface(ui: &Ui, r: Rect) {
     if ui.dry() {
         return;
     }
-    raised(ui, r, TILE_RADIUS, palette::GRAY_2);
-    ui.p.stroke_round(r.inset(0.5, 0.5), TILE_RADIUS - 0.5, palette::GRAY_3, 1.0);
+    raised(ui, r, TILE_RADIUS, palette::GRAY_3);
+    ui.p.stroke_round(r.inset(0.5, 0.5), TILE_RADIUS - 0.5, palette::GRAY_4, 1.0);
 }
 
 /// A reading: what it is and an icon, the figure, and a meter under it.

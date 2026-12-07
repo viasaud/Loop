@@ -31,19 +31,28 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy += readings(app, ui, x, cy, w);
     cy += metrics::GAP;
     cy += busiest(app, ui, x, cy, w);
-    if !app.store.events.is_empty() {
+    let recent = recent_alerts(&app.store.events, app.store.snapshot.date);
+    if !recent.is_empty() {
         cy += metrics::GAP;
-        cy += alerts(app, ui, x, cy, w);
+        cy += alerts(app, ui, &recent, x, cy, w);
     }
     cy - y
 }
 
-/// What needed attention, as far back as the history is kept: what is still going on first.
-fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    let count = app.store.events.len().to_string();
+/// How far back the Overview's alerts go.
+const ALERT_WINDOW: f64 = 24.0 * 3600.0;
+
+/// The alerts going on, or that were at some point in the last day.
+fn recent_alerts(events: &[InsightEvent], now: f64) -> Vec<&InsightEvent> {
+    events.iter().filter(|e| e.ended().is_none_or(|end| end >= now - ALERT_WINDOW)).collect()
+}
+
+/// What needed attention in the last day: what is still going on first.
+fn alerts(app: &App, ui: &mut Ui, events: &[&InsightEvent], x: f64, y: f64, w: f64) -> f64 {
+    let count = events.len().to_string();
     card(ui, x, y, w, 0.0, |ui, x, y, w| {
         let top = heading(ui, "Alerts", Some(&count), x, y) + 12.0;
-        top + alert_rows(app, ui, 5, x, y + top, w)
+        top + alert_rows(app, ui, events, 5, x, y + top, w)
     })
 }
 
@@ -270,7 +279,7 @@ impl AlertGroup<'_> {
 
 /// The alerts gathered by what they are about (see `alert_owner`): what is still going on
 /// first, then the most recent, both within each group and between groups.
-fn alert_groups(events: &[InsightEvent]) -> Vec<AlertGroup<'_>> {
+fn alert_groups<'a>(events: impl IntoIterator<Item = &'a InsightEvent>) -> Vec<AlertGroup<'a>> {
     let mut groups: Vec<AlertGroup> = Vec::new();
     for e in events {
         let (key, name, icon) = alert_owner(e);
@@ -313,15 +322,15 @@ struct AlertColumns {
     when_w: f64,
 }
 
-/// The alerts in the kept history, one row per app (and one for the Mac as a whole), each
+/// The given alerts, one row per app (and one for the Mac as a whole), each
 /// collapsed until clicked: what is still going on first, then the most recent. Returns the
 /// height, none when there are none.
-fn alert_rows(app: &App, ui: &mut Ui, limit: usize, x: f64, y: f64, w: f64) -> f64 {
+fn alert_rows(app: &App, ui: &mut Ui, events: &[&InsightEvent], limit: usize, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
-    if st.events.is_empty() {
+    if events.is_empty() {
         return 0.0;
     }
-    let groups = alert_groups(&st.events);
+    let groups = alert_groups(events.iter().copied());
     let all_shown = app.page_state.flags.contains("alerts.all");
     let shown = if all_shown { groups.len() } else { groups.len().min(limit) };
     // On the app lists' grid: the icon flush with the content edge, the name 30 in; the times
@@ -458,6 +467,18 @@ mod tests {
     fn without_open_alerts_the_most_recent_group_leads() {
         let events = [event("disk.low", "Startup disk below 10% free", 100.0, Status::Cleared(110.0)), event("cpu.b", "Beta: CPU above 10% for 2m", 500.0, Status::Quit(510.0))];
         assert_eq!(alert_groups(&events)[0].name, "Beta");
+    }
+
+    #[test]
+    fn only_alerts_from_the_last_day_are_shown() {
+        let now = 10.0 * ALERT_WINDOW;
+        let events = [
+            event("cpu.a", "Alpha: CPU", now - 2.0 * ALERT_WINDOW, Status::Cleared(now - 1.5 * ALERT_WINDOW)),
+            event("cpu.b", "Beta: CPU", now - 2.0 * ALERT_WINDOW, Status::Cleared(now - 0.5 * ALERT_WINDOW)),
+            event("cpu.c", "Gamma: CPU", now - 3.0 * ALERT_WINDOW, Status::Open),
+        ];
+        let kept: Vec<&str> = recent_alerts(&events, now).iter().map(|e| e.insight.id.as_str()).collect();
+        assert_eq!(kept, ["cpu.b", "cpu.c"], "ended over a day ago is dropped; ended within it or still open is kept");
     }
 
     #[test]

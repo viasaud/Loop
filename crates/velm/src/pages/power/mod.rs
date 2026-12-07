@@ -32,7 +32,8 @@ use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
 use crate::ui::widgets::write;
-use parts::{split_unit, Figure, Port, Readout};
+use crate::pages::kit::{self, pair, split_unit, Figure, Half};
+use parts::{Port, Readout};
 use std::cell::RefCell;
 use velm_core::apphistory::{OTHER_APPS, SLOTS};
 use velm_core::discharge::{DischargeSession, DrainBreakdown};
@@ -166,24 +167,6 @@ fn power_tiles(app: &App, b: &BatterySnapshot, range: ChartRange) -> Vec<Readout
     ]
 }
 
-/// A card that fills a pair's half: given x, y, the width and the least height.
-type Half<'a> = Box<dyn Fn(&mut Ui, f64, f64, f64, f64) -> f64 + 'a>;
-
-/// One or two cards in a row, equally high; one alone takes the whole row. Returns the height.
-fn pair(ui: &mut Ui, halves: &[Half], x: f64, y: f64, w: f64) -> f64 {
-    match halves {
-        [a, b] => {
-            let half = (w - GUTTER) / 2.0;
-            let h = ui.measure(|ui| a(ui, x, y, half, 0.0)).max(ui.measure(|ui| b(ui, x + half + GUTTER, y, half, 0.0)));
-            a(ui, x, y, half, h);
-            b(ui, x + half + GUTTER, y, half, h);
-            h
-        }
-        [a] => a(ui, x, y, w, 0.0),
-        _ => 0.0,
-    }
-}
-
 /// The Power page: the header, the tiles, then the cards.
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     refresh_blockers(app);
@@ -305,7 +288,7 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
         let sides = [(&average, "Average ", x, false, "power.average"), (&peak, "Peak ", x + w, true, "power.peak")];
         for (stat, name, at, right, key) in sides {
             let words = [(name.to_string(), false), (stat.value.clone(), true)];
-            parts::rich(ui, &words, at, y, row, half, right);
+            kit::rich(ui, &words, at, y, row, half, right);
             if let Some(tip) = &stat.tip {
                 ui.hit(crate::ui::ctx::id(key), Rect::new(if right { x + half } else { x }, y, half, row), None);
                 ui.tip(tip);
@@ -313,21 +296,21 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
         }
     };
     let (symbol, name) = ("bolt", if has_battery { "Charge" } else { "Power" });
-    let mut head = parts::Card::new(symbol, name).badge();
+    let mut head = kit::Card::new(symbol, name).badge();
     if ranges.len() > 1 {
         head = head.control(&control);
     }
     if has_battery {
         head = head.foot(&foot);
     }
-    parts::card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    kit::card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let cy = y + 16.0;
         let (px, pw) = (x + 12.0, w - 24.0);
         let chart_y = cy + 12.0;
         let plot_top = chart_y + top_pad;
         let plot_bottom = plot_top + PLOT_H;
         let inset = Rect::new(x, cy, w, 12.0 + chart.height + 32.0);
-        ui.p.fill_round(inset, 10.0, palette::GRAY_1);
+        ui.p.fill_round(inset, 10.0, palette::GRAY_2);
         ui.p.stroke_round(inset.inset(0.5, 0.5), 9.5, palette::GRAY_4, 1.0);
         let (_, point) = chart.render(ui, px, chart_y, pw);
         if !ui.dry() {
@@ -346,7 +329,7 @@ fn chart_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, ra
             }
             taken = gx + 20.0;
             let dot = Rect::new(gx, cy + 8.0, 20.0, 20.0);
-            ui.p.fill_round(dot, 10.0, palette::GRAY_3);
+            ui.p.fill_round(dot, 10.0, palette::GRAY_4);
             ui.p.stroke_round(dot.inset(0.5, 0.5), 9.5, palette::GRAY_5, 1.0);
             ui.p.symbol(if *unplugged { "battery.50percent" } else { "powerplug" }, 10.0, palette::GRAY_9, crate::ui::geom::Point::new(gx + 10.0, cy + 18.0));
             ui.hit(crate::ui::ctx::id(if *unplugged { "power.unplugged" } else { "power.pluggedin" }), dot, None);

@@ -3,7 +3,6 @@
 //! the battery's capacity, so it is read when the Specs page opens.
 
 use crate::cf::{DictExt, Dict, Value};
-use crate::nvme::DriveHealth;
 use crate::sys::{ioreg, sysctl};
 
 /// One kind of CPU core: its name ("Performance", "Efficiency"), how many, and the L2 cache
@@ -13,8 +12,17 @@ pub struct CoreKindSpec {
     pub name: String,
     pub count: i64,
     pub l2_cache: Option<u64>,
+    /// How many of these cores share each L2 cache (hw.perflevelN.cpusperl2): the size of a cluster.
+    pub cores_per_l2: Option<i64>,
     /// The fastest these cores run, in megahertz.
     pub max_mhz: Option<f64>,
+}
+
+impl CoreKindSpec {
+    /// How many clusters these cores make, when the cluster size is known.
+    pub fn clusters(&self) -> Option<i64> {
+        self.cores_per_l2.filter(|&n| n > 0).map(|n| (self.count + n - 1) / n)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -40,8 +48,6 @@ pub struct MacSpecs {
     /// to macOS. What caps the size of a model run on the GPU.
     pub gpu_wire_limit_mb: Option<u64>,
     pub battery: Option<BatterySpecs>,
-    /// The startup SSD's own health log.
-    pub drive_health: Option<DriveHealth>,
 }
 
 /// The battery's capacities in milliamp-hours, as its gauge reports them.
@@ -53,11 +59,10 @@ pub struct BatterySpecs {
 }
 
 /// What changes on a Mac that is otherwise read once: the GPU's memory limit, the battery's
-/// capacity and the SSD's health log.
+/// capacity.
 pub fn refresh(specs: &mut MacSpecs) {
     specs.gpu_wire_limit_mb = gpu_wire_limit_mb();
     specs.battery = battery();
-    specs.drive_health = crate::nvme::read_health();
 }
 
 /// A string property of a device-tree entry, trimmed; None when missing or empty.
@@ -109,7 +114,6 @@ pub fn read() -> MacSpecs {
         memory_type: device_string("IODeviceTree:/chosen", "dram-type"),
         gpu_wire_limit_mb: gpu_wire_limit_mb(),
         battery: battery(),
-        drive_health: crate::nvme::read_health(),
         ..Default::default()
     };
     let (top, gpu_top) = crate::ioreport::ChipSampler::new().top_speeds();
@@ -141,12 +145,13 @@ fn core_kinds() -> Vec<CoreKindSpec> {
                 name: sysctl::string(&format!("hw.perflevel{i}.name")).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("Level {i}")),
                 count,
                 l2_cache: sysctl::int(&format!("hw.perflevel{i}.l2cachesize")).filter(|&n| n > 0).map(|n| n as u64),
+                cores_per_l2: sysctl::int(&format!("hw.perflevel{i}.cpusperl2")).filter(|&n| n > 0),
                 max_mhz: None,
             })
         })
         .collect();
     if kinds.is_empty() && let Some(count) = sysctl::int("hw.physicalcpu").filter(|&n| n > 0) {
-        kinds.push(CoreKindSpec { name: String::new(), count, l2_cache: sysctl::int("hw.l2cachesize").filter(|&n| n > 0).map(|n| n as u64), max_mhz: None });
+        kinds.push(CoreKindSpec { name: String::new(), count, l2_cache: sysctl::int("hw.l2cachesize").filter(|&n| n > 0).map(|n| n as u64), cores_per_l2: sysctl::int("hw.cpusperl2").filter(|&n| n > 0), max_mhz: None });
     }
     kinds
 }
@@ -173,4 +178,26 @@ pub fn battery_specs(props: &Dict) -> Option<BatterySpecs> {
     let data = props.dict("BatteryData").unwrap_or(&empty);
     let number = |key: &str| data.i64(key).or(props.i64(key)).filter(|&n| n > 0);
     Some(BatterySpecs { design_mah: number("DesignCapacity")?, full_mah: number("AppleRawMaxCapacity").or(number("FullChargeCapacity")).or(number("NominalChargeCapacity")) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cores_make_clusters_of_the_size_that_shares_an_l2() {
+        let kind = |count, per| CoreKindSpec { count, cores_per_l2: per, ..Default::default() };
+        assert_eq!(kind(10, Some(5)).clusters(), Some(2));
+        assert_eq!(kind(6, Some(4)).clusters(), Some(2), "a part-filled cluster counts");
+        assert_eq!(kind(4, None).clusters(), None, "no size read");
+        assert_eq!(kind(4, Some(0)).clusters(), None);
+    }
+
+    #[test]
+    fn this_macs_cluster_size_is_read() {
+        // Where macOS reports a cluster size it is the one the sysctl names.
+        if let Some(first) = core_kinds().first() {
+            assert_eq!(first.cores_per_l2, sysctl::int("hw.perflevel0.cpusperl2").filter(|&n| n > 0));
+        }
+    }
 }

@@ -370,7 +370,7 @@ pub mod material {
     pub const BORDER: Color = palette::GRAY_4;
     /// `--ds-shadow-background-border`: a second ring, just outside the first, in the page's
     /// own shade, so the edge reads against any background.
-    pub const OUTER_BORDER: Color = palette::GRAY_0;
+    pub const OUTER_BORDER: Color = palette::GRAY_1;
     /// A divider inside a surface, and the line between parts of the window.
     pub const DIVIDER: Color = palette::GRAY_4;
     /// The layers of `--ds-shadow-menu` after its rings: (offset y, blur, spread, alpha of black).
@@ -397,6 +397,13 @@ pub mod depth {
     pub const HIGHLIGHT: Color = Color::rgba(1.0, 1.0, 1.0, 0.06);
     /// The shade along a sunken one's top edge.
     pub const INNER_SHADE: Color = Color::rgba(0.0, 0.0, 0.0, 0.3);
+    /// A card's shadow on the page: a tight contact layer and a wide soft one, each (offset y,
+    /// blur, spread, alpha of black), dark enough to read on the near-black page.
+    pub const CARD_SHADOW: [(f64, f64, f64, f64); 2] = [(1.0, 2.0, 0.0, 0.7), (6.0, 16.0, -2.0, 0.8)];
+    /// A light shadow, for a surface in the sidebar.
+    pub const LIGHT_SHADOW: [(f64, f64, f64, f64); 1] = [(2.0, 6.0, -1.0, 0.4)];
+    /// The shadow a card's head row casts on the card under it.
+    pub const HEAD_SHADOW: [(f64, f64, f64, f64); 1] = [(4.0, 10.0, -2.0, 0.6)];
 }
 
 /// Heights and spacing, on Geist's 4-point grid (`--geist-space`).

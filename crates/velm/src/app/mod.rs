@@ -149,9 +149,9 @@ impl MainWindow {
 impl MainWindow {
     /// Colours the window's frame: a view's colour is fixed when set.
     fn paint_frame(&self) {
-        self.window.setBackgroundColor(Some(&palette::GRAY_1.ns()));
-        self.backdrop.setFillColor(&palette::GRAY_1.ns());
-        self.scroll.setBackgroundColor(&palette::GRAY_0.ns());
+        self.window.setBackgroundColor(Some(&palette::GRAY_2.ns()));
+        self.backdrop.setFillColor(&palette::GRAY_2.ns());
+        self.scroll.setBackgroundColor(&palette::GRAY_1.ns());
     }
 
     /// Sets the page's panel `inset` points in from the window's top, right and bottom edges,

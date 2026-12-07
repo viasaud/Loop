@@ -23,9 +23,15 @@ pub fn material_border(ui: &Ui, r: Rect, radius: f64) {
     ui.p.stroke_round(r.inset(-1.5, -1.5), radius + 1.5, material::OUTER_BORDER, 1.0);
 }
 
+/// A card's shadow on the page, drawn before its face.
+pub fn card_shadow(ui: &Ui, r: Rect, radius: f64) {
+    ui.p.shadow_round(r, radius, &depth::CARD_SHADOW);
+}
+
 /// `material-base`: a surface for everyday use, the page's own background inside its border.
 pub fn card_surface(ui: &Ui, r: Rect) {
-    ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_1);
+    card_shadow(ui, r, material::BASE_RADIUS);
+    ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2);
     material_border(ui, r, material::BASE_RADIUS);
 }
 
@@ -187,8 +193,8 @@ pub fn button_icon_width(ui: &Ui, label: &str) -> f64 {
     button_width(ui, label) + icon::SIZE + 4.0
 }
 
-/// Geist's secondary button, small: a raised gray 2 inside a gray 5 ring, gray 3
-/// under the pointer, gray 4 while held; disabled, gray 1 with gray 8 words. Draws in `r`; returns whether it is hovered.
+/// Geist's secondary button, small: a raised gray 4 inside a gray 5 ring, gray 5
+/// under the pointer, gray 4 sunken while held; disabled, gray 2 with gray 8 words. Draws in `r`; returns whether it is hovered.
 pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click: Option<Action>) -> bool {
     button_icon(ui, key, r, None, label, enabled, click)
 }
@@ -220,11 +226,11 @@ pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label:
 fn button_frame(ui: &Ui, r: Rect, enabled: bool, lit: f64, pressed: bool) {
     // A raised surface, lighter under the pointer and lighter again while held.
     if !enabled {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_1);
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_2);
     } else if pressed {
-        sunken(ui, r, material::BASE_RADIUS, palette::GRAY_3);
+        sunken(ui, r, material::BASE_RADIUS, palette::GRAY_4);
     } else {
-        raised(ui, r, material::BASE_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
+        raised(ui, r, material::BASE_RADIUS, palette::GRAY_4.mix(palette::GRAY_5, lit));
     }
     ring(ui, r, material::BASE_RADIUS, palette::GRAY_5);
 }
@@ -242,7 +248,7 @@ pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Op
 /// The side of an `icon_button`: Geist's tiny button.
 pub const ICON_BUTTON: f64 = size::TINY;
 
-/// Geist's tertiary button, icon only: no frame, gray 3 under the pointer. Its icon is in
+/// Geist's tertiary button, icon only: no frame, gray 4 under the pointer. Its icon is in
 /// the secondary gray until hovered, and gray 8 when there is nothing it can do. Drawn after its
 /// row, so it takes the click.
 pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, click: Option<Action>) {
@@ -257,7 +263,7 @@ pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, cli
     if pressed {
         ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
     } else if lit > 0.0 {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_3.alpha(lit));
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4.alpha(lit));
     }
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9.mix(palette::GRAY_10, lit), center);
 }
@@ -284,7 +290,7 @@ const SWITCH_INSET: f64 = 4.0;
 const SEGMENTS_RADIUS: f64 = 8.0;
 
 /// Segments: one of a few options (a setting, a chart's range) in a tray set into the surface,
-/// the chosen one on a raised gray 3 key in the accent, the rest in secondary text that lights
+/// the chosen one on a raised gray 4 key in the accent, the rest in secondary text that lights
 /// under the pointer. Returns its width. Ends at `right`, centred on `mid`. `pick(i)` is the action for option `i`.
 pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
     let widths: Vec<f64> = labels.iter().map(|l| ui.p.text_width(l, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
@@ -292,7 +298,7 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
     let (x, y, h) = (right - w, mid - size::SMALL / 2.0, size::SMALL);
     let outer = Rect::new(x, y, w, h);
     let _whole = super::guides::note_whole(outer, "switch");
-    sunken(ui, outer, SEGMENTS_RADIUS, palette::GRAY_0);
+    sunken(ui, outer, SEGMENTS_RADIUS, palette::GRAY_1);
     let mut options = Vec::with_capacity(labels.len());
     let mut cx = x + SWITCH_INSET;
     for width in &widths {
@@ -307,7 +313,7 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
     if let (Some(a), Some(b)) = (options.get(lo.min(options.len().saturating_sub(1))), options.get(hi.min(options.len().saturating_sub(1)))) {
         let t = at - at.floor();
         let ground = Rect::new(a.x + (b.x - a.x) * t, a.y, a.w + (b.w - a.w) * t, a.h);
-        raised(ui, ground, SEGMENTS_RADIUS - SWITCH_INSET, palette::GRAY_3);
+        raised(ui, ground, SEGMENTS_RADIUS - SWITCH_INSET, palette::GRAY_4);
     }
     for (i, (label, r)) in labels.iter().zip(options).enumerate() {
         let (hover, _) = ui.hit(id(&format!("{key}.{i}")), r, Some(pick(i)));
@@ -328,7 +334,7 @@ const SELECT_W: f64 = 104.0;
 /// A select's corners, those of a key.
 const SELECT_RADIUS: f64 = 8.0;
 
-/// A select: the chosen value in body text on a raised gray 3 key (gray 4 under the pointer), a
+/// A select: the chosen value in body text on a raised gray 4 key (gray 5 under the pointer), a
 /// chevron at its end. A click opens the choices just under it, the current one ticked. Ends at
 /// `right`, centred on `mid`. Returns its width.
 pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
@@ -343,9 +349,9 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let lit = ui.lit(hover);
     let _whole = super::guides::note_whole(r, "select");
     if pressed {
-        sunken(ui, r, SELECT_RADIUS, palette::GRAY_2);
+        sunken(ui, r, SELECT_RADIUS, palette::GRAY_3);
     } else {
-        raised(ui, r, SELECT_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
+        raised(ui, r, SELECT_RADIUS, palette::GRAY_4.mix(palette::GRAY_5, lit));
     }
     let label = labels.get(selected).map_or("", String::as_str);
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(r.x + 12.0, r.y, w - 48.0, r.h), Align::Left, Truncate::Tail);
@@ -365,7 +371,7 @@ pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
     let (hover, _) = ui.hit(id(key), r, None);
     let lit = ui.lit(hover);
     if !ui.dry() {
-        sunken(ui, r, radius, palette::GRAY_2);
+        sunken(ui, r, radius, palette::GRAY_3);
         if focused {
             let halo = Color::WHITE.alpha(0.24);
             ui.p.stroke_round(r.inset(-3.0, -3.0), radius + 3.0, halo, 4.0);
@@ -395,7 +401,7 @@ pub fn checkbox_width(ui: &Ui, label: &str) -> f64 {
 }
 
 /// Geist's checkbox, for choosing any number of options, in a line `size::TINY` tall at (x, y):
-/// a box 16 across, rounded 4, edged in gray 7 (gray 3 inside under the pointer), filled in the accent
+/// a box 16 across, rounded 4, edged in gray 7 (gray 4 inside under the pointer), filled in the accent
 /// with a check when on, and its label (13 points) 8 after it.
 pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, enabled: bool, click: Action) {
     let line = size::TINY;
@@ -406,11 +412,11 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
     let (fill, edge) = if enabled {
-        (palette::GRAY_2.mix(palette::GRAY_3, lit).mix(role::ACCENT, on), palette::GRAY_7.mix(role::ACCENT, on))
+        (palette::GRAY_3.mix(palette::GRAY_4, lit).mix(role::ACCENT, on), palette::GRAY_7.mix(role::ACCENT, on))
     } else if checked {
         (palette::GRAY_6, palette::GRAY_6)
     } else {
-        (palette::GRAY_1, palette::GRAY_5)
+        (palette::GRAY_2, palette::GRAY_5)
     };
     {
         let _whole = super::guides::note_whole(b, "round");
@@ -443,7 +449,7 @@ const TOGGLE_H: f64 = 20.0;
 const THUMB: f64 = 17.0;
 
 /// Geist's toggle: a gray 5 track, the accent (mint) when on, and a thumb in white at 84% with a gray 6
-/// edge, dark once on; disabled, gray 3 or gray 5 under a dimmer thumb.
+/// edge, dark once on; disabled, gray 4 or gray 5 under a dimmer thumb.
 pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, click: Action) -> Rect {
     let r = Rect::new(x, y, TOGGLE_W, TOGGLE_H);
     ui.hit(id(key), r.inset(-6.0, -6.0), if enabled { Some(click) } else { None });
@@ -455,7 +461,7 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, c
         // On in the interface's accent; the thumb darkens as it crosses.
         (true, _) => (palette::GRAY_5.mix(role::ACCENT, across), live_thumb.mix(palette::GRAY_0, across)),
         (false, true) => (palette::GRAY_5, palette::GRAY_6),
-        (false, false) => (palette::GRAY_3, palette::GRAY_5),
+        (false, false) => (palette::GRAY_4, palette::GRAY_5),
     };
     // A well while off; once on, a flat accent.
     if across < 0.5 { sunken(ui, r, TOGGLE_H / 2.0, track) } else { ui.p.fill_round(r, TOGGLE_H / 2.0, track) }
@@ -485,16 +491,16 @@ pub fn fit_text(ui: &Ui, text: &str, typo: Typo, color: Color, r: Rect) {
     ui.p.text_in(text, t, color, Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h), Align::Left, Truncate::Tail);
 }
 
-/// A row that tints under the pointer, as Geist tints a component on the page: gray 3 under the
-/// pointer, gray 4 while held. Returns whether hovered.
+/// A row that tints under the pointer, as Geist tints a component on the page: gray 4 under the
+/// pointer, gray 5 while held. Returns whether hovered.
 pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     let lit = ui.lit(hover && enabled);
     if pressed && enabled {
-        ui.p.fill_round(r, radius, palette::GRAY_4);
+        ui.p.fill_round(r, radius, palette::GRAY_5);
     } else if lit > 0.0 {
-        ui.p.fill_round(r, radius, palette::GRAY_3.alpha(lit));
+        ui.p.fill_round(r, radius, palette::GRAY_4.alpha(lit));
     }
     hover
 }
@@ -750,7 +756,7 @@ pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> 
 pub fn popover_surface(ui: &Ui, r: Rect) {
     let radius = material::MEDIUM_RADIUS;
     ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
-    ui.p.fill_round(r, radius, palette::GRAY_2);
+    ui.p.fill_round(r, radius, palette::GRAY_3);
     material_border(ui, r, radius);
 }
 

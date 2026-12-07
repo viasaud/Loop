@@ -11,7 +11,7 @@ use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::motion;
 use crate::ui::paint::Align;
-use crate::ui::theme::{icon, palette, role, severity_color, size, text};
+use crate::ui::theme::{depth, icon, palette, role, severity_color, size, text};
 use crate::ui::widgets::{icon_only_button, raised, state_mark, write, write_width};
 use std::cell::Cell;
 use velm_core::format as fmt;
@@ -98,7 +98,7 @@ thread_local! {
 pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
         // The window's ground: the page's panel is drawn inside it, its own border dividing them.
-        ui.p.fill_rect(bounds, palette::GRAY_1);
+        ui.p.fill_rect(bounds, palette::GRAY_2);
     }
     let (x, w) = (INSET, bounds.w - INSET * 2.0);
     let current = app.store.page;
@@ -144,7 +144,7 @@ fn highlight(ui: &mut Ui, r: Rect) {
     let (top_for, bottom_for) = if down { (TRAIL, LEAD) } else { (LEAD, TRAIL) };
     let top = ui.glide(motion::key(key, "top"), r.y, top_for);
     let bottom = ui.glide(motion::key(key, "bottom"), r.max_y(), bottom_for);
-    raised(ui, Rect::new(r.x, top, r.w, bottom - top), RADIUS, palette::GRAY_4);
+    raised(ui, Rect::new(r.x, top, r.w, bottom - top), RADIUS, palette::GRAY_5);
 }
 
 /// A group's name in small caps, and a hairline running on from it to the rows' end.
@@ -154,7 +154,7 @@ fn head(ui: &Ui, name: &str, x: f64, y: f64, w: f64) {
     let tw = write(ui, text::META.ink(palette::GRAY_7), name, r, Align::Left);
     if !ui.dry() {
         let rx = lx + tw + size::GAP_QUARTER;
-        ui.p.hline(rx, r.mid_y().round() + 0.5, x + w - PAD - rx, palette::GRAY_3);
+        ui.p.hline(rx, r.mid_y().round() + 0.5, x + w - PAD - rx, palette::GRAY_4);
     }
 }
 
@@ -165,9 +165,9 @@ fn row(ui: &mut Ui, r: Rect, page: Page, value: &str, on_show: bool) {
     let (hover, pressed) = ui.hit(id(&format!("sidebar.{}", page.raw())), r, Some(go));
     if !on_show && !ui.dry() {
         if pressed {
-            ui.p.fill_round(r, RADIUS, palette::GRAY_4);
+            ui.p.fill_round(r, RADIUS, palette::GRAY_5);
         } else if hover {
-            ui.p.fill_round(r, RADIUS, palette::GRAY_3);
+            ui.p.fill_round(r, RADIUS, palette::GRAY_4);
         }
     }
     let name_ink = if on_show || hover { palette::GRAY_10 } else { palette::GRAY_9 };
@@ -189,8 +189,9 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
     let store = &app.store;
     let paused = store.paused;
     if !ui.dry() {
-        ui.p.fill_round(card, CARD_RADIUS, palette::GRAY_2);
-        ui.p.stroke_round(card.inset(-0.5, -0.5), CARD_RADIUS + 0.5, palette::GRAY_3, 1.0);
+        ui.p.shadow_round(card, CARD_RADIUS, &depth::LIGHT_SHADOW);
+        ui.p.fill_round(card, CARD_RADIUS, palette::GRAY_3);
+        ui.p.stroke_round(card.inset(-0.5, -0.5), CARD_RADIUS + 0.5, palette::GRAY_4, 1.0);
     }
     // The state's icon on the rows' icon column, the words on their names' edge, and the button
     // ending where their figures end.

@@ -6,6 +6,7 @@ pub mod common;
 pub mod cpu;
 pub mod disk;
 pub mod form;
+pub mod kit;
 pub mod gallery;
 pub mod gpu;
 pub mod hardware;
@@ -41,7 +42,7 @@ pub struct PageState {
     /// What is keeping the Mac awake, read every few seconds while it is on show.
     pub blockers: crate::fetch::Fetch<Vec<velm_core::sleep::SleepBlocker>>,
     /// Each screen's facts for the Specs page, by name, read as the page opens.
-    pub displays: Vec<(String, Vec<(String, String)>)>,
+    pub displays: Vec<specs::Screen>,
 }
 
 /// The page's content, its title block on top, within the page margin.
@@ -50,7 +51,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         FIELDS.with(|f| f.borrow_mut().clear());
     } else {
         let _mute = crate::ui::guides::mute();
-        ui.p.fill_rect(bounds, palette::GRAY_0);
+        ui.p.fill_rect(bounds, palette::GRAY_1);
     }
     if !app.store.has_data {
         crate::ui::widgets::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);

@@ -446,7 +446,7 @@ impl TimeChart<'_> {
 
 /// A dot ringed in the page's shade, so it stands clear of the line it sits on.
 fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
-    ui.p.circle(at, ring, palette::GRAY_1);
+    ui.p.circle(at, ring, palette::GRAY_2);
     ui.p.circle(at, dot, color);
 }
 

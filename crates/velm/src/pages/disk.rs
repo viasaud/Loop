@@ -1,14 +1,14 @@
 //! The disk page: how much is moving to and from the drives now and over the range, where the
 //! startup disk's space has gone, then the apps doing the reading and writing, then the drive in
-//! a few rows a person can act on: how warm it is, how long its reads and writes take, how worn it
-//! is, and any trouble it reports, shown only when there is some. With more than one drive
+//! its rows: how warm it is, how long its reads and writes take, how worn it is, its lifetime
+//! counts, and any trouble it reports, shown only when there is some. With more than one drive
 //! attached, each one's share of what is moving.
 //!
 //! Every figure is a count the system keeps: the block drivers' "Statistics" (bytes, requests,
 //! the time they took, errors and retries), the SSD's NVMe health log and the volumes' own
 //! resource values. Disk images are never added to a figure: what they read and write reaches the
 //! drive holding their file, and is counted there. What the drive is (its model, connection,
-//! format and lifetime counts in full) is on the Specs page.
+//! format) is on the Specs page.
 
 use super::common::{kind_table, percent_text, tables_below, Fact, Figure, Kind};
 use super::hardware::{breakdown, flow_at, flow_chart, flow_color, held_peak, Space};
@@ -67,9 +67,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     cy - y
 }
 
-/// The startup drive in the rows a person can act on: how warm it is, how long its reads and
-/// writes take and how worn it is; then a row for each kind of trouble it reports, only when
-/// there is some.
+/// The startup drive in rows: how warm it is, how long its reads and writes take, how worn it is
+/// and its lifetime counts; then a row for each kind of trouble it reports, only when there is
+/// some.
 fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
     let mut f = Vec::new();
     let health = d.health.as_ref();
@@ -88,8 +88,14 @@ fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
         f.push(Fact::new(
             "Wear",
             format!("{}% of rated life used", h.percent_used),
-            format!("The drive's own estimate. {}% of its spare capacity remains, and it warns when that falls below {}%", h.available_spare, h.spare_threshold),
+            "The drive's own estimate of how much of its rated endurance is used",
         ));
+        f.push(Fact::new("Spare", format!("{}%", h.available_spare), format!("Spare blocks the drive has left; it warns when that falls below {}%", h.spare_threshold)));
+        f.push(Fact::new("Written", text::big(h.bytes_written), "Everything written to the drive over its life"));
+        f.push(Fact::new("Read", text::big(h.bytes_read), "Everything read from the drive over its life"));
+        f.push(Fact::new("Powered on", format!("{} h", count128(h.power_on_hours)), "Hours the drive has been powered over its life"));
+        f.push(Fact::new("Power cycles", count128(h.power_cycles), "How many times the drive has been powered on over its life"));
+        f.push(Fact::new("Unsafe shutdowns", count128(h.unsafe_shutdowns), "Times the drive lost power without being told to shut down first"));
         if h.warning_minutes > 0 || h.critical_minutes > 0 {
             f.push(Fact::new(
                 "Time overheating",
@@ -344,9 +350,9 @@ mod tests {
     }
 
     #[test]
-    fn a_healthy_drive_shows_only_what_a_person_can_act_on() {
+    fn a_healthy_drive_shows_its_health_and_lifetime_counts() {
         let f = drive_rows(&disk(), false, 0.0);
-        assert_eq!(names(&f), ["Temperature", "Read latency", "Write latency", "Wear"]);
+        assert_eq!(names(&f), ["Temperature", "Read latency", "Write latency", "Wear", "Spare", "Written", "Read", "Powered on", "Power cycles", "Unsafe shutdowns"]);
         assert_eq!(row(&f, "Temperature").value, "36°C");
         assert!(row(&f, "Temperature").tip.contains("309 K"));
         assert_eq!(row(&f, "Read latency").value, "188 µs");
@@ -366,7 +372,7 @@ mod tests {
         h.media_errors = 3;
         d.devices[0].counters = IoCounters { read_errors: 1, write_errors: 1233, write_retries: 5, ..Default::default() };
         let f = drive_rows(&d, false, d.booted + 60.0);
-        assert_eq!(names(&f), ["Warning", "Temperature", "Read latency", "Write latency", "Wear", "Time overheating", "Media errors", "Errors"]);
+        assert_eq!(names(&f), ["Warning", "Temperature", "Read latency", "Write latency", "Wear", "Spare", "Written", "Read", "Powered on", "Power cycles", "Unsafe shutdowns", "Time overheating", "Media errors", "Errors"]);
         assert_eq!(row(&f, "Warning").value, "Too hot, reliability degraded");
         assert_eq!(row(&f, "Time overheating").value, "1,234 min");
         assert!(row(&f, "Time overheating").tip.contains("1,200 min at or above its warning temperature and 34 min at or above its critical temperature"));

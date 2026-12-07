@@ -2,7 +2,8 @@
 //! the battery's figures, and what keeps the Mac awake. A pair stands equally high, each drawn at
 //! x, y across w and at least `min_h` tall; each returns its height.
 
-use super::parts::{battery_glyph, card, day_ticks, draw_figure, figure_width, fitted, fits, ladder, note, rich, row, stack, Card, Figure, Mark, Row, DAY_TICK_H, LADDER_H};
+use super::parts::{battery_glyph, day_ticks, note, row, Mark, Row, DAY_TICK_H};
+use crate::pages::kit::{card, draw_figure, figure_width, fitted, fits, ladder, rich, stack, Card, Figure, LADDER_H};
 use super::{ChargePart, Holder};
 use crate::app::App;
 use crate::pages::common::{Fact, Lead};
@@ -142,7 +143,7 @@ pub fn battery(ui: &mut Ui, v: &Battery, x: f64, y: f64, w: f64, min_h: f64) -> 
                 let room = col - 8.0 - 12.0;
                 write(ui, text::META, r.name, Rect::new(cx, ry + LADDER_H - 36.0, room, 16.0), Align::Left);
                 write(ui, fitted(ui, text::BODY, &r.value, room), &r.value, Rect::new(cx, ry + LADDER_H - 20.0, room, 20.0), Align::Left);
-                ladder(ui, cx + col - 8.0, ry + LADDER_H, r.steps);
+                ladder(ui, cx + col - 8.0, ry + LADDER_H, r.steps, palette::MINT);
                 ui.hit(id(&format!("power.reading.{}", r.name)), Rect::new(cx, ry, col, LADDER_H), None);
                 ui.tip(&r.tip);
             }

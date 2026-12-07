@@ -106,11 +106,11 @@ fn header(ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
     ui.tip(if editing { "Done" } else { "Edit Velm's menu" });
     let lit = ui.lit(hover);
     if pressed {
-        sunken(ui, r, KEY / 2.0, palette::GRAY_2);
+        sunken(ui, r, KEY / 2.0, palette::GRAY_3);
     } else {
-        raised(ui, r, KEY / 2.0, palette::GRAY_2.mix(palette::GRAY_3, lit));
+        raised(ui, r, KEY / 2.0, palette::GRAY_3.mix(palette::GRAY_4, lit));
     }
-    ui.p.stroke_round(r.inset(0.5, 0.5), KEY / 2.0 - 0.5, palette::GRAY_3.mix(palette::GRAY_4, lit), 1.0);
+    ui.p.stroke_round(r.inset(0.5, 0.5), KEY / 2.0 - 0.5, palette::GRAY_4.mix(palette::GRAY_5, lit), 1.0);
     let (symbol, ink) = if editing { ("checkmark", role::ACCENT) } else { ("slider.horizontal.3", palette::GRAY_10) };
     ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.mid_x(), r.mid_y()));
     TITLE_H + SUMMARY_H
@@ -143,7 +143,7 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     let keys_h = if key_rows == 0 { 0.0 } else { KEY_PAD + key_rows as f64 * (KEY_H + GUTTER) - GUTTER + KEY_PAD };
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
-    card_frame(ui, Rect::new(x, y, w, h));
+    card_frame(ui, Rect::new(x, y, w, h), true);
     card_head(ui, "bolt", "Quick actions", None, x, y, w);
     hairline(ui, ix, y + CARD_ROW, iw);
     let top = y + CARD_ROW + KEY_PAD;
@@ -184,9 +184,9 @@ fn action_key(ui: &mut Ui, t: Toggle, r: Rect) {
     }
     let lit = ui.lit(hover);
     if pressed {
-        sunken(ui, r, KEY_RADIUS, palette::GRAY_2);
+        sunken(ui, r, KEY_RADIUS, palette::GRAY_3);
     } else {
-        raised(ui, r, KEY_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
+        raised(ui, r, KEY_RADIUS, palette::GRAY_4.mix(palette::GRAY_5, lit));
     }
     let center = Point::new(r.x + KEY_INSET + icon::SIZE / 2.0, r.mid_y());
     if just_ran(t) {
@@ -230,7 +230,7 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
     let n = order.len();
     let (x, w, top) = (cx + CARD_PAD, cw - CARD_PAD * 2.0, cy + CARD_ROW);
     let h = CARD_ROW + n as f64 * CARD_ROW;
-    card_frame(ui, Rect::new(cx, cy, cw, h));
+    card_frame(ui, Rect::new(cx, cy, cw, h), true);
     card_head(ui, "slider.horizontal.3", "Velm's menu", None, cx, cy, cw);
     let note = "Tick, then drag into order";
     let nw = write_width(ui, text::META, note);
@@ -279,7 +279,7 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
         let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= x - CARD_TINT_OUT && m.x <= x + w + CARD_TINT_OUT);
         let lit = ui.lit(hovered);
         if lit > 0.0 {
-            ui.p.fill_round(tint_rect(x, ry, w), TINT_RADIUS, palette::GRAY_3.alpha(lit));
+            ui.p.fill_round(tint_rect(x, ry, w), TINT_RADIUS, palette::GRAY_4.alpha(lit));
         }
         menu_row(ui, t, in_menu(t), taken.is_none(), x, ry, w);
     }
@@ -434,7 +434,7 @@ fn max_volume_row(ui: &mut Ui, current: i64, x: f64, y: f64, w: f64) -> f64 {
     let shown = ui.glide(motion::key(sid, "at"), value as f64, motion::CONTROL);
     let fill_end = bar.x + bar.w * shown / 100.0;
     if !ui.dry() {
-        sunken(ui, bar, FADER_RADIUS, palette::GRAY_2);
+        sunken(ui, bar, FADER_RADIUS, palette::GRAY_3);
         let lit = ui.lit(hover || dragging);
         ui.p.save();
         ui.p.clip_path(&Path::round(bar, FADER_RADIUS));

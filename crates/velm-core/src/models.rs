@@ -749,12 +749,19 @@ pub struct TemperatureReading {
     pub key: String,
     /// The HID service's own name ("PMU tdie6") when it was read through HID, not the SMC.
     pub vendor: Option<String>,
+    /// Set on the part's own reading (the drive's health log, the battery pack), which stands
+    /// for its group beside the group's sensors.
+    pub own: bool,
 }
 
 impl TemperatureReading {
     /// A reading with no key or vendor name, as tests and other sources build one.
     pub fn new(name: impl Into<String>, group: SensorGroup, celsius: f64) -> TemperatureReading {
-        TemperatureReading { name: name.into(), group, celsius, key: String::new(), vendor: None }
+        TemperatureReading { name: name.into(), group, celsius, key: String::new(), vendor: None, own: false }
+    }
+    /// A part's own reading, which stands for its group.
+    pub fn own(name: impl Into<String>, group: SensorGroup, celsius: f64) -> TemperatureReading {
+        TemperatureReading { own: true, ..TemperatureReading::new(name, group, celsius) }
     }
 }
 

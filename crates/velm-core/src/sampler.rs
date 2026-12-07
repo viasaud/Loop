@@ -7,7 +7,7 @@ use crate::disk::DiskSampler;
 use crate::ioreport::{ChipPart, ChipSampler};
 use crate::gpu::GpuSampler;
 use crate::memory::MemorySampler;
-use crate::models::{DeveloperSnapshot, ProcessSnapshot, SensorGroup, Snapshot};
+use crate::models::{DeveloperSnapshot, ProcessSnapshot, SensorGroup, Snapshot, TemperatureReading};
 use crate::network::{NetTopMonitor, NetworkSampler};
 use crate::processes::ProcessSampler;
 use crate::sensors::{SensorSampler, SensorScope};
@@ -149,8 +149,17 @@ impl Sampler {
             s.gpu.power = chip.gpu_power;
         }
         s.battery = self.battery.sample(now, options.battery_detail);
+        // The pack's and the drive's own readings stand for their groups, so every page shows one
+        // number; the group's other sensors stay beside it.
+        let own = |group, celsius: Option<f64>, name: &str, s: &mut Snapshot| {
+            if let Some(c) = celsius.filter(|_| s.sensors.temperatures.iter().any(|t| t.group == group)) {
+                s.sensors.temperatures.push(TemperatureReading::own(name, group, c));
+            }
+        };
+        own(SensorGroup::Battery, s.battery.temperature, "Battery", &mut s);
+        own(SensorGroup::Storage, s.disk.health.as_ref().and_then(|h| h.temperature), "SSD", &mut s);
         if s.battery.present && s.battery.temperature.is_none() {
-            s.battery.temperature = s.sensors.temperatures.iter().find(|t| t.group == SensorGroup::Battery).map(|t| t.celsius);
+            s.battery.temperature = s.sensors.temperatures.iter().find(|t| t.group == SensorGroup::Battery && !t.own).map(|t| t.celsius);
         }
         if s.battery.system_power.is_none() || !s.battery.present {
             if now - self.system_power.0 >= 5.0 {

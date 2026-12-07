@@ -191,7 +191,7 @@ fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     hairline(ui, x, y, w);
     let strip = Rect::new(x, y + STRIP_PAD, w, STRIP_H);
     if !ui.dry() {
-        sunken(ui, strip, STRIP_RADIUS, palette::GRAY_0);
+        sunken(ui, strip, STRIP_RADIUS, palette::GRAY_1);
     }
     let img = crate::status::image(&crate::status::look(&app.store, true, crate::toggles::awake::is_on()));
     let size = img.size();
@@ -300,11 +300,11 @@ fn tile(ui: &mut Ui, t: &Tile, r: Rect) {
     if !ui.dry() {
         let lit = ui.lit(hover && t.enabled);
         if pressed && t.enabled {
-            sunken(ui, r, TILE_RADIUS, palette::GRAY_2);
+            sunken(ui, r, TILE_RADIUS, palette::GRAY_3);
         } else {
-            raised(ui, r, TILE_RADIUS, palette::GRAY_2.mix(palette::GRAY_3, lit));
+            raised(ui, r, TILE_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
         }
-        ui.p.stroke_round(r.inset(0.5, 0.5), TILE_RADIUS - 0.5, palette::GRAY_3.mix(palette::GRAY_4, lit), 1.0);
+        ui.p.stroke_round(r.inset(0.5, 0.5), TILE_RADIUS - 0.5, palette::GRAY_4.mix(palette::GRAY_5, lit), 1.0);
     }
     let (icon_ink, name_ink, value_ink) = match (t.enabled, t.on) {
         (false, _) => (palette::GRAY_7, palette::GRAY_8, palette::GRAY_7),

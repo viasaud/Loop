@@ -9,9 +9,9 @@ use crate::app::App;
 use crate::settings::Settings;
 use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::Align;
-use crate::ui::theme::{icon, palette, role, size, text};
-use crate::ui::widgets::{row_button, segments_at_right, select_at_right, toggle_at_right, write, write_width, TOGGLE_W};
+use crate::ui::paint::{Align, Path};
+use crate::ui::theme::{depth, icon, palette, role, size, text};
+use crate::ui::widgets::{card_shadow, row_button, segments_at_right, select_at_right, toggle_at_right, write, write_width, TOGGLE_W};
 
 /// The widest a settings page runs: past this a name and its control drift apart.
 pub const MAX_W: f64 = 640.0;
@@ -63,13 +63,26 @@ pub fn header(ui: &Ui, name: &str, summary: &str, x: f64, y: f64, w: f64, key_ro
     TITLE_H + SUMMARY_H
 }
 
-/// A card's surface: gray 1 in a one-point ring of gray 3, drawn before what is in it.
-pub fn card_frame(ui: &Ui, r: Rect) {
+/// A card's surface: gray 2 in a one-point ring of gray 4, its head row (when `headed`) in gray 3,
+/// drawn before what is in it.
+pub fn card_frame(ui: &Ui, r: Rect, headed: bool) {
     if ui.dry() {
         return;
     }
-    ui.p.fill_round(r, RADIUS, palette::GRAY_1);
-    ui.p.stroke_round(r.inset(-0.5, -0.5), RADIUS + 0.5, palette::GRAY_3, 1.0);
+    card_shadow(ui, r, RADIUS);
+    ui.p.fill_round(r, RADIUS, palette::GRAY_2);
+    if headed {
+        // The head row is its own band, a step lighter, under the card's rounded top.
+        ui.p.save();
+        ui.p.clip_path(&Path::round(r, RADIUS));
+        // It stands off the card: its shadow falls on the card below it.
+        // It ends where `hairline` draws, on a whole point, so no sliver shows between them.
+        let head = Rect::new(r.x, r.y, r.w, (r.y + CARD_ROW).round() - r.y);
+        ui.p.shadow_round(head, 0.0, &depth::HEAD_SHADOW);
+        ui.p.fill_rect(head, palette::GRAY_3);
+        ui.p.restore();
+    }
+    ui.p.stroke_round(r.inset(-0.5, -0.5), RADIUS + 0.5, palette::GRAY_4, 1.0);
 }
 
 /// A card's header row from the card's x and y: its icon and its name, and a line of meta text at
@@ -88,7 +101,7 @@ pub fn card_head(ui: &Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64, 
 
 /// A hairline across a card at y, from the card's inner edge x and width.
 pub fn hairline(ui: &Ui, x: f64, y: f64, w: f64) {
-    ui.p.hline(x - CARD_PAD, y, w + CARD_PAD * 2.0, palette::GRAY_3);
+    ui.p.hline(x - CARD_PAD, y, w + CARD_PAD * 2.0, palette::GRAY_4);
 }
 
 /// A row's hover tint inside a card, for a row of the given inner x, y and width.
@@ -106,7 +119,7 @@ pub fn section(ui: &mut Ui, symbol: &str, name: &str, meta: Option<&str>, x: f64
         stack.y - top
     };
     let h = CARD_ROW + ui.measure(draw);
-    card_frame(ui, Rect::new(x, y, w, h));
+    card_frame(ui, Rect::new(x, y, w, h), true);
     card_head(ui, symbol, name, meta, x, y, w);
     draw(ui);
     h
@@ -155,7 +168,7 @@ pub fn cells(ui: &mut Ui, items: &[Cell], x: f64, y: f64, w: f64) -> f64 {
         cell(ui, c, x + col as f64 * (col_w + CARD_PAD * 2.0), ry, col_w);
     }
     if lines > 0 {
-        ui.p.vline(x + col_w + CARD_PAD, y, lines as f64 * CARD_ROW, palette::GRAY_3);
+        ui.p.vline(x + col_w + CARD_PAD, y, lines as f64 * CARD_ROW, palette::GRAY_4);
     }
     lines as f64 * CARD_ROW
 }

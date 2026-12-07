@@ -3,7 +3,8 @@
 //! battery is shown, over that stretch. The ten that used the most are listed, and the rest are one
 //! row that opens the whole list. Read only while the page is drawn.
 
-use super::parts::{card, row, stack, Card, Mark, Row};
+use super::parts::{row, Mark, Row};
+use crate::pages::kit::{card, stack, Card};
 use super::ChargeApp;
 use crate::app::App;
 use crate::pages::common::flip;
@@ -126,7 +127,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&Since>, x: f64, y: f64, 
             row(ui, line, x + col as f64 * (w / 2.0 + 14.0), rows_y + r as f64 * CARD_ROW, cw);
         }
         if per_column > 0 {
-            ui.p.vline(x + w / 2.0, rows_y, per_column as f64 * CARD_ROW, palette::GRAY_3);
+            ui.p.vline(x + w / 2.0, rows_y, per_column as f64 * CARD_ROW, palette::GRAY_4);
         }
         rows_y + per_column as f64 * CARD_ROW - y
     });

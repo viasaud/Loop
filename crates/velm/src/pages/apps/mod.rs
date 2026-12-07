@@ -557,7 +557,7 @@ fn process_row(app: &App, ui: &mut Ui, a: &AppGroup, p: &ProcessSample, m: AppMe
     })));
     // Over the pointer's tint: a selected row stays selected under it.
     if selected {
-        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_3);
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
     }
     // The name, its number and any badge share the room left of the figures.
     let name = short_name(p, a);

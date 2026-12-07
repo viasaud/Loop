@@ -123,16 +123,27 @@ fn group_table(ui: &mut Ui, s: &SensorSnapshot, f: bool, x: f64, y: f64, w: f64)
         .iter()
         .map(|(group, readings)| {
             let name = group.label();
-            let g = Spread::of(readings);
-            // The row gives the group, its count and its hottest: the tip, the rest.
-            let (amount, tip) = match readings.as_slice() {
-                [one] => ("1 sensor".to_string(), if one.name.starts_with(name) { String::new() } else { one.name.clone() }),
-                _ => (format!("{} sensors", readings.len()), format!("Coolest {}, average {}", t(g.coolest), t(g.mean))),
-            };
-            Kind::new(name, amount, tip, heat_figure(g.hottest, f))
+            let (amount, tip, hottest) = group_summary(name, readings, &t);
+            Kind::new(name, amount, tip, heat_figure(hottest, f))
         })
         .collect();
     kind_table(ui, "sensors.group", "Temperatures", Some("Hottest"), "No temperature readings", &kinds, None, x, y, w)
+}
+
+/// A group's row: how many sensors it has, the tip describing the ones besides its own reading,
+/// and the temperature it shows: the part's own reading when it has one, else its hottest sensor.
+fn group_summary(name: &str, readings: &[&TemperatureReading], t: &dyn Fn(f64) -> String) -> (String, String, f64) {
+    let rest: Vec<&TemperatureReading> = readings.iter().copied().filter(|r| !r.own).collect();
+    let g = Spread::of(&rest);
+    let hottest = readings.iter().find(|r| r.own).map_or_else(|| Spread::of(readings).hottest, |r| r.celsius);
+    let amount = if readings.len() == 1 { "1 sensor".to_string() } else { format!("{} sensors", readings.len()) };
+    let tip = match rest.as_slice() {
+        [] => String::new(),
+        [one] if one.name.starts_with(name) => String::new(),
+        [one] => one.name.clone(),
+        _ => format!("Coolest {}, average {}", t(g.coolest), t(g.mean)),
+    };
+    (amount, tip, hottest)
 }
 
 /// How a group's sensors read now: its coolest, its mean and its hottest.
@@ -247,10 +258,23 @@ mod tests {
         for (name, group) in [("Charger", SensorGroup::Charger), ("Chip die 1", SensorGroup::Cpu), ("SSD", SensorGroup::Storage), ("Chip die 2", SensorGroup::Cpu)] {
             s.temperatures.push(TemperatureReading::new(name, group, 40.0));
         }
+        s.temperatures.push(TemperatureReading::own("SSD", SensorGroup::Storage, 35.0));
         let groups = sensor_groups(&s);
         let shape: Vec<(SensorGroup, Vec<&str>)> = groups.iter().map(|(g, r)| (*g, r.iter().map(|t| t.name.as_str()).collect())).collect();
-        assert_eq!(shape, [(SensorGroup::Cpu, vec!["Chip die 1", "Chip die 2"]), (SensorGroup::Storage, vec!["SSD"]), (SensorGroup::Charger, vec!["Charger"])]);
+        assert_eq!(shape, [(SensorGroup::Cpu, vec!["Chip die 1", "Chip die 2"]), (SensorGroup::Storage, vec!["SSD", "SSD"]), (SensorGroup::Charger, vec!["Charger"])]);
         assert!(sensor_groups(&SensorSnapshot::default()).is_empty());
+    }
+
+    /// A part's own reading is the row's figure, beside the group's sensors, which still count.
+    #[test]
+    fn a_groups_own_reading_is_its_figure() {
+        let t = |c: f64| format!("{c}");
+        let (a, b) = (TemperatureReading::new("NAND CH0", SensorGroup::Storage, 50.0), TemperatureReading::new("NAND CH1", SensorGroup::Storage, 40.0));
+        let own = TemperatureReading::own("SSD", SensorGroup::Storage, 35.0);
+        assert_eq!(group_summary("SSD", &[&a, &b, &own], &t), ("3 sensors".into(), "Coolest 40, average 45".into(), 35.0));
+        assert_eq!(group_summary("SSD", &[&a, &b], &t), ("2 sensors".into(), "Coolest 40, average 45".into(), 50.0));
+        assert_eq!(group_summary("SSD", &[&a, &own], &t), ("2 sensors".into(), "NAND CH0".into(), 35.0));
+        assert_eq!(group_summary("SSD", &[&own], &t), ("1 sensor".into(), String::new(), 35.0));
     }
 
     /// A fan's figure: a whole percent of its top speed while it turns, 0% stopped, a dash

@@ -11,7 +11,7 @@ use objc2_app_kit::{NSBezierPath, NSGraphicsContext, NSResponder, NSShadow, NSVi
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 
 /// The shade cast inside the panel, (offset y down, blur, alpha of black).
-const SHADE: (f64, f64, f64) = (2.0, 10.0, 0.6);
+const SHADE: (f64, f64, f64) = (1.0, 6.0, 0.3);
 
 define_class!(
     #[unsafe(super(NSView, NSResponder))]
