@@ -167,6 +167,34 @@ pub fn homebrew() -> Option<String> {
     ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].into_iter().find(|p| is_executable(p)).map(str::to_owned)
 }
 
+/// Process groups of the Mole runs still going. Velm's exit ends them, so no scan Mole started
+/// (its scripts and the tools they call) outlives Velm.
+static RUNNING: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+extern "C" fn end_running() {
+    for group in RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
+        unsafe { libc::killpg(*group, libc::SIGTERM) };
+    }
+}
+
+/// Starts a Mole process in a process group of its own and registers it with [`RUNNING`];
+/// [`forget`] takes it off once it has been waited for.
+fn spawn(command: &mut Command) -> Option<std::process::Child> {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| unsafe {
+        libc::atexit(end_running);
+    });
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    let child = command.spawn().ok()?;
+    RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(child.id().cast_signed());
+    Some(child)
+}
+
+fn forget(child: &std::process::Child) {
+    let group = child.id().cast_signed();
+    RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|g| *g != group);
+}
+
 fn environment(command: &mut Command, terminal: &str) {
     // An app is launched with a bare PATH; Mole calls on the same tools a shell would find.
     command
@@ -197,7 +225,7 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
     let mut command = Command::new(path);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     environment(&mut command, "dumb");
-    let mut child = command.spawn().ok()?;
+    let mut child = spawn(&mut command)?;
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let collected = Arc::new(Mutex::new(Vec::new()));
@@ -208,13 +236,17 @@ pub fn run(path: &str, args: &[&str], timeout: Duration) -> Option<(i32, String)
         match child.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) if Instant::now() >= deadline => {
-                unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+                unsafe { libc::killpg(child.id().cast_signed(), libc::SIGTERM) };
                 break child.wait().ok()?;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => return None,
+            Err(_) => {
+                forget(&child);
+                return None;
+            }
         }
     };
+    forget(&child);
     t1.join().ok();
     t2.join().ok();
     let data = collected.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
