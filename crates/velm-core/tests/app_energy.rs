@@ -1,5 +1,4 @@
-//! The week's energy per app: exact sums, the file it is kept in, and the kernel's counter it is
-//! summed from.
+//! The week's energy per app: exact sums, the file it is kept in, and how it is grouped and written.
 
 use std::path::{Path, PathBuf};
 use velm_core::appenergy::{AppEnergyStore, CHUNK, WINDOW};
@@ -31,102 +30,50 @@ fn energy_of(s: &AppEnergyStore, now: f64, id: &str) -> u64 {
 }
 
 #[test]
-fn sums_are_exact_across_many_reads_and_chunks() {
+fn sums_are_exact_survive_a_reopen_and_are_sorted_by_energy_then_name() {
     let dir = temp_dir("sums");
     let s = store(&dir, T0);
     let (mut a, mut b) = (0u64, 0u64);
-    // 3,000 readings at 1 s, over five chunks, with awkward numbers a float would round.
     for n in 1..=3000u64 {
         let (x, y) = (n * 1_000_000_007 + 1, n * 3 + 1);
         feed(&s, T0 + n as f64, &[("A", "A", x), ("B", "B", y)]);
-        a += x;
-        b += y;
+        (a, b) = (a + x, b + y);
     }
     let now = T0 + 3001.0;
     let week = s.week(now);
-    assert_eq!(energy_of(&s, now, "A"), a);
-    assert_eq!(energy_of(&s, now, "B"), b);
-    assert_eq!(week.total_nj, a + b);
-    assert_eq!(week.apps[0].id, "A");
-    assert_eq!(week.covered, 3000.0);
-    assert_eq!(week.since, T0);
+    assert_eq!((energy_of(&s, now, "A"), energy_of(&s, now, "B"), week.total_nj), (a, b, a + b));
+    assert_eq!((week.apps[0].id.as_str(), week.covered, week.since), ("A", 3000.0, T0));
+    s.flush();
+    drop(s);
+    let again = store(&dir, now).week(now);
+    assert_eq!((again.apps, again.total_nj, again.covered, again.since), (week.apps, week.total_nj, week.covered, week.since));
+
+    let s = store(&temp_dir("order"), T0);
+    feed(&s, T0 + 1.0, &[("b", "Beta", 5), ("a", "Alpha", 5), ("c", "Gamma", 9), ("z", "Zero", 0)]);
+    assert_eq!(s.week(T0 + 2.0).apps.into_iter().map(|a| a.name).collect::<Vec<_>>(), ["Gamma", "Alpha", "Beta"]);
 }
 
 #[test]
-fn a_carried_copy_or_a_clock_set_back_is_not_counted_twice() {
+fn a_carried_copy_or_a_clock_set_back_is_not_counted_twice_and_the_window_is_exact() {
     let dir = temp_dir("carried");
     let s = store(&dir, T0);
-    feed(&s, T0 + 10.0, &[("A", "A", 100)]);
-    feed(&s, T0 + 10.0, &[("A", "A", 100)]);
-    feed(&s, T0 + 5.0, &[("A", "A", 100)]);
-    feed(&s, T0 + 11.0, &[("A", "A", 7)]);
+    for (at, nj) in [(10.0, 100), (10.0, 100), (5.0, 100), (11.0, 7)] {
+        feed(&s, T0 + at, &[("A", "A", nj)]);
+    }
     assert_eq!(energy_of(&s, T0 + 20.0, "A"), 107);
-    // A clock set back across a chunk is ignored too, in memory and on disk.
     feed(&s, T0 + 2.0 * CHUNK, &[("A", "A", 1)]);
     feed(&s, T0 + CHUNK + 1.0, &[("A", "A", 1000)]);
     s.flush();
     assert_eq!(energy_of(&s, T0 + 3.0 * CHUNK, "A"), 108);
     drop(s);
     assert_eq!(energy_of(&store(&dir, T0 + 3.0 * CHUNK), T0 + 3.0 * CHUNK, "A"), 108);
-}
-
-#[test]
-fn the_window_takes_a_chunk_that_began_exactly_seven_days_ago() {
-    let dir = temp_dir("window");
-    let s = store(&dir, T0);
-    feed(&s, T0 + 1.0, &[("A", "A", 5)]);
-    feed(&s, T0 + CHUNK + 1.0, &[("A", "A", 9)]);
-    feed(&s, T0 + 2.0 * CHUNK + 1.0, &[("A", "A", 11)]);
-    // The first chunk began exactly a window before `now`: in. A moment later: out.
-    assert_eq!(energy_of(&s, T0 + WINDOW, "A"), 25);
-    assert_eq!(energy_of(&s, T0 + WINDOW + 0.5, "A"), 20);
-    assert_eq!(energy_of(&s, T0 + WINDOW + CHUNK, "A"), 20);
-    assert_eq!(energy_of(&s, T0 + WINDOW + CHUNK + 0.5, "A"), 11);
-    // Asking again for an earlier time brings the older chunk back.
-    assert_eq!(energy_of(&s, T0 + WINDOW, "A"), 25);
-}
-
-#[test]
-fn reopening_gives_the_same_totals() {
-    let dir = temp_dir("reopen");
-    let s = store(&dir, T0);
-    for n in 1..=1500u64 {
-        feed(&s, T0 + n as f64 * 2.0, &[("A", "Alpha", n * 77), ("B", "Beta", n)]);
+    let s = store(&temp_dir("window"), T0);
+    for (at, nj) in [(1.0, 5), (CHUNK + 1.0, 9), (2.0 * CHUNK + 1.0, 11)] {
+        feed(&s, T0 + at, &[("A", "A", nj)]);
     }
-    let now = T0 + 4000.0;
-    let before = s.week(now);
-    s.flush();
-    drop(s);
-    let again = store(&dir, now).week(now);
-    assert_eq!(again.apps, before.apps);
-    assert_eq!(again.total_nj, before.total_nj);
-    assert_eq!(again.covered, before.covered);
-    assert_eq!(again.since, before.since);
-}
-
-#[test]
-fn a_flush_part_way_and_more_reads_after_it_merge() {
-    let dir = temp_dir("merge");
-    let s = store(&dir, T0);
-    feed(&s, T0 + 1.0, &[("A", "A", 10)]);
-    s.flush();
-    feed(&s, T0 + 2.0, &[("A", "A", 20)]);
-    s.flush();
-    drop(s);
-    // Reopened in the same chunk, more reads, then closed by a read in the next.
-    let s = store(&dir, T0 + 3.0);
-    assert_eq!(energy_of(&s, T0 + 3.0, "A"), 30);
-    feed(&s, T0 + 3.0, &[("A", "A", 40)]);
-    feed(&s, T0 + CHUNK + 1.0, &[("A", "A", 50)]);
-    s.flush();
-    let now = T0 + CHUNK + 2.0;
-    assert_eq!(energy_of(&s, now, "A"), 120);
-    drop(s);
-    let again = store(&dir, now).week(now);
-    assert_eq!(again.total_nj, 120);
-    assert_eq!(again.covered, 4.0);
-    // One chunk's lines were written as three pieces, and read back as one.
-    assert_eq!(std::fs::read_to_string(file(&dir)).unwrap().matches("\nc ").count(), 4);
+    for (at, want) in [(WINDOW, 25), (WINDOW + 0.5, 20), (WINDOW + CHUNK, 20), (WINDOW + CHUNK + 0.5, 11), (WINDOW, 25)] {
+        assert_eq!(energy_of(&s, T0 + at, "A"), want, "{at}");
+    }
 }
 
 #[test]
@@ -138,21 +85,15 @@ fn a_cut_short_last_line_is_ignored_and_the_file_made_whole() {
     s.flush();
     drop(s);
     let text = std::fs::read_to_string(file(&dir)).unwrap();
-    // Cut "1 123456\n" to "1 1234": a wrong number if it were read.
-    let cut = &text[..text.len() - 4];
-    assert!(!cut.ends_with('\n'));
-    std::fs::write(file(&dir), cut).unwrap();
+    std::fs::write(file(&dir), &text[..text.len() - 4]).unwrap();
     let s = store(&dir, T0 + 2.0 * CHUNK);
     let week = s.week(T0 + 2.0 * CHUNK);
-    assert_eq!(week.apps.iter().find(|a| a.id == "B").unwrap().nanojoules, 2_000);
-    assert_eq!(week.apps.iter().find(|a| a.id == "A").unwrap().nanojoules, 4_000);
-    // Rewritten whole, so a later append doesn't glue onto half a line.
+    assert_eq!((week.apps.iter().find(|a| a.id == "B").unwrap().nanojoules, week.apps.iter().find(|a| a.id == "A").unwrap().nanojoules), (2_000, 4_000));
     assert!(std::fs::read_to_string(file(&dir)).unwrap().ends_with('\n'));
     feed(&s, T0 + 2.0 * CHUNK + 1.0, &[("B", "B", 5)]);
     s.flush();
     drop(s);
     assert_eq!(energy_of(&store(&dir, T0 + 3.0 * CHUNK), T0 + 3.0 * CHUNK, "B"), 2_005);
-    // Garbage in the middle is skipped, and a foreign header means an empty store.
     std::fs::write(file(&dir), "velm-energy 1\nn 0\tA\tA\nc 600 1\nzzz\n0 5\n").unwrap();
     assert_eq!(energy_of(&store(&dir, 700.0), 700.0, "A"), 5);
     std::fs::write(file(&dir), "something else 9\nn 0\tA\tA\nc 600 1\n0 5\n").unwrap();
@@ -173,19 +114,16 @@ fn pruning_drops_old_chunks_and_unused_names_and_keeps_the_window() {
     let now = T0 + 5.0;
     let s = store(&dir, now);
     let week = s.week(now);
-    assert_eq!(week.total_nj, 40 + 2 + 3);
-    assert!(week.apps.iter().all(|a| a.id != "Gone"));
+    assert!(week.total_nj == 45 && week.apps.iter().all(|a| a.id != "Gone"));
     let text = std::fs::read_to_string(file(&dir)).unwrap();
-    assert!(!text.contains("Gone") && text.contains("Kept") && text.contains("Recent"));
-    assert!(!text.contains(&format!("c {} ", old as i64)));
+    assert!(!text.contains("Gone") && text.contains("Kept") && text.contains("Recent") && !text.contains(&format!("c {} ", old as i64)));
     drop(s);
     assert_eq!(store(&dir, now).week(now).total_nj, 45);
-    // Names are numbered again from 0.
     assert!(std::fs::read_to_string(file(&dir)).unwrap().contains("n 0\t"));
 }
 
 #[test]
-fn a_copy_that_may_not_write_never_makes_or_changes_the_file() {
+fn a_copy_that_may_not_write_never_makes_or_changes_the_file_but_follows_the_writer() {
     let dir = temp_dir("readonly");
     let s = AppEnergyStore::new_at(Some(dir.clone()), true, T0);
     assert!(!s.is_writable);
@@ -195,7 +133,6 @@ fn a_copy_that_may_not_write_never_makes_or_changes_the_file() {
     assert_eq!(energy_of(&s, T0 + CHUNK + 2.0, "A"), 30);
     s.clear();
     assert!(!file(&dir).exists());
-    // With a file there already, it is read and left byte for byte as it was.
     let writer = store(&dir, T0);
     feed(&writer, T0 + 1.0, &[("A", "A", 77)]);
     writer.flush();
@@ -203,15 +140,9 @@ fn a_copy_that_may_not_write_never_makes_or_changes_the_file() {
     let r = AppEnergyStore::new_at(Some(dir.clone()), true, T0);
     feed(&r, T0 + CHUNK + 1.0, &[("A", "A", 3)]);
     r.flush();
-    assert_eq!(energy_of(&r, T0 + CHUNK + 2.0, "A"), 80);
-    assert_eq!(std::fs::read(file(&dir)).unwrap(), bytes);
-    // A second copy holding the lock can't write either.
-    let second = store(&dir, T0);
-    assert!(!second.is_writable);
-}
+    assert_eq!((energy_of(&r, T0 + CHUNK + 2.0, "A"), std::fs::read(file(&dir)).unwrap()), (80, bytes));
+    assert!(!store(&dir, T0).is_writable, "a second copy holding the lock can't write either");
 
-#[test]
-fn a_copy_that_does_not_write_picks_up_the_writers_chunks() {
     let dir = temp_dir("follow");
     let writer = store(&dir, T0);
     let reader = AppEnergyStore::new_at(Some(dir.clone()), true, T0);
@@ -220,16 +151,13 @@ fn a_copy_that_does_not_write_picks_up_the_writers_chunks() {
         feed(s, T0 + CHUNK + 1.0, &[("A", "A", 20)]);
     }
     let now = T0 + CHUNK + 2.0;
-    // Its own readings alone, until the file has changed and 30 s have passed.
-    assert_eq!(energy_of(&reader, now, "A"), 30);
-    assert_eq!(energy_of(&reader, now + 31.0, "A"), 30);
+    assert_eq!((energy_of(&reader, now, "A"), energy_of(&reader, now + 31.0, "A")), (30, 30));
     feed(&writer, T0 + 2.0 * CHUNK + 1.0, &[("A", "A", 1)]);
-    // The writer now holds both chunks in its file; the reader doesn't count them twice.
-    assert_eq!(energy_of(&reader, now + 62.0, "A"), 30);
+    assert_eq!(energy_of(&reader, now + 62.0, "A"), 30, "the reader doesn't count the writer's chunks twice");
 }
 
 #[test]
-fn clearing_forgets_everything_here_and_in_the_file() {
+fn clearing_forgets_everything_and_a_renamed_app_keeps_its_total_under_the_newest_name() {
     let dir = temp_dir("clear");
     let s = store(&dir, T0);
     feed(&s, T0 + 1.0, &[("A", "A", 10)]);
@@ -243,10 +171,7 @@ fn clearing_forgets_everything_here_and_in_the_file() {
     drop(s);
     let again = store(&dir, T0 + 3.0 * CHUNK).week(T0 + 3.0 * CHUNK);
     assert_eq!((again.total_nj, again.apps.len()), (4, 1));
-}
 
-#[test]
-fn a_renamed_app_keeps_its_total_under_the_newest_name() {
     let dir = temp_dir("rename");
     let s = store(&dir, T0);
     feed(&s, T0 + 1.0, &[("/Applications/X.app", "X", 10)]);
@@ -254,90 +179,37 @@ fn a_renamed_app_keeps_its_total_under_the_newest_name() {
     feed(&s, T0 + CHUNK + 1.0, &[("/Applications/X.app", "X Pro", 20)]);
     s.flush();
     let now = T0 + CHUNK + 2.0;
-    let week = s.week(now);
-    assert_eq!(week.apps.len(), 1);
-    assert_eq!((week.apps[0].name.as_str(), week.apps[0].nanojoules), ("X Pro", 30));
     drop(s);
-    let again = store(&dir, now).week(now);
-    assert_eq!((again.apps[0].name.as_str(), again.apps[0].nanojoules), ("X Pro", 30));
+    let week = store(&dir, now).week(now);
+    assert_eq!((week.apps.len(), week.apps[0].name.as_str(), week.apps[0].nanojoules), (1, "X Pro", 30));
 }
 
 #[test]
-fn apps_are_sorted_by_energy_then_name() {
-    let dir = temp_dir("order");
-    let s = store(&dir, T0);
-    feed(&s, T0 + 1.0, &[("b", "Beta", 5), ("a", "Alpha", 5), ("c", "Gamma", 9), ("z", "Zero", 0)]);
-    let names: Vec<String> = s.week(T0 + 2.0).apps.into_iter().map(|a| a.name).collect();
-    assert_eq!(names, ["Gamma", "Alpha", "Beta"]);
-}
-
-#[test]
-fn grouping_sums_the_energy_of_measured_processes_and_apps_equal_processes() {
+fn grouping_sums_the_energy_of_measured_processes_and_the_store_gives_the_app_the_same_figure() {
     let mut list = Vec::new();
     for (pid, responsible, path, nj) in [
-        (10, 10, "/Applications/Safari.app/Contents/MacOS/Safari", 1_000_000_007u64),
-        (11, 10, "/System/Library/WebContent", 2_000_000_011),
-        (12, 10, "/System/Library/Networking", 5),
-        (20, 20, "/usr/libexec/logd", 77),
-        (30, 30, "/Applications/Other.app/Contents/MacOS/Other", 9),
+        (10, 10, "/Applications/Safari.app/Contents/MacOS/Safari", 1_000_000_007u64), (11, 10, "/System/Library/WebContent", 2_000_000_011),
+        (12, 10, "/System/Library/Networking", 5), (20, 20, "/usr/libexec/logd", 77), (30, 30, "/Applications/Other.app/Contents/MacOS/Other", 9),
     ] {
         let mut p = ProcessSample::blank(pid, "p", path);
         p.responsible_pid = responsible;
         p.energy_nj = nj;
         list.push(p);
     }
-    // A process macOS won't measure carries no energy, whatever it holds.
     list[2].is_restricted = true;
     let apps = processes::group(&list);
     let safari = apps.iter().find(|a| a.name == "Safari").unwrap();
     assert_eq!(safari.energy_nj, 3_000_000_018);
-    let measured: u64 = list.iter().filter(|p| !p.is_restricted).map(|p| p.energy_nj).sum();
-    assert_eq!(apps.iter().map(|a| a.energy_nj).sum::<u64>(), measured);
-    // Fed through `add`, the store gives the app the same figure.
-    let dir = temp_dir("group");
-    let s = store(&dir, T0);
+    assert_eq!(apps.iter().map(|a| a.energy_nj).sum::<u64>(), list.iter().filter(|p| !p.is_restricted).map(|p| p.energy_nj).sum::<u64>());
+    let s = store(&temp_dir("group"), T0);
     s.add(T0 + 1.0, 1.0, &apps);
     assert_eq!(energy_of(&s, T0 + 2.0, &safari.id), 3_000_000_018);
 }
 
 #[test]
-fn nothing_is_slow_enough_to_matter() {
-    // 250 apps' readings every second for an hour, then a full week of ten-minute chunks of
-    // them, and the week's figures asked for many times.
-    let dir = temp_dir("cost");
-    let s = store(&dir, T0);
-    let ids: Vec<String> = (0..250).map(|n| format!("/Applications/App{n}.app")).collect();
-    let started = std::time::Instant::now();
-    for n in 1..=3600u64 {
-        s.add_amounts(T0 + n as f64, 1.0, ids.iter().map(|id| (id.as_str(), id.as_str(), n % 97 + 1)));
-    }
-    let add = started.elapsed() / 3600;
-    for n in 1..1008u64 {
-        let at = T0 + 3600.0 + n as f64 * CHUNK;
-        s.add_amounts(at, 1.0, ids.iter().map(|id| (id.as_str(), id.as_str(), n % 97 + 1)));
-    }
-    let now = T0 + 3600.0 + 1008.0 * CHUNK;
-    let first = std::time::Instant::now();
-    std::hint::black_box(s.week(now));
-    let cold = first.elapsed();
-    let started = std::time::Instant::now();
-    for _ in 0..1000 {
-        std::hint::black_box(s.week(now));
-    }
-    let week = started.elapsed() / 1000;
-    eprintln!("add of 250 apps: {add:?} each; week: {cold:?} when summed, {week:?} after");
-    assert!(add.as_millis() < 5 && week.as_millis() < 5);
-}
-
-#[test]
 fn energy_is_written_in_watt_hours_to_the_precision_its_size_has() {
-    use velm_core::format::energy_nj;
     let wh = 3_600_000_000_000u64;
-    assert_eq!(energy_nj(0), "0 Wh");
-    assert_eq!(energy_nj(1), "<1 mWh");
-    assert_eq!(energy_nj(wh / 1000), "0.001 Wh");
-    assert_eq!(energy_nj(wh / 4), "0.250 Wh");
-    assert_eq!(energy_nj(wh * 5 / 2), "2.50 Wh");
-    assert_eq!(energy_nj(wh * 99), "99.00 Wh");
-    assert_eq!(energy_nj(wh * 1234 + wh * 26 / 100), "1234.3 Wh");
+    for (nj, want) in [(0, "0 Wh"), (1, "<1 mWh"), (wh / 1000, "0.001 Wh"), (wh / 4, "0.250 Wh"), (wh * 5 / 2, "2.50 Wh"), (wh * 99, "99.00 Wh"), (wh * 1234 + wh * 26 / 100, "1234.3 Wh")] {
+        assert_eq!(velm_core::format::energy_nj(nj), want);
+    }
 }

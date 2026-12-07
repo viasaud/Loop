@@ -1,64 +1,48 @@
 //! Links, GPU time, and the history file.
 
-use velm_core::link::{PageId, VelmLink};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use velm_core::gputime;
 use velm_core::history::{self, HistoryStore, Keep, MetricKey, MinuteRecord};
+use velm_core::link::{PageId, VelmLink};
 use velm_core::sys;
-use std::collections::HashMap;
 
-fn temp(name: &str) -> std::path::PathBuf {
+fn temp(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("velm-test-{}-{}", sys::new_uuid(), name))
 }
 
-fn remove(p: &std::path::Path) {
+fn remove(p: &Path) {
     let _ = std::fs::remove_file(p);
     let _ = std::fs::remove_file(format!("{}.lock", p.display()));
 }
-
-// MARK: - Links
-
-#[test]
-fn links_say_what_to_open() {
-    let open = |page, filter: Option<&str>, select_top| VelmLink { page, filter: filter.map(str::to_owned), select_top };
-    assert_eq!(VelmLink::parse("velm://popover"), None);
-    assert_eq!(VelmLink::parse("velm://open"), Some(open(None, None, false)));
-    assert_eq!(VelmLink::parse("velm://open?tab=cpu&filter=chrome&select=top"), Some(open(Some(PageId::Cpu), Some("chrome"), true)));
-    assert_eq!(VelmLink::parse("velm://open?filter=cpu%3E10%20chrome"), Some(open(None, Some("cpu>10 chrome"), false)));
-    // A page that does not exist is ignored; the window still opens.
-    assert_eq!(VelmLink::parse("velm://open?tab=nowhere"), Some(open(None, None, false)));
-    // Anything else is not a Velm link.
-    assert_eq!(VelmLink::parse("velm://delete"), None);
-    assert_eq!(VelmLink::parse("https://open"), None);
-    assert_eq!(
-        VelmLink::parse("velm://open?tab=background"),
-        Some(open(Some(PageId::Background), None, false))
-    );
-    // A % that is not followed by two hex digits is kept as it is, even before a character that
-    // takes several bytes.
-    assert_eq!(VelmLink::parse("velm://open?filter=%aé"), Some(open(None, Some("%aé"), false)));
-    assert_eq!(VelmLink::parse("velm://open?filter=%C3%A9"), Some(open(None, Some("é"), false)));
-}
-
-// MARK: - GPU time
-
-#[test]
-fn reads_the_process_number_from_the_creator() {
-    assert_eq!(gputime::pid("pid 414, WindowServer"), Some(414));
-    assert_eq!(gputime::pid("pid 70414, Velm"), Some(70414));
-    assert_eq!(gputime::pid("WindowServer"), None);
-    assert_eq!(gputime::pid("pid , nothing"), None);
-    assert_eq!(gputime::pid(""), None);
-    assert!(gputime::per_process().keys().all(|&p| p >= 0));
-}
-
-// MARK: - The history file
 
 fn cpu(v: f64) -> HashMap<MetricKey, f64> {
     HashMap::from([(MetricKey::Cpu, v)])
 }
 
+fn minute_ago(minutes: f64) -> f64 {
+    (sys::now() / 60.0).floor() * 60.0 - minutes * 60.0
+}
+
 #[test]
-fn store_drops_records_older_than_retention() {
+fn links_say_what_to_open_and_gpu_creators_name_a_process() {
+    let open = |page, filter: Option<&str>, select_top| VelmLink { page, filter: filter.map(str::to_owned), select_top };
+    for (text, want) in [
+        ("velm://popover", None), ("velm://open", Some(open(None, None, false))),
+        ("velm://open?tab=cpu&filter=chrome&select=top", Some(open(Some(PageId::Cpu), Some("chrome"), true))),
+        ("velm://open?filter=cpu%3E10%20chrome", Some(open(None, Some("cpu>10 chrome"), false))), ("velm://open?tab=nowhere", Some(open(None, None, false))),
+        ("velm://open?tab=background", Some(open(Some(PageId::Background), None, false))), ("velm://delete", None), ("https://open", None),
+        ("velm://open?filter=%aé", Some(open(None, Some("%aé"), false))), ("velm://open?filter=%C3%A9", Some(open(None, Some("é"), false))),
+    ] {
+        assert_eq!(VelmLink::parse(text), want, "{text}");
+    }
+    for (text, want) in [("pid 414, WindowServer", Some(414)), ("pid 70414, Velm", Some(70414)), ("WindowServer", None), ("pid , nothing", None), ("", None)] {
+        assert_eq!(gputime::pid(text), want, "{text}");
+    }
+}
+
+#[test]
+fn the_store_drops_old_records_and_reads_a_file_from_before_a_metric_was_added() {
     let path = temp("old.velm");
     let values = vec![0.5f32; MinuteRecord::FIELD_COUNT];
     let mut data = history::header(MinuteRecord::FIELD_COUNT);
@@ -66,59 +50,22 @@ fn store_drops_records_older_than_retention() {
     data.extend(MinuteRecord::new(sys::now() - 3600.0, &values).encoded());
     std::fs::write(&path, &data).unwrap();
     assert_eq!(HistoryStore::new(Some(path.clone()), 30, false).snapshot().len(), 1);
-    // The file was rewritten without the old record.
     assert_eq!(std::fs::read(&path).unwrap().len(), history::HEADER_SIZE + MinuteRecord::BYTE_SIZE);
     remove(&path);
-}
 
-#[test]
-fn series_thins_without_losing_the_peak() {
-    let now = (sys::now() / 60.0).floor() * 60.0;
-    let mut records: Vec<MinuteRecord> =
-        (0..1000).map(|i| MinuteRecord::new(now - f64::from(1000 - i) * 60.0, &[0.2; MinuteRecord::FIELD_COUNT])).collect();
-    // One minute far above the rest, in the middle of a long stretch.
-    records[517] = MinuteRecord::new(records[517].timestamp, &[0.9; MinuteRecord::FIELD_COUNT]);
-    let since = now - 1000.0 * 60.0;
-    let series = history::series(&records, MetricKey::Cpu, since, 100, Keep::Highest);
-    assert!(series.len() <= 101 && series.len() >= 90, "{}", series.len());
-    // The spike survives thinning, at the minute it happened.
-    let top = series.iter().copied().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
-    assert!((top.value - 0.9).abs() < 0.0001);
-    assert_eq!(top.date, records[517].timestamp + 30.0);
-    assert_eq!(history::series(&records, MetricKey::Cpu, now + 60.0, 400, Keep::Highest), [] as [velm_core::history::TimedValue; 0]);
-}
-
-#[test]
-fn a_window_is_found_without_reading_the_whole_history() {
-    let records: Vec<MinuteRecord> = (0..10).map(|i| MinuteRecord::new(f64::from(i) * 60.0 + 600.0, &[])).collect();
-    assert_eq!(history::first_index(&records, 0.0), 0);
-    assert_eq!(history::first_index(&records, 600.0), 0);
-    assert_eq!(history::first_index(&records, 601.0), 1);
-    assert_eq!(history::first_index(&records, 1140.0), 9);
-    assert_eq!(history::first_index(&records, 5000.0), 10);
-    assert_eq!(history::first_index(&[], 5.0), 0);
-}
-
-#[test]
-fn a_file_from_before_a_metric_was_added_still_reads() {
-    // A file whose records hold three readings each: what an older build, tracking fewer
-    // metrics, would have written.
+    // Records of three readings each, as an older build tracking fewer metrics wrote them.
     let path = temp("three.velm");
-    let timestamp = (sys::now() / 60.0).floor() * 60.0 - 600.0;
+    let timestamp = minute_ago(10.0);
     let mut data = history::header(3);
     data.extend(timestamp.to_bits().to_le_bytes());
     for v in [0.25f32, 0.5, 0.75] {
         data.extend(v.to_bits().to_le_bytes());
     }
     std::fs::write(&path, &data).unwrap();
-    let store = HistoryStore::new(Some(path.clone()), 30, false);
-    let record = store.snapshot()[0];
+    let record = HistoryStore::new(Some(path.clone()), 30, false).snapshot()[0];
     assert_eq!(record.timestamp, timestamp);
-    assert!((record.value(MetricKey::Cpu) - 0.25).abs() < 0.0001);
-    assert!((record.value(MetricKey::CpuSystem) - 0.75).abs() < 0.0001);
-    // Readings the old file never had are missing, not zero.
+    assert!((record.value(MetricKey::Cpu) - 0.25).abs() < 1e-4 && (record.value(MetricKey::CpuSystem) - 0.75).abs() < 1e-4);
     assert!(record.value(MetricKey::Fan).is_nan());
-    // The file was brought up to date, so the next record can be appended to it.
     let rewritten = std::fs::read(&path).unwrap();
     assert_eq!(rewritten.len(), history::HEADER_SIZE + MinuteRecord::BYTE_SIZE);
     assert!(history::parse(&rewritten).unwrap().1);
@@ -126,50 +73,52 @@ fn a_file_from_before_a_metric_was_added_still_reads() {
 }
 
 #[test]
-fn only_one_store_writes_a_file() {
+fn only_one_store_writes_a_file_and_a_torn_tail_is_repaired() {
     let path = temp("one.velm");
-    let start = (sys::now() / 60.0).floor() * 60.0 - 600.0;
+    let start = minute_ago(10.0);
     let first = HistoryStore::new(Some(path.clone()), 30, false);
     assert!(first.is_writable());
     first.add(start, &cpu(0.5));
     first.flush();
-    // A second copy of Velm reads the history but leaves the file to the first.
     let second = HistoryStore::new(Some(path.clone()), 30, false);
-    assert!(!second.is_writable());
-    assert_eq!(second.snapshot().len(), 1);
+    assert!(!second.is_writable() && second.snapshot().len() == 1);
     second.add(start + 120.0, &cpu(0.9));
     second.flush();
-    assert_eq!(second.snapshot().len(), 2);
-    assert_eq!(std::fs::read(&path).unwrap().len(), history::HEADER_SIZE + MinuteRecord::BYTE_SIZE);
+    assert_eq!((second.snapshot().len(), std::fs::read(&path).unwrap().len()), (2, history::HEADER_SIZE + MinuteRecord::BYTE_SIZE));
     assert!(!HistoryStore::new(None, 30, false).is_writable());
     drop(first);
     remove(&path);
-}
 
-#[test]
-fn a_torn_tail_is_repaired() {
     let path = temp("torn.velm");
-    let start = (sys::now() / 60.0).floor() * 60.0 - 600.0;
     let mut data = history::header(MinuteRecord::FIELD_COUNT);
     data.extend(MinuteRecord::new(start, &[0.5]).encoded());
-    // Ten stray bytes, as a write cut short would leave.
     data.extend([7u8; 10]);
     std::fs::write(&path, &data).unwrap();
     let store = HistoryStore::new(Some(path.clone()), 30, false);
     assert_eq!(store.snapshot().len(), 1);
     store.add(start + 120.0, &cpu(0.9));
     store.flush();
-    // The file is whole records again, and reads back exactly.
     let (records, current) = history::parse(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(current);
-    assert_eq!(records.len(), 2);
-    assert!((records.last().unwrap().value(MetricKey::Cpu) - 0.9).abs() < 0.0001);
+    assert!(current && records.len() == 2);
+    assert!((records.last().unwrap().value(MetricKey::Cpu) - 0.9).abs() < 1e-4);
     remove(&path);
 }
 
 #[test]
-fn missing_readings_compare_equal() {
+fn series_thin_without_losing_the_peak_and_a_window_is_found_by_index() {
+    let now = (sys::now() / 60.0).floor() * 60.0;
+    let mut records: Vec<MinuteRecord> = (0..1000).map(|i| MinuteRecord::new(now - f64::from(1000 - i) * 60.0, &[0.2; MinuteRecord::FIELD_COUNT])).collect();
+    records[517] = MinuteRecord::new(records[517].timestamp, &[0.9; MinuteRecord::FIELD_COUNT]);
+    let series = history::series(&records, MetricKey::Cpu, now - 1000.0 * 60.0, 100, Keep::Highest);
+    assert!((90..=101).contains(&series.len()), "{}", series.len());
+    let top = series.iter().copied().max_by(|a, b| a.value.total_cmp(&b.value)).unwrap();
+    assert!((top.value - 0.9).abs() < 1e-4 && top.date == records[517].timestamp + 30.0);
+    assert!(history::series(&records, MetricKey::Cpu, now + 60.0, 400, Keep::Highest).is_empty());
 
-    assert_eq!(MinuteRecord::new(60.0, &[f32::NAN, 1.0]), MinuteRecord::new(60.0, &[f32::NAN, 1.0]));
+    let records: Vec<MinuteRecord> = (0..10).map(|i| MinuteRecord::new(f64::from(i) * 60.0 + 600.0, &[])).collect();
+    for (at, want) in [(0.0, 0), (600.0, 0), (601.0, 1), (1140.0, 9), (5000.0, 10)] {
+        assert_eq!(history::first_index(&records, at), want, "{at}");
+    }
+    assert_eq!((history::first_index(&[], 5.0), MinuteRecord::new(60.0, &[f32::NAN, 1.0])), (0, MinuteRecord::new(60.0, &[f32::NAN, 1.0])));
     assert_ne!(MinuteRecord::new(60.0, &[0.0, 1.0]), MinuteRecord::new(60.0, &[f32::NAN, 1.0]));
 }

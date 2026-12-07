@@ -1,0 +1,15 @@
+○ DRY RUN MODE, No app files or settings will be modified
+
+◎ Matched 1 app(s):
+1. Replacicon  8.9MB  |  Last: 1w ago
+
+Files to be removed:
+◎ Replacicon · 17.6MB
+  ✓ /Applications/Replacicon.app · 8.9MB
+  ✓ ~/Library/Caches/com.Replacicon.Replacicon · 8.4MB
+
+Personal data to remove:
+  ✓ ~/Library/Preferences/com.Replacicon.Replacicon.plist · 4KB
+  ○ ~/Library/Application Support/Firefox · 2GB
+
+Dry run complete; the list above is the plan and no apps were removed.

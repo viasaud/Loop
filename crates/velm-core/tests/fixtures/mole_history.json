@@ -1,0 +1,13 @@
+
+    {
+      "logs": {"operations": "/x", "deletions": "/y"},
+      "limit": 20,
+      "sessions": [
+        {"command": "clean", "run_id": "a", "attribution": "run", "started_at": "2026-11-29 23:50:06",
+         "ended_at": "2026-11-29 23:50:59", "items": 140, "size": "16.77GB", "operation_count": 307,
+         "failed_tasks": 0, "actions": {"removed": 158}},
+        {"command": "optimize", "run_id": "b", "started_at": "2026-11-29 23:49:49", "items": 2, "size": "0B"},
+        {"command": "clean-dry-run", "run_id": "c", "started_at": "2026-11-29 23:58:00", "items": 9, "size": "1GB"},
+        {"command": "uninstall", "run_id": "d", "started_at": "2026-11-29 19:46:00", "items": 0, "size": "0B"}
+      ]
+    }

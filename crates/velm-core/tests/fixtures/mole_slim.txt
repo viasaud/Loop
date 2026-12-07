@@ -1,0 +1,4 @@
+○ DRY RUN MODE, No apps will be changed
+  IINA                  74.3MB
+  Loop                   4.5MB
+7 apps, 87.2MB of Intel code
