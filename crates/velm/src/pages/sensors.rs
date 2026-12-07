@@ -1,43 +1,17 @@
 //! The Sensors page: the hottest part of the chip over time, then each group of sensors by its
-//! hottest reading beside the fans and the USB-C ports. Every sensor is read on its own; the
+//! hottest reading, then the fans. Every sensor is read on its own; the
 //! page shows what a person can act on: how hot each part runs, and how hard the fans work.
 
 use super::common::{fact_table, kind_table, table_stack, Fact, Figure, Kind};
-use super::lead::{beside_list, lead, Stat};
+use super::lead::{list_under, lead, Stat};
 use crate::app::App;
-use crate::ui::chart::{load_color, temperature_bounds, time_label, zone_color, zone_of, Scale, Series, TimeChart};
+use crate::ui::chart::{heat_color, heat_zones, load_color, sensors_dot, temperature_bounds, time_label, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
-use crate::ui::theme::{metrics, role, subject, Color};
+use crate::ui::theme::role;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
-use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading, ThermalLevel};
-
-/// A temperature's zones from the bottom up, in °C: a condition, so healthy green while the chip
-/// is comfortable, a warning from 70, an error as it nears the point where macOS starts holding
-/// it back.
-pub fn heat_zones() -> Vec<(f64, Color)> {
-    vec![(f64::NEG_INFINITY, role::HEALTHY), (70.0, role::WARNING), (95.0, role::ERROR)]
-}
-
-/// A temperature's colour: its line, its meter's lit ticks and its dot.
-pub fn heat_color(celsius: f64) -> Color {
-    zone_color(&heat_zones(), celsius)
-}
-
-/// The sensors page's dot: the hotter of what the sensors read and what macOS says of it, so a
-/// Mac being held back never shows calm, and the dot always matches a colour of the line.
-pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
-    let zones = heat_zones();
-    let by_heat = if celsius.is_nan() { 0 } else { zone_of(&zones, celsius) };
-    // macOS's word as the zone it matches: fair a warning, serious or critical an error.
-    let by_state = match thermal {
-        ThermalLevel::Nominal => 0,
-        ThermalLevel::Fair => 1,
-        ThermalLevel::Serious | ThermalLevel::Critical => 2,
-    };
-    zones[by_heat.max(by_state).min(zones.len() - 1)].1
-}
+use velm_core::models::{FanReading, SensorGroup, SensorSnapshot, TemperatureReading};
 
 /// How far along a temperature is, from room temperature to as hot as a Mac's chip runs.
 fn heat_fraction(celsius: f64) -> f64 {
@@ -59,7 +33,7 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
 }
 
 /// The sensors page, laid out as the other hardware pages are: the hottest reading as one big
-/// figure over its line, then the groups of sensors beside the fans and ports.
+/// figure over its line, then the groups of sensors and the fans.
 pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
@@ -101,50 +75,12 @@ pub fn sensors(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         },
     };
     let (lead_h, _) = lead(ui, st, Page::Sensors, chart, &stats, read, x, y, w);
-    // On the left the groups, then the lid and the light; on the right the fans and the USB-C
-    // ports. macOS's word for the heat is in the caption.
+    // The groups, then the lid and the light, then the fans. macOS's word for the heat is in the caption.
     let facts = surroundings(s);
     let groups = |ui: &mut Ui, x, y, w| group_table(ui, s, f, x, y, w);
     let surroundings = |ui: &mut Ui, x, y, w| fact_table(ui, "sensors.fact", "Lid and light", &facts, x, y, w);
     let fans = |ui: &mut Ui, x, y, w| fan_table(ui, s, x, y, w);
-    let ports = |ui: &mut Ui, x, y, w| if s.ports.is_empty() { 0.0 } else { port_table(ui, s, x, y, w) };
-    lead_h + beside_list(ui, metrics::MIN_COLUMN, x, y + lead_h, w, |ui, x, y, w| table_stack(ui, x, y, w, &[&groups, &surroundings]), |ui, _, x, y, w| table_stack(ui, x, y, w, &[&fans, &ports]))
-}
-
-/// What a port's power-delivery controller calls its partner, as a person would write it:
-/// "pd charger" is a PD charger.
-fn partner_name(raw: &str) -> String {
-    match raw.strip_prefix("pd ") {
-        Some(rest) => format!("PD {rest}"),
-        None => raw.to_string(),
-    }
-}
-
-/// Each USB-C port: what its power-delivery controller calls the partner, the bus voltage and
-/// current, and the power on it, whichever way it flows.
-fn port_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
-    let kinds: Vec<Kind> = s
-        .ports
-        .iter()
-        .map(|port| {
-            let live = port.is_live();
-            let watts = port.watts();
-            let name = match (&port.partner, live) {
-                (Some(p), true) => format!("Port {} · {}", port.id, partner_name(p)),
-                _ => format!("Port {}", port.id),
-            };
-            // The row gives the port, its partner, volts and watts: the tip, the exact figures
-            // behind them.
-            let (amount, figure, tip) = if live {
-                (format!("{:.2} V", port.volts), fmt::power(watts), format!("{:.3} V at {:.3} A", port.volts, port.amps))
-            } else {
-                ("No power".to_string(), "—".to_string(), String::new())
-            };
-            // Against 100 W, the most a USB-C cable carries without the extended power range.
-            Kind::new(name, amount, tip, Figure::steady(figure, watts / 100.0, live, subject::POWER.main))
-        })
-        .collect();
-    kind_table(ui, "sensors.port", "USB-C ports", Some("Power"), "", &kinds, None, x, y, w)
+    lead_h + list_under(ui, x, y + lead_h, w, |ui, x, y, w| table_stack(ui, x, y, w, &[&groups, &surroundings]), fans)
 }
 
 /// The lid's angle and the light around the Mac, as facts.
@@ -224,7 +160,7 @@ impl Spread {
 
 /// A fan's figure: its speed as a whole percent of its top speed (the rpm beside it is exact),
 /// its meter lit
-/// that far while it turns and healthy green until it nears the top; a stopped fan is 0%, and a
+/// that far while it turns and healthy mint until it nears the top; a stopped fan is 0%, and a
 /// fan whose top speed is unknown shows a dash.
 fn fan_figure(fan: &FanReading) -> Figure {
     let on = fan.rpm >= 1.0;
@@ -272,39 +208,18 @@ fn fan_table(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use velm_core::models::PortReading;
 
     fn reading(name: &str, celsius: f64) -> TemperatureReading {
         TemperatureReading::new(name, SensorGroup::Cpu, celsius)
     }
 
-    /// Green while the chip is comfortable, amber from 70 °C, red from 95 °C, at exactly those
-    /// figures; the meter runs from room temperature to as hot as a chip runs.
+    /// The meter runs from room temperature to as hot as a chip runs.
     #[test]
-    fn heat_takes_its_state_colour_at_its_thresholds() {
-        assert_eq!(heat_color(69.99), role::HEALTHY);
-        assert_eq!(heat_color(70.0), role::WARNING);
-        assert_eq!(heat_color(94.99), role::WARNING);
-        assert_eq!(heat_color(95.0), role::ERROR);
-        assert_eq!(heat_color(-5.0), role::HEALTHY);
+    fn the_meter_runs_from_room_temperature_to_a_hot_chip() {
         assert_eq!(heat_fraction(20.0), 0.0);
         assert_eq!(heat_fraction(105.0), 1.0);
         assert_eq!(heat_fraction(62.5), 0.5);
         assert_eq!((heat_fraction(5.0), heat_fraction(130.0)), (0.0, 1.0));
-    }
-
-    /// The dot is the worse of the heat and macOS's word for it, so a Mac being held back never
-    /// shows calm; with no reading it is macOS's word alone.
-    #[test]
-    fn the_dot_is_the_worse_of_heat_and_state() {
-        assert_eq!(sensors_dot(50.0, ThermalLevel::Nominal), role::HEALTHY);
-        assert_eq!(sensors_dot(50.0, ThermalLevel::Fair), role::WARNING);
-        assert_eq!(sensors_dot(50.0, ThermalLevel::Serious), role::ERROR);
-        assert_eq!(sensors_dot(50.0, ThermalLevel::Critical), role::ERROR);
-        assert_eq!(sensors_dot(80.0, ThermalLevel::Nominal), role::WARNING);
-        assert_eq!(sensors_dot(99.0, ThermalLevel::Fair), role::ERROR);
-        assert_eq!(sensors_dot(f64::NAN, ThermalLevel::Nominal), role::HEALTHY);
-        assert_eq!(sensors_dot(f64::NAN, ThermalLevel::Serious), role::ERROR);
     }
 
     #[test]
@@ -339,7 +254,7 @@ mod tests {
     }
 
     /// A fan's figure: a whole percent of its top speed while it turns, 0% stopped, a dash
-    /// with no top speed; its meter green until the top of its range.
+    /// with no top speed; its meter mint until the top of its range.
     #[test]
     fn fans_show_their_share_of_top_speed() {
         let fan = |rpm: f64, max: f64| FanReading { id: 0, rpm, min_rpm: 2317.0, max_rpm: max, target_rpm: None, manual: false };
@@ -373,13 +288,5 @@ mod tests {
         s.ambient_lux = Some(264.4);
         let facts: Vec<(String, String)> = surroundings(&s).into_iter().map(|f| (f.name, f.value)).collect();
         assert_eq!(facts, [("Lid angle".to_string(), "112°".to_string()), ("Ambient light".to_string(), "264 lux".to_string())]);
-    }
-
-    #[test]
-    fn partners_are_written_as_people_write_them() {
-        assert_eq!(partner_name("pd charger"), "PD charger");
-        assert_eq!(partner_name("usb device"), "usb device");
-        assert_eq!(partner_name(""), "");
-        assert!(PortReading { id: 2, partner: None, volts: 19.3, amps: 2.99 }.is_live());
     }
 }

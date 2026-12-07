@@ -18,18 +18,18 @@ mod overlay;
 mod snapshot;
 
 pub use delegate::run;
-pub use dialogs::{ask, ask_password, confirm_then, notice, Pending};
+pub use dialogs::{act, ask, ask_password, confirm_then, notice, Pending};
 pub use dispatch::{dispatch_after, job, job_then, post, post_send, run_free, with};
-pub use overlay::{choice_menu, dismiss_overlay, popup_menu};
+pub use overlay::{choice_menu_under, dismiss_overlay, on_menu_anchor, popup_menu};
 pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, style_search_field, SearchField};
 
 use crate::pages;
 use crate::store::Store;
-use crate::ui::canvas::{CanvasView, MouseKind, Surface};
+use crate::ui::canvas::{CanvasView, DocumentView, MouseKind, Surface};
 use crate::ui::ctx::{Action, Hit, Ui, ViewState};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::scroller::ScrollKnob;
-use crate::ui::theme::{self, ds, material, Appearance};
+use crate::ui::theme::{palette, material};
 use delegate::{with_delegate, with_delegate_class};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -37,7 +37,7 @@ use objc2::{sel, MainThreadOnly};
 use objc2_app_kit::{
     NSAccessibility, NSAppearanceCustomization,
     NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSBox, NSBoxType, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSScrollView, NSSearchField, NSStatusBar, NSStatusItem,
+    NSScrollView, NSSearchField, NSStatusBar, NSStatusItem,
     NSViewBoundsDidChangeNotification, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
 };
 use objc2_foundation::{ns_string, MainThreadMarker, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
@@ -48,11 +48,11 @@ use velm_core::models::Snapshot;
 use velm_core::query::ProcessQuery;
 
 pub const SIDEBAR_WIDTH: f64 = 208.0;
-/// The narrowest the window goes; every page is laid out to fit it.
-pub const MIN_WINDOW_W: f64 = 920.0;
-/// The shortest the window goes: tall enough for the sidebar's every page, its Settings row and
-/// its footer, so none of them overlap (`pages::sidebar`).
-pub const MIN_WINDOW_H: f64 = 680.0;
+/// The window's one width: the sidebar and a page of one column. Every page is laid out to fit it.
+pub const WINDOW_W: f64 = 920.0;
+/// The window's one height: taller than the sidebar's every page, its Settings row and its
+/// footer (680 points), so none of them overlap (`pages::sidebar`).
+pub const WINDOW_H: f64 = 780.0;
 
 /// What the pointer is doing over one surface, and where its hit regions are.
 #[derive(Default)]
@@ -60,9 +60,9 @@ pub struct SurfaceState {
     pub hits: Vec<Hit>,
     pub mouse: Option<Point>,
     pub pressed: Option<u64>,
-    pub top: Option<u64>,
-    /// The pointer last moved because the page scrolled under it: what lights does so at once.
-    pub scrolled: bool,
+    /// The topmost region under the pointer, and where it is: regions sharing an id (the rows
+    /// of a list dragged into order) are told apart by place.
+    pub top: Option<(u64, Rect)>,
     /// Something drawn in the last pass was still on its way (`ui::motion`).
     pub moving: bool,
 }
@@ -82,13 +82,16 @@ enum WindowChange {
 pub struct MainWindow {
     pub window: Retained<NSWindow>,
     sidebar: Retained<CanvasView>,
+    /// The scroll view's document, as tall as the page, and in it the page's canvas, which covers
+    /// only a band of it (`place_band`).
+    doc: Retained<DocumentView>,
     page: Retained<CanvasView>,
     scroll: Retained<NSScrollView>,
     knob: Retained<ScrollKnob>,
     /// The sidebar's gray under the whole window, and the ring around the page's panel: drawn
     /// views, not the window's background and a layer's border, so a snapshot shows them too.
     backdrop: Retained<NSBox>,
-    edge: Retained<NSBox>,
+    edge: Retained<crate::ui::edge::PanelEdge>,
     /// A menu or tooltip's canvas while one is open (`overlay`), and under a menu, the view that
     /// catches a click elsewhere.
     overlay: Option<overlay::OverlayView>,
@@ -99,27 +102,62 @@ pub struct MainWindow {
 
 impl MainWindow {
     /// Scrolls the page so `y`, in its flipped space, is at the top.
+    /// Scrolls the page to `y`, never past its end: a clip view scrolled beyond its document
+    /// shows only the empty background.
     fn scroll_to(&self, y: f64) {
         let clip = self.scroll.contentView();
+        let doc = self.doc.frame().size.height;
+        let y = y.min(doc - clip.bounds().size.height).max(0.0);
         clip.scrollToPoint(NSPoint::new(0.0, y));
         self.scroll.reflectScrolledClipView(&clip);
     }
 }
 
 impl MainWindow {
-    /// Colours the window's frame for the theme on show: a view's colour is fixed when set, so
-    /// this runs again when the theme changes.
+    /// Places the page's canvas over the document: all of it while the page is short, and for a
+    /// tall one a band of what is on show with a screen's height more above and below, so its
+    /// pixels stay few. The canvas's bounds begin where its frame does, so it draws and takes
+    /// the pointer in the page's own space. The band moves once what is on show comes within
+    /// half a screen of its edge.
+    fn place_band(&self) {
+        let doc = self.doc.frame().size;
+        let shown = self.scroll.contentView().bounds();
+        let (top, height) = (shown.origin.y, shown.size.height);
+        let now = self.page.frame();
+        let (now_top, now_bottom) = (now.origin.y, now.origin.y + now.size.height);
+        let (y, h) = if snapshot::active() || doc.height <= height * 3.0 {
+            (0.0, doc.height)
+        } else if now.size.height <= height * 3.0 + 1.0
+            && now.size.width == doc.width
+            && (now_top <= 0.0 || top >= now_top + height / 2.0)
+            && (now_bottom >= doc.height || top + height <= now_bottom - height / 2.0)
+        {
+            return;
+        } else {
+            let y = (top - height).max(0.0).floor();
+            (y, ((top + height * 2.0).min(doc.height) - y).ceil())
+        };
+        let band = NSRect::new(NSPoint::new(0.0, y), NSSize::new(doc.width, h));
+        if now != band {
+            self.page.setFrame(band);
+            self.page.setBoundsOrigin(band.origin);
+            self.page.setNeedsDisplay(true);
+        }
+    }
+}
+
+impl MainWindow {
+    /// Colours the window's frame: a view's colour is fixed when set.
     fn paint_frame(&self) {
-        self.window.setBackgroundColor(Some(&ds::BACKGROUND_200.ns()));
-        self.backdrop.setFillColor(&ds::BACKGROUND_200.ns());
-        self.edge.setBorderColor(&material::BORDER.ns());
-        self.scroll.setBackgroundColor(&ds::BACKGROUND_100.ns());
+        self.window.setBackgroundColor(Some(&palette::GRAY_1.ns()));
+        self.backdrop.setFillColor(&palette::GRAY_1.ns());
+        self.scroll.setBackgroundColor(&palette::GRAY_0.ns());
     }
 
     /// Sets the page's panel `inset` points in from the window's top, right and bottom edges,
-    /// the sidebar's gray running on round it as its frame (Settings, `window_frame`). Its
-    /// one-point ring sits just outside the scroll view, under it, so the ring never takes a
-    /// click and the page inside keeps its full size.
+    /// the sidebar's gray running on round it as its frame (`settings::WINDOW_FRAME`). Its
+    /// edge (`ui::edge`: a ring, and a shade cast inside, as the panel sits inside the window) lies
+    /// over the scroll view, a point past it, and never takes a click.
     fn place_panel(&self, inset: f64) {
         let Some(content) = self.window.contentView() else { return };
         let b = content.bounds();
@@ -130,13 +168,9 @@ impl MainWindow {
         if self.scroll.frame() == panel {
             return;
         }
-        let ring = NSRect::new(
-            NSPoint::new(panel.origin.x - 1.0, panel.origin.y - 1.0),
-            NSSize::new(panel.size.width + 2.0, panel.size.height + 2.0),
-        );
         self.scroll.setFrame(panel);
         self.knob.place(panel);
-        self.edge.setFrame(ring);
+        self.edge.place(panel);
     }
 }
 
@@ -157,6 +191,9 @@ pub struct App {
     pub mtm: MainThreadMarker,
     pub store: Store,
     pub views: ViewState,
+    /// The sidebar's own tweens, kept through a page change so its highlight can glide to the
+    /// page clicked while the page itself shows at once.
+    pub sidebar_tweens: crate::ui::motion::Tweens,
     pub surfaces: HashMap<Surface, SurfaceState>,
     /// None until first shown, and again once closed: see `window_closed`.
     pub window: Option<MainWindow>,
@@ -166,8 +203,6 @@ pub struct App {
     status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
     pub page_state: pages::PageState,
-    /// The appearance and theme surfaces were last painted in; None before the first.
-    appearance: Option<Appearance>,
     /// The menu or tooltip floating over the window, if any.
     pub overlay: overlay::Overlay,
 }
@@ -234,14 +269,17 @@ impl App {
     fn render(&mut self, surface: Surface, bounds: Rect, dry: bool) -> f64 {
         let started = crate::perf::enabled().then(std::time::Instant::now);
         let state = self.surfaces.entry(surface).or_default();
-        let (mouse, pressed, scrolled) = (state.mouse, state.pressed, state.scrolled);
+        let (mouse, pressed) = (state.mouse, state.pressed);
         let mut views = std::mem::take(&mut self.views);
+        if surface == Surface::Sidebar {
+            std::mem::swap(&mut views.tweens, &mut self.sidebar_tweens);
+        }
         views.tweens.begin();
         let (h, hits) = {
             let mut ui = Ui::new(dry, mouse, pressed, &mut views);
             ui.still = snapshot::active();
             ui.reduce = crate::ui::motion::reduced();
-            ui.hover_instant = scrolled;
+            ui.view = (!dry && surface == Surface::Page).then_some(bounds);
             let guided = !dry && surface != Surface::Overlay && crate::ui::guides::enabled();
             if guided {
                 crate::ui::guides::begin();
@@ -257,6 +295,9 @@ impl App {
             (h, ui.hits)
         };
         let moving = views.tweens.moving();
+        if surface == Surface::Sidebar {
+            std::mem::swap(&mut views.tweens, &mut self.sidebar_tweens);
+        }
         self.views = views;
         if !dry {
             let state = self.surfaces.entry(surface).or_default();
@@ -282,14 +323,14 @@ impl App {
 
     /// Sizes the page to its content, and places its native fields.
     pub fn layout(&mut self) {
-        let Some((scroll, page)) = self.window.as_ref().map(|w| (w.scroll.clone(), w.page.clone())) else { return };
+        let Some((scroll, doc)) = self.window.as_ref().map(|w| (w.scroll.clone(), w.doc.clone())) else { return };
         let size = scroll.contentSize();
         let bounds = Rect::new(0.0, 0.0, size.width, size.height);
         // As tall as what the page shows, not the window: below a short page the scroll view's
         // own background, the same shade, fills in, and the canvas has that many fewer pixels to
         // paint and keep. A snapshot keeps the window's full height.
         let content = self.render(Surface::Page, bounds, true).ceil();
-        let frame = page.frame();
+        let frame = doc.frame();
         let moving = self.surfaces.get(&Surface::Page).is_some_and(|s| s.moving);
         let h = if snapshot::active() {
             content.max(size.height)
@@ -301,7 +342,10 @@ impl App {
             content.max(1.0)
         };
         if (frame.size.height - h).abs() > 0.5 || (frame.size.width - size.width).abs() > 0.5 {
-            page.setFrameSize(NSSize::new(size.width, h));
+            doc.setFrameSize(NSSize::new(size.width, h));
+        }
+        if let Some(w) = &self.window {
+            w.place_band();
         }
         pages::place_native(self);
         if self.store.apps_requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
@@ -359,27 +403,15 @@ impl App {
 
     pub fn settings_changed(&mut self) {
         self.store.settings.save();
-        if let Some(w) = &self.window {
-            w.place_panel(self.store.settings.window_frame as f64);
-        }
-        self.apply_appearance();
-        crate::hotkey::apply(self.store.settings.hotkey);
-        crate::app_icon::show(&self.store.settings.app_icon, false);
+        crate::tweaks::apply(&self.store.settings.tweaks);
         self.store.update_options();
         self.status_drawn = None;
         self.refresh();
     }
 
-    /// A click on the menu bar item shows its menu, or, when Settings says so, a left click
-    /// opens the window. A right or control click always shows the menu.
+    /// A click on the menu bar item shows its menu.
     fn status_clicked(&mut self) {
-        let event = NSApplication::sharedApplication(self.mtm).currentEvent();
-        let plain_left = event.is_some_and(|e| e.r#type() == NSEventType::LeftMouseDown && !e.modifierFlags().contains(NSEventModifierFlags::Control));
-        if self.store.settings.click_opens_window && plain_left {
-            self.show_window();
-        } else {
-            self.show_status_menu();
-        }
+        self.show_status_menu();
     }
 
     pub fn toggle_pause(&mut self) {
@@ -394,48 +426,11 @@ impl App {
         post(move |_| app.terminate(None));
     }
 
-    /// Draws in the style of OpenMono and the Geist theme the person chose, or the system's
-    /// theme: native parts (scrollers, fields, dialogs) follow it through the app's appearance,
-    /// and every surface is painted again when it changes. Called at launch, when Settings change
-    /// and when macOS changes appearance.
-    pub fn apply_appearance(&mut self) {
-        use crate::settings::ThemeChoice;
-        use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua};
-        crate::ui::font::set_style(self.store.settings.font);
-        let ns_app = NSApplication::sharedApplication(self.mtm);
-        let choice = self.store.settings.theme;
-        let named = match choice {
-            ThemeChoice::System => None,
-            ThemeChoice::Light => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }),
-            ThemeChoice::Dark => NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }),
-        };
-        ns_app.setAppearance(named.as_deref());
-        // The system's own setting, read directly: the app's appearance catches up with it only
-        // after the change is announced.
-        let dark = match choice {
-            ThemeChoice::System => crate::settings::get_string("AppleInterfaceStyle").is_some_and(|s| s == "Dark"),
-            ThemeChoice::Light => false,
-            ThemeChoice::Dark => true,
-        };
-        let appearance = if dark { Appearance::Dark } else { Appearance::Light };
-        if self.appearance == Some(appearance) {
-            return;
-        }
-        self.appearance = Some(appearance);
-        theme::set_appearance(appearance);
-        if let Some(w) = &self.window {
-            w.paint_frame();
-        }
-        self.redraw(Surface::Sidebar);
-        self.redraw(Surface::Page);
-    }
-
     // MARK: The window
 
     pub fn show_window(&mut self) {
         let ns_app = NSApplication::sharedApplication(self.mtm);
         ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-        crate::app_icon::show(&self.store.settings.app_icon, true);
         if self.window.is_none() {
             self.window = Some(self.build_window());
         }
@@ -489,12 +484,11 @@ impl App {
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable
             | NSWindowStyleMask::FullSizeContentView;
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1180.0, 780.0)),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WINDOW_W, WINDOW_H)),
                 style,
                 NSBackingStoreType::Buffered,
                 false,
@@ -502,19 +496,22 @@ impl App {
         };
         unsafe { window.setReleasedWhenClosed(false) };
         window.setTitle(ns_string!("Velm"));
+        // Dark whatever the system is, so the parts AppKit draws (scrollers, fields, menus) match.
+        // Only the window: the menu bar item is drawn for the menu bar's own appearance.
+        window.setAppearance(unsafe { objc2_app_kit::NSAppearance::appearanceNamed(objc2_app_kit::NSAppearanceNameDarkAqua) }.as_deref());
         window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         window.setTitlebarAppearsTransparent(true);
         window.setMovableByWindowBackground(false);
         window.setExcludedFromWindowsMenu(true);
-        window.setMinSize(NSSize::new(MIN_WINDOW_W, MIN_WINDOW_H));
         window.setTabbingMode(NSWindowTabbingMode::Disallowed);
         window.center();
         window.setFrameAutosaveName(ns_string!("VelmMainWindow"));
-        // A frame remembered from before the minimum rose is grown to it, keeping its top edge.
+        // Only where it was is remembered: a frame saved at another size takes the one size,
+        // keeping its top edge.
         let mut f = window.frame();
-        if f.size.height < MIN_WINDOW_H {
-            f.origin.y -= MIN_WINDOW_H - f.size.height;
-            f.size.height = MIN_WINDOW_H;
+        if f.size.width != WINDOW_W || f.size.height != WINDOW_H {
+            f.origin.y += f.size.height - WINDOW_H;
+            f.size = NSSize::new(WINDOW_W, WINDOW_H);
             window.setFrame_display(f, false);
         }
         with_delegate_class(|d| window.setDelegate(Some(ProtocolObject::from_ref(d))));
@@ -528,9 +525,7 @@ impl App {
         sidebar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
         content.addSubview(&sidebar);
 
-        // The page's panel and its ring, placed by `place_panel`.
-        let edge = frame_box(mtm, bounds, material::MEDIUM_RADIUS + 1.0, 1.0);
-        content.addSubview(&edge);
+        // The page's panel, placed by `place_panel`.
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), bounds);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         scroll.setDrawsBackground(true);
@@ -542,9 +537,14 @@ impl App {
             layer.setMasksToBounds(true);
         }
         let page = CanvasView::new(mtm, Surface::Page);
-        page.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
-        scroll.setDocumentView(Some(&page));
+        let doc = DocumentView::new(mtm, NSRect::new(NSPoint::new(0.0, 0.0), scroll.contentSize()));
+        page.setFrame(doc.bounds());
+        doc.addSubview(&page);
+        scroll.setDocumentView(Some(&doc));
         content.addSubview(&scroll);
+        // Its edge over it: the ring, and the shade cast inside it, still as the page scrolls.
+        let edge = crate::ui::edge::PanelEdge::new(mtm);
+        content.addSubview(&edge);
         let knob = ScrollKnob::attach(mtm, &scroll, &content);
         // What the pointer rests on is looked at again as the page scrolls under it.
         let clip = scroll.contentView();
@@ -558,9 +558,9 @@ impl App {
             );
         });
 
-        let w = MainWindow { window, sidebar, page, scroll, knob, backdrop, edge, overlay: None, catcher: None, leaving: None };
+        let w = MainWindow { window, sidebar, doc, page, scroll, knob, backdrop, edge, overlay: None, catcher: None, leaving: None };
         w.paint_frame();
-        w.place_panel(self.store.settings.window_frame as f64);
+        w.place_panel(crate::settings::WINDOW_FRAME);
         w
     }
 
@@ -610,12 +610,10 @@ impl App {
                 s.hits.clear();
             }
         });
-        if self.store.settings.hide_dock_icon {
-            let ns_app = NSApplication::sharedApplication(self.mtm);
-            post(move |_| {
-                ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-            });
-        }
+        let ns_app = NSApplication::sharedApplication(self.mtm);
+        post(move |_| {
+            ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        });
     }
 
     /// `velm://open` shows the window, optionally on a page, with Apps filtered or its busiest
@@ -679,24 +677,24 @@ fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
         .or_else(|| hits.iter().rev().find(|h| h.rect.contains(p)))
 }
 
-pub fn mouse(surface: Surface, kind: MouseKind, p: Point) {
-    pointer(surface, kind, p, true);
-}
 
-/// What the pointer did, or, with `fades` false, where it now is as the page scrolls under it:
-/// what lights up as rows pass under a scrolling pointer changes at once.
-pub(super) fn pointer(surface: Surface, kind: MouseKind, p: Point, fades: bool) {
+/// What the pointer did, or where it now is as the page scrolls under it.
+pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
     let mut run: Option<Action> = None;
     with(|app| {
         let state = app.surfaces.entry(surface).or_default();
         let before_top = state.top;
         state.mouse = if kind == MouseKind::Exit { None } else { Some(p) };
-        state.scrolled = !fades;
         let hit = state.mouse.and_then(|m| top_hit(&state.hits, m)).cloned();
-        state.top = hit.as_ref().map(|h| h.id);
+        state.top = hit.as_ref().map(|h| (h.id, h.rect));
         match kind {
             MouseKind::Down => {
                 state.pressed = hit.as_ref().filter(|h| h.click.is_some()).map(|h| h.id);
+                // Round a menu's panel is room for its shadow, over whatever is under it (a select
+                // pressed again): a click there is outside the menu, and closes it.
+                if surface == Surface::Overlay && hit.is_none() {
+                    post(|app| app.close_overlay());
+                }
             }
             MouseKind::Up => {
                 if let (Some(pid), Some(h)) = (state.pressed, &hit) && h.id == pid {
@@ -726,8 +724,12 @@ pub(super) fn pointer(surface: Surface, kind: MouseKind, p: Point, fades: bool) 
     });
     if let Some(a) = run {
         post(move |app| {
+            let started = std::time::Instant::now();
             a(app);
+            crate::perf::slow("click action", started.elapsed());
+            let started = std::time::Instant::now();
             app.refresh();
+            crate::perf::slow("refresh after click", started.elapsed());
         });
     }
 }

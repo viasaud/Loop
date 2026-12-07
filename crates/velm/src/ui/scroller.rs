@@ -2,7 +2,7 @@
 //! AppKit's overlay scroller, whose width, gap from the edge and ends it keeps to itself. It shows
 //! while the page scrolls or the pointer is over it, fades a moment after, and can be dragged.
 
-use super::theme::{ds, material};
+use super::theme::{palette, material};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadOnly};
@@ -51,8 +51,7 @@ define_class!(
                 let r = material::MEDIUM_RADIUS - SIDE_GAP;
                 let inner = NSRect::new(NSPoint::new(b.size.width - SIDE_GAP - r * 4.0, SIDE_GAP), NSSize::new(r * 4.0, b.size.height - SIDE_GAP * 2.0));
                 NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inner, r, r).addClip();
-                // Between Geist's gray alpha 500, too faint on so thin a bar, and 600, too bright.
-                ds::GRAY_ALPHA_500.mix(ds::GRAY_ALPHA_600, 0.5).ns().setFill();
+                palette::GRAY_6.ns().setFill();
                 NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(k, KNOB_W / 2.0, KNOB_W / 2.0).fill();
             }
         }

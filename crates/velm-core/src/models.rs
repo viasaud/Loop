@@ -322,9 +322,6 @@ impl VmEvents<u64> {
 pub struct MemoryDetail {
     /// The most swap in use at once since the Mac started.
     pub swap_peak: Option<u64>,
-    /// The most memory the GPU may wire down, in megabytes: 0 leaves it to macOS. What caps the
-    /// size of a model run on the GPU.
-    pub gpu_wire_limit_mb: Option<u64>,
 }
 
 // MARK: - GPU

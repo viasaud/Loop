@@ -4,8 +4,9 @@
 use super::ctx::{id, Ui};
 use super::geom::{Point, Rect};
 use super::paint::{line_height, Align, Path, Truncate};
-use super::theme::{ds, material, role, Color, Typo};
+use super::theme::{palette, material, role, Color, Typo};
 use velm_core::history::TimedValue;
+use velm_core::models::ThermalLevel;
 use velm_core::{format as fmt, sys};
 
 #[derive(Clone)]
@@ -62,6 +63,8 @@ pub struct TimeChart<'a> {
     /// Lines drawn over one another: every series after the first is filled solidly, so its
     /// area reads apart from the one behind it.
     pub layered: bool,
+    /// The strength of a flat wash under the line, in place of the fading one.
+    pub flat_wash: Option<f64>,
 }
 
 impl<'a> TimeChart<'a> {
@@ -80,6 +83,7 @@ impl<'a> TimeChart<'a> {
             height: 170.0,
             zones: Vec::new(),
             layered: false,
+            flat_wash: None,
         }
     }
 }
@@ -97,7 +101,7 @@ pub fn zone_of(zones: &[(f64, Color)], value: f64) -> usize {
 }
 
 pub fn zone_color(zones: &[(f64, Color)], value: f64) -> Color {
-    zones.get(zone_of(zones, value)).map_or(ds::GRAY_700, |z| z.1)
+    zones.get(zone_of(zones, value)).map_or(palette::GRAY_8, |z| z.1)
 }
 
 /// A line split into stretches of one zone each, as (left, right, zone) across the page. The
@@ -306,7 +310,7 @@ impl TimeChart<'_> {
         self.draw_notice(ui, &view, plot);
         self.draw_lines(ui, &view, &frame, threshold);
         if let Some(r) = &reading {
-            ui.p.vline(r.x, plot.y, plot.h, ds::GRAY_500);
+            ui.p.vline(r.x, plot.y, plot.h, palette::GRAY_5);
             for (s, &v) in view.series.iter().zip(&r.values) {
                 marker(ui, Point::new(r.x, frame.y(v)), 4.5, 3.0, self.ink(s, v));
             }
@@ -370,13 +374,13 @@ impl TimeChart<'_> {
         // The figure, the keys and their names are the pieces of one row over the top line,
         // all centred on its middle.
         let row = Rect::new(plot.x, top_y - caption_h - 3.0, plot.w, caption_h);
-        ui.p.text_in(&label, AXIS, ds::GRAY_900, row, Align::Right, Truncate::Tail);
+        ui.p.text_in(&label, AXIS, palette::GRAY_9, row, Align::Right, Truncate::Tail);
         if view.series.len() > 1 {
             let mut kx = plot.x;
             for s in view.series.iter().rev() {
                 let color = s.points.last().map_or(s.color, |p| self.ink(s, p.value));
                 kx += series_key(ui, color, kx, row.mid_y()) + 6.0;
-                kx += ui.p.text_in(&s.name, AXIS, ds::GRAY_1000, Rect::new(kx, row.y, ui.p.text_width(&s.name, AXIS), row.h), Align::Left, Truncate::Tail) + 16.0;
+                kx += ui.p.text_in(&s.name, AXIS, palette::GRAY_10, Rect::new(kx, row.y, ui.p.text_width(&s.name, AXIS), row.h), Align::Left, Truncate::Tail) + 16.0;
             }
         }
     }
@@ -394,7 +398,7 @@ impl TimeChart<'_> {
         } else {
             return;
         };
-        ui.p.text_in(&text, Typo::COPY_14, ds::GRAY_900, plot, Align::Center, Truncate::Tail);
+        ui.p.text_in(&text, Typo::COPY_14, palette::GRAY_9, plot, Align::Center, Truncate::Tail);
     }
 
     /// Each series, broken where readings pause for longer than `threshold`, and the newest
@@ -412,7 +416,7 @@ impl TimeChart<'_> {
             for run in s.points.chunk_by(|a, b| b.date - a.date <= threshold) {
                 let pts: Vec<Point> = run.iter().map(|p| Point::new(frame.x(p.date), frame.y(p.value))).collect();
                 if self.zones.is_empty() {
-                    draw_line(ui, &pts, plot, s.color, wash, solid);
+                    draw_line(ui, &pts, plot, s.color, wash, solid, self.flat_wash);
                     continue;
                 }
                 // The line and the wash under it, drawn once per zone and kept to that zone's
@@ -425,7 +429,7 @@ impl TimeChart<'_> {
                     let (from, to) = (from.round(), to.round());
                     ui.p.save();
                     ui.p.clip(Rect::new(from, plot.y - 4.0, (to - from).max(0.0), plot.h + 8.0));
-                    draw_line(ui, &pts, plot, self.zones[z].1, self.zones[z].1, solid);
+                    draw_line(ui, &pts, plot, self.zones[z].1, self.zones[z].1, solid, self.flat_wash);
                     ui.p.restore();
                 }
             }
@@ -442,13 +446,13 @@ impl TimeChart<'_> {
 
 /// A dot ringed in the page's shade, so it stands clear of the line it sits on.
 fn marker(ui: &Ui, at: Point, ring: f64, dot: f64, color: Color) {
-    ui.p.circle(at, ring, ds::BACKGROUND_100);
+    ui.p.circle(at, ring, palette::GRAY_1);
     ui.p.circle(at, dot, color);
 }
 
 /// A stepped line through the points, filled down to the plot's floor with a fading gradient in
 /// `wash`. `solid`: a line drawn over another, filled more solidly so the two read apart.
-fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, solid: bool) {
+fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, solid: bool, flat: Option<f64>) {
     let Some(first) = points.first() else { return };
     if points.len() == 1 {
         marker(ui, *first, 4.0, 2.5, color);
@@ -463,7 +467,11 @@ fn draw_line(ui: &Ui, points: &[Point], plot: Rect, color: Color, wash: Color, s
     area.close();
     // A tint of the line's level, so the wash reads as ground rather than a block; a line drawn
     // over another is filled more firmly to stand apart.
-    let (top, bottom) = if solid { (0.3, 0.06) } else { (WASH, 0.0) };
+    let (top, bottom) = match flat {
+        Some(a) => (a, a),
+        None if solid => (0.3, 0.06),
+        None => (WASH, 0.0),
+    };
     ui.p.fill_gradient(&area, wash.alpha(top), wash.alpha(bottom), plot.y, plot.max_y());
     ui.p.stroke(&line, color, 1.6);
 }
@@ -504,16 +512,53 @@ pub fn settled_bounds(ui: &mut Ui, key: u64, values: &[f64], min_span: f64) -> O
     Some(next)
 }
 
-/// A load's zones from the bottom up as shares of `full`: its subject's hue (`normal`), a warning
+/// A load's zones from the bottom up as shares of `full`: the healthy colour (`normal`), a warning
 /// from 60% and an error from 90%.
 pub fn load_zones(normal: Color, full: f64) -> Vec<(f64, Color)> {
     vec![(f64::NEG_INFINITY, normal), (0.6 * full, role::WARNING), (0.9 * full, role::ERROR)]
 }
 
-/// A load's colour at a share, in its subject's hue until a threshold: its line, its meter's lit
+/// A load's colour at a share, in the healthy colour until a threshold: its line, its meter's lit
 /// ticks and its dot.
 pub fn load_color(normal: Color, fraction: f64) -> Color {
     zone_color(&load_zones(normal, 1.0), fraction)
+}
+
+/// A temperature's zones from the bottom up, in °C: a condition, so healthy mint while the chip
+/// is comfortable, a warning from 70, an error as it nears the point where macOS starts holding
+/// it back.
+pub fn heat_zones() -> Vec<(f64, Color)> {
+    vec![(f64::NEG_INFINITY, role::HEALTHY), (70.0, role::WARNING), (95.0, role::ERROR)]
+}
+
+/// A temperature's colour: its line, its meter's lit ticks and its dot.
+pub fn heat_color(celsius: f64) -> Color {
+    zone_color(&heat_zones(), celsius)
+}
+
+/// The sensors page's dot: the hotter of what the sensors read and what macOS says of it, so a
+/// Mac being held back never shows calm, and the dot always matches a colour of the line.
+pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
+    let zones = heat_zones();
+    let by_heat = if celsius.is_nan() { 0 } else { zone_of(&zones, celsius) };
+    // macOS's word as the zone it matches: fair a warning, serious or critical an error.
+    let by_state = match thermal {
+        ThermalLevel::Nominal => 0,
+        ThermalLevel::Fair => 1,
+        ThermalLevel::Serious | ThermalLevel::Critical => 2,
+    };
+    zones[by_heat.max(by_state).min(zones.len() - 1)].1
+}
+
+/// The charge's zones from empty up: a condition, so an error under 10%, a warning under 20%,
+/// healthy mint above.
+pub fn charge_zones() -> Vec<(f64, Color)> {
+    vec![(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, role::HEALTHY)]
+}
+
+/// The charge's colour: its line, its dot and the menu bar's gauge.
+pub fn charge_color(percent: f64) -> Color {
+    zone_color(&charge_zones(), percent / 100.0)
 }
 
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a
@@ -550,11 +595,11 @@ pub fn step_chart(ui: &mut Ui, key: &str, values: &[f64], label: &str, hue: Colo
     let guide = Path::new();
     guide.move_to(Point::new(marker_x, last_y));
     guide.line_to(Point::new(r.max_x(), last_y));
-    ui.p.stroke_dashed(&guide, ds::GRAY_500, 1.0, &[2.0, 3.0]);
-    ui.p.vline(marker_x, r.y + label_h, r.h - label_h, ds::GRAY_600);
+    ui.p.stroke_dashed(&guide, palette::GRAY_6, 1.0, &[2.0, 3.0]);
+    ui.p.vline(marker_x, r.y + label_h, r.h - label_h, palette::GRAY_7);
     let lw = ui.p.text_width(label, AXIS.strong());
     let lx = (marker_x - lw / 2.0).clamp(r.x, r.max_x() - lw);
-    ui.p.text_in(label, AXIS.strong(), ds::GRAY_1000, Rect::new(lx, r.y, lw + 2.0, label_h), Align::Left, Truncate::Tail);
+    ui.p.text_in(label, AXIS.strong(), palette::GRAY_10, Rect::new(lx, r.y, lw + 2.0, label_h), Align::Left, Truncate::Tail);
 }
 
 #[cfg(test)]
@@ -601,5 +646,39 @@ mod tests {
         // the high stretch runs through it rather than two high stretches overlapping there.
         let runs = zone_runs(&[0.0, 3.0, 6.0, 9.0, 12.0], &[3, 3, 0, 3, 3], -4.0, 16.0);
         assert_eq!(runs, vec![(-4.0, 16.0, 3)]);
+    }
+
+    /// Mint while the chip is comfortable, yellow from 70 °C, red from 95 °C, at exactly those
+    /// figures.
+    #[test]
+    fn heat_takes_its_state_colour_at_its_thresholds() {
+        assert_eq!(heat_color(69.99), role::HEALTHY);
+        assert_eq!(heat_color(70.0), role::WARNING);
+        assert_eq!(heat_color(94.99), role::WARNING);
+        assert_eq!(heat_color(95.0), role::ERROR);
+        assert_eq!(heat_color(-5.0), role::HEALTHY);
+    }
+
+    /// The dot is the worse of the heat and macOS's word for it, so a Mac being held back never
+    /// shows calm; with no reading it is macOS's word alone.
+    #[test]
+    fn the_dot_is_the_worse_of_heat_and_state() {
+        assert_eq!(sensors_dot(50.0, ThermalLevel::Nominal), role::HEALTHY);
+        assert_eq!(sensors_dot(50.0, ThermalLevel::Fair), role::WARNING);
+        assert_eq!(sensors_dot(50.0, ThermalLevel::Serious), role::ERROR);
+        assert_eq!(sensors_dot(50.0, ThermalLevel::Critical), role::ERROR);
+        assert_eq!(sensors_dot(80.0, ThermalLevel::Nominal), role::WARNING);
+        assert_eq!(sensors_dot(99.0, ThermalLevel::Fair), role::ERROR);
+        assert_eq!(sensors_dot(f64::NAN, ThermalLevel::Nominal), role::HEALTHY);
+        assert_eq!(sensors_dot(f64::NAN, ThermalLevel::Serious), role::ERROR);
+    }
+
+    #[test]
+    fn charge_colours_follow_the_level() {
+        assert_eq!(charge_color(4.0), role::ERROR);
+        assert_eq!(charge_color(10.0), role::WARNING);
+        assert_eq!(charge_color(19.0), role::WARNING);
+        assert_eq!(charge_color(20.0), role::HEALTHY);
+        assert_eq!(charge_color(100.0), role::HEALTHY);
     }
 }

@@ -1,5 +1,5 @@
 //! The network page: how much is moving in and out now and over the range, the connection
-//! beside the apps doing the talking, then each interface's traffic, the Wi-Fi radio's signal
+//! and the apps doing the talking, then each interface's traffic, the Wi-Fi radio's signal
 //! and channel, and errors and drops while there are any. What only a network administrator
 //! could use (multicast counts, packet sizes, the DHCP lease, socket counts) is left out.
 //!
@@ -8,13 +8,13 @@
 //! show (`SamplerOptions::network_detail`).
 
 use super::common::{fact_table, kind_table, tables_below, Fact, Figure, Kind};
-use super::hardware::{count, exact_bytes, flow_at, flow_chart, flow_color, held_peak, per_second, shown_steps};
-use super::lead::{beside_top_apps, lead, Stat};
-use super::text;
+use super::hardware::{flow_at, flow_chart, flow_color, held_peak, shown_steps};
+use super::lead::{top_apps_under, lead, Stat};
+use super::text::{self, count, exact_bytes, per_second};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::Ui;
-use crate::ui::theme::{role, subject};
+use crate::ui::theme::{role, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::{MetricKey, TimedValue};
 use velm_core::link::PageId as Page;
@@ -30,7 +30,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let offline = n.primary_interface.is_none();
     let downs = st.series_steps(MetricKey::NetDown, range, 360);
     let ups = st.series_steps(MetricKey::NetUp, range, 360);
-    let mut chart = flow_chart("network.chart", subject::NETWORK, ("Upload", "Download"), downs, &ups, 16.0 * 1024.0, &fmt::net_rate, range, now);
+    let mut chart = flow_chart("network.chart", HEALTHY_HUE, ("Upload", "Download"), downs, &ups, 16.0 * 1024.0, &fmt::net_rate, range, now);
     // The peak and the average are of the line as drawn, so the peak is always its tallest step.
     let start = now - range.seconds();
     let peak = held_peak(&chart.series[0].points, start);
@@ -47,18 +47,18 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         total_stat(n, &since, "Sent", t.bytes_out, n.session_out, |c| c.bytes_out),
     ];
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => flow_at(subject::NETWORK, ("down", "up"), text::net_flow_total, fmt::net_rate, range, date, v),
+        Some((date, v)) => flow_at(HEALTHY_HUE, ("down", "up"), text::net_flow_total, fmt::net_rate, range, date, v),
         None if offline => ("Offline".into(), role::WARNING, "This Mac isn't connected to a network".into()),
         None => {
             let (d, u) = text::net_flow_parts(n.down_rate, n.up_rate);
             let via = n.primary_kind.as_deref().map(|k| format!(" · {k}")).unwrap_or_default();
-            (text::net_flow_total(n.down_rate, n.up_rate), flow_color(subject::NETWORK, n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
+            (text::net_flow_total(n.down_rate, n.up_rate), flow_color(HEALTHY_HUE, n.down_rate, n.up_rate), format!("Down {d} · up {u}{via}"))
         }
     };
     let (lead_h, moment) = lead(ui, st, Page::Network, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
     let facts = connection(n);
-    cy += beside_top_apps(app, ui, AppMetric::Network, "Traffic", range, moment, x, cy, w, |ui, x, y, w| fact_table(ui, "network.connection", "Connection", &facts, x, y, w));
+    cy += top_apps_under(app, ui, AppMetric::Network, "Traffic", range, moment, x, cy, w, |ui, x, y, w| fact_table(ui, "network.connection", "Connection", &facts, x, y, w));
 
     let interfaces = interface_rows(n);
     let sections = [
@@ -128,7 +128,7 @@ fn link_speed(bits: f64) -> String {
     if bits >= 1e9 { format!("{} Gbps", fmt::trimmed(bits / 1e9)) } else { format!("{} Mbps", fmt::trimmed(bits / 1e6)) }
 }
 
-/// The connection beside the apps: how the Mac reaches the network and where its traffic goes.
+/// The connection, above the apps: how the Mac reaches the network and where its traffic goes.
 fn connection(n: &NetworkSnapshot) -> Vec<Fact> {
     let Some(name) = &n.primary_interface else {
         return vec![Fact::new("Primary interface", "None", "The Mac has no route to a network")];
@@ -222,7 +222,7 @@ fn interface_rows(n: &NetworkSnapshot) -> Vec<Kind> {
             let r = rate(i);
             let read = i.counters.is_some();
             let moving = !text::flow_idle(i.rates.bytes_in, i.rates.bytes_out);
-            let figure = Figure::steady(if read { fmt::net_rate(r) } else { "—".into() }, r / busiest, moving, subject::NETWORK.main);
+            let figure = Figure::steady(if read { fmt::net_rate(r) } else { "—".into() }, r / busiest, moving, HEALTHY_HUE.main);
             // Everything it has moved since it attached; its addresses are in the tip.
             let amount = i.counters.map_or_else(|| "—".to_string(), |c| fmt::bytes(c.bytes_in.saturating_add(c.bytes_out)));
             Kind::new(named(i), amount, interface_tip(i), figure)

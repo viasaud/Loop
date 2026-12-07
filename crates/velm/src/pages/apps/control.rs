@@ -1,12 +1,14 @@
 //! Quitting, force quitting, suspending and resuming what Apps lists: a whole app (every process
-//! it is made of) or one process. Each action says in full what it will do before it is taken.
+//! it is made of) or one process. Quitting acts at once; the rest say in full what they will do
+//! and wait for a yes. A quit that hasn't worked after a few seconds offers Force Quit instead.
 //! What isn't the person's goes behind macOS's own administrator prompt, never one of Velm's.
 
-use crate::app::{ask, App, Pending};
+use crate::app::{act as act_now, ask, dispatch_after, post, App, Pending};
 use crate::pages::text::and_list;
 use crate::store::Store;
 use crate::ui::ctx::{action, Action};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use velm_core::inspector::ProcessAction;
 use velm_core::models::{AppGroup, Pid, ProcessSample};
 use velm_core::sys::Date;
@@ -53,6 +55,23 @@ impl Act {
     }
 }
 
+/// How long a quit gets before the button offers Force Quit.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// What was asked to quit, and when.
+pub struct Asked {
+    at: Instant,
+    who: Vec<ProcessSample>,
+}
+
+impl Asked {
+    /// Quit has had its time and something it asked is still running: the same processes, by
+    /// start time, as a reused number is not one of them.
+    pub fn overdue(&self) -> bool {
+        self.at.elapsed() >= GRACE && self.who.iter().any(still_running)
+    }
+}
+
 /// What a control needs to know of its target.
 struct About<'a> {
     name: &'a str,
@@ -90,6 +109,14 @@ impl Target {
         }
     }
 
+    /// What remembers a quit: the app's id, or the process's number.
+    pub fn key(&self) -> String {
+        match self {
+            Target::App { app, .. } => app.id.clone(),
+            Target::Process(p) => p.pid.to_string(),
+        }
+    }
+
     /// The menu's label for an act.
     fn label(&self, act: Act) -> String {
         match (self, act) {
@@ -109,12 +136,22 @@ impl Target {
     }
 }
 
-/// Quits or force quits it, after asking: behind macOS's password prompt when it isn't the
-/// person's.
-pub fn quit(target: &Target, force: bool) {
+/// Quits it at once, or force quits it after asking: behind macOS's password prompt when it isn't
+/// the person's. A quit is remembered, and a few seconds on the page offers Force Quit if it
+/// hasn't worked.
+pub fn quit(app: &mut App, target: &Target, force: bool) {
     let About { name, is_system, restricted, .. } = target.about();
     let act = Act::quit(force);
-    ask(if restricted { admin_quit(act, name, is_system, target.members()) } else { target.request(act) });
+    let request = if restricted { admin_quit(act, name, is_system, target.members()) } else { target.request(act) };
+    if force {
+        ask(request);
+        return;
+    }
+    act_now(request);
+    let asked = &mut app.page_state.apps.asked;
+    asked.retain(|_, a| a.who.iter().any(still_running));
+    asked.insert(target.key(), Asked { at: Instant::now(), who: target.members().to_vec() });
+    dispatch_after(GRACE.as_secs_f64(), || post(App::refresh));
 }
 
 /// The menu of an app or a process: quitting and force quitting it, suspending it, showing it
@@ -125,8 +162,8 @@ pub fn menu(target: Target, with_quit: bool) {
     let target = Rc::new(target);
     let entry = |act: Act| -> (String, Option<Action>) {
         let t = target.clone();
-        let run = action(move |_: &mut App| match act {
-            Act::Quit | Act::ForceQuit => quit(&t, act == Act::ForceQuit),
+        let run = action(move |app: &mut App| match act {
+            Act::Quit | Act::ForceQuit => quit(app, &t, act == Act::ForceQuit),
             _ => ask(t.request(act)),
         });
         (target.label(act), Some(run))

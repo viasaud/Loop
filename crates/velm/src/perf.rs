@@ -101,3 +101,34 @@ pub fn buffers(surface: Surface, count: usize, bytes: usize) {
         }
     });
 }
+
+/// Notes a frame that waited because the window server still held every buffer.
+pub fn frame_waited(surface: Surface) {
+    if enabled() {
+        eprintln!("velm perf: {} frame waited: every buffer still held", name(surface));
+    }
+}
+
+/// Notes something on the main thread that took long enough to hold up a frame.
+pub fn slow(what: &str, time: Duration) {
+    if enabled() && time >= Duration::from_millis(8) {
+        eprintln!("velm perf: slow {what}: {:.1} ms", time.as_secs_f64() * 1000.0);
+    }
+}
+
+/// Watches the main thread: every 20 ms it asks to be run again, and says when it ran late by
+/// more than 50 ms, as a frame held up that long shows as a stall.
+pub fn watch_main() {
+    if !enabled() {
+        return;
+    }
+    fn tick(asked: Instant) {
+        let late = asked.elapsed().saturating_sub(Duration::from_millis(20));
+        if late >= Duration::from_millis(50) {
+            eprintln!("velm perf: main thread stalled {:.0} ms", late.as_secs_f64() * 1000.0);
+        }
+        let now = Instant::now();
+        crate::app::dispatch_after(0.02, move || tick(now));
+    }
+    tick(Instant::now());
+}

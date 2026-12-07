@@ -55,6 +55,9 @@ impl Rect {
         let (x, y) = (self.x.min(o.x), self.y.min(o.y));
         Rect::new(x, y, self.max_x().max(o.max_x()) - x, self.max_y().max(o.max_y()) - y)
     }
+    pub fn intersects(&self, o: Rect) -> bool {
+        self.x < o.max_x() && o.x < self.max_x() && self.y < o.max_y() && o.y < self.max_y()
+    }
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.x && p.x < self.max_x() && p.y >= self.y && p.y < self.max_y()
     }

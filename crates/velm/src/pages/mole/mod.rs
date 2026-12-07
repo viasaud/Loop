@@ -1,4 +1,4 @@
-//! The Mole page, laid out as the Developer and Background pages are: one sentence on how much
+//! The Clean Up page (Mole's), laid out as the Developer and Background pages are: one sentence on how much
 //! Mole can free, then a row per job and a row per app. Velm runs Mole's dry runs itself, so
 //! every figure is there without asking, and runs the jobs themselves inside its own window:
 //! Mole's questions are answered here, and a password, when one is needed, is asked for here.
@@ -13,7 +13,7 @@ use crate::fetch::Fetch;
 use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, metrics, role, size, Color, Typo};
+use crate::ui::theme::{palette, metrics, role, size, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{
     chevron, detail_line, dotted_line, dotted_line_in, icon_button, icon_slot, icon_slots_width, link_at, page_header, button, button_width, quiet_line, quiet_row, rule,
@@ -400,7 +400,7 @@ fn run_job(app: &mut App, t: Task) {
     crate::app::confirm_then(&title, &message, button, move |app| start(app, Work::Task(t), Job::task(t, &p, found)));
 }
 
-/// Clean or Optimize from the menu bar: the Mole page opens, so the run shows there, and the job
+/// Clean or Optimize from the menu bar: the Clean Up page opens, so the run shows there, and the job
 /// asks first as it does from its row. Without Mole the page says how to get it.
 pub fn run_from_menu(app: &mut App, t: Task) {
     app.show_page(velm_core::link::PageId::Mole);
@@ -422,10 +422,10 @@ pub fn menu_title(app: &App, t: Task) -> (String, bool) {
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let m = &app.store.mole;
-    let mut cy = y + page_header(ui, "Mole", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
+    let mut cy = y + page_header(ui, "Clean Up", x, y, w, |ui, right, ty| update_button(app, ui, right, ty));
 
     if m.probe.get().is_none() {
-        cy += verdict(ui, "Looking for Mole", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
+        cy += verdict(ui, "Looking for Mole", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
         return cy - y;
     }
     let Some(install) = m.install().cloned() else {
@@ -448,6 +448,13 @@ fn freeable(m: &MoleModel) -> u64 {
     let purge = of(Task::Purge);
     let overlap = if purge > 0 { m.dry_runs.report(Task::Clean).map_or(0, |r| r.findings.iter().filter(|f| f.group == "Project artifacts").map(|f| f.bytes).sum()) } else { 0 };
     (of(Task::Clean).saturating_sub(overlap)) + purge + of(Task::Installer) + of(Task::Slim)
+}
+
+/// The space the jobs would free, for the sidebar: blank until every dry run has answered, and
+/// when there is nothing to free.
+pub fn freeable_text(m: &MoleModel) -> String {
+    let total = freeable(m);
+    if total == 0 || m.dry_runs.asking() { String::new() } else { fmt::storage(total) }
 }
 
 /// How things stand, in one sentence: what Mole can free now, and what it has freed before.
@@ -486,7 +493,7 @@ fn summary(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             });
         }
     }
-    verdict(ui, &headline, &bits.join(" · "), dot, ds::GRAY_900, None, x, y, w)
+    verdict(ui, &headline, &bits.join(" · "), dot, palette::GRAY_9, None, x, y, w)
 }
 
 /// How a run went, under its row: one line, Mole's own words in the tooltip.
@@ -524,7 +531,7 @@ fn stacked<T>(ui: &mut Ui, items: impl IntoIterator<Item = T>, y: f64, mut row: 
 fn opening_row(ui: &mut Ui, row: Row, open: Option<bool>, x: f64, y: f64, w: f64) -> (f64, f64) {
     let figure_x = table_row(ui, Row { trailing: TRAILING, ..row }, x, y, w);
     if let Some(open) = open {
-        chevron(ui, open, figure_x + FIGURE_W + 11.0, y + LIST_ROW / 2.0, ds::GRAY_900);
+        chevron(ui, open, figure_x + FIGURE_W + 11.0, y + LIST_ROW / 2.0, palette::GRAY_9);
     }
     (x + INDENT, figure_x + FIGURE_W - x - INDENT)
 }
@@ -581,20 +588,20 @@ fn job_row(m: &MoleModel, ui: &mut Ui, t: Task, x: f64, y: f64, w: f64) -> f64 {
 /// A job's figure and its ink: what it is doing, or what its dry run found.
 fn job_figure(m: &MoleModel, t: Task, running: bool) -> (String, Color) {
     if running {
-        return ("Running".to_string(), ds::GRAY_900);
+        return ("Running".to_string(), palette::GRAY_9);
     }
     if m.dry_runs.is_asking(t) {
-        return ("Checking".to_string(), ds::GRAY_900);
+        return ("Checking".to_string(), palette::GRAY_9);
     }
-    let Some(r) = m.dry_runs.report(t) else { return (String::new(), ds::GRAY_700) };
+    let Some(r) = m.dry_runs.report(t) else { return (String::new(), palette::GRAY_8) };
     if r.bytes > 0 {
-        (fmt::storage(r.bytes), ds::GRAY_1000)
+        (fmt::storage(r.bytes), palette::GRAY_10)
     } else if r.changes > 0 {
-        (plural(r.changes, "change"), ds::GRAY_1000)
+        (plural(r.changes, "change"), palette::GRAY_10)
     } else if !r.findings.is_empty() {
-        (plural(r.findings.len(), "item"), ds::GRAY_1000)
+        (plural(r.findings.len(), "item"), palette::GRAY_10)
     } else {
-        ("Nothing found".to_string(), ds::GRAY_700)
+        ("Nothing found".to_string(), palette::GRAY_8)
     }
 }
 
@@ -638,12 +645,12 @@ fn findings(ui: &mut Ui, r: &Report, x: f64, y: f64, w: f64) -> f64 {
             if group.is_some() {
                 cy += 6.0;
             }
-            ui.p.text_in(&f.group, Typo::LABEL_12.strong(), ds::GRAY_900, Rect::new(x, cy, w, LINE), Align::Left, Truncate::Tail);
+            ui.p.text_in(&f.group, Typo::LABEL_12.strong(), palette::GRAY_9, Rect::new(x, cy, w, LINE), Align::Left, Truncate::Tail);
             cy += LINE;
             group = Some(&f.group);
         }
         let figure = if f.bytes > 0 { fmt::storage(f.bytes) } else { f.detail.clone() };
-        detail_line(ui, &f.name, ds::GRAY_1000, &figure, Truncate::Tail, x, cy, w);
+        detail_line(ui, &f.name, palette::GRAY_10, &figure, Truncate::Tail, x, cy, w);
         if !f.detail.is_empty() && f.bytes > 0 {
             ui.hit(id(&format!("mole.finding.{}.{}", f.group, f.name)), Rect::new(x, cy, w, LINE), None);
             ui.tip(&f.detail);
@@ -721,7 +728,7 @@ fn app_row(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64
     } else {
         a.size.clone().unwrap_or_default()
     };
-    let cells = vec![Cell::Text(size, if busy { ds::GRAY_700 } else { ds::GRAY_900 }, FIGURE_W)];
+    let cells = vec![Cell::Text(size, if busy { palette::GRAY_8 } else { palette::GRAY_9 }, FIGURE_W)];
     let click = Some(action(move |app: &mut App| choose(app, &ac)));
     let row = Row { key: format!("mole.app.{}", a.path), lead: Lead::App(Some(&a.path)), name: &a.name, aside: a.bundle_id.clone().unwrap_or_default(), cells, tip: Some(fmt::abbreviate_home(&a.path)), click, ..Default::default() };
     let (ix, iw) = opening_row(ui, row, Some(open), x, y, w);
@@ -750,7 +757,7 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
         ui.tip(&if item.selected { item.path.clone() } else { format!("{}\nMole keeps personal data like this", item.path) });
         let ip = item.path.clone();
         ui.menu(action(move |_| crate::app::popup_menu(vec![reveal_entry("Show in Finder", &ip)])));
-        let ink = if item.selected { ds::GRAY_1000 } else { ds::GRAY_700 };
+        let ink = if item.selected { palette::GRAY_10 } else { palette::GRAY_8 };
         let name = if item.selected { fmt::abbreviate_home(&item.path) } else { format!("{} (kept)", fmt::abbreviate_home(&item.path)) };
         cy += detail_line(ui, &name, ink, item.size.as_deref().unwrap_or(""), Truncate::Middle, x, cy, w);
     }
@@ -760,7 +767,7 @@ fn plan(app: &App, ui: &mut Ui, a: &mole::App, x: f64, y: f64, w: f64) -> f64 {
     let items = plural(count, "item");
     let bw = button_width(ui, "Uninstall");
     let sh = size::TINY;
-    ui.p.text_in(&format!("{items} ({}) will be moved to the Trash", fmt::storage(bytes)), Typo::LABEL_13, ds::GRAY_900, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
+    ui.p.text_in(&format!("{items} ({}) will be moved to the Trash", fmt::storage(bytes)), Typo::LABEL_13, palette::GRAY_9, Rect::new(x, cy, w - bw - 16.0, sh), Align::Left, Truncate::Tail);
     let (ac, p) = (a.clone(), path(app).unwrap_or_default());
     button(ui, &format!("mole.uninstall.{}", a.path), Rect::new(x + w - bw, cy, bw, sh), "Uninstall", !m.busy(), Some(action(move |_| {
         let (ac, p) = (ac.clone(), p.clone());
@@ -793,9 +800,9 @@ fn update_button(app: &App, ui: &mut Ui, right: f64, y: f64) {
     ui.tip(&format!("Mole {version} is available. Velm can install it for you."));
     // Beside it: what Mole is doing, or why the last try failed.
     let (aside, ink) = if updating {
-        (bare(m.progress()), ds::GRAY_900)
+        (bare(m.progress()), palette::GRAY_9)
     } else if let Some(res) = m.results.get(&Work::Update).filter(|r| !r.ok) {
-        (res.text.clone(), ds::RED_900)
+        (res.text.clone(), role::ERROR)
     } else {
         return;
     };
@@ -821,7 +828,7 @@ fn not_installed(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let m = &app.store.mole;
     let installing = m.is_running(&Work::Install);
     let mut cy = y;
-    cy += verdict(ui, "Mole isn't installed", "Velm uses Mole, a free, open-source cleaner by tw93, to clean your Mac", role::QUIET, ds::GRAY_900, None, x, cy, w);
+    cy += verdict(ui, "Mole isn't installed", "Velm uses Mole, a free, open-source cleaner by tw93, to clean your Mac", role::QUIET, palette::GRAY_9, None, x, cy, w);
     cy += metrics::SECTION_GAP;
     let ix = x + 22.0;
     let how = if mole::homebrew().is_some() { "Installs with Homebrew" } else { "Installs with Mole's installer from GitHub" };

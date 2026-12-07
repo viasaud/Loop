@@ -35,9 +35,7 @@ VERSION="$(awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { pr
 # The icon: Assets.car for macOS 26 and later, the .icns for anything that still reads one.
 # Both are checked in; `cargo run --bin make-icon` regenerates them.
 cp Resources/Assets.car Resources/AppIcon.icns "$APP/Contents/Resources/"
-# The other icons Settings offers, which Velm shows in the Dock while it runs.
-cp -R Resources/Icons "$APP/Contents/Resources/"
-# The typeface, OpenMono's and OpenMono Kinky's 180 styles as WOFF2, with their licence (SIL Open
+# The typeface, OpenMono's styles as WOFF2, with their licence (SIL Open
 # Font License); Velm registers each style the first time it draws in it.
 cp -R Resources/Fonts "$APP/Contents/Resources/"
 
@@ -47,7 +45,8 @@ ditto --norsrc --noextattr --noacl "$APP" "$APP.clean"
 rm -rf "$APP"
 mv "$APP.clean" "$APP"
 
-# Signed with the hardened runtime, so macOS treats the bundle as one consistent app. A real
+# Signed with the hardened runtime (and the entitlement to send Apple events, which the Tweaks page's toggles
+# page uses to ask Finder to empty the Trash), so macOS treats the bundle as one consistent app. A real
 # certificate (VELM_SIGN_IDENTITY, else the first Developer ID or Apple Development identity in
 # the keychain) ties privacy grants such as Full Disk Access to the identifier and team, so they
 # survive every rebuild. Without one the signature is ad-hoc, whose own requirement is the
@@ -64,11 +63,11 @@ fi
 if [ -n "$IDENTITY" ]; then
   TIMESTAMP=()
   case "$IDENTITY" in "Developer ID Application:"*) TIMESTAMP=(--timestamp) ;; esac
-  codesign --force --sign "$IDENTITY" --options runtime ${TIMESTAMP[@]+"${TIMESTAMP[@]}"} \
+  codesign --force --sign "$IDENTITY" --options runtime --entitlements Resources/Velm.entitlements ${TIMESTAMP[@]+"${TIMESTAMP[@]}"} \
     --identifier app.velm.monitor "$APP"
   echo "Signed as $IDENTITY"
 else
-  codesign --force --sign - --options runtime --identifier app.velm.monitor \
+  codesign --force --sign - --options runtime --entitlements Resources/Velm.entitlements --identifier app.velm.monitor \
     -r='designated => identifier "app.velm.monitor"' "$APP"
   echo "Signed ad-hoc (no signing certificate in the keychain)"
 fi

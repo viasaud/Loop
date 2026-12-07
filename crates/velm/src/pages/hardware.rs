@@ -1,12 +1,10 @@
-//! What the hardware pages share: breakdowns, series read and added at a moment, and counts
-//! written out exactly for tooltips.
+//! What the hardware pages share: breakdowns, and series read and added at a moment.
 
 use super::common::Kind;
 use super::text;
 use crate::store::ChartRange;
 use crate::ui::chart::{time_label, Scale, Series, TimeChart};
 use crate::ui::theme::{kind, role, Color, Hue};
-use velm_core::format as fmt;
 use velm_core::history::TimedValue;
 
 /// One kind of a breakdown: its name, its bytes, its colour and what it means on hover.
@@ -106,36 +104,6 @@ pub(super) fn sum_series(a: &[TimedValue], b: &[TimedValue]) -> Vec<TimedValue> 
         .collect()
 }
 
-/// A count to the unit, its thousands separated.
-pub(super) fn count(n: u64) -> String {
-    fmt::count(n.min(i64::MAX as u64) as i64)
-}
-
-/// A count to the unit, as `count` writes it, of one the drive keeps in 128 bits.
-pub(super) fn count128(n: u128) -> String {
-    fmt::count(n.min(i64::MAX as u128) as i64)
-}
-
-/// A size the drive keeps in 128 bits, in the unit a person reads.
-pub(super) fn big(b: u128) -> String {
-    fmt::storage(b.min(u64::MAX as u128) as u64)
-}
-
-/// Bytes to the byte.
-pub(super) fn exact_bytes(n: u64) -> String {
-    format!("{} bytes", count(n))
-}
-
-/// Events a second: a tenth under ten, whole numbers above. Judged after rounding, so 9.96 is
-/// "10", never "10.0".
-pub(super) fn per_second(v: f64) -> String {
-    if !v.is_finite() || v <= 0.0 {
-        return "0".into();
-    }
-    let tenths = (v * 10.0).round() / 10.0;
-    if tenths < 10.0 { format!("{tenths:.1}") } else { fmt::count(fmt::whole(v)) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,22 +116,5 @@ mod tests {
         assert_eq!(nearest(&points, 16.0), Some(2.0));
         assert_eq!(nearest(&points, -100.0), Some(1.0));
         assert_eq!(nearest(&points, 100.0), Some(3.0));
-    }
-
-    #[test]
-    fn counts_are_written_out_in_full() {
-        assert_eq!(exact_bytes(24 << 30), "25,769,803,776 bytes");
-        assert_eq!(count(u64::MAX), count(i64::MAX as u64), "too large to write is written as the most it can");
-    }
-
-    #[test]
-    fn events_a_second_are_whole_from_ten() {
-        for v in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(per_second(v), "0", "{v}");
-        }
-        // Judged after rounding: 9.96 a second is 10, not "10.0".
-        assert_eq!((per_second(9.94), per_second(9.96), per_second(0.04)), ("9.9".into(), "10".into(), "0.0".into()));
-        assert_eq!((per_second(0.5), per_second(4.0), per_second(4.26)), ("0.5".into(), "4.0".into(), "4.3".into()));
-        assert_eq!((per_second(1234.4), per_second(1866.6)), ("1,234".into(), "1,867".into()));
     }
 }

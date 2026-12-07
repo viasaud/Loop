@@ -60,6 +60,9 @@ define_class!(
 
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _n: &NSNotification) {
+            crate::toggles::mic::shutdown();
+            crate::toggles::cleaning::shutdown();
+            crate::tweaks::shutdown();
             with(|app| app.store.stop());
         }
 
@@ -68,11 +71,20 @@ define_class!(
             // Back from System Settings or another app: what changed there shows.
             crate::notify::refresh_status();
             post(|app| {
+                if !super::snapshot::active() {
+                    crate::tweaks::apply(&app.store.settings.tweaks);
+                }
                 if app.store.page == Page::Mole && app.store.window_visible {
                     crate::pages::mole::refresh(app);
                 }
                 app.refresh();
             });
+        }
+
+        /// Off to another app: an open menu closes, as AppKit's own do.
+        #[unsafe(method(applicationDidResignActive:))]
+        fn did_resign_active(&self, _n: &NSNotification) {
+            post(|app| app.close_overlay());
         }
 
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
@@ -207,11 +219,10 @@ define_class!(
             ns_app.orderFrontStandardAboutPanel(None);
         }
 
-        /// macOS switched between light and dark.
+        /// macOS switched between light and dark: only the menu bar item follows it.
         #[unsafe(method(themeChanged:))]
         fn theme_changed(&self, _n: &NSNotification) {
             post(|app| {
-                app.apply_appearance();
                 app.refresh();
             });
         }
@@ -221,14 +232,19 @@ define_class!(
         #[unsafe(method(pageScrolled:))]
         fn page_scrolled(&self, _n: &NSNotification) {
             // A tooltip stays with what it spoke for, which has moved.
-            with(|app| app.leave_tip());
+            with(|app| {
+                app.leave_tip();
+                if let Some(w) = &app.window {
+                    w.place_band();
+                }
+            });
             let Some((page, window)) = with(|app| app.window.as_ref().map(|w| (w.page.clone(), w.window.clone()))).flatten() else { return };
             let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
             let p = Point::new(p.x, p.y);
             if Rect::from_ns(page.visibleRect()).contains(p) {
-                pointer(Surface::Page, MouseKind::Move, p, false);
+                pointer(Surface::Page, MouseKind::Move, p);
             } else if with(|app| app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())) == Some(true) {
-                pointer(Surface::Page, MouseKind::Exit, p, false);
+                pointer(Surface::Page, MouseKind::Exit, p);
             }
         }
 
@@ -317,6 +333,7 @@ fn single_instance() {
 /// and the window unless asked to start quietly.
 fn launched() {
     crate::perf::mark("AppKit finished launching");
+    crate::perf::watch_main();
     let mtm = MainThreadMarker::new().unwrap();
     let settings = Settings::load();
     let ns_app = NSApplication::sharedApplication(mtm);
@@ -325,6 +342,7 @@ fn launched() {
         mtm,
         store: Store::new(settings),
         views: ViewState::default(),
+        sidebar_tweens: Default::default(),
         surfaces: HashMap::new(),
         window: None,
         status_item: None,
@@ -332,10 +350,9 @@ fn launched() {
         status_drawn: None,
         last_page: None,
         page_state: crate::pages::PageState::default(),
-        appearance: None,
         overlay: Default::default(),
     });
-    // Light or dark as the system is, unless Settings says otherwise: told when macOS changes.
+    // The menu bar item is light or dark as the menu bar is: told when macOS changes.
     with_delegate(|d| unsafe {
         objc2_foundation::NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
             d,
@@ -345,23 +362,19 @@ fn launched() {
         );
     });
     with(|app| {
-        app.apply_appearance();
         app.build_menu();
         app.build_status_item();
-        crate::hotkey::apply(app.store.settings.hotkey);
-        crate::app_icon::show(&app.store.settings.app_icon, true);
+        // A snapshot only draws: it changes nothing about the Mac, whatever its settings say.
+        if arg(&args, "--snapshot").is_none() {
+            crate::tweaks::apply(&app.store.settings.tweaks);
+        }
+        crate::app_icon::clear_custom();
         if let Some(p) = arg(&args, "--tab").and_then(Page::parse) {
-            app.store.go(p);
-        } else if app.store.settings.open_last_page && let Some(p) = crate::settings::get_string("lastPage").and_then(|p| Page::parse(&p)) {
             app.store.go(p);
         }
         let quiet = args.iter().any(|a| a == "--hidden") || !app.store.settings.open_window_at_launch;
         if quiet {
-            ns_app.setActivationPolicy(if app.store.settings.hide_dock_icon {
-                NSApplicationActivationPolicy::Accessory
-            } else {
-                NSApplicationActivationPolicy::Regular
-            });
+            ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         } else {
             app.show_window();
         }

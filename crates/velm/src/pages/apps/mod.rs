@@ -13,7 +13,7 @@ use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::motion;
 use crate::ui::paint::{centred_baseline, line_height, Align, Truncate};
-use crate::ui::theme::{ds, material, metrics, size, subject, Typo};
+use crate::ui::theme::{palette, material, metrics, role, size, HEALTHY_HUE, Typo};
 use crate::ui::widgets::{
     badge, badge_width, button, button_icon, button_icon_width, button_width, card_surface, disclosure, empty_state, icon_only_button,
     page_header, popover_surface, row_button, rule, show_more, tag, Tone,
@@ -32,6 +32,8 @@ pub struct AppsState {
     /// Where the open row sits on the page, for bringing it into view.
     pub open_y: Option<(f64, f64)>,
     pub show_all: HashSet<String>,
+    /// What Quit was pressed on, by app id or process number.
+    pub asked: HashMap<String, control::Asked>,
 }
 
 const INSET: f64 = 10.0;
@@ -229,6 +231,9 @@ fn settle_requests(app: &mut App, ui: &Ui) {
         app.store.apps_requests.reveal = false;
         set_search(app, String::new());
         app.page_state.apps.held = None;
+        // Where the open row was on an earlier visit says nothing of where it is now: wait for
+        // this pass to place it before scrolling.
+        app.page_state.apps.open_y = None;
         let target = open_app(app).and_then(|i| app.store.app(&i).cloned());
         if let Some(t) = target {
             app.store.apps_collapsed.remove(&section_of(&t));
@@ -283,7 +288,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             let text = format!("{}: {}", if unread.len() == 1 { "Unknown term" } else { "Unknown terms" }, unread.join(", "));
             // Right-aligned to the field's gap, centred on the field like the title beside it.
             let note = Rect::new(x, ty, (right - fw - 12.0 - x).max(0.0), size::SMALL);
-            ui.p.text_in(&text, Typo::LABEL_13, ds::AMBER_900, note, Align::Right, Truncate::Tail);
+            ui.p.text_in(&text, Typo::LABEL_13, role::WARNING, note, Align::Right, Truncate::Tail);
         }
     });
 
@@ -359,6 +364,12 @@ fn sections(app: &App, ui: &mut Ui, l: &Listing, lx: f64, y: f64, lw: f64, cols_
             // goes, and an open row stands 6 points clear of its neighbours, a closed one 2.
             let opened = ui.glide(motion::key(id(&format!("apps.row.{}", a.id)), "open"), if is_row_open { 1.0 } else { 0.0 }, motion::OPEN);
             cy += 6.0 * opened;
+            // A closed row off the painted part of the page is only stepped over.
+            let room = Rect::new(lx, cy - 4.0, lw, ROW_H + 8.0);
+            if opened == 0.0 && !is_row_open && !ui.visible(room) {
+                cy += ROW_H + 2.0;
+                continue;
+            }
             let matches: Vec<&ProcessSample> = l.partial.get(&a.id).map(|p| p.iter().filter_map(|x| by_pid.get(x).copied()).collect()).unwrap_or_default();
             let h = app_row(app, ui, a, is_row_open, opened, &matches, &by_pid, lx, cy, lw, cols_x);
             if is_row_open {
@@ -428,14 +439,14 @@ fn app_header(ui: &mut Ui, a: &AppGroup, is_open: bool, matches: &[&ProcessSampl
     let rh = line_height(Typo::LABEL_14);
     let mh = line_height(Typo::LABEL_12);
     let text_top = if matches.is_empty() { mid - rh / 2.0 } else { mid - (rh + 1.0 + mh) / 2.0 };
-    let nw = ui.p.text_in(&a.name, Typo::LABEL_14, ds::GRAY_1000, Rect::new(name_x, text_top, name_w - chip_room, rh), Align::Left, Truncate::Middle);
+    let nw = ui.p.text_in(&a.name, Typo::LABEL_14, palette::GRAY_10, Rect::new(name_x, text_top, name_w - chip_room, rh), Align::Left, Truncate::Middle);
     suspended_badge(ui, a.is_suspended, name_x + nw + 8.0, text_top, rh);
     if !matches.is_empty() {
         let mut text = format!("Matches {}", matches.iter().take(2).map(|m| format!("{} ({})", m.name, m.pid)).collect::<Vec<_>>().join(", "));
         if matches.len() > 2 {
             text += &format!(" and {} more", matches.len() - 2);
         }
-        ui.p.text_in(&text, Typo::LABEL_12, ds::GRAY_900, Rect::new(name_x, text_top + rh + 1.0, name_w, mh), Align::Left, Truncate::Tail);
+        ui.p.text_in(&text, Typo::LABEL_12, palette::GRAY_9, Rect::new(name_x, text_top + rh + 1.0, name_w, mh), Align::Left, Truncate::Tail);
     }
     let cells: Vec<Cell> = COLUMNS.iter().map(|c| Cell::Figure(figure(a, *c, s))).collect();
     draw_cells(ui, &cells, cols_x, y, ROW_H, COLUMN_GAP, Typo::LABEL_14);
@@ -459,14 +470,14 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
         let r = cols[i];
         step_chart(ui, &format!("apps.trend.{}.{title}", a.id), values, value, super::common::hue(*metric).main, *full, *min_span, 60, r);
         // On the chart's label row, centred with the figure the chart sets at its marker.
-        ui.p.text_in(title, Typo::LABEL_12, ds::GRAY_900, Rect::new(r.x, r.y, r.w, 20.0), Align::Left, Truncate::Tail);
+        ui.p.text_in(title, Typo::LABEL_12, palette::GRAY_9, Rect::new(r.x, r.y, r.w, 20.0), Align::Left, Truncate::Tail);
     }
     cy += 60.0 + 14.0;
     // Tags, then actions.
     let tags = [
-        ("powermeter", Some(subject::POWER.main), "Power in use, as macOS measures it. Not shown for processes Velm isn't allowed to read.".to_string(), if a.is_restricted() { "—".into() } else { fmt::power(a.power) }),
-        ("internaldrive", Some(subject::DISK.main), "Data read from and written to disk per second. Not shown for processes Velm isn't allowed to read.".to_string(), if a.is_restricted() { "—".into() } else { fmt::rate(a.disk_rate) }),
-        ("arrow.up.arrow.down", Some(subject::NETWORK.main), "Data received and sent over the network per second".to_string(), fmt::net_rate(a.net_rate())),
+        ("powermeter", Some(HEALTHY_HUE.main), "Power in use, as macOS measures it. Not shown for processes Velm isn't allowed to read.".to_string(), if a.is_restricted() { "—".into() } else { fmt::power(a.power) }),
+        ("internaldrive", Some(HEALTHY_HUE.main), "Data read from and written to disk per second. Not shown for processes Velm isn't allowed to read.".to_string(), if a.is_restricted() { "—".into() } else { fmt::rate(a.disk_rate) }),
+        ("arrow.up.arrow.down", Some(HEALTHY_HUE.main), "Data received and sent over the network per second".to_string(), fmt::net_rate(a.net_rate())),
         ("clock", None, format!("Running since {} · PID {} · {}", fmt::when(a.start_time, s.date), a.leader_pid, plural(a.process_count(), "process")), fmt::duration(s.date - a.start_time)),
     ];
     let mut tx = x;
@@ -479,10 +490,13 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, by_pid: &HashMap<Pid, &ProcessSa
     icon_only_button(ui, &format!("apps.more.{}", a.id), more, "ellipsis", Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
     // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
     let (qa, restricted) = (a.clone(), a.is_restricted());
-    let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), false));
+    // Quit that has not worked becomes Force Quit.
+    let force = app.page_state.apps.asked.get(&a.id).is_some_and(control::Asked::overdue);
+    let quit = action(move |app: &mut App| control::quit(app, &Target::app(&app.store, &qa), force));
+    let label = if force { "Force Quit" } else { "Quit" };
     let lock = restricted.then_some("lock.fill");
-    let qw = if restricted { button_icon_width(ui, "Quit") } else { button_width(ui, "Quit") };
-    button_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, "Quit", true, Some(quit));
+    let qw = if restricted { button_icon_width(ui, label) } else { button_width(ui, label) };
+    button_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, cy, qw, sh), lock, label, true, Some(quit));
     if restricted {
         let whose = if a.is_system { "Part of macOS" } else { "Belongs to another user" };
         ui.tip(&format!("{whose}. Quitting it requires an administrator's password."));
@@ -543,7 +557,7 @@ fn process_row(app: &App, ui: &mut Ui, a: &AppGroup, p: &ProcessSample, m: AppMe
     })));
     // Over the pointer's tint: a selected row stays selected under it.
     if selected {
-        ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_200);
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_3);
     }
     // The name, its number and any badge share the room left of the figures.
     let name = short_name(p, a);
@@ -560,10 +574,10 @@ fn process_row(app: &App, ui: &mut Ui, a: &AppGroup, p: &ProcessSample, m: AppMe
     ui.menu(action(move |_app: &mut App| control::menu(Target::Process(mp.clone()), true)));
     let mut nx = x;
     let row = Rect::new(nx, cy, room, PROC_ROW);
-    nx += ui.p.text_in(&name, Typo::LABEL_13, ds::GRAY_1000, row, Align::Left, Truncate::Tail) + 8.0;
+    nx += ui.p.text_in(&name, Typo::LABEL_13, palette::GRAY_10, row, Align::Left, Truncate::Tail) + 8.0;
     // The number reads on from the name, so it sits on the name's baseline.
     let pw = ui.p.text_width(&pid, PID);
-    ui.p.text_at_baseline(&pid, PID, ds::GRAY_900, Rect::new(nx, cy, pw + 1.0, PROC_ROW), centred_baseline(row, Typo::LABEL_13), Align::Left, Truncate::Tail);
+    ui.p.text_at_baseline(&pid, PID, palette::GRAY_9, Rect::new(nx, cy, pw + 1.0, PROC_ROW), centred_baseline(row, Typo::LABEL_13), Align::Left, Truncate::Tail);
     nx += pw + 8.0;
     suspended_badge(ui, p.is_suspended, nx, cy, PROC_ROW);
     let cpu = s.cpu.share(p.cpu);
@@ -573,7 +587,7 @@ fn process_row(app: &App, ui: &mut Ui, a: &AppGroup, p: &ProcessSample, m: AppMe
         (AppMetric::Memory, fmt::bytes(p.memory), false),
     ]
     .into_iter()
-    .map(|(c, text, idle)| Cell::Text(text, if idle { ds::GRAY_700 } else if c == m { ds::GRAY_1000 } else { ds::GRAY_900 }, COLUMN_W))
+    .map(|(c, text, idle)| Cell::Text(text, if idle { palette::GRAY_8 } else if c == m { palette::GRAY_10 } else { palette::GRAY_9 }, COLUMN_W))
     .collect();
     draw_cells(ui, &cells, cols_x, cy, PROC_ROW, COLUMN_GAP, Typo::LABEL_13);
 }
@@ -586,7 +600,7 @@ fn suspended_room(ui: &Ui, suspended: bool) -> f64 {
 /// The "Suspended" badge at `x`, centred on the line `h` tall at `top`.
 fn suspended_badge(ui: &mut Ui, suspended: bool, x: f64, top: f64, h: f64) {
     if suspended {
-        badge(ui, "Suspended", Tone::Amber, x, top + (h - size::TINY) / 2.0);
+        badge(ui, "Suspended", Tone::Warning, x, top + (h - size::TINY) / 2.0);
     }
 }
 
@@ -641,12 +655,12 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
             button(ui, &format!("apps.help.{e}"), Rect::new(bx, cy, bw, row_h), e, true, Some(action(move |app: &mut App| add_term(app, &term))));
             bx += bw + 6.0;
         }
-        ui.p.text_in(words, Typo::LABEL_13, ds::GRAY_900, Rect::new(bx + 4.0, cy, x + w - 12.0 - bx - 4.0, row_h), Align::Right, Truncate::Tail);
+        ui.p.text_in(words, Typo::LABEL_13, palette::GRAY_9, Rect::new(bx + 4.0, cy, x + w - 12.0 - bx - 4.0, row_h), Align::Right, Truncate::Tail);
         cy += row_h + 8.0;
     }
     rule(ui, x + 12.0, cy, w - 24.0);
     cy += 9.0;
-    ui.p.text("Combine terms: chrome mem>1GB. >= and <= work too.", Typo::COPY_13, ds::GRAY_900, x + 12.0, cy);
+    ui.p.text("Combine terms: chrome mem>1GB. >= and <= work too.", Typo::COPY_13, palette::GRAY_9, x + 12.0, cy);
 }
 
 /// Puts `text` in the search, and in its field.
@@ -723,15 +737,15 @@ pub fn key(app: &mut App, code: u16) -> bool {
 mod tests {
     use super::*;
 
-    /// Every figure column fits beside the apps' names at the narrowest window, with its widest
+    /// Every figure column fits beside the apps' names at the window's width, inside its
     /// frame: about a dozen characters of a name (100 points) are left. A fourth column leaves
     /// none, so a new figure goes in an opened app's rows or the sort menu, or takes a column's
     /// place; never a second, narrow layout of the list.
     #[test]
-    fn the_columns_fit_beside_names_at_the_narrowest_window() {
-        let frame = *crate::settings::FRAME_WIDTHS.iter().max().unwrap() as f64;
-        let w = crate::app::MIN_WINDOW_W - crate::app::SIDEBAR_WIDTH - frame - crate::ui::theme::metrics::PAGE_MARGIN * 2.0;
+    fn the_columns_fit_beside_names_at_the_windows_width() {
+        let frame = crate::settings::WINDOW_FRAME;
+        let w = crate::app::WINDOW_W - crate::app::SIDEBAR_WIDTH - frame - crate::ui::theme::metrics::PAGE_MARGIN * 2.0;
         let names = figures_x(0.0, w, COLUMNS.len()) - COLUMN_GAP - NAME_COLUMN;
-        assert!(names >= 100.0, "{} columns leave {names:.0} points for names at the narrowest window", COLUMNS.len());
+        assert!(names >= 100.0, "{} columns leave {names:.0} points for names at the window's width", COLUMNS.len());
     }
 }

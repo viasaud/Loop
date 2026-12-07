@@ -53,17 +53,23 @@ pub struct Ui<'a> {
     pub still: bool,
     /// Nothing travels or grows, as the person asked macOS (Reduce Motion); colours still fade.
     pub reduce: bool,
-    /// What lights under the pointer does so at once: rows passing under it as the page scrolls.
-    pub hover_instant: bool,
+    /// What this pass paints, when it paints only part of the page: things wholly outside it
+    /// need not be drawn.
+    pub view: Option<Rect>,
 }
 
 impl<'a> Ui<'a> {
     pub fn new(dry: bool, mouse: Option<Point>, pressed: Option<u64>, state: &'a mut ViewState) -> Ui<'a> {
-        Ui { p: Painter::new(dry), mouse, pressed, hits: Vec::new(), state, still: false, reduce: false, hover_instant: false }
+        Ui { p: Painter::new(dry), mouse, pressed, hits: Vec::new(), state, still: false, reduce: false, view: None }
     }
 
     pub fn dry(&self) -> bool {
         self.p.dry
+    }
+
+    /// Whether `r` is worth drawing: measuring always is, as its heights are the page's.
+    pub fn visible(&self, r: Rect) -> bool {
+        self.p.dry || self.view.is_none_or(|v| v.intersects(r))
     }
 
     pub fn hovered(&self, r: Rect) -> bool {
@@ -103,10 +109,10 @@ impl<'a> Ui<'a> {
         }
     }
 
-    /// How lit the region `id` is, 0 to 1: it lights and lets go as the pointer comes and goes.
-    pub fn lit(&mut self, id: u64, hovered: bool) -> f64 {
-        let seconds = if self.hover_instant { 0.0 } else { super::motion::HOVER };
-        self.fade(super::motion::key(id, "lit"), if hovered { 1.0 } else { 0.0 }, seconds)
+    /// How lit the region `id` is, 0 or 1: it lights and lets go the moment the pointer comes
+    /// and goes, so a highlight never trails the pointer.
+    pub fn lit(&self, hovered: bool) -> f64 {
+        if hovered { 1.0 } else { 0.0 }
     }
 
     /// A colour or opacity under `key` on its way to `to`, over `seconds` (`ui::motion`).

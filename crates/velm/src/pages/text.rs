@@ -2,7 +2,7 @@
 //! always say the same thing.
 
 use velm_core::format as fmt;
-use velm_core::models::{BatterySnapshot, NetworkSnapshot};
+use velm_core::models::NetworkSnapshot;
 
 /// Below this, a pair of rates is noise rather than activity.
 pub const IDLE_BELOW: f64 = 1024.0;
@@ -52,17 +52,6 @@ pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
     (net_flow_total(n.down_rate, n.up_rate), format!("↓ {down} · ↑ {up}"))
 }
 
-/// The battery's state: the power source, what the battery is doing, and macOS's estimate.
-pub fn battery_status(b: &BatterySnapshot) -> String {
-    if b.is_charging {
-        return b.minutes_remaining.map_or("Charging".into(), |m| format!("Charging · {} until full", fmt::duration(m as f64 * 60.0)));
-    }
-    if b.on_ac {
-        return if b.fully_charged { "Plugged in · fully charged".into() } else { "Plugged in · not charging".into() };
-    }
-    b.minutes_remaining.map_or("On battery · estimating time left".into(), |m| format!("On battery · {} left", fmt::duration(m as f64 * 60.0)))
-}
-
 /// The text with its first letter a capital.
 pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
@@ -80,7 +69,7 @@ pub fn plural(n: usize, one: &str) -> String {
 
 /// "1 read", "1,233 writes": the count with its thousands separated, `one` made plural unless it is 1.
 pub fn counted(n: u64, one: &str) -> String {
-    format!("{} {one}{}", super::hardware::count(n), if n == 1 { "" } else { "s" })
+    format!("{} {one}{}", count(n), if n == 1 { "" } else { "s" })
 }
 
 /// The text with its first letter lower case.
@@ -95,5 +84,57 @@ pub fn and_list(items: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// A count to the unit, its thousands separated.
+pub(super) fn count(n: u64) -> String {
+    fmt::count(n.min(i64::MAX as u64) as i64)
+}
+
+/// A count to the unit, as `count` writes it, of one the drive keeps in 128 bits.
+pub(super) fn count128(n: u128) -> String {
+    fmt::count(n.min(i64::MAX as u128) as i64)
+}
+
+/// A size the drive keeps in 128 bits, in the unit a person reads.
+pub(super) fn big(b: u128) -> String {
+    fmt::storage(b.min(u64::MAX as u128) as u64)
+}
+
+/// Bytes to the byte.
+pub(super) fn exact_bytes(n: u64) -> String {
+    format!("{} bytes", count(n))
+}
+
+/// Events a second: a tenth under ten, whole numbers above. Judged after rounding, so 9.96 is
+/// "10", never "10.0".
+pub(super) fn per_second(v: f64) -> String {
+    if !v.is_finite() || v <= 0.0 {
+        return "0".into();
+    }
+    let tenths = (v * 10.0).round() / 10.0;
+    if tenths < 10.0 { format!("{tenths:.1}") } else { fmt::count(fmt::whole(v)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_are_written_out_in_full() {
+        assert_eq!(exact_bytes(24 << 30), "25,769,803,776 bytes");
+        assert_eq!(count(u64::MAX), count(i64::MAX as u64), "too large to write is written as the most it can");
+    }
+
+    #[test]
+    fn events_a_second_are_whole_from_ten() {
+        for v in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(per_second(v), "0", "{v}");
+        }
+        // Judged after rounding: 9.96 a second is 10, not "10.0".
+        assert_eq!((per_second(9.94), per_second(9.96), per_second(0.04)), ("9.9".into(), "10".into(), "0.0".into()));
+        assert_eq!((per_second(0.5), per_second(4.0), per_second(4.26)), ("0.5".into(), "4.0".into(), "4.3".into()));
+        assert_eq!((per_second(1234.4), per_second(1866.6)), ("1,234".into(), "1,867".into()));
     }
 }

@@ -149,5 +149,5 @@ pub fn vm_pages(s: &sys::vm_statistics64, revision: u8) -> VmPages {
 /// it out.
 pub fn memory_detail() -> MemoryDetail {
     let u = |name: &str| sysctl::int(name).and_then(|v| u64::try_from(v).ok());
-    MemoryDetail { swap_peak: u("vm.compressor.swapper.used_bytes_hwm"), gpu_wire_limit_mb: u("iogpu.wired_limit_mb") }
+    MemoryDetail { swap_peak: u("vm.compressor.swapper.used_bytes_hwm") }
 }

@@ -1,28 +1,57 @@
-//! The window's sidebar: every page, with its live figure, and the Mac's state in one line.
+//! The left pane, which is the window itself: its gray is the window's ground, and the page's
+//! panel sits inside it, inset (`settings::WINDOW_FRAME`). On it, every page in its group with
+//! its live figure, and a card at the foot that says how the Mac is. One highlight marks the page
+//! on show, and glides to a page clicked, stretching on its way: its leading edge leaves first and
+//! the trailing edge follows.
 
 use super::text::flow_network;
 use crate::app::App;
-use crate::store::page_symbol;
-use crate::ui::ctx::{action, Ui};
+use crate::store::{page_symbol, page_title};
+use crate::ui::ctx::{action, id, Ui};
 use crate::ui::geom::{Point, Rect};
-use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, icon, severity_color, size, Typo};
-use crate::ui::widgets::{icon_only_button, state_mark, nav_head, nav_row, rule, NAV_ICON_MID, NAV_PAD, NAV_ROW, NAV_TEXT_X};
-use velm_core::link::PageId as Page;
+use crate::ui::motion;
+use crate::ui::paint::Align;
+use crate::ui::theme::{icon, palette, role, severity_color, size, text};
+use crate::ui::widgets::{icon_only_button, raised, state_mark, write, write_width};
+use std::cell::Cell;
 use velm_core::format as fmt;
 use velm_core::insights::Severity;
+use velm_core::link::PageId as Page;
 
-/// A page's row: the heading over it when it starts a group, its live figure, and a symbol to
-/// use in place of its own.
+/// The rows' inset from the pane's edges, and the card's.
+const INSET: f64 = 8.0;
+/// Clear of the window's close, minimise and zoom buttons.
+const TOP: f64 = 44.0;
+/// A page's row, and the step to the next.
+const ROW: f64 = size::UNIT * 7.0;
+/// From a row's leading edge: where its icon is centred and its name starts; and the room at
+/// its trailing edge, where its figure ends.
+const ICON_MID: f64 = 16.0;
+const NAME_X: f64 = 32.0;
+const PAD: f64 = 10.0;
+/// A group's caps label: its line, the room under it, and the room over it after a group.
+const HEAD_H: f64 = 16.0;
+const HEAD_UNDER: f64 = 4.0;
+const GROUP_GAP: f64 = 14.0;
+/// The highlight's corner.
+const RADIUS: f64 = 8.0;
+/// The card at the foot: its height, padding, corner and its two lines.
+const CARD_H: f64 = 56.0;
+const CARD_PAD: f64 = 12.0;
+const CARD_RADIUS: f64 = 12.0;
+/// How long the highlight's leading and trailing edges take to reach a page clicked.
+const LEAD: f64 = 0.18;
+const TRAIL: f64 = 0.3;
+
+/// A page's row: the group it starts, if any, and its live figure.
 struct Item {
     head: Option<&'static str>,
     page: Page,
     value: String,
-    symbol: Option<&'static str>,
 }
 
 fn item(page: Page, value: String) -> Item {
-    Item { head: None, page, value, symbol: None }
+    Item { head: None, page, value }
 }
 
 fn headed(head: &'static str, page: Page, value: String) -> Item {
@@ -33,14 +62,10 @@ fn headed(head: &'static str, page: Page, value: String) -> Item {
 fn items(app: &App) -> Vec<Item> {
     let store = &app.store;
     let s = &store.snapshot;
-    // Alerts live on the Overview now: what is still going on is counted beside it.
-    let ongoing = store.events.iter().filter(|e| e.is_open()).count();
-    let alerts = if ongoing > 0 { super::text::plural(ongoing, "alert") } else { String::new() };
     let mut items = vec![
-        headed("Monitor", Page::Overview, alerts),
+        headed("MONITOR", Page::Overview, String::new()),
         item(Page::Apps, String::new()),
-        item(Page::Energy, String::new()),
-        headed("Hardware", Page::Cpu, fmt::percent(s.cpu.total())),
+        headed("HARDWARE", Page::Cpu, fmt::percent(s.cpu.total())),
         item(Page::Memory, fmt::percent(s.memory.used_fraction())),
     ];
     if s.gpu.available {
@@ -49,92 +74,151 @@ fn items(app: &App) -> Vec<Item> {
     items.push(item(Page::Disk, s.disk.boot().map(|b| format!("{} free", fmt::storage(b.available))).unwrap_or_default()));
     items.push(item(Page::Network, flow_network(&s.network).0));
     if s.battery.present {
-        items.push(Item { symbol: Some("minus.plus.batteryblock"), ..item(Page::Battery, format!("{}%", s.battery.percent)) });
+        items.push(item(Page::Battery, format!("{}%", s.battery.percent)));
     } else if let Some(p) = s.battery.system_power {
-        items.push(Item { symbol: Some("powermeter"), ..item(Page::Battery, fmt::power(p)) });
+        items.push(item(Page::Battery, fmt::power(p)));
     }
     let hottest = s.sensors.hottest().map(|h| fmt::temperature(h.celsius, store.settings.fahrenheit));
     items.extend([
         item(Page::Sensors, hottest.unwrap_or_default()),
         item(Page::Specs, String::new()),
-        headed("Tools", Page::Developer, String::new()),
-        item(Page::Background, String::new()),
-        item(Page::Mole, String::new()),
+        headed("TOOLS", Page::Developer, String::new()),
+        item(Page::Background, store.background_items.get().map_or(String::new(), |i| i.len().to_string())),
+        item(Page::Mole, super::mole::freeable_text(&store.mole)),
+        item(Page::Tweaks, String::new()),
     ]);
     items
 }
 
-/// The rows' inset from the sidebar's edges.
-const ROW_X: f64 = 8.0;
+thread_local! {
+    /// Where the highlight was last sent, to tell which way it is going.
+    static SENT: Cell<Option<f64>> = const { Cell::new(None) };
+}
 
 pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
-        // Geist's secondary background, which runs on around the page's panel as the window's
-        // frame (`app::PAGE_INSET`): the panel's own border divides them.
-        ui.p.fill_rect(bounds, ds::BACKGROUND_200);
+        // The window's ground: the page's panel is drawn inside it, its own border dividing them.
+        ui.p.fill_rect(bounds, palette::GRAY_1);
     }
-    let store = &app.store;
-    let x = ROW_X;
-    let w = bounds.w - ROW_X * 2.0;
-    let current = store.page;
-    let page_row = |ui: &mut Ui, y: f64, page: Page, value: &str, symbol: Option<&str>| {
-        let r = Rect::new(x, y, w, NAV_ROW);
-        nav_row(ui, &format!("sidebar.{}", page.raw()), r, symbol.unwrap_or(page_symbol(page)), store.title(page), value, current == page, action(move |app: &mut App| app.store.go(page)));
-    };
-    // Clear of the window's close, minimise and zoom buttons.
-    let mut y = 44.0;
+    let (x, w) = (INSET, bounds.w - INSET * 2.0);
+    let current = app.store.page;
+
+    // Laid out first, so the highlight can be drawn under the rows.
+    let mut heads = Vec::new();
+    let mut rows = Vec::new();
+    let mut y = TOP;
     for (i, it) in items(app).into_iter().enumerate() {
         if let Some(h) = it.head {
             if i > 0 {
-                y += size::GAP_HALF;
+                y += GROUP_GAP;
             }
-            y += nav_head(ui, h, x, y);
+            heads.push((h, y));
+            y += HEAD_H + HEAD_UNDER;
         }
-        page_row(ui, y, it.page, &it.value, it.symbol);
-        y += NAV_ROW;
+        rows.push((Rect::new(x, y, w, ROW), it.page, it.value));
+        y += ROW;
     }
+    // Settings just over the card, and kept clear of the pages when the window is short.
+    let card = Rect::new(INSET, bounds.max_y() - INSET - CARD_H, w, CARD_H);
+    let sy = (card.y - INSET - ROW).max(y + INSET);
+    rows.push((Rect::new(x, sy, w, ROW), Page::Settings, String::new()));
 
-    // Settings just above the footer, and kept in view over the pages when the window is short.
-    let fy = bounds.max_y() - 44.0;
-    let sy = (fy - 8.0 - NAV_ROW).max(y + 8.0);
-    if !ui.dry() {
-        ui.p.fill_rect(Rect::new(0.0, sy - 8.0, bounds.w, bounds.max_y() - sy + 8.0), ds::BACKGROUND_200);
+    if let Some((r, ..)) = rows.iter().find(|(_, p, _)| *p == current) {
+        highlight(ui, *r);
     }
-    page_row(ui, sy, Page::Settings, "", None);
-    footer(app, ui, bounds, fy);
+    for (h, hy) in heads {
+        head(ui, h, x, hy, w);
+    }
+    for (r, page, value) in &rows {
+        row(ui, *r, *page, value, *page == current);
+    }
+    footer(app, ui, card);
     bounds.h
 }
 
-/// The footer: the Mac's state in one line, always in view, which leads to what needs
-/// attention, and the button that pauses readings.
-fn footer(app: &App, ui: &mut Ui, bounds: Rect, fy: f64) {
+/// The one highlight, under the page on show: on its way there after a click, its leading edge
+/// ahead of its trailing one.
+fn highlight(ui: &mut Ui, r: Rect) {
+    let down = SENT.with(|s| s.replace(Some(r.y))).is_some_and(|was| r.y > was);
+    let key = id("sidebar.highlight");
+    let (top_for, bottom_for) = if down { (TRAIL, LEAD) } else { (LEAD, TRAIL) };
+    let top = ui.glide(motion::key(key, "top"), r.y, top_for);
+    let bottom = ui.glide(motion::key(key, "bottom"), r.max_y(), bottom_for);
+    raised(ui, Rect::new(r.x, top, r.w, bottom - top), RADIUS, palette::GRAY_4);
+}
+
+/// A group's name in small caps, and a hairline running on from it to the rows' end.
+fn head(ui: &Ui, name: &str, x: f64, y: f64, w: f64) {
+    let lx = x + ICON_MID - icon::SIZE / 2.0;
+    let r = Rect::new(lx, y, w, HEAD_H);
+    let tw = write(ui, text::META.ink(palette::GRAY_7), name, r, Align::Left);
+    if !ui.dry() {
+        let rx = lx + tw + size::GAP_QUARTER;
+        ui.p.hline(rx, r.mid_y().round() + 0.5, x + w - PAD - rx, palette::GRAY_3);
+    }
+}
+
+/// A page's row: its icon, its name and its figure. The page on show has its icon in the
+/// accent and its name in full white; the others light under the pointer.
+fn row(ui: &mut Ui, r: Rect, page: Page, value: &str, on_show: bool) {
+    let go = action(move |app: &mut App| app.store.go(page));
+    let (hover, pressed) = ui.hit(id(&format!("sidebar.{}", page.raw())), r, Some(go));
+    if !on_show && !ui.dry() {
+        if pressed {
+            ui.p.fill_round(r, RADIUS, palette::GRAY_4);
+        } else if hover {
+            ui.p.fill_round(r, RADIUS, palette::GRAY_3);
+        }
+    }
+    let name_ink = if on_show || hover { palette::GRAY_10 } else { palette::GRAY_9 };
+    let icon_ink = if on_show { role::ACCENT } else { name_ink };
+    ui.p.symbol(page_symbol(page), icon::SIZE, icon_ink, Point::new(r.x + ICON_MID, r.mid_y()));
+    let room = r.w - NAME_X - PAD;
+    let nw = write(ui, text::BODY.ink(name_ink), page_title(page), Rect::new(r.x + NAME_X, r.y, room, r.h), Align::Left);
+    // The figure is its own piece of the row, cut before the name ever is.
+    let fig = text::META.ink(if on_show { palette::GRAY_9 } else { palette::GRAY_8 });
+    let vw = write_width(ui, fig, value).min(room - nw - size::GAP_QUARTER);
+    if !value.is_empty() && vw > 0.0 {
+        write(ui, fig, value, Rect::new(r.max_x() - PAD - vw, r.y, vw, r.h), Align::Right);
+    }
+}
+
+/// The card at the foot, always in view: the Mac's state (which leads to what needs attention)
+/// over its health score, and the button that pauses readings.
+fn footer(app: &App, ui: &mut Ui, card: Rect) {
     let store = &app.store;
     let paused = store.paused;
-    rule(ui, 0.0, fy, bounds.w);
-    // On the rows' grid: the state's icon centred under their icons, the words on their names'
-    // edge, the button ending where their figures end. The icon says the state in its colour and
-    // its shape: a check while all is well, a warning sign while an alert is open, a stop while
-    // readings are paused.
-    let (icon_mid, name_x, right) = (ROW_X + NAV_ICON_MID, ROW_X + NAV_TEXT_X, bounds.w - ROW_X - NAV_PAD);
-    let at = Point::new(icon_mid, fy + 22.0);
+    if !ui.dry() {
+        ui.p.fill_round(card, CARD_RADIUS, palette::GRAY_2);
+        ui.p.stroke_round(card.inset(-0.5, -0.5), CARD_RADIUS + 0.5, palette::GRAY_3, 1.0);
+    }
+    // The state's icon on the rows' icon column, the words on their names' edge, and the button
+    // ending where their figures end.
+    let mid = card.mid_y();
+    let at = Point::new(INSET + ICON_MID, mid);
     if paused {
-        ui.p.symbol("stop.circle", icon::SIZE, ds::GRAY_700, at);
+        ui.p.symbol("stop.circle", icon::SIZE, palette::GRAY_8, at);
     } else {
         state_mark(ui, at, severity_color(store.health.severity), icon::SIZE);
     }
-    let br = Rect::new(right - size::TINY, fy + 22.0 - size::TINY / 2.0, size::TINY, size::TINY);
-    let hr = Rect::new(name_x, fy + 8.0, br.x - 8.0 - name_x, 28.0);
+    let br = Rect::new(card.max_x() - CARD_PAD - size::TINY, mid - size::TINY / 2.0, size::TINY, size::TINY);
+    let tx = INSET + NAME_X;
+    let words = Rect::new(tx, card.y + CARD_PAD - 2.0, br.x - size::GAP_QUARTER - tx, CARD_H - CARD_PAD * 2.0 + 4.0);
     let worst = store.insights.iter().filter(|i| i.severity >= Severity::Warning).max_by_key(|i| i.severity).map(|i| (i.id.clone(), i.app_id.clone()));
     let open = action(move |app: &mut App| match &worst {
         Some((id, a)) => app.store.open_alert(id, a.as_deref()),
         None => app.store.go(Page::Overview),
     });
-    ui.hit(crate::ui::ctx::id("sidebar.health"), hr, Some(open));
+    ui.hit(id("sidebar.health"), words, Some(open));
     if !paused {
         ui.tip(&store.health.detail);
     }
-    let headline = if paused { "Readings paused" } else { store.health.headline.as_str() };
-    ui.p.text_in(headline, Typo::LABEL_14.strong(), ds::GRAY_1000, hr, Align::Left, Truncate::Tail);
+    // The headline names the alert, or says there is none; the score has a line of its own.
+    let headline = if paused { "Readings paused" } else { store.health.headline.split(" · ").next().unwrap_or_default() };
+    let line = |i: f64| Rect::new(words.x, mid - 18.0 + i * 18.0, words.w, 18.0);
+    write(ui, text::BODY.ink(palette::GRAY_10), headline, line(0.0), Align::Left);
+    let score = if paused { "Press play to resume".to_string() } else { format!("Health score {}", store.health.score) };
+    write(ui, text::META, &score, line(1.0), Align::Left);
     icon_only_button(ui, "sidebar.pause", br, if paused { "play.fill" } else { "pause.fill" }, Some(action(|app: &mut App| app.toggle_pause())));
     ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }
@@ -146,6 +230,8 @@ pub fn key(app: &mut App, code: u16) -> bool {
         126 => -1,
         _ => return false,
     };
+    // What a key changes shows at once, the highlight too.
+    app.sidebar_tweens.hold_still();
     let pages = app.store.available_pages();
     match pages.iter().position(|p| *p == app.store.page) {
         Some(i) => {

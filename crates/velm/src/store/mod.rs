@@ -329,7 +329,6 @@ impl Store {
         }
         let old = self.page;
         self.page = destination;
-        crate::settings::set_string("lastPage", destination.raw());
         // Per-app traffic keeps being measured for a little while after its pages are left.
         if shows_app_traffic(old) {
             self.app_traffic.left_page(sys::now());
@@ -366,15 +365,10 @@ impl Store {
     pub fn is_available(&self, page: Page) -> bool {
         match page {
             Page::Gpu => self.snapshot.gpu.available,
-            // Without a battery the page is still worth having: it becomes "Power".
+            // Without a battery the page is still worth having for the power draw.
             Page::Battery => self.snapshot.battery.present || self.snapshot.battery.system_power.is_some(),
             _ => true,
         }
-    }
-
-    /// A page's name on this Mac. Battery is "Power" on a Mac that has no battery to show.
-    pub fn title(&self, page: Page) -> &'static str {
-        if page == Page::Battery && self.has_data && !self.snapshot.battery.present { "Power" } else { page_title(page) }
     }
 
     pub fn available_pages(&self) -> Vec<Page> {

@@ -18,17 +18,24 @@ pub struct Pending {
     pub perform: Box<dyn FnOnce() -> bool>,
 }
 
+const REFUSED: &str = "macOS didn't allow that. Velm needs administrator rights to control processes that belong to the system or another user.";
+
 /// Asks, then acts; says so if macOS refuses.
 pub fn ask(p: Pending) {
     run_free(move || {
         if confirm(&p.title, &p.message, &p.confirm, p.destructive) && !(p.perform)() {
-            notice(
-                "Couldn't do that",
-                "macOS didn't allow that. Velm needs administrator rights to control processes that belong to the system or another user.",
-            );
+            notice("Couldn't do that", REFUSED);
         }
         post(App::refresh);
     });
+}
+
+/// Acts at once, with no question; says so if macOS refuses.
+pub fn act(p: Pending) {
+    if !(p.perform)() {
+        run_free(|| notice("Couldn't do that", REFUSED));
+    }
+    post(App::refresh);
 }
 
 pub fn notice(title: &str, message: &str) {
@@ -44,7 +51,7 @@ fn alert(title: &str, message: &str) -> Retained<NSAlert> {
 }
 
 /// Asks before doing something that cannot be undone. Returns true for the confirming button.
-pub fn confirm(message: &str, info: &str, confirm_title: &str, destructive: bool) -> bool {
+fn confirm(message: &str, info: &str, confirm_title: &str, destructive: bool) -> bool {
     let alert = alert(message, info);
     let ok = alert.addButtonWithTitle(&NSString::from_str(confirm_title));
     ok.setHasDestructiveAction(destructive);

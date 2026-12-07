@@ -8,11 +8,12 @@
 use super::delegate::with_delegate;
 use super::{post, run_free, App};
 use crate::store::{page_symbol, page_title};
+use crate::toggles::Toggle;
 use crate::ui::ctx::Action;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
 use objc2::{sel, MainThreadOnly};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_app_kit::{NSApplication, NSControlStateValueOn, NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{ns_string, MainThreadMarker, NSString};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -66,10 +67,8 @@ pub(super) fn run_menu_action(tag: isize) {
     }
 }
 
-/// A new, empty menu for `menu_item`s. Only one menu is ever open, so the actions remembered for
-/// the last one are let go.
+/// A new, empty menu for `menu_item`s.
 fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
-    MENU_ACTIONS.with(|m| m.borrow_mut().clear());
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     menu
@@ -80,20 +79,51 @@ impl App {
     pub(super) fn show_status_menu(&mut self) {
         use velm_core::mole::Task;
         let mtm = self.mtm;
+        // Only one menu is ever open, so the actions remembered for the last one are let go, once:
+        // its "more" submenu is built after the toggles, whose actions must stay.
+        MENU_ACTIONS.with(|m| m.borrow_mut().clear());
         let menu = new_menu(mtm);
-        let add = |title: &str, action: Option<Action>| menu.addItem(&menu_item(title, action));
+        // The toggles first, the actions then the switches, which show a checkmark while on.
+        let (switches, actions): (Vec<Toggle>, Vec<Toggle>) = self.store.settings.toggles.menu().into_iter().partition(|t| t.is_switch());
+        let has_toggles = !(actions.is_empty() && switches.is_empty());
+        for group in [actions, switches] {
+            for t in &group {
+                let item = menu_item(t.title(), Some(Rc::new({
+                    let t = *t;
+                    move |_: &mut App| t.run()
+                })));
+                if t.state() == Some(true) {
+                    item.setState(NSControlStateValueOn);
+                }
+                menu.addItem(&item);
+            }
+            if !group.is_empty() {
+                menu.addItem(&NSMenuItem::separatorItem(mtm));
+            }
+        }
+        // Velm's own items: under one "more" item when toggles lead the menu, else the menu itself.
+        let rest = if has_toggles { new_menu(mtm) } else { menu.clone() };
+        let add = |title: &str, action: Option<Action>| rest.addItem(&menu_item(title, action));
         add("Open Velm", Some(Rc::new(|app: &mut App| app.show_window())));
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        rest.addItem(&NSMenuItem::separatorItem(mtm));
         for t in [Task::Clean, Task::Optimize] {
             let (title, enabled) = crate::pages::mole::menu_title(self, t);
             add(&title, enabled.then(|| Rc::new(move |app: &mut App| crate::pages::mole::run_from_menu(app, t)) as Action));
         }
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        rest.addItem(&NSMenuItem::separatorItem(mtm));
         add(pause_title(self.store.paused), Some(Rc::new(|app: &mut App| app.toggle_pause())));
         add("Settings", Some(Rc::new(|app: &mut App| app.show_page(Page::Settings))));
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        rest.addItem(&NSMenuItem::separatorItem(mtm));
         add(&format!("Velm {}", velm_core::VERSION), None);
         add("Quit Velm", Some(Rc::new(|app: &mut App| app.quit())));
+        if has_toggles {
+            // The More item is three dots alone, as menu bar apps title it: an item with only an
+            // image and no title drew empty. The midline dots say "more", not cut-off text.
+            let more = NSMenuItem::new(mtm);
+            more.setTitle(&NSString::from_str("\u{22EF}"));
+            more.setSubmenu(Some(&rest));
+            menu.addItem(&more);
+        }
         let Some(item) = self.status_item.clone() else { return };
         // Shown as the item's own menu, so it sits flush under the menu bar with the item lit.
         run_free(move || {
@@ -166,9 +196,9 @@ impl App {
         targeted(&edit, "Find", sel!(findApp:), "f");
 
         let view = sub("View");
-        // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘3 for the tools.
+        // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘4 for the tools.
         let monitors = [Page::Overview, Page::Apps, Page::Cpu, Page::Memory, Page::Gpu, Page::Disk, Page::Network, Page::Battery, Page::Sensors];
-        let tools = [Page::Developer, Page::Background, Page::Mole, Page::Energy];
+        let tools = [Page::Developer, Page::Background, Page::Mole, Page::Tweaks];
         for (pages, option) in [(&monitors[..], false), (&tools[..], true)] {
             if option {
                 separator(&view);

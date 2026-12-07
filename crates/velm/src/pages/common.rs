@@ -7,7 +7,7 @@ use crate::ui::ctx::{action, id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{self, line_height, Align, Truncate};
 use crate::ui::chart::load_color;
-use crate::ui::theme::{ds, icon, metrics, size, subject, Color, Hue, Typo};
+use crate::ui::theme::{palette, icon, metrics, size, HEALTHY_HUE, Color, Hue, Typo};
 use crate::ui::widgets::{self, list_row, name_and_aside, quiet_row, rule, segments_at_right, sort_head, sort_head_right, Block};
 use objc2::rc::Retained;
 use objc2::AnyThread;
@@ -45,7 +45,7 @@ pub fn is_idle(share: f64) -> bool {
 /// What a full meter of an app's figure stands for.
 #[derive(Clone, Copy)]
 enum Scale {
-    /// A share of something the Mac has (its cores, its memory), shown as a load: amber, then
+    /// A share of something the Mac has (its cores, its memory), shown as a load: yellow, then
     /// red, past the load thresholds.
     Share(fn(&Snapshot) -> f64),
     /// A rate against the busiest app's, and at least this much: only some of the traffic can be
@@ -57,12 +57,11 @@ enum Scale {
 /// says here what its meter measures against and what hue it takes, and borrows no other's.
 fn spec(metric: AppMetric) -> (Hue, Scale) {
     match metric {
-        AppMetric::Cpu => (subject::CPU, Scale::Share(cpu_capacity)),
-        AppMetric::Gpu => (subject::GPU, Scale::Share(|_| 100.0)),
-        AppMetric::Memory => (subject::MEMORY, Scale::Share(|s| s.memory.total.max(1) as f64)),
-        AppMetric::Power => (subject::POWER, Scale::Busiest(0.5)),
-        AppMetric::Disk => (subject::DISK, Scale::Busiest(64.0 * 1024.0)),
-        AppMetric::Network => (subject::NETWORK, Scale::Busiest(16.0 * 1024.0)),
+        AppMetric::Cpu => (HEALTHY_HUE, Scale::Share(cpu_capacity)),
+        AppMetric::Gpu => (HEALTHY_HUE, Scale::Share(|_| 100.0)),
+        AppMetric::Memory => (HEALTHY_HUE, Scale::Share(|s| s.memory.total.max(1) as f64)),
+        AppMetric::Disk => (HEALTHY_HUE, Scale::Busiest(64.0 * 1024.0)),
+        AppMetric::Network => (HEALTHY_HUE, Scale::Busiest(16.0 * 1024.0)),
     }
 }
 
@@ -74,7 +73,7 @@ pub fn full(column: AppMetric, s: &Snapshot) -> f64 {
     }
 }
 
-/// The hue an app's figure is drawn in: its subject's.
+/// The hue an app's figure is drawn in: the healthy colour.
 pub fn hue(metric: AppMetric) -> Hue {
     spec(metric).0
 }
@@ -90,7 +89,7 @@ pub struct Figure {
 
 impl Figure {
     /// A share of a whole (`fraction`, 0 to 1) as a load: quiet when it reads as nothing, else lit
-    /// to its share in `normal`'s hue, turning amber then red past the load thresholds.
+    /// to its share in `normal`'s hue, turning yellow then red past the load thresholds.
     pub fn load(text: String, fraction: f64, normal: Color) -> Figure {
         let idle = is_idle(fraction * 100.0);
         Figure { text, fraction: if idle { 0.0 } else { fraction }, active: !idle, color: load_color(normal, fraction) }
@@ -153,9 +152,8 @@ pub fn column_title(c: AppMetric) -> &'static str {
     if c == AppMetric::Memory { "Memory" } else { c.label() }
 }
 
-/// The colour of a meter's unlit ticks: the gray alpha Geist leaves a meter's empty track in, so
-/// it sits as quietly on either theme.
-pub const TRACK: Color = ds::GRAY_ALPHA_400;
+/// The colour of a meter's unlit ticks: the line gray a meter's empty track is left in.
+pub const TRACK: Color = palette::GRAY_4;
 
 /// A meter of discrete ticks: as many lit as the share they stand for.
 pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
@@ -168,11 +166,11 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
 
 /// A figure's column: its share, then its tick meter. The share is right-aligned against the
 /// meter, so a short figure sits a fixed gap from its own meter and the room it doesn't use falls
-/// at the column's left, not between the two. An idle figure is gray 700, Geist's step for what
+/// at the column's left, not between the two. An idle figure is gray 8, the step for what
 /// has nothing to show, beside a dimmed meter.
 pub fn figure_cell(ui: &Ui, f: &Figure, x: f64, cy: f64, typo: Typo) {
     let h = line_height(typo);
-    ui.p.text_in(&f.text, typo, if f.active { ds::GRAY_1000 } else { ds::GRAY_700 }, Rect::new(x, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
+    ui.p.text_in(&f.text, typo, if f.active { palette::GRAY_10 } else { palette::GRAY_8 }, Rect::new(x, cy - h / 2.0, VALUE_W, h), Align::Right, Truncate::Tail);
     tick_meter(ui, f.fraction, f.color, x + VALUE_W + METER_GAP, cy, if f.active { 1.0 } else { 0.35 });
 }
 
@@ -236,7 +234,7 @@ pub fn app_icon(ui: &Ui, bundle: Option<&str>, x: f64, cy: f64, size: f64) {
 
 thread_local! {
     /// The glyph for an app without an icon, at each size and in each theme it is drawn in.
-    static PLACEHOLDERS: RefCell<HashMap<(u64, bool), Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
+    static PLACEHOLDERS: RefCell<HashMap<u64, Option<Retained<NSImage>>>> = RefCell::new(HashMap::new());
 }
 
 /// The quiet glyph standing in for an app's icon, as one bitmap `points` across at Retina
@@ -244,7 +242,7 @@ thread_local! {
 /// as the tile is) with the glyph as tall as the meters beside it, and the same clear margin
 /// around it, so it lines up with real icons as one of them would.
 fn placeholder_icon(points: f64) -> Option<Retained<NSImage>> {
-    let key = (points.to_bits(), crate::ui::theme::is_dark());
+    let key = points.to_bits();
     if let Some(i) = PLACEHOLDERS.with(|c| c.borrow().get(&key).cloned()) {
         return i;
     }
@@ -255,9 +253,9 @@ fn placeholder_icon(points: f64) -> Option<Retained<NSImage>> {
         let s = (points * 0.8).round();
         let r = Rect::new((points - s) / 2.0, (points - s) / 2.0, s, s);
         let radius = (s * 0.225).round();
-        p.fill_round(r, radius, ds::GRAY_100);
-        p.stroke_round(r, radius, ds::GRAY_400, 1.0);
-        p.symbol("gearshape.fill", points / 2.0, ds::GRAY_900, Point::new(r.mid_x(), r.mid_y()));
+        p.fill_round(r, radius, palette::GRAY_2);
+        p.stroke_round(r, radius, palette::GRAY_5, 1.0);
+        p.symbol("gearshape.fill", points / 2.0, palette::GRAY_9, Point::new(r.mid_x(), r.mid_y()));
     })
     .map(|rep| {
         let image = NSImage::initWithSize(NSImage::alloc(), size);
@@ -379,7 +377,7 @@ impl Lead<'_> {
         let centre = Point::new(x + Self::BOX / 2.0, mid);
         match *self {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
-            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, ds::GRAY_900, centre),
+            Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, palette::GRAY_9, centre),
             Lead::Bare => {}
         }
     }
@@ -463,9 +461,9 @@ impl Default for Row<'_> {
             key: String::new(),
             lead: Lead::App(None),
             name: "",
-            name_ink: ds::GRAY_1000,
+            name_ink: palette::GRAY_10,
             aside: String::new(),
-            aside_ink: ds::GRAY_900,
+            aside_ink: palette::GRAY_9,
             cells: Vec::new(),
             gap: COLUMN_GAP,
             trailing: 0.0,
@@ -518,7 +516,7 @@ pub fn metric_heads(ui: &mut Ui, key: &str, name_x: f64, name: Option<(bool, Act
             sort_head(ui, &format!("{key}.name"), "Name", by_name, true, name_x, y, click);
         }
         None => {
-            ui.p.text_in("Name", Typo::LABEL_13, ds::GRAY_900, Rect::new(name_x, y, (cols_x - COLUMN_GAP - name_x).max(0.0), HEAD_ROW), Align::Left, Truncate::Tail);
+            ui.p.text_in("Name", Typo::LABEL_13, palette::GRAY_9, Rect::new(name_x, y, (cols_x - COLUMN_GAP - name_x).max(0.0), HEAD_ROW), Align::Left, Truncate::Tail);
         }
     }
     for (i, c) in COLUMNS.iter().enumerate() {
@@ -564,11 +562,11 @@ pub fn kind_table(ui: &mut Ui, key: &str, title: &str, right: Option<&str>, empt
 pub fn kind_rows(ui: &mut Ui, key: &str, kinds: &[Kind], whole: Option<&[(f64, Color)]>, x: f64, y: f64, w: f64) -> f64 {
     // Each kind: its dot (hollow when it has none), the name, the amount, then its share.
     let mut h = rows(ui, kinds, y, |ui, k, ry| {
-        let cells = vec![Cell::Text(k.amount.clone(), ds::GRAY_900, 110.0), Cell::Figure(k.figure.clone())];
+        let cells = vec![Cell::Text(k.amount.clone(), palette::GRAY_9, 110.0), Cell::Figure(k.figure.clone())];
         table_row(ui, Row { key: format!("{key}.{}", k.name), lead: Lead::Bare, name: &k.name, cells, tip: Some(k.tip.clone()), ..Default::default() }, x, ry, w);
     });
     if let Some(parts) = whole {
-        // Level with the next row of the app list beside it.
+        // Level with the next row of the app list.
         let top = y + h + if kinds.is_empty() { 0.0 } else { metrics::LIST_PITCH - metrics::LIST_ROW };
         tick_strip(ui, parts, x, top + metrics::LIST_ROW / 2.0, w);
         h = top + metrics::LIST_ROW - y;
@@ -605,13 +603,8 @@ pub fn tick_strip(ui: &Ui, parts: &[(f64, Color)], x: f64, mid: f64, w: f64) {
 
 /// The height of a `table_head`.
 /// Its names' middle then sits `LIST_PITCH` above the first row's, on the rows' own grid, so a
-/// head lines up with the rows of a list beside it.
+/// head lines up with the rows of a list under it.
 pub const TABLE_HEAD_H: f64 = HEAD_ROW + 6.0 + 1.0 + 5.0;
-
-/// How many rows run about as long as `h`, so a list beside a column ends level with it.
-pub fn rows_level_with(h: f64) -> usize {
-    ((h + metrics::LIST_PITCH - metrics::LIST_ROW) / metrics::LIST_PITCH).round().max(0.0) as usize
-}
 
 /// A table's head, as the Apps page and the Overview draw it: quiet column names over a
 /// hairline. `right` names the figure column of an `app_list`. Returns `TABLE_HEAD_H`.
@@ -619,10 +612,10 @@ pub fn table_head(ui: &Ui, left: &str, right: Option<&str>, x: f64, y: f64, w: f
     let h = HEAD_ROW;
     let typo = Typo::LABEL_13;
     let left_w = if right.is_some() { w - COLUMN_W - COLUMN_GAP } else { w };
-    ui.p.text_in(left, typo, ds::GRAY_900, Rect::new(x, y, left_w.max(0.0), h), Align::Left, Truncate::Tail);
+    ui.p.text_in(left, typo, palette::GRAY_9, Rect::new(x, y, left_w.max(0.0), h), Align::Left, Truncate::Tail);
     if let Some(r) = right {
         // Ending where the figure column's meter ends, as the Apps page's heads do.
-        ui.p.text_in(r, typo, ds::GRAY_900, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Right, Truncate::Tail);
+        ui.p.text_in(r, typo, palette::GRAY_9, Rect::new(x + w - COLUMN_W, y, COLUMN_W, h), Align::Right, Truncate::Tail);
     }
     rule(ui, x, y + h + 6.0, w);
     TABLE_HEAD_H
@@ -639,7 +632,7 @@ pub fn table_head_with(ui: &Ui, name: &str, after: &str, right: Option<&str>, x:
     let full = ui.p.text_width(after, typo);
     let right = right.filter(|_| column_name_fits(nw, full, w));
     // The same size as the name, so centred in the head's row it shares the name's baseline.
-    let aw = ui.p.text_in(after, typo, ds::GRAY_1000, Rect::new(x + nw + 8.0, y, full.min((w - nw - 8.0).max(0.0)), HEAD_ROW), Align::Left, Truncate::Tail);
+    let aw = ui.p.text_in(after, typo, palette::GRAY_10, Rect::new(x + nw + 8.0, y, full.min((w - nw - 8.0).max(0.0)), HEAD_ROW), Align::Left, Truncate::Tail);
     (table_head(ui, name, right, x, y, w), nw + 8.0 + aw)
 }
 
@@ -669,9 +662,7 @@ pub fn table<T>(ui: &mut Ui, title: &str, right: Option<&str>, empty: &str, item
     head + if body > 0.0 || empty.is_empty() { body } else { quiet_row(ui, empty, x, y + head, w) }
 }
 
-/// Blocks one under another, `SECTION_GAP` apart, an empty one leaving no gap. They are never
-/// pushed down to the grid of a list beside them: the empty band that leaves reads as a
-/// mistake, rows a little off the next column's don't. Returns the height.
+/// Blocks one under another, `SECTION_GAP` apart, an empty one leaving no gap. Returns the height.
 pub fn table_stack(ui: &mut Ui, x: f64, y: f64, w: f64, blocks: &[Block]) -> f64 {
     let mut cy = y;
     for block in blocks {
@@ -723,12 +714,13 @@ pub fn fact_table(ui: &mut Ui, key: &str, title: &str, facts: &[Fact], x: f64, y
 }
 
 /// The tables under a page's top: `first` when there is one, then each section's facts under its
-/// title (a section is its key, title and facts), flowing into two columns where they fit. A
+/// title (a section is its key, title and facts), one under another. A
 /// section without facts is left out. Returns their height with the gap above, or 0 for none.
 pub fn tables_below(ui: &mut Ui, x: f64, y: f64, w: f64, first: Option<Block>, sections: &[(&str, &str, Vec<Fact>)]) -> f64 {
     let tables: Vec<_> = sections.iter().map(|(key, title, facts)| move |ui: &mut Ui, x, y, w| fact_table(ui, key, title, facts, x, y, w)).collect();
     let blocks = first.into_iter().chain(tables.iter().map(|t| t as Block));
-    let h = widgets::flow_columns(ui, x, y + metrics::SECTION_GAP, w, metrics::MIN_COLUMN, f64::INFINITY, blocks);
+    let blocks: Vec<Block> = blocks.collect();
+    let h = table_stack(ui, x, y + metrics::SECTION_GAP, w, &blocks);
     if h > 0.0 { metrics::SECTION_GAP + h } else { 0.0 }
 }
 
@@ -736,9 +728,9 @@ pub fn tables_below(ui: &mut Ui, x: f64, y: f64, w: f64, first: Option<Block>, s
 fn fact_row(ui: &mut Ui, name: &str, value: &str, x: f64, cy: f64, w: f64) {
     let rh = metrics::LIST_ROW;
     let nw = ui.p.text_width(name, Typo::LABEL_14).min(w * 0.4);
-    ui.p.text_in(name, Typo::LABEL_14, ds::GRAY_900, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
+    ui.p.text_in(name, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, cy, nw, rh), Align::Left, Truncate::Tail);
     let vx = x + nw + 16.0;
-    ui.p.text_in(value, Typo::LABEL_14, ds::GRAY_1000, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
+    ui.p.text_in(value, Typo::LABEL_14, palette::GRAY_10, Rect::new(vx, cy, x + w - vx, rh), Align::Right, Truncate::Middle);
 }
 
 /// A supporting figure for the headline row: its name (`label-14`, secondary) over the figure
@@ -750,8 +742,8 @@ pub fn side_stat(ui: &mut Ui, label: &str, value: &str, tip: Option<&str>, x_rig
     let pitch = line_height(STAT_LABEL) + size::UNIT + paint::baseline(STAT_VALUE) - paint::baseline(STAT_LABEL);
     let label_baseline = baseline - pitch;
     let column = Rect::new(x_right - w, label_baseline, w, 0.0);
-    ui.p.text_at_baseline(label, STAT_LABEL, ds::GRAY_900, column, label_baseline, Align::Right, Truncate::Tail);
-    ui.p.text_at_baseline(value, STAT_VALUE, ds::GRAY_1000, column, baseline, Align::Right, Truncate::Tail);
+    ui.p.text_at_baseline(label, STAT_LABEL, palette::GRAY_9, column, label_baseline, Align::Right, Truncate::Tail);
+    ui.p.text_at_baseline(value, STAT_VALUE, palette::GRAY_10, column, baseline, Align::Right, Truncate::Tail);
     if let Some(t) = tip {
         let top = label_baseline - paint::baseline(STAT_LABEL);
         let bottom = baseline - paint::baseline(STAT_VALUE) + line_height(STAT_VALUE);

@@ -5,7 +5,7 @@
 use super::ctx::{id, Action, Ui};
 use super::geom::{Point, Rect};
 use super::paint::{baseline, line_height, Align, Truncate};
-use super::theme::{badge, ds, icon, material, metrics, role, size, Color, Typo};
+use super::theme::{badge, depth, palette, icon, material, metrics, role, size, text, Color, Typo};
 
 /// A one-point ring just outside a rounded rectangle, as Geist draws a control's edge
 /// (`box-shadow: 0 0 0 1px`).
@@ -25,7 +25,7 @@ pub fn material_border(ui: &Ui, r: Rect, radius: f64) {
 
 /// `material-base`: a surface for everyday use, the page's own background inside its border.
 pub fn card_surface(ui: &Ui, r: Rect) {
-    ui.p.fill_round(r, material::BASE_RADIUS, ds::BACKGROUND_100);
+    ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_1);
     material_border(ui, r, material::BASE_RADIUS);
 }
 
@@ -40,6 +40,50 @@ pub fn card(ui: &mut Ui, x: f64, y: f64, w: f64, min_h: f64, content: impl Fn(&m
         content(ui, x + pad, y + pad, w - pad * 2.0);
     }
     h
+}
+
+/// Words in one of the type system's roles (`theme::text`), in `r`: centred on its middle, cut at
+/// the tail if they run past it. Returns their width.
+pub fn write(ui: &Ui, style: text::Style, words: &str, r: Rect, align: Align) -> f64 {
+    ui.p.text_in(words, style.typo, style.ink, r, align, Truncate::Tail)
+}
+
+/// The width `write` draws `words` at.
+pub fn write_width(ui: &Ui, style: text::Style, words: &str) -> f64 {
+    ui.p.text_width(words, style.typo)
+}
+
+/// A raised control in `r` (`theme::depth`): `fill`, flat, a faint shadow under it and a hairline
+/// of light along its top edge.
+pub fn raised(ui: &Ui, r: Rect, radius: f64, fill: Color) {
+    if ui.dry() {
+        return;
+    }
+    for (dy, alpha) in depth::SHADOW {
+        ui.p.fill_round(Rect::new(r.x, r.y + dy, r.w, r.h), radius, Color::BLACK.alpha(alpha));
+    }
+    edged(ui, r, radius, fill, depth::HIGHLIGHT);
+}
+
+/// A sunken control in `r`: `fill`, flat, with a hairline of shade along its top edge. A raised
+/// control held down is drawn this way.
+pub fn sunken(ui: &Ui, r: Rect, radius: f64, fill: Color) {
+    if ui.dry() {
+        return;
+    }
+    edged(ui, r, radius, fill, depth::INNER_SHADE);
+}
+
+/// `r` in `fill`, with `edge` over it showing only along its top: the shape in the edge's mix,
+/// then the fill again a point lower, clipped to the shape.
+fn edged(ui: &Ui, r: Rect, radius: f64, fill: Color, edge: Color) {
+    let [er, eg, eb, ea] = edge.components();
+    ui.p.fill_round(r, radius, fill.mix(Color::rgba(er, eg, eb, 1.0), ea));
+    let _mute = super::guides::mute();
+    ui.p.save();
+    ui.p.clip_path(&super::paint::Path::round(r, radius));
+    ui.p.fill_round(Rect::new(r.x, r.y + 1.0, r.w, r.h), radius, fill);
+    ui.p.restore();
 }
 
 /// A divider.
@@ -72,20 +116,20 @@ pub fn chevron(ui: &Ui, open: bool, x: f64, cy: f64, ink: Color) {
     ui.p.symbol(if open { "chevron.down" } else { "chevron.right" }, icon::SMALL, ink, Point::new(x, cy));
 }
 
-/// The hues a Geist badge comes in, each in its subtle variant: a dark tint behind text in the
-/// hue's text step. The colour is the meaning; a badge carries no icon to repeat it.
+/// The hues a Geist badge comes in, each in its subtle variant: an accent's tint behind text in
+/// the accent. The colour is the meaning; a badge carries no icon to repeat it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Gray,
-    Amber,
+    Warning,
 }
 
 impl Tone {
     /// (background, text): Geist's subtle badge (`theme::badge`).
     fn colors(self) -> (Color, Color) {
         match self {
-            Tone::Gray => (badge::GRAY_FILL, ds::GRAY_1000),
-            Tone::Amber => (badge::AMBER_FILL, ds::AMBER_900),
+            Tone::Gray => (badge::GRAY_FILL, palette::GRAY_10),
+            Tone::Warning => (badge::WARNING_FILL, role::WARNING),
         }
     }
 }
@@ -111,7 +155,7 @@ pub fn badge_width(ui: &Ui, text: &str) -> f64 {
 }
 
 /// A figure on a gray badge with an icon before it (`size-3.5`, `gap-1.25`), saying what it is
-/// on hover; the icon is in its subject's `hue` when the figure is a reading of one. Returns its
+/// on hover; the icon is in `hue` when the figure is a reading of one. Returns its
 /// width.
 pub fn tag(ui: &mut Ui, key: &str, symbol: &str, hue: Option<Color>, value: &str, tip: &str, x: f64, y: f64) -> f64 {
     let h = size::TINY;
@@ -120,7 +164,7 @@ pub fn tag(ui: &mut Ui, key: &str, symbol: &str, hue: Option<Color>, value: &str
     let r = Rect::new(x, y, w, h);
     let (bg, ink) = Tone::Gray.colors();
     ui.p.fill_round(r, h / 2.0, bg);
-    ui.p.symbol(symbol, icon::SMALL, hue.unwrap_or(ds::GRAY_900), Point::new(x + BADGE_PAD - 4.0 + 7.0, y + h / 2.0));
+    ui.p.symbol(symbol, icon::SMALL, hue.unwrap_or(palette::GRAY_9), Point::new(x + BADGE_PAD - 4.0 + 7.0, y + h / 2.0));
     ui.p.text_in(value, BADGE_TYPO, ink, Rect::new(x + BADGE_PAD - 4.0 + 19.0, y, vw + 2.0, h), Align::Left, Truncate::Tail);
     ui.hit(id(key), r, None);
     ui.tip(tip);
@@ -143,9 +187,8 @@ pub fn button_icon_width(ui: &Ui, label: &str) -> f64 {
     button_width(ui, label) + icon::SIZE + 4.0
 }
 
-/// Geist's secondary button, small: the page's background inside a gray 400 ring, gray 100
-/// (light) or 200 (dark) under the pointer, gray 300 while held; disabled, gray 100 with gray 700
-/// words. Draws in `r`; returns whether it is hovered.
+/// Geist's secondary button, small: a raised gray 2 inside a gray 5 ring, gray 3
+/// under the pointer, gray 4 while held; disabled, gray 1 with gray 8 words. Draws in `r`; returns whether it is hovered.
 pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click: Option<Action>) -> bool {
     button_icon(ui, key, r, None, label, enabled, click)
 }
@@ -154,10 +197,10 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click
 /// for a password.
 pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, enabled: bool, click: Option<Action>) -> bool {
     let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
-    let lit = ui.lit(id(key), hover && enabled);
+    let lit = ui.lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
     let _whole = super::guides::note_whole(r, "button");
-    let ink = if enabled { ds::GRAY_1000 } else { ds::GRAY_700 };
+    let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
     match symbol {
         Some(s) => {
             let lw = ui.p.text_width(label, Typo::BUTTON_14);
@@ -175,50 +218,48 @@ pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label:
 
 /// A secondary button's fill and ring, `lit` (0 to 1) as far as the pointer has lit it.
 fn button_frame(ui: &Ui, r: Rect, enabled: bool, lit: f64, pressed: bool) {
-    // Under the pointer: gray 100 in the light theme, gray 200 in the dark (`dark-theme:`).
-    let hover_fill = if super::theme::is_dark() { ds::GRAY_200 } else { ds::GRAY_100 };
-    let fill = if !enabled {
-        ds::GRAY_100
+    // A raised surface, lighter under the pointer and lighter again while held.
+    if !enabled {
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_1);
     } else if pressed {
-        ds::GRAY_300
+        sunken(ui, r, material::BASE_RADIUS, palette::GRAY_3);
     } else {
-        ds::BACKGROUND_100.mix(hover_fill, lit)
-    };
-    ui.p.fill_round(r, material::BASE_RADIUS, fill);
-    ring(ui, r, material::BASE_RADIUS, ds::GRAY_400);
+        raised(ui, r, material::BASE_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
+    }
+    ring(ui, r, material::BASE_RADIUS, palette::GRAY_5);
 }
 
 /// A secondary button holding only an icon (`svgOnly`): square, the icon at Geist's 16 points.
 pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(id(key), hover && enabled);
+    let lit = ui.lit(hover && enabled);
     button_frame(ui, r, enabled, lit, pressed);
-    ui.p.symbol(symbol, icon::SIZE, ds::GRAY_1000, Point::new(r.mid_x(), r.mid_y()));
+    ui.p.symbol(symbol, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y()));
     hover
 }
 
 /// The side of an `icon_button`: Geist's tiny button.
 pub const ICON_BUTTON: f64 = size::TINY;
 
-/// Geist's tertiary button, icon only: no frame, gray alpha 200 under the pointer. Its icon is in
-/// the secondary gray until hovered, and gray 700 when there is nothing it can do. Drawn after its
+/// Geist's tertiary button, icon only: no frame, gray 3 under the pointer. Its icon is in
+/// the secondary gray until hovered, and gray 8 when there is nothing it can do. Drawn after its
 /// row, so it takes the click.
 pub fn icon_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, tip: &str, click: Option<Action>) {
     let center = Point::new(r.mid_x(), r.mid_y());
     if click.is_none() {
-        ui.p.symbol(symbol, icon::SIZE, ds::GRAY_700, center);
+        ui.p.symbol(symbol, icon::SIZE, palette::GRAY_8, center);
         return;
     }
     let (hover, pressed) = ui.hit(id(key), r, click);
     ui.tip(tip);
-    let lit = ui.lit(id(key), hover);
+    let lit = ui.lit(hover);
     if pressed {
-        ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_ALPHA_300);
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_4);
     } else if lit > 0.0 {
-        ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_ALPHA_200.alpha(lit));
+        ui.p.fill_round(r, material::BASE_RADIUS, palette::GRAY_3.alpha(lit));
     }
-    ui.p.symbol(symbol, icon::SIZE, ds::GRAY_900.mix(ds::GRAY_1000, lit), center);
+    ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9.mix(palette::GRAY_10, lit), center);
 }
 
 /// The slot for the `i`th icon button from a row's trailing edge (0 the last), centred on `mid`.
@@ -239,18 +280,19 @@ const SWITCH_TYPO: Typo = Typo::BUTTON_14;
 /// An option's padding either side (`p-[0_12px]`), and the track's own padding (`p-1`).
 const SWITCH_PAD: f64 = 12.0;
 const SWITCH_INSET: f64 = 4.0;
+/// The tray's corners, a key's; the chosen option's sit inside them.
+const SEGMENTS_RADIUS: f64 = 8.0;
 
-/// Geist's switch, small: one of a few options (a setting, a chart's range), the chosen one on
-/// gray 100 in primary text, the rest in secondary text that lights under the pointer. Returns its
-/// width. Ends at `right`, centred on `mid`. `pick(i)` is the action for option `i`.
+/// Segments: one of a few options (a setting, a chart's range) in a tray set into the surface,
+/// the chosen one on a raised gray 3 key in the accent, the rest in secondary text that lights
+/// under the pointer. Returns its width. Ends at `right`, centred on `mid`. `pick(i)` is the action for option `i`.
 pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
     let widths: Vec<f64> = labels.iter().map(|l| ui.p.text_width(l, SWITCH_TYPO) + SWITCH_PAD * 2.0).collect();
     let w = widths.iter().sum::<f64>() + SWITCH_INSET * 2.0;
     let (x, y, h) = (right - w, mid - size::SMALL / 2.0, size::SMALL);
     let outer = Rect::new(x, y, w, h);
     let _whole = super::guides::note_whole(outer, "switch");
-    ui.p.fill_round(outer, material::BASE_RADIUS, ds::BACKGROUND_100);
-    ring(ui, outer, material::BASE_RADIUS, ds::GRAY_ALPHA_400);
+    sunken(ui, outer, SEGMENTS_RADIUS, palette::GRAY_0);
     let mut options = Vec::with_capacity(labels.len());
     let mut cx = x + SWITCH_INSET;
     for width in &widths {
@@ -265,14 +307,16 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
     if let (Some(a), Some(b)) = (options.get(lo.min(options.len().saturating_sub(1))), options.get(hi.min(options.len().saturating_sub(1)))) {
         let t = at - at.floor();
         let ground = Rect::new(a.x + (b.x - a.x) * t, a.y, a.w + (b.w - a.w) * t, a.h);
-        ui.p.fill_round(ground, material::SWITCH_OPTION_RADIUS, ds::GRAY_100);
+        raised(ui, ground, SEGMENTS_RADIUS - SWITCH_INSET, palette::GRAY_3);
     }
     for (i, (label, r)) in labels.iter().zip(options).enumerate() {
         let (hover, _) = ui.hit(id(&format!("{key}.{i}")), r, Some(pick(i)));
-        let lit = ui.lit(id(&format!("{key}.{i}")), hover);
+        let lit = ui.lit(hover);
         // Primary as the ground arrives, and under the pointer.
         let chosen = (1.0 - (at - i as f64).abs()).max(0.0);
-        ui.p.text_in(label, SWITCH_TYPO, ds::GRAY_900.mix(ds::GRAY_1000, chosen.max(lit)), r, Align::Center, Truncate::Tail);
+        // The chosen one in the accent; another lights to primary under the pointer.
+        let ink = palette::GRAY_9.mix(palette::GRAY_10, lit).mix(role::ACCENT, chosen);
+        ui.p.text_in(label, SWITCH_TYPO, ink, r, Align::Center, Truncate::Tail);
     }
     w
 }
@@ -281,49 +325,54 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
 
 /// The least width of a select: room for a short value such as "30 days".
 const SELECT_W: f64 = 104.0;
+/// A select's corners, those of a key.
+const SELECT_RADIUS: f64 = 8.0;
 
-/// Geist's select, small: the chosen value in primary text (14 points) inside a gray alpha 400
-/// ring (500 under the pointer), a chevron at its end. A click opens the choices as a menu. Ends
-/// at `right`, centred on `mid`. Returns its width.
+/// A select: the chosen value in body text on a raised gray 3 key (gray 4 under the pointer), a
+/// chevron at its end. A click opens the choices just under it, the current one ticked. Ends at
+/// `right`, centred on `mid`. Returns its width.
 pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
-    let typo = Typo::LABEL_14;
+    let typo = text::BODY.typo;
     // As wide as its longest choice, so it keeps its size whichever is chosen (`px-3 pr-9`).
     // At least `SELECT_W`, so selects stacked in a form share their leading edge too.
     let w = (labels.iter().map(|l| ui.p.text_width(l, typo)).fold(0.0, f64::max) + 12.0 + 36.0).max(SELECT_W);
     let r = Rect::new(right - w, mid - size::SMALL / 2.0, w, size::SMALL);
     let entries: Vec<(String, bool, Action)> = labels.iter().enumerate().map(|(i, l)| (l.clone(), i == selected, pick(i))).collect();
-    let open: Action = std::rc::Rc::new(move |_: &mut crate::app::App| crate::app::choice_menu(entries.clone()));
-    let (hover, _) = ui.hit(id(key), r, Some(open));
-    let lit = ui.lit(id(key), hover);
+    let open: Action = std::rc::Rc::new(move |_: &mut crate::app::App| crate::app::choice_menu_under(entries.clone(), r));
+    let (hover, pressed) = ui.hit(id(key), r, Some(open));
+    let lit = ui.lit(hover);
     let _whole = super::guides::note_whole(r, "select");
-    ui.p.fill_round(r, material::BASE_RADIUS, ds::BACKGROUND_100);
-    ring(ui, r, material::BASE_RADIUS, ds::GRAY_ALPHA_400.mix(ds::GRAY_ALPHA_500, lit));
+    if pressed {
+        sunken(ui, r, SELECT_RADIUS, palette::GRAY_2);
+    } else {
+        raised(ui, r, SELECT_RADIUS, palette::GRAY_3.mix(palette::GRAY_4, lit));
+    }
     let label = labels.get(selected).map_or("", String::as_str);
-    ui.p.text_in(label, typo, ds::GRAY_1000, Rect::new(r.x + 12.0, r.y, w - 48.0, r.h), Align::Left, Truncate::Tail);
-    ui.p.symbol("chevron.down", icon::SIZE, ds::GRAY_700.mix(ds::GRAY_1000, lit), Point::new(r.max_x() - 12.0 - 8.0, r.mid_y()));
+    ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(r.x + 12.0, r.y, w - 48.0, r.h), Align::Left, Truncate::Tail);
+    ui.p.symbol("chevron.down", icon::SIZE, palette::GRAY_9.mix(palette::GRAY_10, lit), Point::new(r.max_x() - 12.0 - 8.0, r.mid_y()));
     w
 }
 
 // MARK: Input
 
 /// Geist's input, small, with a search icon before the text: the page's background inside a
-/// gray alpha 400 ring (500 under the pointer), rounded like a button; typing in it, a gray alpha
-/// 600 ring and a 4-point halo, black at 16% (light) or white at 24% (dark). Returns where the
+/// gray 4 ring (gray 6 under the pointer), rounded like a button; typing in it, a gray 7 ring
+/// and a 4-point halo, white at 24%. Returns where the
 /// text goes.
 pub fn input(ui: &mut Ui, key: &str, r: Rect, focused: bool) -> Rect {
     let radius = material::BASE_RADIUS;
     // A region of its own, so the ring is drawn again as the pointer comes and goes.
     let (hover, _) = ui.hit(id(key), r, None);
-    let lit = ui.lit(id(key), hover);
+    let lit = ui.lit(hover);
     if !ui.dry() {
-        ui.p.fill_round(r, radius, ds::BACKGROUND_100);
+        sunken(ui, r, radius, palette::GRAY_2);
         if focused {
-            let halo = if super::theme::is_dark() { Color::WHITE.alpha(0.24) } else { Color::BLACK.alpha(0.16) };
+            let halo = Color::WHITE.alpha(0.24);
             ui.p.stroke_round(r.inset(-3.0, -3.0), radius + 3.0, halo, 4.0);
         }
-        let edge = if focused { ds::GRAY_ALPHA_600 } else { ds::GRAY_ALPHA_400.mix(ds::GRAY_ALPHA_500, lit) };
+        let edge = if focused { palette::GRAY_7 } else { palette::GRAY_4.mix(palette::GRAY_6, lit) };
         ring(ui, r, radius, edge);
-        ui.p.symbol("magnifyingglass", icon::SIZE, ds::GRAY_700, Point::new(r.x + 12.0 + icon::SIZE / 2.0, r.mid_y()));
+        ui.p.symbol("magnifyingglass", icon::SIZE, palette::GRAY_8, Point::new(r.x + 12.0 + icon::SIZE / 2.0, r.mid_y()));
     }
     // The text after the icon (`px-3`, `gap-2`), a line tall, its capitals centred on the
     // input's middle as `text_in` centres them, level with the icon and the page's title: the
@@ -346,26 +395,31 @@ pub fn checkbox_width(ui: &Ui, label: &str) -> f64 {
 }
 
 /// Geist's checkbox, for choosing any number of options, in a line `size::TINY` tall at (x, y):
-/// a box 16 across, rounded 4, edged in gray 700 (gray 200 inside under the pointer), filled gray
-/// 1000 with a check when on, and its label (13 points) 8 after it.
+/// a box 16 across, rounded 4, edged in gray 7 (gray 3 inside under the pointer), filled in the accent
+/// with a check when on, and its label (13 points) 8 after it.
 pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bool, enabled: bool, click: Action) {
     let line = size::TINY;
     let iw = checkbox_width(ui, label);
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), enabled.then_some(click));
-    let lit = ui.lit(id(key), hover && enabled);
+    let lit = ui.lit(hover && enabled);
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
     let (fill, edge) = if enabled {
-        (ds::BACKGROUND_100.mix(ds::GRAY_200, lit).mix(ds::GRAY_1000, on), ds::GRAY_700.mix(ds::GRAY_1000, on))
+        (palette::GRAY_2.mix(palette::GRAY_3, lit).mix(role::ACCENT, on), palette::GRAY_7.mix(role::ACCENT, on))
     } else if checked {
-        (ds::GRAY_600, ds::GRAY_600)
+        (palette::GRAY_6, palette::GRAY_6)
     } else {
-        (ds::GRAY_100, ds::GRAY_500)
+        (palette::GRAY_1, palette::GRAY_5)
     };
     {
         let _whole = super::guides::note_whole(b, "round");
-        ui.p.fill_round(b, 4.0, fill);
+        // Ticked, a flat accent; empty, a small well.
+        if on > 0.5 {
+            ui.p.fill_round(b, 4.0, fill);
+        } else {
+            sunken(ui, b, 4.0, fill);
+        }
         ui.p.stroke_round(b.inset(0.5, 0.5), 3.5, edge, 1.0);
         if on > 0.0 {
             // Geist's check, drawn on a 20-point grid in the box (M14 7 L8.5 12.5 L6 10).
@@ -374,11 +428,11 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
             check.move_to(at(14.0, 7.0));
             check.line_to(at(8.5, 12.5));
             check.line_to(at(6.0, 10.0));
-            ui.p.stroke(&check, ds::GEIST_BACKGROUND.alpha(on), 2.0 * CHECKBOX / 20.0);
+            ui.p.stroke(&check, palette::GRAY_0.alpha(on), 2.0 * CHECKBOX / 20.0);
         }
     }
     let text = Rect::new(x + CHECKBOX + 8.0, y, iw - CHECKBOX - 8.0, line);
-    ui.p.text_in(label, Typo::LABEL_13, if enabled { ds::GRAY_1000 } else { ds::GRAY_500 }, text, Align::Left, Truncate::Tail);
+    ui.p.text_in(label, Typo::LABEL_13, if enabled { palette::GRAY_10 } else { palette::GRAY_8 }, text, Align::Left, Truncate::Tail);
 }
 
 // MARK: Toggle
@@ -388,109 +442,33 @@ pub const TOGGLE_W: f64 = 36.0;
 const TOGGLE_H: f64 = 20.0;
 const THUMB: f64 = 17.0;
 
-/// Geist's toggle: a gray 400 track, blue (Geist's success) when on, and a thumb in the page's
-/// white (light theme, with its small shadow) or gray 1000 at 84% with a gray alpha 600 edge
-/// (dark); disabled, gray 200 or gray 500 under a dimmer thumb.
+/// Geist's toggle: a gray 5 track, the accent (mint) when on, and a thumb in white at 84% with a gray 6
+/// edge, dark once on; disabled, gray 3 or gray 5 under a dimmer thumb.
 pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, enabled: bool, click: Action) -> Rect {
     let r = Rect::new(x, y, TOGGLE_W, TOGGLE_H);
     ui.hit(id(key), r.inset(-6.0, -6.0), if enabled { Some(click) } else { None });
     // How far across the thumb is, as it is switched.
     let across = ui.glide(super::motion::key(id(key), "on"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let _whole = super::guides::note_whole(r, "toggle");
-    let dark = super::theme::is_dark();
-    let live_thumb = if dark { ds::GRAY_1000.alpha(0.84) } else { ds::BACKGROUND_100 };
+    let live_thumb = palette::GRAY_10.alpha(0.84);
     let (track, thumb) = match (enabled, on) {
-        // On in the interface's strongest ink, as blue means nothing in Velm but a link's focus;
-        // the track darkens as the thumb crosses.
-        (true, _) => (ds::GRAY_400.mix(ds::GRAY_1000, across), live_thumb.mix(ds::BACKGROUND_100, across)),
-        (false, true) => (ds::GRAY_500, if dark { ds::GRAY_600 } else { ds::GRAY_100 }),
-        (false, false) => (ds::GRAY_200, if dark { ds::GRAY_500 } else { ds::BACKGROUND_200 }),
+        // On in the interface's accent; the thumb darkens as it crosses.
+        (true, _) => (palette::GRAY_5.mix(role::ACCENT, across), live_thumb.mix(palette::GRAY_0, across)),
+        (false, true) => (palette::GRAY_5, palette::GRAY_6),
+        (false, false) => (palette::GRAY_3, palette::GRAY_5),
     };
-    ui.p.fill_round(r, TOGGLE_H / 2.0, track);
+    // A well while off; once on, a flat accent.
+    if across < 0.5 { sunken(ui, r, TOGGLE_H / 2.0, track) } else { ui.p.fill_round(r, TOGGLE_H / 2.0, track) }
     let knob_x = x + 1.5 + across * (TOGGLE_W - THUMB - 3.0);
     let center = Point::new(knob_x + THUMB / 2.0, y + TOGGLE_H / 2.0);
-    if enabled && !dark {
-        // `0 0 3px -1px #0000003d, 0 0 .5px #00000029, -.5px 2px 3px -2px #0000005c`, as rings.
-        ui.p.circle(Point::new(center.x - 0.5, center.y + 1.0), THUMB / 2.0 + 0.5, Color::BLACK.alpha(0.12));
-        ui.p.circle(center, THUMB / 2.0 + 0.5, Color::BLACK.alpha(0.16));
-    }
-    ui.p.circle(center, THUMB / 2.0, thumb);
-    if enabled && dark {
-        ui.p.stroke_round(Rect::new(center.x - THUMB / 2.0 + 0.5, center.y - THUMB / 2.0 + 0.5, THUMB - 1.0, THUMB - 1.0), THUMB / 2.0, ds::GRAY_ALPHA_600, 1.0);
-    }
+    let knob = Rect::new(center.x - THUMB / 2.0, center.y - THUMB / 2.0, THUMB, THUMB);
+    if enabled { raised(ui, knob, THUMB / 2.0, thumb) } else { ui.p.circle(center, THUMB / 2.0, thumb) }
     r
 }
 
 /// A `toggle` ending at `right`, centred on `mid`.
 pub fn toggle_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, on: bool, enabled: bool, click: Action) -> Rect {
     toggle(ui, key, right - TOGGLE_W, mid - TOGGLE_H / 2.0, on, enabled, click)
-}
-
-// MARK: Stepped slider
-
-/// A stepped slider's track, from its first stop to its last, and its thumb's size.
-const SLIDER_W: f64 = 144.0;
-const SLIDER_TRACK: f64 = 4.0;
-const SLIDER_THUMB: f64 = 16.0;
-
-/// A slider that rests only on its stops: a gray alpha 400 track, filled in the interface's
-/// strongest ink up to the thumb, a short mark at each stop, and the thumb drawn as the toggle's.
-/// The value chosen is written before it, in secondary text. A click on the track picks the
-/// nearest stop; a drag moves the thumb from stop to stop and picks where it is let go. Ends at
-/// `right`, centred on `mid`. Returns its width, the value's included.
-pub fn stepped_slider_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[String], selected: usize, pick: impl Fn(usize) -> Action) -> f64 {
-    let n = labels.len().max(2);
-    let (x0, x1) = (right - SLIDER_THUMB / 2.0 - SLIDER_W, right - SLIDER_THUMB / 2.0);
-    let step = SLIDER_W / (n - 1) as f64;
-    let stop_x = |i: usize| x0 + i as f64 * step;
-    let nearest = |x: f64| (((x - x0) / step).round().max(0.0) as usize).min(n - 1);
-    // Every stop's stretch of the track shares one region's id, so a press on one stop and a
-    // release on another picks the second (`app::pointer` runs the region let go over).
-    let sid = id(key);
-    let mut hover = false;
-    for i in 0..labels.len() {
-        let from = if i == 0 { x0 - SLIDER_THUMB } else { stop_x(i) - step / 2.0 };
-        let to = if i + 1 == labels.len() { x1 + SLIDER_THUMB / 2.0 } else { stop_x(i) + step / 2.0 };
-        hover |= ui.hit(sid, Rect::new(from, mid - size::SMALL / 2.0, to - from, size::SMALL), Some(pick(i))).0;
-    }
-    // While held, the thumb follows the pointer from stop to stop.
-    let dragging = ui.pressed == Some(sid);
-    let at = match ui.mouse {
-        Some(m) if dragging => nearest(m.x),
-        _ => selected.min(n - 1),
-    };
-    let lit = ui.lit(sid, hover || dragging);
-    let across = ui.glide(super::motion::key(sid, "at"), at as f64, super::motion::CONTROL);
-    let thumb_x = x0 + across * step;
-    let track = Rect::new(x0, mid - SLIDER_TRACK / 2.0, SLIDER_W, SLIDER_TRACK);
-    let _whole = super::guides::note_whole(Rect::new(x0 - SLIDER_THUMB / 2.0, mid - SLIDER_THUMB / 2.0, SLIDER_W + SLIDER_THUMB, SLIDER_THUMB), "slider");
-    if !ui.dry() {
-        let _mute = super::guides::mute();
-        ui.p.fill_round(track, SLIDER_TRACK / 2.0, ds::GRAY_ALPHA_400);
-        ui.p.fill_round(Rect::new(x0, track.y, thumb_x - x0, SLIDER_TRACK), SLIDER_TRACK / 2.0, ds::GRAY_1000);
-        for i in 0..labels.len() {
-            let ink = if stop_x(i) <= thumb_x + 0.5 { ds::GRAY_1000 } else { ds::GRAY_ALPHA_600 };
-            ui.p.fill_round(Rect::new(stop_x(i) - 1.0, mid - 5.0, 2.0, 10.0), 1.0, ink);
-        }
-        let dark = super::theme::is_dark();
-        let center = Point::new(thumb_x, mid);
-        let r = SLIDER_THUMB / 2.0;
-        if lit > 0.0 {
-            ui.p.circle(center, r + 4.0, ds::GRAY_ALPHA_300.alpha(lit));
-        }
-        if !dark {
-            ui.p.circle(Point::new(center.x - 0.5, center.y + 1.0), r + 0.5, Color::BLACK.alpha(0.12));
-            ui.p.circle(center, r + 0.5, Color::BLACK.alpha(0.16));
-        }
-        ui.p.circle(center, r, if dark { ds::GRAY_1000 } else { ds::BACKGROUND_100 });
-    }
-    let label = labels.get(at).map_or("", String::as_str);
-    let typo = Typo::LABEL_14;
-    // As wide as the longest value, so the slider keeps its place whichever is chosen.
-    let lw = labels.iter().map(|l| ui.p.text_width(l, typo)).fold(0.0, f64::max);
-    let lx = x0 - SLIDER_THUMB / 2.0 - size::GAP_QUARTER - lw;
-    ui.p.text_in(label, typo, ds::GRAY_900, Rect::new(lx, mid - size::SMALL / 2.0, lw, size::SMALL), Align::Right, Truncate::Tail);
-    right - lx
 }
 
 /// One line of text, stepped down Geist's heading classes (as far as half its size) until it fits
@@ -507,24 +485,24 @@ pub fn fit_text(ui: &Ui, text: &str, typo: Typo, color: Color, r: Rect) {
     ui.p.text_in(text, t, color, Rect::new(r.x, r.y + (r.h - h) / 2.0, r.w, h), Align::Left, Truncate::Tail);
 }
 
-/// A row that tints under the pointer, as Geist tints a component on the page: gray 100 under the
-/// pointer, gray 200 while held. Returns whether hovered.
+/// A row that tints under the pointer, as Geist tints a component on the page: gray 3 under the
+/// pointer, gray 4 while held. Returns whether hovered.
 pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = ui.lit(id(key), hover && enabled);
+    let lit = ui.lit(hover && enabled);
     if pressed && enabled {
-        ui.p.fill_round(r, radius, ds::GRAY_200);
+        ui.p.fill_round(r, radius, palette::GRAY_4);
     } else if lit > 0.0 {
-        ui.p.fill_round(r, radius, ds::GRAY_100.alpha(lit));
+        ui.p.fill_round(r, radius, palette::GRAY_3.alpha(lit));
     }
     hover
 }
 
-/// A quiet link: secondary text, primary under the pointer, gray 700 when it does nothing.
+/// A quiet link: secondary text, primary under the pointer, gray 8 when it does nothing.
 /// Returns its width.
 pub fn link(ui: &mut Ui, key: &str, label: &str, typo: Typo, x: f64, y: f64, tip: Option<&str>, click: Option<Action>) -> f64 {
-    link_in(ui, key, label, typo, ds::GRAY_900, x, y, tip, click)
+    link_in(ui, key, label, typo, palette::GRAY_9, x, y, tip, click)
 }
 
 /// `link` resting in `ink` rather than the secondary gray.
@@ -540,26 +518,26 @@ pub fn link_in(ui: &mut Ui, key: &str, label: &str, typo: Typo, ink: Color, x: f
 pub fn link_at(ui: &mut Ui, key: &str, label: &str, typo: Typo, r: Rect, tip: Option<&str>, click: Option<Action>) -> f64 {
     let lw = ui.p.text_width(label, typo);
     let lh = line_height(typo);
-    let ink = link_ink(ui, key, Rect::new(r.x, r.mid_y() - lh / 2.0, lw, lh), ds::GRAY_900, tip, click);
+    let ink = link_ink(ui, key, Rect::new(r.x, r.mid_y() - lh / 2.0, lw, lh), palette::GRAY_9, tip, click);
     ui.p.text_in(label, typo, ink, Rect::new(r.x, r.y, lw, r.h), Align::Left, Truncate::Tail)
 }
 
 /// A link's region (its line, a little taller to be easy to hit) and tip; returns its ink:
-/// `ink` at rest, primary under the pointer, gray 700 when it does nothing.
+/// `ink` at rest, primary under the pointer, gray 8 when it does nothing.
 fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, click: Option<Action>) -> Color {
     let enabled = click.is_some();
     let (hover, _) = ui.hit(id(key), line.inset(0.0, -3.0), click);
     if let Some(t) = tip {
         ui.tip(t);
     }
-    let lit = ui.lit(id(key), hover && enabled);
-    if enabled { ink.mix(ds::GRAY_1000, lit) } else { ds::GRAY_700 }
+    let lit = ui.lit(hover && enabled);
+    if enabled { ink.mix(palette::GRAY_10, lit) } else { palette::GRAY_8 }
 }
 
 /// The one step only System Settings can take, as a link in the warning's text colour. Returns
 /// its width.
 pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Option<&str>, click: Action) -> f64 {
-    link_in(ui, key, label, Typo::LABEL_14.strong(), ds::AMBER_900, x, y, tip, Some(click))
+    link_in(ui, key, label, Typo::LABEL_14.strong(), role::WARNING, x, y, tip, Some(click))
 }
 
 /// The way to the rest of a long list, or back to fewer, on a line of its own at (x, y). Returns
@@ -583,8 +561,8 @@ pub fn sort_head(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascending: b
     let typo = Typo::LABEL_13;
     let tw = ui.p.text_width(title, typo);
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, tw + 16.0, 20.0), Some(click));
-    let lit = ui.lit(id(key), hover);
-    let ink = if sorted { ds::GRAY_1000 } else { ds::GRAY_900.mix(ds::GRAY_1000, lit) };
+    let lit = ui.lit(hover);
+    let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     // The name and its arrow are pieces of the head's row: both centred on its middle.
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Left, Truncate::Tail);
     if sorted {
@@ -600,8 +578,8 @@ pub fn sort_head_right(ui: &mut Ui, key: &str, title: &str, sorted: bool, ascend
     let tw = ui.p.text_width(title, typo);
     let x = right - tw;
     let (hover, _) = ui.hit(id(key), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
-    let lit = ui.lit(id(key), hover);
-    let ink = if sorted { ds::GRAY_1000 } else { ds::GRAY_900.mix(ds::GRAY_1000, lit) };
+    let lit = ui.lit(hover);
+    let ink = if sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit) };
     ui.p.text_in(title, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
     if sorted {
         ui.p.symbol(if ascending { "chevron.up" } else { "chevron.down" }, icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
@@ -618,25 +596,25 @@ pub fn disclosure(ui: &mut Ui, key: &str, label: &str, count: Option<&str>, open
     let foldable = click.is_some();
     let w = lw + cw + if foldable { 20.0 } else { 0.0 };
     let (hover, _) = ui.hit(id(key), Rect::new(x, y, w + 8.0, h), click);
-    let lit = ui.lit(id(key), hover);
+    let lit = ui.lit(hover);
     // The label, its count (the same size) and the chevron all centre on the row's middle.
-    ui.p.text_in(label, typo, ds::GRAY_1000, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
+    ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(x, y, lw, h), Align::Left, Truncate::Tail);
     if let Some(c) = count {
-        ui.p.text_in(c, Typo::LABEL_14, ds::GRAY_900, Rect::new(x + lw + 6.0, y, cw - 6.0, h), Align::Left, Truncate::Tail);
+        ui.p.text_in(c, Typo::LABEL_14, palette::GRAY_9, Rect::new(x + lw + 6.0, y, cw - 6.0, h), Align::Left, Truncate::Tail);
     }
     if foldable {
-        chevron(ui, open, x + lw + cw + 12.0, y + h / 2.0, ds::GRAY_900.mix(ds::GRAY_1000, lit));
+        chevron(ui, open, x + lw + cw + 12.0, y + h / 2.0, palette::GRAY_9.mix(palette::GRAY_10, lit));
     }
     w
 }
 
 /// A section's heading (`heading-16`), and a count after it in secondary text. Returns its height.
 pub fn heading(ui: &Ui, title: &str, count: Option<&str>, x: f64, y: f64) -> f64 {
-    let tw = ui.p.text(title, Typo::HEADING_16, ds::GRAY_1000, x, y);
+    let tw = ui.p.text(title, Typo::HEADING_16, palette::GRAY_10, x, y);
     if let Some(c) = count {
         // Read on from the title in a smaller size: on the title's baseline.
         let at = Rect::new(x + tw + 8.0, y, ui.p.text_width(c, Typo::LABEL_14), 0.0);
-        ui.p.text_at_baseline(c, Typo::LABEL_14, ds::GRAY_900, at, y + baseline(Typo::HEADING_16), Align::Left, Truncate::Tail);
+        ui.p.text_at_baseline(c, Typo::LABEL_14, palette::GRAY_9, at, y + baseline(Typo::HEADING_16), Align::Left, Truncate::Tail);
     }
     line_height(Typo::HEADING_16)
 }
@@ -661,7 +639,7 @@ pub fn dotted_line(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, 
 /// `dotted_line` across a row `r`, every piece centred on its middle as the row's other pieces
 /// centre.
 pub fn dotted_line_in(ui: &mut Ui, typo: Typo, lead: Option<&str>, bits: Vec<Bit>, r: Rect) {
-    let ink = ds::GRAY_900;
+    let ink = palette::GRAY_9;
     let piece = |ui: &Ui, text: &str, x: f64| ui.p.text_in(text, typo, ink, Rect::new(x, r.y, ui.p.text_width(text, typo), r.h), Align::Left, Truncate::Tail);
     let mut cx = r.x;
     if let Some(l) = lead {
@@ -705,7 +683,7 @@ pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Trun
     let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(w * 0.4) };
     ui.p.text_in(name, typo, ink, Rect::new(x, y, w - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, truncate);
     if fw > 0.0 {
-        ui.p.text_in(figure, typo, ds::GRAY_900, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
+        ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(x + w - fw, y, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
     }
     DETAIL_LINE
 }
@@ -713,7 +691,7 @@ pub fn detail_line(ui: &Ui, name: &str, ink: Color, figure: &str, truncate: Trun
 /// A line of an opened row in secondary text: what is going on, or that there is nothing.
 /// Returns `DETAIL_LINE`.
 pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    detail_line(ui, text, ds::GRAY_900, "", Truncate::Tail, x, y, w)
+    detail_line(ui, text, palette::GRAY_9, "", Truncate::Tail, x, y, w)
 }
 
 /// How something went, on a line under its row: its state's icon and a few words, with more on
@@ -721,7 +699,7 @@ pub fn quiet_line(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
 pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
     state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
     let tx = icon::SMALL + 6.0;
-    let tw = ui.p.text_in(text, Typo::LABEL_13, ds::GRAY_900, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
+    let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
     if !tip.is_empty() && tip != text {
         ui.hit(id(key), Rect::new(x, y, tx + tw, DETAIL_LINE), None);
         ui.tip(tip);
@@ -772,7 +750,7 @@ pub fn cut_from_row(ui: &Ui, name: &str, aside: &str, w: f64) -> Option<String> 
 pub fn popover_surface(ui: &Ui, r: Rect) {
     let radius = material::MEDIUM_RADIUS;
     ui.p.shadow_round(r, radius, &material::MENU_SHADOW);
-    ui.p.fill_round(r, radius, ds::BACKGROUND_100);
+    ui.p.fill_round(r, radius, palette::GRAY_2);
     material_border(ui, r, radius);
 }
 
@@ -782,9 +760,9 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
 pub fn empty_state(ui: &mut Ui, key: &str, title: &str, detail: &str, action: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
     // Two lines stacked on their baselines, then the button.
     let mut cy = y;
-    ui.p.text_at_baseline(title, Typo::HEADING_16, ds::GRAY_1000, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::HEADING_16), Align::Center, Truncate::Middle);
+    ui.p.text_at_baseline(title, Typo::HEADING_16, palette::GRAY_10, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::HEADING_16), Align::Center, Truncate::Middle);
     cy += line_height(Typo::HEADING_16) + size::UNIT * 2.0;
-    ui.p.text_at_baseline(detail, Typo::COPY_14, ds::GRAY_900, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::COPY_14), Align::Center, Truncate::Tail);
+    ui.p.text_at_baseline(detail, Typo::COPY_14, palette::GRAY_9, Rect::new(x, cy, w, 0.0), cy + baseline(Typo::COPY_14), Align::Center, Truncate::Tail);
     cy += line_height(Typo::COPY_14) + size::GAP;
     if let Some((label, click)) = action {
         let bw = button_width(ui, label);
@@ -795,65 +773,6 @@ pub fn empty_state(ui: &mut Ui, key: &str, title: &str, detail: &str, action: Op
 }
 
 // MARK: Forms
-
-/// The least height of a `form_row`.
-pub const FORM_ROW: f64 = size::UNIT * 12.0;
-
-/// A setting, `FORM_ROW` tall: its name (`label-14`) on the left and its control on the right
-/// (drawn by `control` against the right edge and the row's middle), both centred on the row's
-/// middle. Hovering the name shows `tip`. Returns the row's height.
-pub fn form_row(ui: &mut Ui, title: &str, tip: Option<&str>, x: f64, y: f64, w: f64, control: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
-    let h = FORM_ROW;
-    let (tw, th) = (ui.p.text_width(title, Typo::LABEL_14), line_height(Typo::LABEL_14));
-    if let Some(t) = tip {
-        ui.hit(id(&format!("form.tip.{title}")), Rect::new(x, y + (h - th) / 2.0, tw, th), None);
-        ui.tip(t);
-    }
-    ui.p.text_in(title, Typo::LABEL_14, ds::GRAY_1000, Rect::new(x, y, tw, h), Align::Left, Truncate::Tail);
-    control(ui, x + w, y + h / 2.0);
-    h
-}
-
-// MARK: Navigation
-
-/// The height of a `nav_row`, and the step to the next: Geist's small height.
-pub const NAV_ROW: f64 = size::SMALL;
-
-/// A group's name over the rows of a navigation list (`label-12`, secondary). Returns its height.
-pub fn nav_head(ui: &Ui, title: &str, x: f64, y: f64) -> f64 {
-    ui.p.text(title, Typo::LABEL_12, ds::GRAY_900, x + 10.0, y);
-    line_height(Typo::LABEL_12) + size::UNIT * 2.0
-}
-
-/// Where a `nav_row`'s icon is centred, and its name starts, from the row's leading edge; and
-/// the padding at its trailing edge, where its figure ends.
-pub const NAV_ICON_MID: f64 = 18.0;
-pub const NAV_TEXT_X: f64 = 36.0;
-pub const NAV_PAD: f64 = 10.0;
-
-/// A place in a navigation list: its icon, its name (`label-14`) and a live figure (`label-13`)
-/// at the end, in secondary text until it is the one on show, which sits on gray 200. The name
-/// is never cut for the figure; a figure too long for the room left is.
-/// A page's row in the sidebar, in gray alone: the sidebar is the interface around the pages,
-/// not a reading.
-pub fn nav_row(ui: &mut Ui, key: &str, r: Rect, symbol: &str, title: &str, value: &str, selected: bool, click: Action) {
-    if selected {
-        ui.p.fill_round(r, material::BASE_RADIUS, ds::GRAY_200);
-    }
-    // The page on show keeps its gray 200 under the pointer; a click on it still goes there.
-    let hover = if selected { ui.hit(id(key), r, Some(click)).0 } else { row_button(ui, key, r, material::BASE_RADIUS, Some(click)) };
-    let lit = ui.lit(id(key), hover);
-    let ink = if selected { ds::GRAY_1000 } else { ds::GRAY_900.mix(ds::GRAY_1000, lit) };
-    ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.x + NAV_ICON_MID, r.mid_y()));
-    let room = r.w - NAV_TEXT_X - NAV_PAD;
-    let tw = ui.p.text_in(title, Typo::LABEL_14, ink, Rect::new(r.x + NAV_TEXT_X, r.y, room, r.h), Align::Left, Truncate::Tail);
-    let vw = ui.p.text_width(value, Typo::LABEL_13).min(room - tw - 6.0);
-    if !value.is_empty() && vw > 0.0 {
-        // A piece of the row of its own, not read on from the name: centred like the icon and
-        // the name.
-        ui.p.text_in(value, Typo::LABEL_13, ds::GRAY_900, Rect::new(r.max_x() - NAV_PAD - vw, r.y, vw, r.h), Align::Right, Truncate::Tail);
-    }
-}
 
 // MARK: Page
 
@@ -868,7 +787,7 @@ pub fn list_row(ui: &mut Ui, key: &str, x: f64, y: f64, w: f64, click: Option<Ac
 /// control drawn there sits level with the title. Returns `HEADER_H`.
 pub fn page_header(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64, trailing: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
     // The title and the controls are pieces of one row, centred on its middle.
-    ui.p.text_in(title, Typo::HEADING_24, ds::GRAY_1000, Rect::new(x, y, w, size::SMALL), Align::Left, Truncate::Tail);
+    ui.p.text_in(title, Typo::HEADING_24, palette::GRAY_10, Rect::new(x, y, w, size::SMALL), Align::Left, Truncate::Tail);
     trailing(ui, x + w, y);
     metrics::HEADER_H
 }
@@ -906,10 +825,10 @@ pub fn verdict_in(ui: &mut Ui, head: Typo, headline: &str, detail: &str, state: 
     let hover = link.is_some_and(|(key, click)| ui.hit(id(key), Rect::new(x, y, w, h), Some(click)).0);
     // Idle, waiting or only worth knowing, it is plain text: the quiet gray is too faint for a
     // headline, and a note's ink is the text's own.
-    let head_ink = if state == role::QUIET || state == role::INFO { ds::GRAY_1000 } else { state };
+    let head_ink = if state == role::QUIET || state == role::INFO { palette::GRAY_10 } else { state };
     // A headline naming an app can be long: it steps down Geist's headings before it is cut.
     fit_text(ui, headline, head, head_ink, Rect::new(x, y, w, hh));
-    let ink = if hover { ds::GRAY_1000 } else { ink };
+    let ink = if hover { palette::GRAY_10 } else { ink };
     // The lines under the headline stack on their baselines, a line's height apart.
     let (mut ly, mut lw) = (y + hh + gap, 0.0);
     for line in &lines {
@@ -951,37 +870,11 @@ pub fn wrap(ui: &Ui, text: &str, typo: Typo, w: f64, max_lines: usize) -> Vec<St
 /// A line in place of a table's rows, in secondary text: what is being measured, or that there
 /// is nothing.
 pub fn quiet_row(ui: &Ui, text: &str, x: f64, y: f64, w: f64) -> f64 {
-    ui.p.text_in(text, Typo::LABEL_14, ds::GRAY_900, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
+    ui.p.text_in(text, Typo::LABEL_14, palette::GRAY_9, Rect::new(x, y, w, metrics::LIST_ROW), Align::Left, Truncate::Tail);
     metrics::LIST_ROW
 }
 
 // MARK: Layout
-
-/// How a width splits into two columns of at least `min_col` each, `COLUMN_SPACE` apart: the
-/// column width, and whether there are two.
-pub fn two_columns(w: f64, min_col: f64) -> (f64, bool) {
-    let gap = metrics::COLUMN_SPACE;
-    if w >= min_col * 2.0 + gap { ((w - gap) / 2.0, true) } else { (w, false) }
-}
-
-/// Blocks laid into two columns when each has `min_col`, each going under the shorter column so
-/// the two end about level; else one under the other, in order. A column is at most `max_col`
-/// wide. Each block gets its x, y and width and returns its height. Returns the height.
-pub fn flow_columns<B: FnOnce(&mut Ui, f64, f64, f64) -> f64>(ui: &mut Ui, x: f64, y: f64, w: f64, min_col: f64, max_col: f64, blocks: impl IntoIterator<Item = B>) -> f64 {
-    let (cw, two) = two_columns(w, min_col);
-    let cw = cw.min(max_col);
-    let mut bottoms = [y, y];
-    for block in blocks {
-        let col = usize::from(two && bottoms[1] < bottoms[0]);
-        let top = if bottoms[col] > y { bottoms[col] + metrics::SECTION_GAP } else { bottoms[col] };
-        // A block that draws nothing takes no room, not even the gap above it.
-        let h = block(ui, x + col as f64 * (cw + metrics::COLUMN_SPACE), top, cw);
-        if h > 0.0 {
-            bottoms[col] = top + h;
-        }
-    }
-    bottoms[0].max(bottoms[1]) - y
-}
 
 /// A block of a page: given its x, y and width, it draws itself and returns its height.
 pub type Block<'a> = &'a dyn Fn(&mut Ui, f64, f64, f64) -> f64;

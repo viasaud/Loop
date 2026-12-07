@@ -43,3 +43,10 @@ fn mac_title_splits_apples_name() {
     let t = title_from("Mac17,9", None, Some("macOS 27.2.1".into()));
     assert_eq!((t.name.as_str(), t.details.as_str()), ("Mac17,9", "macOS 27.2.1"));
 }
+
+/// The GPU's memory limit is what `sysctl` says, and stands still between two reads.
+#[test]
+fn the_gpus_memory_limit_agrees_with_sysctl() {
+    let seen = velm_core::sys::run_text("/usr/sbin/sysctl", &["-n", "iogpu.wired_limit_mb"]).and_then(|t| t.trim().parse::<u64>().ok());
+    assert_eq!(velm_core::specs::gpu_wire_limit_mb(), seen);
+}

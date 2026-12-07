@@ -1,4 +1,4 @@
-//! The memory page: how much is in use now and over the range, where it has gone beside the apps
+//! The memory page: how much is in use now and over the range, where it has gone, then the apps
 //! holding the most, then what says whether the Mac is short of memory: what macOS will reclaim
 //! next, what compression saves, how much is in swap and how fast pages move to and from the disk.
 //!
@@ -6,14 +6,15 @@
 //! pages; each row's tip gives its exact count.
 
 use super::common::{kind_table, tables_below, Fact, Kind};
-use super::hardware::{breakdown, exact_bytes, nearest, Space};
-use super::lead::{beside_top_apps, lead, share_read, share_text, Stat};
-use super::text;
+use super::hardware::{breakdown, nearest, Space};
+use super::lead::{top_apps_under, lead, share_read, share_text, Stat};
+use super::text::{self, exact_bytes};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{time_label, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
-use crate::ui::theme::{kind, pressure_color, subject, Color};
+use crate::ui::theme::palette::PARTS;
+use crate::ui::theme::{pressure_color, Color};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -25,7 +26,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let range = st.chart_range(Page::Memory);
     let m = &st.snapshot.memory;
     let total = m.total.max(1) as f64;
-    // The line and the figure say the pressure: memory's hue while it is normal, amber or red
+    // The line and the figure say the pressure: memory's hue while it is normal, yellow or red
     // under it.
     let pressure = pressure_color(m.pressure);
     let points = st.series_steps(MetricKey::Memory, range, 360);
@@ -49,14 +50,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     );
     let (lead_h, moment) = lead(ui, st, Page::Memory, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
-    cy += beside_top_apps(app, ui, AppMetric::Memory, "Memory", range, moment, x, cy, w, |ui, x, y, w| composition(ui, m, x, y, w));
+    cy += top_apps_under(app, ui, AppMetric::Memory, "Memory", range, moment, x, cy, w, |ui, x, y, w| composition(ui, m, x, y, w));
 
     let lists = lists(m);
     let sections = [
         ("memory.compressor", "Compressor", compressor(m)),
         ("memory.swap", "Swap", swap(m)),
         ("memory.files", "File paging", file_paging(m)),
-        ("memory.mac", "This Mac", this_mac(m)),
     ];
     let lists_block = |ui: &mut Ui, x: f64, y: f64, w: f64| kind_table(ui, "memory.lists", "Active and inactive memory", Some("% of RAM"), "", &lists, None, x, y, w);
     cy += tables_below(ui, x, cy, w, Some(&lists_block), &sections);
@@ -77,11 +77,11 @@ fn composition_kinds(m: &MemorySnapshot) -> (Vec<Kind>, Vec<(f64, Color)>) {
     // Before macOS 27 the kernel doesn't count the booter's pages: they are what no list holds.
     let reserved = if p.revision >= 6 { "macOS counts this figure itself" } else { "Velm works this out as what's left after everything macOS counts" };
     let kinds = [
-        Space::used("App memory", m.app, subject::MEMORY.parts[0], format!("Memory apps are using, not counting data macOS can discard: {}", pages(m, p.internal.saturating_sub(p.purgeable)))),
-        Space::used("Wired", m.wired, subject::MEMORY.parts[1], format!("Memory the system has locked in RAM, which can't be compressed or swapped out: {}", pages(m, p.wired))),
-        Space::used("Compressed", m.compressed, subject::MEMORY.parts[2], format!("RAM used to store compressed memory: {}", pages(m, p.compressor))),
-        Space::used("Cached files", m.cached, kind::RECLAIMABLE, format!("Files cached in memory and app data macOS may discard, freed whenever memory is needed: {}", pages(m, p.external + p.purgeable))),
-        Space::used("Reserved", m.firmware, kind::RESERVED, format!("Memory set aside at startup, before macOS starts managing memory, and never available to apps: {}. {reserved}", pages(m, m.firmware / m.page_size.max(1)))),
+        Space::used("App memory", m.app, PARTS[0], format!("Memory apps are using, not counting data macOS can discard: {}", pages(m, p.internal.saturating_sub(p.purgeable)))),
+        Space::used("Wired", m.wired, PARTS[1], format!("Memory the system has locked in RAM, which can't be compressed or swapped out: {}", pages(m, p.wired))),
+        Space::used("Compressed", m.compressed, PARTS[2], format!("RAM used to store compressed memory: {}", pages(m, p.compressor))),
+        Space::used("Cached files", m.cached, PARTS[3], format!("Files cached in memory and app data macOS may discard, freed whenever memory is needed: {}", pages(m, p.external + p.purgeable))),
+        Space::used("Reserved", m.firmware, PARTS[4], format!("Memory set aside at startup, before macOS starts managing memory, and never available to apps: {}. {reserved}", pages(m, m.firmware / m.page_size.max(1)))),
         Space::free(m.free, format!("Memory not being used for anything: {}", pages(m, p.free))),
     ];
     breakdown(kinds, m.total.max(1) as f64, fmt::bytes)
@@ -110,15 +110,15 @@ fn lists(m: &MemorySnapshot) -> Vec<Kind> {
     let row = |name: &str, n: u64, color, what: &str| Kind::share(name, fmt::bytes(m.bytes(n)), format!("{what}: {}", pages(m, n)), color, m.bytes(n) as f64, total);
     if p.revision >= 6 {
         vec![
-            row("Active app data", p.active_internal, subject::MEMORY.parts[0], "App data used recently"),
-            row("Inactive app data", p.inactive_internal, subject::MEMORY.parts[2], "App data not used recently, first in line to be compressed"),
-            row("Active files", p.active_external, kind::RECLAIMABLE, "Cached files used recently"),
-            row("Inactive files", p.inactive_external, kind::RECLAIMABLE, "Cached files not used recently, first in line to be dropped"),
+            row("Active app data", p.active_internal, PARTS[0], "App data used recently"),
+            row("Inactive app data", p.inactive_internal, PARTS[0], "App data not used recently, first in line to be compressed"),
+            row("Active files", p.active_external, PARTS[3], "Cached files used recently"),
+            row("Inactive files", p.inactive_external, PARTS[3], "Cached files not used recently, first in line to be dropped"),
         ]
     } else {
         vec![
-            row("Active", p.active, subject::MEMORY.parts[0], "Memory used recently"),
-            row("Inactive", p.inactive, subject::MEMORY.parts[2], "Memory not used recently, first in line to be freed"),
+            row("Active", p.active, PARTS[0], "Memory used recently"),
+            row("Inactive", p.inactive, PARTS[0], "Memory not used recently, first in line to be freed"),
         ]
     }
 }
@@ -135,8 +135,8 @@ fn compressor(m: &MemorySnapshot) -> Vec<Fact> {
         f.push(Fact::new("Compression ratio", ratio(p.in_compressor as f64, p.compressor as f64), format!("{} compressed into {}", text::counted(p.in_compressor, "page"), fmt::count(p.compressor as i64))));
         f.push(Fact::new("RAM saved", fmt::bytes(m.bytes(p.in_compressor.saturating_sub(p.compressor))), "How much RAM compression frees up"));
     }
-    f.push(per_second(m, "Compressing", |e| e.compressions, |e| e.compressions, "compressed"));
-    f.push(per_second(m, "Decompressing", |e| e.decompressions, |e| e.decompressions, "decompressed"));
+    f.push(page_rate(m, "Compressing", |e| e.compressions, |e| e.compressions, "compressed"));
+    f.push(page_rate(m, "Decompressing", |e| e.decompressions, |e| e.decompressions, "decompressed"));
     f
 }
 
@@ -153,8 +153,8 @@ fn swap(m: &MemorySnapshot) -> Vec<Fact> {
     if let Some(peak) = m.detail.as_ref().and_then(|d| d.swap_peak) {
         f.push(Fact::new("Peak since startup", fmt::bytes(peak), exact_bytes(peak)));
     }
-    f.push(per_second(m, "Swapping in", |e| e.swapins, |e| e.swapins, "swapped in"));
-    f.push(per_second(m, "Swapping out", |e| e.swapouts, |e| e.swapouts, "swapped out"));
+    f.push(page_rate(m, "Swapping in", |e| e.swapins, |e| e.swapins, "swapped in"));
+    f.push(page_rate(m, "Swapping out", |e| e.swapouts, |e| e.swapouts, "swapped out"));
     f
 }
 
@@ -162,30 +162,14 @@ fn swap(m: &MemorySnapshot) -> Vec<Fact> {
 /// what macOS had to drop from the cache coming back.
 fn file_paging(m: &MemorySnapshot) -> Vec<Fact> {
     vec![
-        per_second(m, "Read from files", |e| e.pageins, |e| e.pageins, "read"),
-        per_second(m, "Written to files", |e| e.pageouts, |e| e.pageouts, "written"),
+        page_rate(m, "Read from files", |e| e.pageins, |e| e.pageins, "read"),
+        page_rate(m, "Written to files", |e| e.pageouts, |e| e.pageouts, "written"),
     ]
-}
-
-/// What this Mac allows: how much memory the GPU may hold, which caps a model run on it, and
-/// whether memory tagging guards it.
-fn this_mac(m: &MemorySnapshot) -> Vec<Fact> {
-    let mut f = Vec::new();
-    if let Some(mb) = m.detail.as_ref().and_then(|d| d.gpu_wire_limit_mb) {
-        let value = if mb == 0 { "Set by macOS".to_string() } else { fmt::bytes(mb << 20) };
-        let tip = if mb == 0 { "The most memory the GPU can use, which limits how large a model it can run".to_string() } else { format!("{} MB: the most memory the GPU can use, which limits how large a model it can run", fmt::count(mb as i64)) };
-        f.push(Fact::new("GPU memory limit", value, tip));
-    }
-    if m.pages.revision >= 3 && m.pages.tag_storage > 0 {
-        let tip = format!("{} is set aside for tags that catch memory-safety bugs", fmt::bytes(m.bytes(m.pages.tag_storage)));
-        f.push(Fact::new("Memory tagging", "On", tip));
-    }
-    f
 }
 
 /// A count of pages a second as bytes a second, with the exact pages and the total since
 /// startup on hover, `done` saying what happened to them ("read in").
-fn per_second(m: &MemorySnapshot, name: &str, rate: fn(&VmEvents<f64>) -> f64, count: fn(&VmEvents<u64>) -> u64, done: &str) -> Fact {
+fn page_rate(m: &MemorySnapshot, name: &str, rate: fn(&VmEvents<f64>) -> f64, count: fn(&VmEvents<u64>) -> u64, done: &str) -> Fact {
     let since = count(&m.pages.events);
     match m.rates.as_ref().map(rate) {
         Some(r) => Fact::new(name, fmt::rate(r * m.page_size as f64), format!("{} per second. {} {done} since startup", if r == 1.0 { "1 page".to_string() } else { format!("{} pages", fmt::trimmed(r)) }, pages(m, since))),
@@ -274,17 +258,17 @@ mod tests {
         let mut m = mac();
         m.pages.events.pageins = 1000;
         // Before a second reading there is no rate, never a zero standing in for one.
-        let none = per_second(&m, "In", |r| r.pageins, |c| c.pageins, "read in");
+        let none = page_rate(&m, "In", |r| r.pageins, |c| c.pageins, "read in");
         assert_eq!((none.value.as_str(), none.tip.as_str()), ("—", "1,000 pages of 16 KB (16,384,000 bytes) read in since startup"));
         m.rates = Some(VmEvents { pageins: 2.0, ..Default::default() });
-        let f = per_second(&m, "In", |r| r.pageins, |c| c.pageins, "read in");
+        let f = page_rate(&m, "In", |r| r.pageins, |c| c.pageins, "read in");
         assert_eq!(f.value, "32 KB/s");
         assert_eq!(f.tip, "2 pages per second. 1,000 pages of 16 KB (16,384,000 bytes) read in since startup");
         m.rates = Some(VmEvents { pageins: 1.0, ..Default::default() });
-        assert!(per_second(&m, "In", |r| r.pageins, |c| c.pageins, "read in").tip.starts_with("1 page per second. "));
+        assert!(page_rate(&m, "In", |r| r.pageins, |c| c.pageins, "read in").tip.starts_with("1 page per second. "));
         // Half a page a second is said as what it is, not rounded to a page.
         m.rates = Some(VmEvents { pageins: 0.5, ..Default::default() });
-        assert_eq!(per_second(&m, "In", |r| r.pageins, |c| c.pageins, "read in").value, "8 KB/s");
+        assert_eq!(page_rate(&m, "In", |r| r.pageins, |c| c.pageins, "read in").value, "8 KB/s");
     }
 
     #[test]
@@ -324,7 +308,7 @@ mod tests {
         // The strip lights every kind but the free memory, in the rows' order.
         assert_eq!(parts.len(), 5);
         assert!((parts.iter().map(|p| p.0).sum::<f64>() - (1.0 - m.free as f64 / m.total as f64)).abs() < 1e-12);
-        assert_eq!(parts.iter().map(|p| p.1).collect::<Vec<_>>(), [subject::MEMORY.parts[0], subject::MEMORY.parts[1], subject::MEMORY.parts[2], kind::RECLAIMABLE, kind::RESERVED]);
+        assert_eq!(parts.iter().map(|p| p.1).collect::<Vec<_>>(), [PARTS[0], PARTS[1], PARTS[2], PARTS[3], PARTS[4]]);
     }
 
     #[test]
@@ -392,7 +376,7 @@ mod tests {
         m.swap_total = 2 << 30;
         m.pages.swapped = 123_197;
         m.pages.in_swap_files = 60_824;
-        m.detail = Some(MemoryDetail { swap_peak: Some(1_015_152_640), ..Default::default() });
+        m.detail = Some(MemoryDetail { swap_peak: Some(1_015_152_640) });
         let f = swap(&m);
         assert_eq!(names(&f), ["In use", "App memory in swap", "Peak since startup", "Swapping in", "Swapping out"]);
         assert_eq!(value(&f, "In use"), format!("{} of 2.00 GB", fmt::bytes(1_006_764_032)));
@@ -422,23 +406,5 @@ mod tests {
         m.rates = Some(VmEvents { pageins: 1.0, pageouts: 2.0, ..Default::default() });
         let values: Vec<String> = file_paging(&m).into_iter().map(|r| r.value).collect();
         assert_eq!(values, ["16 KB/s", "32 KB/s"]);
-    }
-
-    #[test]
-    fn this_mac_says_the_gpus_limit_and_whether_memory_is_tagged() {
-        let mut m = read();
-        assert!(this_mac(&m).is_empty(), "nothing read for it and no tag storage");
-        m.detail = Some(MemoryDetail { gpu_wire_limit_mb: Some(0), ..Default::default() });
-        assert_eq!(value(&this_mac(&m), "GPU memory limit"), "Set by macOS");
-        m.detail = Some(MemoryDetail { gpu_wire_limit_mb: Some(8192), ..Default::default() });
-        assert_eq!(value(&this_mac(&m), "GPU memory limit"), "8.00 GB");
-        m.pages.tag_storage = 49_152;
-        let f = this_mac(&m);
-        assert_eq!(names(&f), ["GPU memory limit", "Memory tagging"]);
-        assert_eq!(value(&f, "Memory tagging"), "On");
-        assert!(tip(&f, "Memory tagging").contains(&fmt::bytes(49_152 * PAGE)));
-        // A kernel too old to count tag storage says nothing of it.
-        m.pages.revision = 2;
-        assert_eq!(names(&this_mac(&m)), ["GPU memory limit"]);
     }
 }

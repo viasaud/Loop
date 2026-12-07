@@ -2,16 +2,14 @@
 //! from made-up readings, so the colours can be checked without loading the Mac. A debug build
 //! launched with `--snapshot <folder> --gallery` saves it in place of the pages.
 
-use super::sensors::{heat_color, heat_zones, sensors_dot};
 use super::hardware::flow_chart;
 use super::lead::{lead_over, Stat};
-use super::power::{charge_color, charge_zones};
 use crate::app::App;
 use crate::store::{ChartRange, Store};
-use crate::ui::chart::{load_color, load_zones, zone_color, Scale, Series, TimeChart};
+use crate::ui::chart::{charge_color, charge_zones, heat_color, heat_zones, load_color, load_zones, sensors_dot, zone_color, Scale, Series, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::paint::line_height;
-use crate::ui::theme::{ds, pressure_color, role, subject, Color, Typo};
+use crate::ui::theme::{palette, pressure_color, role, HEALTHY_HUE, Color, Typo};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use velm_core::format as fmt;
@@ -102,21 +100,21 @@ fn cases(st: &Store) -> Vec<Case> {
     let loads: [(&'static str, &'static str, f64, f64); 4] = [
         ("CPU · mostly idle", "Mostly idle", 0.02, 0.06),
         ("CPU · comfortable", "Comfortable", 0.15, 0.4),
-        ("CPU · busy (amber from 60%)", "Busy", 0.35, 0.7),
+        ("CPU · busy (yellow from 60%)", "Busy", 0.35, 0.7),
         ("CPU · flat out (red from 90%)", "Flat out", 0.7, 0.99),
     ];
     for (i, (label, words, low, high)) in loads.into_iter().enumerate() {
         let pts = readings(five, end, 150, |t| (low + (high - low) * (t * 0.7 + 0.3 * wobble(t, i as f64))).clamp(0.0, 1.0));
         let now = latest(&pts);
-        let mut c = line(key(format!("gallery.cpu.{i}")), "CPU", load_color(subject::CPU.main, now), pts, five, end);
-        c.zones = load_zones(subject::CPU.main, 1.0);
-        out.push(live(label, Page::Cpu, c, vec![stat("Peak", pct(high)), stat("Load", "4.12".into())], pct(now), load_color(subject::CPU.main, now), words));
+        let mut c = line(key(format!("gallery.cpu.{i}")), "CPU", load_color(HEALTHY_HUE.main, now), pts, five, end);
+        c.zones = load_zones(HEALTHY_HUE.main, 1.0);
+        out.push(live(label, Page::Cpu, c, vec![stat("Peak", pct(high)), stat("Load", "4.12".into())], pct(now), load_color(HEALTHY_HUE.main, now), words));
     }
     let pts = readings(five, end, 150, |t| (0.1 + 0.9 * wobble(t, 9.0).powi(3) * 1.6).clamp(0.0, 1.0));
     let now = latest(&pts);
-    let mut c = line("gallery.gpu", "GPU", load_color(subject::GPU.main, now), pts, five, end);
-    c.zones = load_zones(subject::GPU.main, 1.0);
-    out.push(live("GPU · spikes through every zone", Page::Gpu, c, vec![stat("Peak", "100%".into())], pct(now), load_color(subject::GPU.main, now), "Busy · Apple M4 Pro"));
+    let mut c = line("gallery.gpu", "GPU", load_color(HEALTHY_HUE.main, now), pts, five, end);
+    c.zones = load_zones(HEALTHY_HUE.main, 1.0);
+    out.push(live("GPU · spikes through every zone", Page::Gpu, c, vec![stat("Peak", "100%".into())], pct(now), load_color(HEALTHY_HUE.main, now), "Busy · Apple M4 Pro"));
 
     // Memory: one colour for the whole line, the pressure's.
     for (i, (label, p, level)) in [("Memory · pressure normal", MemoryPressure::Normal, 0.5), ("Memory · pressure warning", MemoryPressure::Warning, 0.8), ("Memory · pressure critical", MemoryPressure::Critical, 0.95)].into_iter().enumerate() {
@@ -135,7 +133,7 @@ fn cases(st: &Store) -> Vec<Case> {
         let scale = if quiet { 2_000.0 } else { 40e6 };
         let front = readings(five, end, 150, |t| scale * wobble(t, 3.0).powi(4) * 1.5);
         let back = readings(five, end, 150, |t| scale * wobble(t, 5.0).powi(5));
-        let hue = if page == Page::Disk { subject::DISK } else { subject::NETWORK };
+        let hue = HEALTHY_HUE;
         let floor = if page == Page::Disk { 256.0 * 1024.0 } else { 16.0 * 1024.0 };
         let mut c = flow_chart(key(format!("gallery.{name}.{quiet}")), hue, (a, b), front, &back, floor, &fmt::rate, ChartRange::Five, end);
         let (now, front_now) = (latest(&c.series[0].points), latest(&c.series[1].points));
@@ -148,7 +146,7 @@ fn cases(st: &Store) -> Vec<Case> {
         };
         out.push(live(label, page, c, vec![], fmt::rate(now), if quiet { role::QUIET } else { hue.main }, &format!("{b} {} · {} {}", fmt::rate(front_now), a.to_lowercase(), fmt::rate(now - front_now))));
     }
-    let mut c = line("gallery.offline", "Upload", subject::NETWORK.main, Vec::new(), five, end);
+    let mut c = line("gallery.offline", "Upload", HEALTHY_HUE.main, Vec::new(), five, end);
     c.empty_text = "Not connected";
     out.push(live("Network · offline", Page::Network, c, vec![], "Offline".into(), role::WARNING, "Not connected to a network"));
 
@@ -156,7 +154,7 @@ fn cases(st: &Store) -> Vec<Case> {
     let day = ChartRange::Day.seconds();
     let battery: [(&'static str, &'static str, fn(f64) -> f64); 3] = [
         ("Battery · run down through every level, then charging", "Charging · 1h 40m until full · taking in 44.2 W", |t| if t < 0.7 { 0.95 - t / 0.7 * 0.9 } else { 0.05 + (t - 0.7) / 0.3 * 0.55 }),
-        ("Battery · low (amber under 20%)", "3h 10m remaining · 6.1 W", |t| 0.7 - t * 0.55),
+        ("Battery · low (yellow under 20%)", "3h 10m remaining · 6.1 W", |t| 0.7 - t * 0.55),
         ("Battery · nearly empty (red under 10%)", "25m remaining · 9.8 W", |t| 0.4 - t * 0.34),
     ];
     for (i, (label, caption, f)) in battery.into_iter().enumerate() {
@@ -179,13 +177,13 @@ fn cases(st: &Store) -> Vec<Case> {
     }
     let pts = readings(five, end, 150, |t| 8.0 + 30.0 * wobble(t, 4.0).powi(3));
     let now = latest(&pts);
-    let mut c = line("gallery.power", "Whole Mac", subject::POWER.main, pts, five, end);
+    let mut c = line("gallery.power", "Whole Mac", HEALTHY_HUE.main, pts, five, end);
     c.scale = Scale::Auto { floor: 10.0, cap: f64::INFINITY };
     c.format = &fmt::power;
-    out.push(live("Power · a Mac without a battery", Page::Battery, c, vec![stat("Peak", "38 W".into())], fmt::power(now), subject::POWER.main, "Drawn by the whole Mac"));
+    out.push(live("Power · a Mac without a battery", Page::Battery, c, vec![stat("Peak", "38 W".into())], fmt::power(now), HEALTHY_HUE.main, "Drawn by the whole Mac"));
 
     // Sensors: each stretch in its own heat's colour, the dot the hotter of the heat and the thermal state.
-    for (i, (label, low, high, thermal)) in [("Sensors · cool, nominal", 42.0, 58.0, ThermalLevel::Nominal), ("Sensors · warm (amber from 70°C)", 60.0, 80.0, ThermalLevel::Fair), ("Sensors · hot, thermal state serious (red dot)", 75.0, 92.0, ThermalLevel::Serious), ("Sensors · very hot (red from 95°C)", 85.0, 104.0, ThermalLevel::Critical)].into_iter().enumerate() {
+    for (i, (label, low, high, thermal)) in [("Sensors · cool, nominal", 42.0, 58.0, ThermalLevel::Nominal), ("Sensors · warm (yellow from 70°C)", 60.0, 80.0, ThermalLevel::Fair), ("Sensors · hot, thermal state serious (red dot)", 75.0, 92.0, ThermalLevel::Serious), ("Sensors · very hot (red from 95°C)", 85.0, 104.0, ThermalLevel::Critical)].into_iter().enumerate() {
         let pts = readings(five, end, 150, |t| low + (high - low) * (t * 0.6 + 0.4 * wobble(t, 7.0 + i as f64)));
         let now = latest(&pts);
         let mut c = line(key(format!("gallery.sensors.{i}")), "Hottest", heat_color(now), pts, five, end);
@@ -197,7 +195,7 @@ fn cases(st: &Store) -> Vec<Case> {
         out.push(live(label, Page::Sensors, c, vec![stat("Peak", fmt::temperature(high, false))], fmt::temperature(now, false), dot, &format!("Hottest of 42 sensors · thermal state {}", thermal.label().to_lowercase())));
     }
 
-    let c = line("gallery.empty", "CPU", subject::CPU.main, Vec::new(), five, end);
+    let c = line("gallery.empty", "CPU", HEALTHY_HUE.main, Vec::new(), five, end);
     out.push(live("Any page · no readings yet", Page::Cpu, c, vec![], "—".into(), role::QUIET, "Measuring"));
     out
 }
@@ -215,10 +213,10 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let mut row_h: f64 = 0.0;
         for (i, case) in pair.into_iter().flatten().enumerate() {
             let cx = x + i as f64 * (cw + gap);
-            ui.p.text(case.label, Typo::HEADING_16, ds::GRAY_1000, cx, cy);
+            ui.p.text(case.label, Typo::HEADING_16, palette::GRAY_10, cx, cy);
             let (value, dot, caption) = (case.value, case.dot, case.caption);
             let read = move |_: Option<(f64, &[f64])>| (value.clone(), dot, caption.clone());
-            let (h, _) = lead_over(ui, st, case.page, &case.ranges, case.range, case.chart, &case.stats, read, cx, cy + label_h, cw);
+            let (h, _) = lead_over(ui, case.page, &case.ranges, case.range, case.chart, &case.stats, read, cx, cy + label_h, cw);
             row_h = row_h.max(label_h + h);
         }
         cy += row_h + 56.0;

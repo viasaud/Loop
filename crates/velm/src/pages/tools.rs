@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, metrics, role, Color, Typo};
+use crate::ui::theme::{palette, metrics, role, Color, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{self, dotted_line, icon_button, icon_slot, icon_slots_width, page_title, Bit};
 use velm_core::format as fmt;
@@ -22,11 +22,11 @@ const ICONS_ROOM: f64 = icon_slots_width(2) + 16.0;
 
 pub fn developer(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
-    let mut cy = y + page_title(ui, "Developer", x, y, w);
+    let mut cy = y + page_title(ui, "Code", x, y, w);
     // Read only while this page or Apps is open: until the first reading, say so rather than
     // claim nothing is running.
     let Some(d) = app.store.snapshot.developer.clone() else {
-        cy += widgets::verdict(ui, "Looking for agents and servers", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
+        cy += widgets::verdict(ui, "Looking for agents and servers", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
         return cy - y;
     };
     let now = app.store.snapshot.date;
@@ -97,7 +97,7 @@ fn verdict(ui: &mut Ui, d: &DeveloperSnapshot, mine: &[&ListeningPort], x: f64, 
         }
         (capitalized(&bits.join(", and ")), role::HEALTHY)
     };
-    let ink = if exposed.is_empty() { ds::GRAY_900 } else { ds::AMBER_900 };
+    let ink = if exposed.is_empty() { palette::GRAY_9 } else { role::WARNING };
     widgets::verdict(ui, &headline, &detail, dot, ink, None, x, y, w)
 }
 
@@ -116,7 +116,7 @@ fn agent_row(ui: &mut Ui, s: &AgentSession, now: f64, cap: f64, x: f64, y: f64, 
         // The row names the folder itself when there is no project to name.
         if place == fmt::abbreviate_home(&s.cwd) { String::new() } else { format!("\n{}", fmt::abbreviate_home(&s.cwd)) }
     );
-    let ink = if s.is_working { ds::GRAY_1000 } else { ds::GRAY_900 };
+    let ink = if s.is_working { palette::GRAY_10 } else { palette::GRAY_9 };
     // The session and its subprocesses.
     let (lead, aside) = (Lead::Bare, format!("{place} · {}", fmt::duration(now - s.start_time)));
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
@@ -151,8 +151,8 @@ fn looks_like_web(p: &ListeningPort) -> bool {
     [80, 443, 1313, 4200, 5173].contains(&p.port) || (3000..=3999).contains(&p.port) || (8000..=8999).contains(&p.port)
 }
 
-/// A server you started, laid out as an agent's row is: a dot (amber, a warning, when other
-/// devices can reach it; green otherwise), what runs it and from which folder, its address, and a way to open or stop it.
+/// A server you started, laid out as an agent's row is: a dot (yellow, a warning, when other
+/// devices can reach it; mint otherwise), what runs it and from which folder, its address, and a way to open or stop it.
 /// The row itself opens the process in Apps.
 fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64) {
     let mid = y + LIST_ROW / 2.0;
@@ -164,14 +164,14 @@ fn server_row(app: &App, ui: &mut Ui, p: &ListeningPort, x: f64, y: f64, w: f64)
     let tip = format!("PID {pid}, listening on {proto}\n{cwd}{reach}");
     // The folder it runs from says which project it is; failing that, the app it belongs to.
     let aside = p.project.clone().or_else(|| p.app_name.clone().filter(|a| *a != p.process_name)).unwrap_or_default();
-    let (lead, cells) = (Lead::Bare, vec![Cell::Text(String::new(), ds::GRAY_1000, ADDRESS_W)]);
+    let (lead, cells) = (Lead::Bare, vec![Cell::Text(String::new(), palette::GRAY_10, ADDRESS_W)]);
     let click = Some(action(move |app: &mut App| app.store.reveal_process(pid)));
     let row = Row { key: format!("port.{}", p.id()), lead, name: &p.process_name, aside, cells, trailing: ICONS_ROOM, tip: Some(tip), click, ..Default::default() };
     let addr_x = table_row(ui, row, x, y, w);
-    // The address in the row's cell: the port bright (amber, like the dot, when other devices
+    // The address in the row's cell: the port bright (yellow, like the dot, when other devices
     // can reach it), the host quiet before it.
-    let pw = ui.p.text_in(&port.to_string(), PORT.strong(), if exposed { ds::AMBER_900 } else { ds::GRAY_1000 }, Rect::new(addr_x, y, ADDRESS_W, LIST_ROW), Align::Right, Truncate::Tail);
-    ui.p.text_in(&format!("{}:", p.address), PORT, ds::GRAY_900, Rect::new(addr_x, y, ADDRESS_W - pw, LIST_ROW), Align::Right, Truncate::Tail);
+    let pw = ui.p.text_in(&port.to_string(), PORT.strong(), if exposed { role::WARNING } else { palette::GRAY_10 }, Rect::new(addr_x, y, ADDRESS_W, LIST_ROW), Align::Right, Truncate::Tail);
+    ui.p.text_in(&format!("{}:", p.address), PORT, palette::GRAY_9, Rect::new(addr_x, y, ADDRESS_W - pw, LIST_ROW), Align::Right, Truncate::Tail);
 
     if looks_like_web(p) {
         let open = action(move |_| crate::app::open_url(&format!("http://localhost:{port}")));

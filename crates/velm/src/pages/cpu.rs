@@ -1,4 +1,4 @@
-//! The CPU page: the load now and over the range, then the cores beside the apps behind it.
+//! The CPU page: the load now and over the range, then the cores and the apps behind it.
 //!
 //! How busy the Mac and each core is comes from the kernel's tick counts, which is what Activity
 //! Monitor shows and what the apps add up to, given to the precision the ticks have. While this
@@ -7,14 +7,14 @@
 
 use super::common::{figure_cell, table_head_with, Figure, COLUMN_GAP, COLUMN_W, HEAD_ROW};
 use super::hardware::nearest;
-use super::lead::{beside_top_apps, lead, share_read, share_text, Stat};
+use super::lead::{top_apps_under, lead, share_read, share_text, Stat};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{load_color, load_zones, time_label, Series, TimeChart};
 use crate::ui::ctx::{id as id_of, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{Align, Truncate};
-use crate::ui::theme::{ds, subject, Typo};
+use crate::ui::theme::{palette, HEALTHY_HUE, Typo};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -26,8 +26,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let cpu = &st.snapshot.cpu;
     let now = cpu.total();
     let points = st.series_steps(MetricKey::Cpu, range, 360);
-    let mut chart = TimeChart::new("cpu.chart", vec![Series::new("CPU", load_color(subject::CPU.main, now), points)], range.seconds(), st.snapshot.date);
-    chart.zones = load_zones(subject::CPU.main, 1.0);
+    let mut chart = TimeChart::new("cpu.chart", vec![Series::new("CPU", load_color(HEALTHY_HUE.main, now), points)], range.seconds(), st.snapshot.date);
+    chart.zones = load_zones(HEALTHY_HUE.main, 1.0);
     let mut stats = Vec::from(Stat::peak_average(st, MetricKey::Cpu, range, share_text));
     stats.push(Stat::new(
         "Load average",
@@ -42,9 +42,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let at = |key| nearest(&st.series_steps(key, range, usize::MAX), date).unwrap_or(0.0);
         format!("{} · {} user · {} system", time_label(date, range.seconds()), share_text(at(MetricKey::CpuUser)), share_text(at(MetricKey::CpuSystem)))
     };
-    let read = share_read(|f| load_color(subject::CPU.main, f), |date, _| split(date), now, || format!("{} user · {} system · {} idle", share_text(cpu.user), share_text(cpu.system), share_text(cpu.idle)));
+    let read = share_read(|f| load_color(HEALTHY_HUE.main, f), |date, _| split(date), now, || format!("{} user · {} system · {} idle", share_text(cpu.user), share_text(cpu.system), share_text(cpu.idle)));
     let (lead_h, moment) = lead(ui, st, Page::Cpu, chart, &stats, read, x, y, w);
-    lead_h + beside_top_apps(app, ui, AppMetric::Cpu, "CPU", range, moment, x, y + lead_h, w, |ui, x, y, w| {
+    lead_h + top_apps_under(app, ui, AppMetric::Cpu, "CPU", range, moment, x, y + lead_h, w, |ui, x, y, w| {
         if cpu.cores.is_empty() { 0.0 } else { cores_tables(ui, &cpu.cores, &cpu.clocks, x, y, w) }
     })
 }
@@ -139,8 +139,8 @@ fn cores_tables(ui: &mut Ui, cores: &[velm_core::models::CoreLoad], clocks: &[ve
             }
             let figure_x = r.x + cw - COLUMN_W;
             let clock_x = figure_x - COLUMN_GAP - CLOCK_W;
-            ui.p.text_in(&format!("CPU {cpu}"), Typo::LABEL_14, ds::GRAY_900, Rect::new(r.x, r.y, clock_x - r.x - 8.0, CORE_ROW), Align::Left, Truncate::Tail);
-            ui.p.text_in(&core_clock_text(core), Typo::LABEL_14, ds::GRAY_900, Rect::new(clock_x, r.y, CLOCK_W, CORE_ROW), Align::Right, Truncate::Tail);
+            ui.p.text_in(&format!("CPU {cpu}"), Typo::LABEL_14, palette::GRAY_9, Rect::new(r.x, r.y, clock_x - r.x - 8.0, CORE_ROW), Align::Left, Truncate::Tail);
+            ui.p.text_in(&core_clock_text(core), Typo::LABEL_14, palette::GRAY_9, Rect::new(clock_x, r.y, CLOCK_W, CORE_ROW), Align::Right, Truncate::Tail);
             figure_cell(ui, &share_figure(share, core_share_text(share)), figure_x, r.y + CORE_ROW / 2.0, Typo::LABEL_14);
         }
         cy += rows as f64 * CORE_ROW;
@@ -161,7 +161,7 @@ fn core_clock_text(core: &velm_core::models::CoreLoad) -> String {
 /// A share as a figure column shows it, in the CPU's hue and its load's colour past a
 /// threshold, and quiet when it reads as nothing.
 fn share_figure(share: f64, text: String) -> Figure {
-    Figure::load(text, share.clamp(0.0, 1.0), subject::CPU.main)
+    Figure::load(text, share.clamp(0.0, 1.0), HEALTHY_HUE.main)
 }
 
 #[cfg(test)]

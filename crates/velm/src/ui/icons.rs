@@ -49,7 +49,7 @@ fn system_symbol(name: &str, side: f64) -> Option<Retained<NSImage>> {
 
 /// The icon in one colour.
 pub fn tinted(name: &str, side: f64, color: Color) -> Option<Retained<NSImage>> {
-    let [r, g, b, a] = color.now();
+    let [r, g, b, a] = color.components();
     let packed = ((r * 255.0) as u32) << 24 | ((g * 255.0) as u32) << 16 | ((b * 255.0) as u32) << 8 | (a * 255.0) as u32;
     let key = (name.to_string(), side.to_bits(), packed);
     if let Some(found) = TINTED.with(|t| t.borrow().get(&key).cloned()) {

@@ -15,14 +15,13 @@ fn page_info(p: Page) -> (&'static str, &'static str) {
         Page::Gpu => ("GPU", "cube"),
         Page::Disk => ("Disk", "internaldrive"),
         Page::Network => ("Network", "arrow.up.arrow.down"),
-        Page::Battery => ("Battery", "battery.100percent"),
-        Page::Energy => ("Energy", "bolt"),
+        Page::Battery => ("Power", "powerplug"),
         Page::Sensors => ("Sensors", "thermometer.medium"),
         Page::Specs => ("Specs", "display"),
-        Page::Developer => ("Developer", "terminal"),
-        Page::Background => ("Background", "gearshape.2"),
-        // Hugeicons has no mole: its rat stands in.
-        Page::Mole => ("Mole", "velm.mole"),
+        Page::Developer => ("Code", "terminal"),
+        Page::Background => ("Login Items", "rectangle.portrait.and.arrow.forward"),
+        Page::Mole => ("Clean Up", "velm.clean"),
+        Page::Tweaks => ("Tweaks", "slider.horizontal.3"),
         Page::Settings => ("Settings", "gearshape"),
     }
 }
@@ -100,7 +99,6 @@ pub enum AppMetric {
     Cpu,
     Gpu,
     Memory,
-    Power,
     Disk,
     Network,
 }
@@ -113,7 +111,6 @@ impl AppMetric {
             AppMetric::Cpu => ("CPU", 0.05, "All apps are at 0.00% CPU"),
             AppMetric::Gpu => ("GPU", 0.005, "All apps are at 0.00% GPU"),
             AppMetric::Memory => ("memory", 1.0, "Couldn't read any app's memory"),
-            AppMetric::Power => ("power", 0.005, "All apps are at 0.00 W"),
             AppMetric::Disk => ("disk activity", 1024.0, "All apps are reading and writing under 1 KB/s"),
             AppMetric::Network => ("traffic", 1024.0, "All apps are sending and receiving under 1 KB/s"),
         }
@@ -148,7 +145,6 @@ impl AppMetric {
             AppMetric::Cpu => app.cpu,
             AppMetric::Gpu => app.gpu,
             AppMetric::Memory => app.memory as f64,
-            AppMetric::Power => app.power,
             AppMetric::Disk => app.disk_rate,
             AppMetric::Network => app.net_rate(),
         }
@@ -159,7 +155,6 @@ impl AppMetric {
             AppMetric::Cpu => fmt::cpu(app.cpu),
             AppMetric::Gpu => format!("{:.2}%", app.gpu),
             AppMetric::Memory => fmt::bytes(app.memory),
-            AppMetric::Power => fmt::power(app.power),
             AppMetric::Disk => fmt::rate(app.disk_rate),
             AppMetric::Network => fmt::net_rate(app.net_rate()),
         }

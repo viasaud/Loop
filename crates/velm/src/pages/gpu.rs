@@ -1,5 +1,5 @@
 //! The GPU page: how busy the graphics processor is now and over the range, then its memory and
-//! heat beside the apps keeping it busy.
+//! heat, then the apps keeping it busy.
 //!
 //! How busy it is comes from the apps' own GPU time, so the page's figure is what the apps under
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open;
@@ -7,12 +7,13 @@
 //! is listed only while there is one to tell of.
 
 use super::common::{fact_rows, kind_table, percent_text, table_stack, Kind};
-use super::lead::{beside_top_apps, lead, share_read, share_text, Stat};
+use super::lead::{top_apps_under, lead, share_read, share_text, Stat};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::{load_color, load_zones, time_label, Series, TimeChart};
 use crate::ui::ctx::Ui;
-use crate::ui::theme::{kind, subject, Color};
+use crate::ui::theme::palette::PARTS;
+use crate::ui::theme::{HEALTHY_HUE, Color};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -26,15 +27,15 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let g = &s.gpu;
     let now = g.utilization;
     let points = st.series_steps(MetricKey::Gpu, range, 360);
-    let mut chart = TimeChart::new("gpu.chart", vec![Series::new("GPU", load_color(subject::GPU.main, now), points)], range.seconds(), s.date);
-    chart.zones = load_zones(subject::GPU.main, 1.0);
+    let mut chart = TimeChart::new("gpu.chart", vec![Series::new("GPU", load_color(HEALTHY_HUE.main, now), points)], range.seconds(), s.date);
+    chart.zones = load_zones(HEALTHY_HUE.main, 1.0);
     let [peak, average] = Stat::peak_average(st, MetricKey::Gpu, range, share_text);
     let stats = [peak, average, clock_stat(g.states.as_ref()), power_stat(g)];
-    let read = share_read(|f| load_color(subject::GPU.main, f), |date, _| time_label(date, range.seconds()), now, || "Share of time the GPU was busy".to_string());
+    let read = share_read(|f| load_color(HEALTHY_HUE.main, f), |date, _| time_label(date, range.seconds()), now, || "Share of time the GPU was busy".to_string());
     let (lead_h, moment) = lead(ui, st, Page::Gpu, chart, &stats, read, x, y, w);
     let fahrenheit = st.settings.fahrenheit;
     lead_h
-        + beside_top_apps(app, ui, AppMetric::Gpu, "GPU", range, moment, x, y + lead_h, w, |ui, x, y, w| {
+        + top_apps_under(app, ui, AppMetric::Gpu, "GPU", range, moment, x, y + lead_h, w, |ui, x, y, w| {
             table_stack(ui, x, y, w, &[&|ui, x, y, w| gpu_memory(ui, g, s.memory.total, x, y, w), &|ui, x, y, w| facts(ui, s, fahrenheit, x, y, w)])
         })
 }
@@ -66,8 +67,8 @@ fn seconds(s: f64) -> String {
 fn gpu_memory(ui: &mut Ui, g: &GpuSnapshot, mac_total: u64, x: f64, y: f64, w: f64) -> f64 {
     let total = mac_total.max(1) as f64;
     let kinds: [(&str, u64, Color, &str); 2] = [
-        ("In use", g.memory_in_use, subject::GPU.parts[0], "Memory the GPU is using right now"),
-        ("Allocated", g.memory_allocated, kind::RECLAIMABLE, "Memory set aside for the GPU, from the RAM it shares with the CPU"),
+        ("In use", g.memory_in_use, PARTS[0], "Memory the GPU is using right now"),
+        ("Allocated", g.memory_allocated, PARTS[1], "Memory set aside for the GPU, from the RAM it shares with the CPU"),
     ];
     let kinds: Vec<Kind> = kinds.iter().map(|(name, bytes, color, tip)| Kind::share(name, fmt::bytes(*bytes), *tip, *color, *bytes as f64, total)).collect();
     kind_table(ui, "gpu.kind", "GPU memory", Some("% of RAM"), "", &kinds, None, x, y, w)

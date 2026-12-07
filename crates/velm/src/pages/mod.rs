@@ -5,7 +5,7 @@ pub mod background;
 pub mod common;
 pub mod cpu;
 pub mod disk;
-pub mod energy;
+pub mod form;
 pub mod gallery;
 pub mod gpu;
 pub mod hardware;
@@ -22,12 +22,13 @@ pub mod sidebar;
 pub mod specs;
 pub mod text;
 pub mod tools;
+pub mod tweaks;
 
 use crate::app::{App, SearchField};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
-use crate::ui::theme::{ds, metrics};
+use crate::ui::theme::{palette, metrics};
 use velm_core::link::PageId as Page;
 
 /// What pages keep between passes that is not part of the store.
@@ -49,15 +50,14 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         FIELDS.with(|f| f.borrow_mut().clear());
     } else {
         let _mute = crate::ui::guides::mute();
-        ui.p.fill_rect(bounds, ds::BACKGROUND_100);
+        ui.p.fill_rect(bounds, palette::GRAY_0);
     }
     if !app.store.has_data {
         crate::ui::widgets::quiet_row(ui, "Waiting for the first reading", bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0);
         return bounds.h;
     }
     let m = metrics::PAGE_MARGIN;
-    // Every page keeps the same leading edge, however wide the window.
-    let w = (bounds.w - m * 2.0).min(1180.0 - m * 2.0);
+    let w = bounds.w - m * 2.0;
     let x = m;
     let y = 26.0;
     if gallery::is_on() {
@@ -72,12 +72,12 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         Page::Disk => disk::render(app, ui, x, y, w),
         Page::Network => network::render(app, ui, x, y, w),
         Page::Battery => power::render(app, ui, x, y, w),
-        Page::Energy => energy::render(app, ui, x, y, w),
         Page::Sensors => sensors::sensors(app, ui, x, y, w),
         Page::Specs => specs::render(app, ui, x, y, w),
         Page::Developer => tools::developer(app, ui, x, y, w),
         Page::Background => background::render(app, ui, x, y, w),
         Page::Mole => mole::render(app, ui, x, y, w),
+        Page::Tweaks => tweaks::render(app, ui, x, y, w),
         Page::Settings => settings::render(app, ui, x, y, w),
     };
     y + h + m

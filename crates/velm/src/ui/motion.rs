@@ -22,8 +22,6 @@ use objc2_foundation::{NSNumber, NSString};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-/// Something lighting up under the pointer, or letting go.
-pub const HOVER: f64 = 0.12;
 /// A control answering a click: a toggle, a switch's choice, a checkbox.
 pub const CONTROL: f64 = 0.18;
 /// Something opening or closing in place, and what is under it making room.

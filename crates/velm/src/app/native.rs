@@ -14,7 +14,7 @@ use objc2_foundation::{MainThreadMarker, NSArray, NSString, NSURL};
 pub enum SearchField {
     /// The Apps page's search; Down steps from it into the list.
     AppsSearch = 1,
-    /// The Mole page's filter of apps to uninstall.
+    /// The Clean Up page's filter of apps to uninstall.
     MoleFilter = 2,
 }
 
@@ -50,13 +50,13 @@ pub fn make_search_field(placeholder: &str, kind: SearchField) -> Retained<NSSea
     field
 }
 
-/// The field's type and colours for the theme on show: Geist's 14-point text in the foreground
-/// colour, its placeholder in gray 700.
+/// The field's type and colours: Geist's 14-point text in primary white, its placeholder in
+/// gray 8.
 pub fn style_search_field(field: &NSSearchField, placeholder: &str) {
-    use crate::ui::theme::{ds, Typo};
+    use crate::ui::theme::{palette, Typo};
     field.setFont(Some(&crate::ui::font::font(Typo::LABEL_14)));
-    field.setTextColor(Some(&ds::GEIST_FOREGROUND.ns()));
-    let attributed = crate::ui::paint::attributed(placeholder, Typo::LABEL_14, ds::GRAY_700, None, crate::ui::paint::Align::Left);
+    field.setTextColor(Some(&palette::GRAY_10.ns()));
+    let attributed = crate::ui::paint::attributed(placeholder, Typo::LABEL_14, palette::GRAY_8, None, crate::ui::paint::Align::Left);
     field.setPlaceholderAttributedString(Some(&attributed));
 }
 

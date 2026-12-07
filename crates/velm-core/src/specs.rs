@@ -36,6 +36,9 @@ pub struct MacSpecs {
     pub memory: u64,
     /// "LPDDR5", from the device tree.
     pub memory_type: Option<String>,
+    /// The most memory the GPU may wire down, in megabytes (`iogpu.wired_limit_mb`): 0 leaves it
+    /// to macOS. What caps the size of a model run on the GPU.
+    pub gpu_wire_limit_mb: Option<u64>,
     pub battery: Option<BatterySpecs>,
     /// The startup SSD's own health log.
     pub drive_health: Option<DriveHealth>,
@@ -49,9 +52,10 @@ pub struct BatterySpecs {
     pub full_mah: Option<i64>,
 }
 
-/// What changes on a Mac that is otherwise read once: the battery's capacity and the SSD's
-/// health log.
+/// What changes on a Mac that is otherwise read once: the GPU's memory limit, the battery's
+/// capacity and the SSD's health log.
 pub fn refresh(specs: &mut MacSpecs) {
+    specs.gpu_wire_limit_mb = gpu_wire_limit_mb();
     specs.battery = battery();
     specs.drive_health = crate::nvme::read_health();
 }
@@ -103,6 +107,7 @@ pub fn read() -> MacSpecs {
         logical_cpus: sysctl::int("hw.logicalcpu").unwrap_or(0),
         memory: sysctl::int("hw.memsize").unwrap_or(0).max(0) as u64,
         memory_type: device_string("IODeviceTree:/chosen", "dram-type"),
+        gpu_wire_limit_mb: gpu_wire_limit_mb(),
         battery: battery(),
         drive_health: crate::nvme::read_health(),
         ..Default::default()
@@ -144,6 +149,11 @@ fn core_kinds() -> Vec<CoreKindSpec> {
         kinds.push(CoreKindSpec { name: String::new(), count, l2_cache: sysctl::int("hw.l2cachesize").filter(|&n| n > 0).map(|n| n as u64), max_mhz: None });
     }
     kinds
+}
+
+/// The GPU's memory limit in megabytes; None where this macOS doesn't say.
+pub fn gpu_wire_limit_mb() -> Option<u64> {
+    sysctl::int("iogpu.wired_limit_mb").and_then(|v| u64::try_from(v).ok())
 }
 
 fn battery() -> Option<BatterySpecs> {

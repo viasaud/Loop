@@ -430,23 +430,16 @@ fn pressure_and_the_available_level_agree_with_sysctl() {
 
 #[test]
 fn the_memory_pages_own_facts_agree_with_sysctl() {
-    type Field = fn(&MemoryDetail) -> Option<u64>;
-    let names: [(&str, Field); 2] = [
-        ("vm.compressor.swapper.used_bytes_hwm", |d| d.swap_peak),
-        ("iogpu.wired_limit_mb", |d| d.gpu_wire_limit_mb),
-    ];
-    let a = memory_detail();
-    let seen: Vec<Option<u64>> = names.iter().map(|(name, _)| sysctl_n(name)).collect();
-    let b = memory_detail();
-    for ((name, field), seen) in names.iter().zip(seen) {
-        match (field(&a), seen, field(&b)) {
-            // Present: `sysctl`'s between Velm's two reads (the swap's peak only grows, the
-            // GPU's limit stands still).
-            (Some(x), Some(v), Some(y)) => assert!(between(v, x, y, 0), "{name}: sysctl {v}, Velm {x}..{y}"),
-            // A macOS that doesn't have it: Velm leaves it out too.
-            (None, None, None) => {}
-            other => panic!("{name}: Velm and sysctl disagree on whether it exists: {other:?}"),
-        }
+    let name = "vm.compressor.swapper.used_bytes_hwm";
+    let a = memory_detail().swap_peak;
+    let seen = sysctl_n(name);
+    let b = memory_detail().swap_peak;
+    match (a, seen, b) {
+        // Present: `sysctl`'s between Velm's two reads (the swap's peak only grows).
+        (Some(x), Some(v), Some(y)) => assert!(between(v, x, y, 0), "{name}: sysctl {v}, Velm {x}..{y}"),
+        // A macOS that doesn't have it: Velm leaves it out too.
+        (None, None, None) => {}
+        other => panic!("{name}: Velm and sysctl disagree on whether it exists: {other:?}"),
     }
 }
 

@@ -11,12 +11,12 @@ pub enum PageId {
     Disk,
     Network,
     Battery,
-    Energy,
     Sensors,
     Specs,
     Developer,
     Background,
     Mole,
+    Tweaks,
     Settings,
 }
 
@@ -31,12 +31,12 @@ impl PageId {
         (PageId::Disk, "disk"),
         (PageId::Network, "network"),
         (PageId::Battery, "battery"),
-        (PageId::Energy, "energy"),
         (PageId::Sensors, "sensors"),
         (PageId::Specs, "specs"),
         (PageId::Developer, "developer"),
         (PageId::Background, "background"),
         (PageId::Mole, "mole"),
+        (PageId::Tweaks, "tweaks"),
         (PageId::Settings, "settings"),
     ];
 
@@ -55,7 +55,16 @@ impl PageId {
         Self::NAMES.iter().find(|(p, _)| *p == self).map_or("", |(_, name)| name)
     }
 
+    /// A page by name, or by a name it also goes by: its title, or a page since folded into it.
     pub fn parse(s: &str) -> Option<PageId> {
+        let s = match s {
+            "energy" | "power" => "battery",
+            "toggles" => "tweaks",
+            "cleanup" => "mole",
+            "code" => "developer",
+            "login-items" => "background",
+            other => other,
+        };
         Self::NAMES.iter().find(|(_, name)| *name == s).map(|(p, _)| *p)
     }
 }

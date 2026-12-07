@@ -8,10 +8,9 @@ use crate::ui::font::font;
 use crate::mark;
 use crate::ui::geom::{Point, Rect};
 use crate::ui::paint::{attributed, bitmap, Align, Painter, Path};
-use crate::pages::sensors::sensors_dot;
-use crate::pages::power::charge_color;
-use crate::ui::chart::load_color;
-use crate::ui::theme::{pressure_color, role, subject, with_appearance, Appearance, Color, Typo};
+use crate::ui::chart::{charge_color, load_color, sensors_dot};
+use crate::ui::theme::{palette, pressure_color, role, severity_color, HEALTHY_HUE, Color, Typo};
+use velm_core::insights::Severity;
 use objc2::rc::Retained;
 use objc2::AnyThread;
 use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSImage};
@@ -50,7 +49,7 @@ struct Shown {
     letters: &'static str,
     fraction: f64,
     /// The window's colour for the reading, of which the menu bar shows only the states: Geist's
-    /// warning amber or error red at the same points the window turns them (a load past 60% and
+    /// warning yellow or error red at the same points the window turns them (a load past 60% and
     /// 90%, memory under pressure, the chip's heat or macOS's thermal state as the Sensors
     /// page's dot, the battery under 20% and 10%). Rates have no limit, so network and power
     /// stay calm, as their pages do.
@@ -62,7 +61,7 @@ fn shown(r: MenuBarReading, store: &Store) -> Option<Shown> {
     let (spoken, letters, fraction, level) = match r {
         MenuBarReading::Cpu => {
             let f = s.cpu.total();
-            (format!("CPU {}", fmt::percent(f)), "CPU", f, load_color(subject::CPU.main, f))
+            (format!("CPU {}", fmt::percent(f)), "CPU", f, load_color(HEALTHY_HUE.main, f))
         }
         MenuBarReading::Memory => {
             let f = s.memory.used_fraction();
@@ -70,7 +69,7 @@ fn shown(r: MenuBarReading, store: &Store) -> Option<Shown> {
         }
         MenuBarReading::Gpu if s.gpu.available => {
             let f = s.gpu.utilization;
-            (format!("GPU {}", fmt::percent(f)), "GPU", f, load_color(subject::GPU.main, f))
+            (format!("GPU {}", fmt::percent(f)), "GPU", f, load_color(HEALTHY_HUE.main, f))
         }
         // Each tenfold step is a fifth of the gauge: 1 KB/s is empty and 100 MB/s is full.
         MenuBarReading::Network => {
@@ -115,6 +114,8 @@ pub struct Look {
     paused: bool,
     faint_from: usize,
     dark: bool,
+    /// The item's ink: letters, outlines, the mark and a calm gauge's fill.
+    ink: Color,
 }
 
 /// The height of a gauge's fill, in points: in half-point steps, as it is drawn.
@@ -130,14 +131,15 @@ impl Look {
     /// label says more (every figure to its digits), so it changes every reading while the
     /// image, a gauge in half-point steps, mostly doesn't, and is then left as it is.
     pub fn key(&self) -> String {
-        let mut key = format!("{}{}{}", self.dark, self.paused, self.faint_from);
+        let [r, g, b, _] = self.ink.components();
+        let mut key = format!("{}{}{}:{r:.3},{g:.3},{b:.3}", self.dark, self.paused, self.faint_from);
         for piece in &self.pieces {
             match piece {
                 Piece::Pause => key.push_str("|pause"),
                 Piece::Mark => key.push_str("|mark"),
                 Piece::Space(w) => key.push_str(&format!("|{w}")),
                 Piece::Tile { letters, fraction, fill } => {
-                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.now()[0], fill.now()[1], fill.now()[2], fill.now()[3]));
+                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.components()[0], fill.components()[1], fill.components()[2], fill.components()[3]));
                 }
             }
         }
@@ -145,18 +147,40 @@ impl Look {
     }
 }
 
-/// What the item shows now, in real colours for a dark or a light menu bar.
+/// A state's colour as the menu bar shows it: the palette's pastel on a dark menu bar, darkened
+/// on a light one, where it would wash out.
+fn on_bar(state: Color, dark: bool) -> Color {
+    if dark { state } else { state.mix(Color::BLACK, 0.5) }
+}
+
+/// The item's ink: an open alert's colour (yellow for a warning, red past it), else peach while
+/// Keep Awake holds the Mac awake, else the menu bar's own white or black.
+fn ink(store: &Store, dark: bool) -> Color {
+    let severity = store.health.severity;
+    if store.has_data && severity >= Severity::Warning {
+        on_bar(severity_color(severity), dark)
+    } else if crate::toggles::awake::is_on() {
+        on_bar(palette::PEACH, dark)
+    } else if dark {
+        Color::WHITE
+    } else {
+        Color::BLACK
+    }
+}
+
+/// What the item shows now, in its ink.
 pub fn look(store: &Store, dark: bool) -> Look {
     let mut pieces: Vec<Piece> = Vec::new();
-    let calm = if dark { Color::WHITE } else { Color::BLACK };
+    let calm = ink(store, dark);
     let readings = store.settings.menu_bar_readings.iter().filter_map(|r| shown(*r, store)).filter(|_| store.has_data);
     for r in readings {
         if !pieces.is_empty() {
             pieces.push(Piece::Space(GAP));
         }
-        // The menu bar's own ink while there is nothing to see, as other items in it are drawn.
+        // The item's ink while the reading has nothing to say, else its state.
         let state = role::state(r.level);
-        pieces.push(Piece::Tile { letters: r.letters, fraction: r.fraction, fill: if state == role::QUIET { calm } else { state } });
+        let fill = if state == role::QUIET { calm } else { on_bar(state, dark) };
+        pieces.push(Piece::Tile { letters: r.letters, fraction: r.fraction, fill });
     }
     if pieces.is_empty() {
         pieces.push(Piece::Mark);
@@ -168,18 +192,12 @@ pub fn look(store: &Store, dark: bool) -> Look {
         pieces.insert(0, Piece::Pause);
         faint_from = 2;
     }
-    Look { pieces, paused, faint_from, dark }
+    Look { pieces, paused, faint_from, dark, ink: calm }
 }
 
 /// Draws a look, at 1x and 2x.
 pub fn image(look: &Look) -> Retained<NSImage> {
-    // In the menu bar's own theme, whatever the window's.
-    let appearance = if look.dark { Appearance::Dark } else { Appearance::Light };
-    with_appearance(appearance, || image_now(look))
-}
-
-fn image_now(look: &Look) -> Retained<NSImage> {
-    let ink = if look.dark { Color::WHITE } else { Color::BLACK };
+    let ink = look.ink;
     let size = NSSize::new(look.pieces.iter().map(Piece::width).sum::<f64>().ceil(), HEIGHT);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
     for scale in [1.0, 2.0] {
@@ -235,21 +253,20 @@ fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fil
     }
 }
 
-/// The app icon's spark, 16 points across. This context's y grows upwards.
+/// The app icon's burst, 16 points across. This context's y grows upwards.
 fn draw_mark(p: &Painter, x: f64, line: Color) {
     let (cx, cy) = (x + 8.0, HEIGHT / 2.0);
-    let scale = 8.0 / mark::REACH;
-    let (sin, cos) = mark::TURN_DEGREES.to_radians().sin_cos();
-    let place = |(x, y): (f64, f64)| {
-        let (dx, dy) = (x - 512.0, y - 512.0);
-        Point::new(cx + (dx * cos - dy * sin) * scale, cy - (dx * sin + dy * cos) * scale)
-    };
-    for (stroke, width) in mark::strokes() {
-        let path = Path::new();
-        path.move_to(place(stroke[0]));
-        for &corner in &stroke[1..] {
+    let outlines = mark::outlines();
+    let scale = 8.0 / mark::reach(&outlines);
+    let place = |(x, y): (f64, f64)| Point::new(cx + (x - mark::CENTRE) * scale, cy - (y - mark::CENTRE) * scale);
+    let path = Path::new();
+    for outline in outlines.iter().filter(|o| !o.is_empty()) {
+        path.move_to(place(outline[0]));
+        for &corner in &outline[1..] {
             path.line_to(place(corner));
         }
-        p.stroke_square(&path, line, width * scale);
+        path.close();
     }
+    path.even_odd();
+    p.fill(&path, line);
 }

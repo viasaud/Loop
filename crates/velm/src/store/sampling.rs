@@ -117,7 +117,7 @@ impl Store {
         let base = self.settings.update_interval.max(1.0);
         // The menu bar item is always on show, so its readings keep the chosen pace. With no
         // readings in the menu bar and nothing open, history and alerts need far less.
-        let base = if self.settings.slow_on_battery && self.on_battery() { base.max(5.0) } else { base };
+        let base = if self.settings.slow_on_battery && self.on_battery() { base.max(crate::settings::BATTERY_INTERVAL) } else { base };
         if self.window_visible || !self.settings.menu_bar_readings.is_empty() { base } else { base.max(5.0) }
     }
 
@@ -155,7 +155,8 @@ impl Store {
             } else {
                 None
             },
-            sensors: if sensors_open { SensorScope::All } else { SensorScope::Chip },
+            // The Battery page lists the USB-C ports, which only a full reading takes.
+            sensors: if sensors_open || on_page(Page::Battery) { SensorScope::All } else { SensorScope::Chip },
             // The sidebar shows free space whenever the window is open; with it closed only
             // the low-disk alert reads it, and what can be purged is asked every five minutes.
             purgeable_interval: if visible { 20.0 } else { 300.0 },

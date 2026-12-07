@@ -64,6 +64,10 @@ impl Path {
     pub fn close(&self) {
         self.0.closePath();
     }
+    /// Fills where outlines overlap an odd number of times, so an outline inside another is a hole.
+    pub fn even_odd(&self) {
+        self.0.setWindingRule(objc2_app_kit::NSWindingRule::EvenOdd);
+    }
 
     /// A polyline through the points with each corner rounded off, as one path.
     pub fn rounded(points: &[Point], radius: f64) -> Path {
@@ -153,11 +157,6 @@ thread_local! {
     static TEXT: std::cell::RefCell<TextCache> = std::cell::RefCell::new(TextCache::default());
 }
 
-/// Empties the text cache, once text is set in another style of the typeface.
-pub fn forget_text() {
-    TEXT.with(|c| *c.borrow_mut() = TextCache::default());
-}
-
 fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
     TEXT.with(|c| {
         let mut c = c.borrow_mut();
@@ -171,7 +170,7 @@ fn with_text_cache<R>(f: impl FnOnce(&mut TextCache) -> R) -> R {
 /// Text attributes: the style's face, a colour, and how a line ends. With
 /// `wrapped`, lines take the style's full line height, the glyphs centred in each.
 fn attributes(typo: Typo, color: Color, truncate: Option<Truncate>, align: Align, wrapped: bool) -> Retained<NSDictionary<NSString, AnyObject>> {
-    let key = (typo.key(), color.now().map(f64::to_bits), truncate, align, wrapped);
+    let key = (typo.key(), color.components().map(f64::to_bits), truncate, align, wrapped);
     if let Some(a) = with_text_cache(|c| c.attributes.get(&key).cloned()) {
         return a;
     }
@@ -194,9 +193,26 @@ pub fn attributed(text: &str, typo: Typo, color: Color, truncate: Option<Truncat
     attributed_as(text, typo, color, truncate, align, false)
 }
 
+/// The Mac's key symbols, drawn in the system face as its menus draw them (`font::key_font`).
+const KEY_SYMBOLS: &str = "⇧⌃⌥⌘⌫⌦⏎↩⇥⇪⎋";
+
 fn attributed_as(text: &str, typo: Typo, color: Color, truncate: Option<Truncate>, align: Align, wrapped: bool) -> Retained<NSAttributedString> {
     let attrs = attributes(typo, color, truncate, align, wrapped);
-    unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attrs) }
+    let plain = unsafe { NSAttributedString::new_with_attributes(&NSString::from_str(text), &attrs) };
+    if !text.chars().any(|c| KEY_SYMBOLS.contains(c)) {
+        return plain;
+    }
+    let mixed = objc2_foundation::NSMutableAttributedString::from_attributed_nsstring(&plain);
+    let key_font = super::font::key_font(typo);
+    let mut at = 0;
+    for c in text.chars() {
+        let len = c.len_utf16();
+        if KEY_SYMBOLS.contains(c) {
+            unsafe { mixed.addAttribute_value_range(NSFontAttributeName, &key_font, objc2_foundation::NSRange::new(at, len)) };
+        }
+        at += len;
+    }
+    Retained::into_super(mixed)
 }
 
 /// The size one line of text's glyph box takes, unrounded.
@@ -337,22 +353,13 @@ impl Painter {
     }
 
     pub fn stroke(&self, path: &Path, color: Color, width: f64) {
-        self.stroke_with(path, color, width, NSLineCapStyle::Round, NSLineJoinStyle::Round);
-    }
-
-    /// A stroke with square ends and sharp corners, as the spark is drawn.
-    pub fn stroke_square(&self, path: &Path, color: Color, width: f64) {
-        self.stroke_with(path, color, width, NSLineCapStyle::Square, NSLineJoinStyle::Miter);
-    }
-
-    fn stroke_with(&self, path: &Path, color: Color, width: f64, cap: NSLineCapStyle, join: NSLineJoinStyle) {
         if self.dry || color.is_clear() {
             return;
         }
         color.ns().setStroke();
         path.0.setLineWidth(width);
-        path.0.setLineCapStyle(cap);
-        path.0.setLineJoinStyle(join);
+        path.0.setLineCapStyle(NSLineCapStyle::Round);
+        path.0.setLineJoinStyle(NSLineJoinStyle::Round);
         path.0.stroke();
     }
 

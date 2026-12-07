@@ -1,5 +1,5 @@
 //! The disk page: how much is moving to and from the drives now and over the range, where the
-//! startup disk's space has gone beside the apps doing the reading and writing, then the drive in
+//! startup disk's space has gone, then the apps doing the reading and writing, then the drive in
 //! a few rows a person can act on: how warm it is, how long its reads and writes take, how worn it
 //! is, and any trouble it reports, shown only when there is some. With more than one drive
 //! attached, each one's share of what is moving.
@@ -11,14 +11,15 @@
 //! format and lifetime counts in full) is on the Specs page.
 
 use super::common::{kind_table, percent_text, tables_below, Fact, Figure, Kind};
-use super::hardware::{big, breakdown, count, count128, flow_at, flow_chart, flow_color, held_peak, per_second, Space};
-use super::lead::{beside_top_apps, lead, Stat};
-use super::text::{self, flow_parts, flow_total};
+use super::hardware::{breakdown, flow_at, flow_chart, flow_color, held_peak, Space};
+use super::lead::{top_apps_under, lead, Stat};
+use super::text::{self, count, count128, flow_parts, flow_total, per_second};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::chart::load_color;
 use crate::ui::ctx::Ui;
-use crate::ui::theme::{kind, metrics, subject};
+use crate::ui::theme::palette::PARTS;
+use crate::ui::theme::{metrics, HEALTHY_HUE};
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -32,7 +33,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let now = st.snapshot.date;
     let reads = st.series_steps(MetricKey::DiskRead, range, 360);
     let writes = st.series_steps(MetricKey::DiskWrite, range, 360);
-    let mut chart = flow_chart("disk.chart", subject::DISK, ("Write", "Read"), reads, &writes, 256.0 * 1024.0, &fmt::rate, range, now);
+    let mut chart = flow_chart("disk.chart", HEALTHY_HUE, ("Write", "Read"), reads, &writes, 256.0 * 1024.0, &fmt::rate, range, now);
     // Of the line as drawn, so the peak is always its tallest step.
     let peak = held_peak(&chart.series[0].points, now - range.seconds());
     chart.quiet_text = "No disk activity";
@@ -50,15 +51,15 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         Stat::new("Transferred", fmt::bytes(s.bytes_read.saturating_add(s.bytes_written)), format!("{} read and {} written since Velm opened at {since}", fmt::bytes(s.bytes_read), fmt::bytes(s.bytes_written))),
     ];
     let read = |reading: Option<(f64, &[f64])>| match reading {
-        Some((date, v)) => flow_at(subject::DISK, ("read", "write"), flow_total, fmt::rate, range, date, v),
+        Some((date, v)) => flow_at(HEALTHY_HUE, ("read", "write"), flow_total, fmt::rate, range, date, v),
         None => {
             let (r, w) = flow_parts(d.read_rate, d.write_rate);
-            (flow_total(d.read_rate, d.write_rate), flow_color(subject::DISK, d.read_rate, d.write_rate), format!("Read {r} · write {w}"))
+            (flow_total(d.read_rate, d.write_rate), flow_color(HEALTHY_HUE, d.read_rate, d.write_rate), format!("Read {r} · write {w}"))
         }
     };
     let (lead_h, moment) = lead(ui, st, Page::Disk, chart, &stats, read, x, y, w);
     let mut cy = y + lead_h;
-    cy += beside_top_apps(app, ui, AppMetric::Disk, "Disk", range, moment, x, cy, w, |ui, x, y, w| storage(ui, d, x, y, w));
+    cy += top_apps_under(app, ui, AppMetric::Disk, "Disk", range, moment, x, cy, w, |ui, x, y, w| storage(ui, d, x, y, w));
 
     let title = d.drive.as_ref().map_or("Drive", |dr| dr.model.as_str());
     let sections = [("disk.drive", title, drive_rows(d, st.settings.fahrenheit, now)), ("disk.drives", "Drives", drives(d))];
@@ -67,8 +68,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 /// The startup drive in the rows a person can act on: how warm it is, how long its reads and
-/// writes take, how worn it is and how much it has written; then a row for each kind of
-/// trouble it reports, only when there is some.
+/// writes take and how worn it is; then a row for each kind of trouble it reports, only when
+/// there is some.
 fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
     let mut f = Vec::new();
     let health = d.health.as_ref();
@@ -89,7 +90,6 @@ fn drive_rows(d: &DiskSnapshot, fahrenheit: bool, now: f64) -> Vec<Fact> {
             format!("{}% of rated life used", h.percent_used),
             format!("The drive's own estimate. {}% of its spare capacity remains, and it warns when that falls below {}%", h.available_spare, h.spare_threshold),
         ));
-        f.push(Fact::new("Data written", big(h.bytes_written), format!("{} bytes, counted by the drive in units of 512,000 bytes. It has read {} over its life", count128(h.bytes_written), big(h.bytes_read))));
         if h.warning_minutes > 0 || h.critical_minutes > 0 {
             f.push(Fact::new(
                 "Time overheating",
@@ -228,27 +228,27 @@ fn space_kinds(v: &VolumeInfo, layout: Option<&StartupLayout>) -> Vec<Space> {
             let apps = l.data.saturating_sub(purgeable);
             let beyond = purgeable - (l.data - apps);
             vec![
-                Space::used("Apps & data", apps, subject::DISK.parts[0], format!("Everything on the Data volume ({}) except what macOS can purge", fmt::storage(l.data))),
+                Space::used("Apps & data", apps, PARTS[0], format!("Everything on the Data volume ({}) except what macOS can purge", fmt::storage(l.data))),
                 Space::used(
                     "macOS",
                     l.system + support.saturating_sub(beyond),
-                    subject::DISK.parts[1],
+                    PARTS[1],
                     format!("The sealed system volume ({}), with {} more in Preboot, Recovery, Update and snapshots", fmt::storage(l.system), fmt::storage(support)),
                 ),
-                Space::used("Swap", l.swap, subject::DISK.parts[2], "The VM volume, which holds swap files and the sleep image"),
+                Space::used("Swap", l.swap, PARTS[2], "The VM volume, which holds swap files and the sleep image"),
             ]
         }
-        None => vec![Space::used("Used", v.total.saturating_sub(v.available), subject::DISK.parts[0], "Space in use, as Finder counts it")],
+        None => vec![Space::used("Used", v.total.saturating_sub(v.available), PARTS[0], "Space in use, as Finder counts it")],
     };
     if purgeable > 0 {
-        kinds.push(Space::used("Purgeable", purgeable, kind::RECLAIMABLE, "Caches, iCloud copies and old updates that macOS removes when it needs space. Finder counts this as available"));
+        kinds.push(Space::used("Purgeable", purgeable, PARTS[3], "Caches, iCloud copies and old updates that macOS removes when it needs space. Finder counts this as available"));
     }
     kinds.push(Space::free(free, format!("{} including purgeable space, as Finder counts it", fmt::storage(v.available))));
     kinds
 }
 
 /// Volumes besides the startup disk, as the memory page lists its kinds: each a dot and name,
-/// its free space, and how full it is as a tick meter that turns amber, then red, as it fills.
+/// its free space, and how full it is as a tick meter that turns yellow, then red, as it fills.
 fn other_volumes(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) -> f64 {
     let kinds: Vec<Kind> = volumes.iter().copied().map(other_volume).collect();
     kind_table(ui, "disk.volume", "Other volumes", Some("Used"), "", &kinds, None, x, y, w)
@@ -258,7 +258,7 @@ fn other_volumes(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) -
 /// is and where it is mounted on hover.
 fn other_volume(v: &VolumeInfo) -> Kind {
     let used = v.used_fraction();
-    let color = load_color(subject::DISK.main, used);
+    let color = load_color(HEALTHY_HUE.main, used);
     let f = Figure { text: percent_text(used * 100.0), fraction: used, active: true, color };
     let mut traits = vec![if v.internal { "Internal" } else { "External" }];
     if v.ejectable {
@@ -346,14 +346,13 @@ mod tests {
     #[test]
     fn a_healthy_drive_shows_only_what_a_person_can_act_on() {
         let f = drive_rows(&disk(), false, 0.0);
-        assert_eq!(names(&f), ["Temperature", "Read latency", "Write latency", "Wear", "Data written"]);
+        assert_eq!(names(&f), ["Temperature", "Read latency", "Write latency", "Wear"]);
         assert_eq!(row(&f, "Temperature").value, "36°C");
         assert!(row(&f, "Temperature").tip.contains("309 K"));
         assert_eq!(row(&f, "Read latency").value, "188 µs");
         assert_eq!(row(&f, "Write latency").value, "39 µs");
         assert!(row(&f, "Write latency").tip.ends_with("1,863 requests per second averaging 44 KB"), "{}", row(&f, "Write latency").tip);
         assert_eq!(row(&f, "Wear").value, "0% of rated life used");
-        assert_eq!(row(&f, "Data written").value, "10.97 TB");
         assert_eq!(row(&drive_rows(&disk(), true, 0.0), "Temperature").value, "97°F");
     }
 
@@ -367,7 +366,7 @@ mod tests {
         h.media_errors = 3;
         d.devices[0].counters = IoCounters { read_errors: 1, write_errors: 1233, write_retries: 5, ..Default::default() };
         let f = drive_rows(&d, false, d.booted + 60.0);
-        assert_eq!(names(&f), ["Warning", "Temperature", "Read latency", "Write latency", "Wear", "Data written", "Time overheating", "Media errors", "Errors"]);
+        assert_eq!(names(&f), ["Warning", "Temperature", "Read latency", "Write latency", "Wear", "Time overheating", "Media errors", "Errors"]);
         assert_eq!(row(&f, "Warning").value, "Too hot, reliability degraded");
         assert_eq!(row(&f, "Time overheating").value, "1,234 min");
         assert!(row(&f, "Time overheating").tip.contains("1,200 min at or above its warning temperature and 34 min at or above its critical temperature"));
@@ -472,7 +471,7 @@ mod tests {
         assert_eq!(k.figure.text, percent_text(90.0));
         assert_eq!(k.figure.fraction, 0.9);
         // 90% full is past the load threshold: the meter warns.
-        assert_eq!(k.figure.color, load_color(subject::DISK.main, 0.9));
+        assert_eq!(k.figure.color, load_color(HEALTHY_HUE.main, 0.9));
         assert_eq!(k.tip, "1.80 TB of 2.00 TB used · ExFAT · External, ejectable, read-only, encrypted\nMounted at /Volumes/Backup");
     }
 

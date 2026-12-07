@@ -11,7 +11,7 @@ use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::{line_height, Align, Truncate};
-use crate::ui::theme::{ds, metrics, role, Typo};
+use crate::ui::theme::{palette, metrics, role, Typo};
 use crate::ui::theme::metrics::LIST_ROW;
 use crate::ui::widgets::{allow_link, icon_button, icon_slot, link, page_title, toggle_at_right, verdict, TOGGLE_W};
 use serde::{Deserialize, Serialize};
@@ -242,10 +242,10 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
 
-    let mut cy = y + page_title(ui, "Background", x, y, w);
+    let mut cy = y + page_title(ui, "Login Items", x, y, w);
 
     let Some(items) = st.background_items.get() else {
-        cy += verdict(ui, "Reading login and background items", "", role::QUIET, ds::GRAY_900, None, x, cy, w);
+        cy += verdict(ui, "Reading login and background items", "", role::QUIET, palette::GRAY_9, None, x, cy, w);
         return cy - y;
     };
     let usage: HashMap<String, AppUsage> = st.app_usage(ChartRange::Week).unwrap_or_default().into_iter().map(|u| (u.id.clone(), u)).collect();
@@ -278,7 +278,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// Something nobody vouches for comes before anything else.
 fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f64, y: f64, w: f64) -> f64 {
     if rows.is_empty() {
-        return verdict(ui, "No login or background items", "None found in macOS's list or in the LaunchAgents and LaunchDaemons folders", role::QUIET, ds::GRAY_900, None, x, y, w);
+        return verdict(ui, "No login or background items", "None found in macOS's list or in the LaunchAgents and LaunchDaemons folders", role::QUIET, palette::GRAY_9, None, x, y, w);
     }
     let mut parts = Vec::new();
     if login > 0 {
@@ -296,7 +296,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
         } else {
             format!("{} is turned on, but its signature has no developer name or Team ID", one.title)
         };
-        return verdict(ui, &headline, &detail, role::WARNING, ds::AMBER_900, None, x, y, w);
+        return verdict(ui, &headline, &detail, role::WARNING, role::WARNING, None, x, y, w);
     }
     if doubtful.len() > 1 {
         let unsigned = doubtful.iter().filter(|r| r.item.is_unsigned).count();
@@ -306,7 +306,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
             &headline,
             &format!("{} items are turned on but can't be traced to a developer{unsigned}", doubtful.len()),
             role::WARNING,
-            ds::AMBER_900,
+            role::WARNING,
             None,
             x,
             y,
@@ -327,7 +327,7 @@ fn summary(ui: &mut Ui, rows: &[Row], login: usize, other: usize, cap: f64, x: f
     if off > 0 {
         detail += &format!("; {off} {} turned off", is(off));
     }
-    verdict(ui, &headline, &detail, role::HEALTHY, ds::GRAY_900, None, x, y, w)
+    verdict(ui, &headline, &detail, role::HEALTHY, palette::GRAY_9, None, x, y, w)
 }
 
 /// The gap between the switch and the remove slot.
@@ -350,7 +350,7 @@ fn usage_heads(ui: &Ui, x: f64, y: f64, w: f64) {
     // Set right-aligned on the figures' own edge: placing a label by its rounded-up width left
     // it up to a point short of them.
     for (label, edge, col) in [("CPU", right - USAGE_MEMORY_W, USAGE_W - USAGE_MEMORY_W), ("Memory", right, USAGE_MEMORY_W)] {
-        ui.p.text_in(label, typo, ds::GRAY_900, Rect::new(edge - col, y, col, 20.0), Align::Right, Truncate::Tail);
+        ui.p.text_in(label, typo, palette::GRAY_9, Rect::new(edge - col, y, col, 20.0), Align::Right, Truncate::Tail);
     }
 }
 
@@ -365,7 +365,7 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
     // Which part of its app it is, when the title is its app's, then who made it.
     let aside = r.helper.as_ref().map_or_else(|| r.maker.clone(), |h| format!("{h} · {}", r.maker));
     let cells = if r.running() {
-        usage_cells(r.cpu() / cap, r.memory(), ds::GRAY_1000)
+        usage_cells(r.cpu() / cap, r.memory(), palette::GRAY_10)
     } else {
         let state = if r.busy.is_some() {
             if r.on() { "Turning on" } else { "Turning off" }
@@ -374,12 +374,12 @@ fn row(ui: &mut Ui, r: &Row, now: f64, cap: f64, x: f64, y: f64, w: f64) {
         } else {
             "Off"
         };
-        vec![Cell::Text(state.into(), ds::GRAY_900, USAGE_W)]
+        vec![Cell::Text(state.into(), palette::GRAY_9, USAGE_W)]
     };
     let remove = icon_slot(x, w, mid, 0);
     let switch_right = switch_right(x, w);
-    let name_ink = if r.on() { ds::GRAY_1000 } else { ds::GRAY_900 };
-    let aside_ink = if r.doubtful { ds::AMBER_900 } else { ds::GRAY_900 };
+    let name_ink = if r.on() { palette::GRAY_10 } else { palette::GRAY_9 };
+    let aside_ink = if r.doubtful { role::WARNING } else { palette::GRAY_9 };
     let trailing = x + w - usage_right(x, w);
     let line = Line { key: format!("bg.{}", item.id), lead: Lead::App(icon.as_deref()), name: &r.title, name_ink, aside, aside_ink, cells, gap: 0.0, trailing, tip: Some(tooltip(r, now)), click, menu: Some(row_menu(r)) };
     table_row(ui, line, x, y, w);
@@ -493,7 +493,7 @@ fn access_line(ui: &mut Ui, x: f64, y: f64) -> f64 {
     let typo = Typo::LABEL_14;
     let h = line_height(typo);
     let lead = "Showing the last complete list. Velm needs Full Disk Access to read the current one.";
-    let lw = ui.p.text(lead, typo, ds::GRAY_900, x, y);
+    let lw = ui.p.text(lead, typo, palette::GRAY_9, x, y);
     let tip = "Open Privacy & Security › Full Disk Access and turn Velm on. If it's already on, remove Velm with the − button and add it again: the switch belongs to an older copy of Velm.";
     allow_link(ui, "bg.access", "Allow in System Settings", x + lw + 10.0, y, Some(tip), action(|_| crate::app::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")));
     h

@@ -164,7 +164,7 @@ define_class!(
 
         #[unsafe(method(hitTest:))]
         fn hit_test(&self, point: NSPoint) -> *mut NSView {
-            if self.ivars().passes_clicks.get() {
+            if self.ivars().passes_clicks.get() || (self.ivars().surface.get() == Surface::Overlay && on_anchor(self, point)) {
                 return std::ptr::null_mut();
             }
             unsafe { msg_send![super(self), hitTest: point] }
@@ -248,6 +248,12 @@ impl CanvasView {
     }
 
     fn paint_layer(&self) {
+        let started = std::time::Instant::now();
+        self.paint_layer_timed();
+        crate::perf::slow(&format!("{:?} layer paint", self.ivars().surface.get()), started.elapsed());
+    }
+
+    fn paint_layer_timed(&self) {
         let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
         if layer.is_null() {
             return;
@@ -277,6 +283,7 @@ impl CanvasView {
             None => {
                 // Every buffer is still on its way off screen: this frame waits for the next.
                 let surface = self.ivars().surface.get();
+                crate::perf::frame_waited(surface);
                 crate::app::dispatch_after(1.0 / 120.0, move || crate::app::post(move |app| app.redraw(surface)));
                 return;
             }
@@ -348,7 +355,30 @@ impl CanvasView {
             return;
         }
         let p = self.convertPoint_fromView(event.locationInWindow(), None);
-        crate::app::mouse(self.ivars().surface.get(), kind, Point::new(p.x, p.y));
+        crate::app::pointer(self.ivars().surface.get(), kind, Point::new(p.x, p.y));
+    }
+}
+
+define_class!(
+    /// The page's document view in the scroll view: as tall as the whole page, drawing nothing.
+    /// The page's canvas lies in it, only as tall as a band round what is on show, so that a
+    /// very tall page never needs pixels past what Core Animation takes.
+    #[unsafe(super(NSView, NSResponder))]
+    #[thread_kind = MainThreadOnly]
+    pub struct DocumentView;
+
+    impl DocumentView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+impl DocumentView {
+    pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<DocumentView> {
+        let this = Self::alloc(mtm).set_ivars(());
+        unsafe { msg_send![super(this), initWithFrame: frame] }
     }
 }
 
@@ -375,8 +405,24 @@ define_class!(
         fn scroll_wheel(&self, _event: &NSEvent) {
             crate::app::dismiss_overlay();
         }
+
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> *mut NSView {
+            if on_anchor(self, point) {
+                return std::ptr::null_mut();
+            }
+            unsafe { msg_send![super(self), hitTest: point] }
+        }
     }
 );
+
+/// Whether `point`, in `view`'s superview's space (the window's content), is on the control an
+/// open menu came from: a press there goes through whatever floats over it to the control, which
+/// closes its menu, whether the press lands on the menu's shadow or beside it.
+fn on_anchor(view: &NSView, point: NSPoint) -> bool {
+    let Some(content) = (unsafe { view.superview() }) else { return false };
+    crate::app::on_menu_anchor(Point::new(point.x, point.y), content.bounds().size.height)
+}
 
 impl CatcherView {
     pub fn new(mtm: MainThreadMarker) -> Retained<CatcherView> {

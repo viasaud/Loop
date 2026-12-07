@@ -16,6 +16,8 @@ mod settings;
 mod shell;
 mod status;
 mod store;
+mod toggles;
+mod tweaks;
 mod ui;
 
 fn main() {

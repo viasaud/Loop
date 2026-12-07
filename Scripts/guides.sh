@@ -1,11 +1,11 @@
 #!/bin/bash
-# Usage: Scripts/guides.sh <out-folder> <page[,page]> [dark|light]
+# Usage: Scripts/guides.sh <out-folder> <page[,page]>
 # Builds the debug app and saves the named pages with red alignment guides (`--guides`), the first
 # page opened at launch so its own readings are in. One launch at a time across every caller (a
 # lock), so several agents can share it without loading the Mac. Prints each page's guide count;
 # the lists land in <out-folder>/<page>.guides.txt.
 set -uo pipefail
-out=$(cd "$(dirname "$1")" 2>/dev/null && pwd)/$(basename "$1"); pages=$2; theme=${3:-dark}
+out=$(cd "$(dirname "$1")" 2>/dev/null && pwd)/$(basename "$1"); pages=$2
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
 lock="${TMPDIR:-/tmp}/velm-guides.lock"
@@ -19,7 +19,7 @@ if ! cargo build -q 2>"$log"; then
 fi
 mkdir -p "$out"
 first=${pages%%,*}
-target/debug/velm --hidden --snapshot "$out" --guides --theme "$theme" --only "$pages" --tab "$first" --wait 8 >/dev/null 2>&1 &
+target/debug/velm --hidden --snapshot "$out" --guides --only "$pages" --tab "$first" --wait 8 >/dev/null 2>&1 &
 pid=$!
 wait $pid
 for p in ${pages//,/ } sidebar; do

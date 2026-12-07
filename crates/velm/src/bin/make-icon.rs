@@ -1,12 +1,10 @@
-//! Builds Velm's app icons: the spark, two zigzag strokes and two rays turning round a centre and
-//! set at 45 degrees, each part a layer of Liquid Glass on a tile of solid colour.
+//! Builds Velm's icon files from the layered icon document, Resources/AppIcon.icon (the burst,
+//! checked in as source; edit it in Icon Composer).
 //!
-//! It writes the layered icon document for the bundle's icon, White on ink (Resources/AppIcon.icon),
-//! and compiles it with Xcode's `actool` into Resources/Assets.car, the icon macOS 26 and later
-//! draw. It renders every icon Settings offers with Icon Composer's own renderer, as macOS 27
-//! draws them, into Resources/Icons for Velm to put in the Dock, and the bundle's into
-//! Docs/icon.png for the README. And it draws Resources/AppIcon.icns, up to 1024 pixels, for
-//! anything that still reads one.
+//! It compiles the document with Xcode's `actool` into Resources/Assets.car, the icon macOS 26
+//! and later draw. It renders it with Icon Composer's own renderer, as macOS 27 draws it, into
+//! Docs/icon.png for the README, and at each size into Resources/AppIcon.icns, up to 1024 pixels,
+//! for anything that still reads one.
 //!
 //! Usage: cargo run --bin make-icon      (needs Xcode 26 or later)
 
@@ -14,85 +12,17 @@
 #![allow(clippy::disallowed_methods)]
 
 use objc2::AnyThread;
-use objc2_app_kit::{
-    NSAffineTransformNSAppKitAdditions, NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation,
-    NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSLineCapStyle, NSLineJoinStyle, NSShadow,
-};
+use objc2_app_kit::{NSAffineTransformNSAppKitAdditions, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSShadow};
 use objc2_foundation::{NSAffineTransform, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// Shared with the app, which uses parts of them this tool does not.
-#[allow(dead_code)]
-#[path = "../mark.rs"]
-mod mark;
-#[allow(dead_code)]
-#[path = "../app_icon.rs"]
-mod app_icon;
-use app_icon::{Variant, VARIANTS};
-use mark::{RAYS, RAY_STROKE, STROKE, TURN_DEGREES, ZIGZAGS};
-
 /// The tile within an icon's 1024-point canvas, as macOS lays icons out.
 const TILE: f64 = 824.0;
-/// How much larger than the mark's grid the icon draws the spark.
-const SCALE: f64 = 1.1;
 
 fn fail(message: &str) -> ! {
     eprintln!("make-icon: {message}");
     std::process::exit(1);
-}
-
-fn rgb(hex: u32) -> (f64, f64, f64) {
-    (((hex >> 16) & 0xff) as f64 / 255.0, ((hex >> 8) & 0xff) as f64 / 255.0, (hex & 0xff) as f64 / 255.0)
-}
-
-fn color(hex: u32) -> objc2::rc::Retained<NSColor> {
-    let (r, g, b) = rgb(hex);
-    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0)
-}
-
-/// The icon's three layers, top zigzag, bottom zigzag and rays, with their colours and strokes.
-fn layers(v: &Variant) -> [(&'static str, Vec<&'static str>, u32, f64); 3] {
-    [("top", vec![ZIGZAGS[0]], v.spark, STROKE), ("bottom", vec![ZIGZAGS[1]], v.spark, STROKE), ("rays", RAYS.to_vec(), v.spark, RAY_STROKE)]
-}
-
-/// Writes the layered icon document Icon Composer and `actool` read.
-fn document(folder: &Path, v: &Variant) {
-    let assets = folder.join("Assets");
-    let _ = std::fs::remove_dir_all(folder);
-    std::fs::create_dir_all(&assets).unwrap_or_else(|e| fail(&format!("could not write {}: {e}", folder.display())));
-    let header = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">"#;
-    let mut entries = Vec::new();
-    for (name, paths, hex, width) in layers(v) {
-        let paths: String = paths.iter().map(|p| format!("<path d=\"{p}\"/>")).collect();
-        let svg = format!(
-            "{header}<g transform=\"rotate({} 512 512)\" fill=\"none\" stroke=\"#{hex:06x}\" stroke-width=\"{}\" stroke-linecap=\"square\" stroke-linejoin=\"miter\">{paths}</g></svg>\n",
-            TURN_DEGREES as i64, width as i64
-        );
-        std::fs::write(assets.join(format!("{name}.svg")), svg).unwrap_or_else(|e| fail(&e.to_string()));
-        entries.push(serde_json::json!({
-            "image-name": format!("{name}.svg"),
-            "name": name,
-            "glass": true,
-            "position": {"scale": SCALE, "translation-in-points": [0, 0]},
-        }));
-    }
-    let (r, g, b) = rgb(v.tile);
-    // A solid tile; the strokes are glass, each lit on its own, with little translucency so
-    // their colours stay true.
-    let icon = serde_json::json!({
-        "fill": {"solid": format!("srgb:{r:.5},{g:.5},{b:.5},1.00000")},
-        "groups": [{
-            "name": "Spark",
-            "layers": entries,
-            "shadow": {"kind": "neutral", "opacity": 0.5},
-            "translucency": {"enabled": true, "value": 0.1},
-            "specular": true,
-            "lighting": "individual",
-        }],
-        "supported-platforms": {"squares": ["macOS"]},
-    });
-    std::fs::write(folder.join("icon.json"), serde_json::to_string_pretty(&icon).unwrap().replace("\": ", "\" : ")).unwrap_or_else(|e| fail(&e.to_string()));
 }
 
 /// Icon Composer's renderer, which draws a document as macOS does.
@@ -132,9 +62,9 @@ fn bitmap(side: usize, draw: impl FnOnce()) -> Option<Vec<u8>> {
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&ctx));
     let scale = side as f64 / 1024.0;
+    // Unflipped, y upwards: the image is drawn the right way up and a shadow's negative offset falls.
     let t = NSAffineTransform::transform();
-    t.translateXBy_yBy(0.0, side as f64);
-    t.scaleXBy_yBy(scale, -scale);
+    t.scaleXBy_yBy(scale, scale);
     t.concat();
     draw();
     NSGraphicsContext::restoreGraphicsState_class();
@@ -149,7 +79,6 @@ fn framed(tile: &Path, side: usize) -> Vec<u8> {
         .unwrap_or_else(|| fail(&format!("could not read {}", tile.display())));
     bitmap(side, || {
         let shadow = NSShadow::new();
-        // The canvas is flipped, and shadows ignore that: a negative height falls downwards.
         shadow.setShadowOffset(NSSize::new(0.0, -10.0 * side as f64 / 1024.0));
         shadow.setShadowBlurRadius(20.0 * side as f64 / 1024.0);
         shadow.setShadowColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.0, 0.0, 0.0, 0.3)));
@@ -161,42 +90,12 @@ fn framed(tile: &Path, side: usize) -> Vec<u8> {
                 NSRect::ZERO,
                 NSCompositingOperation::SourceOver,
                 1.0,
-                true,
+                false,
                 None,
             );
         }
     })
     .unwrap_or_else(|| fail("could not frame an icon"))
-}
-
-/// The bundle's icon drawn flat, for the .icns.
-fn flat(v: &Variant, side: usize) -> Option<Vec<u8>> {
-    bitmap(side, || {
-        color(v.tile).setFill();
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(TILE, TILE)), 186.0, 186.0).fill();
-        // The mark is drawn for the full canvas; here it is fitted to the tile, enlarged and turned.
-        let m = NSAffineTransform::transform();
-        m.translateXBy_yBy(512.0, 512.0);
-        m.scaleBy(TILE / 1024.0 * SCALE);
-        m.rotateByDegrees(TURN_DEGREES);
-        m.translateXBy_yBy(-512.0, -512.0);
-        m.concat();
-        for (_, paths, hex, width) in layers(v) {
-            color(hex).setStroke();
-            for p in paths {
-                let pts = mark::points(p);
-                let path = NSBezierPath::bezierPath();
-                path.setLineWidth(width);
-                path.setLineCapStyle(NSLineCapStyle::Square);
-                path.setLineJoinStyle(NSLineJoinStyle::Miter);
-                path.moveToPoint(NSPoint::new(pts[0].0, pts[0].1));
-                for &(x, y) in &pts[1..] {
-                    path.lineToPoint(NSPoint::new(x, y));
-                }
-                path.stroke();
-            }
-        }
-    })
 }
 
 fn write(path: &Path, data: &[u8]) {
@@ -206,15 +105,13 @@ fn write(path: &Path, data: &[u8]) {
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap_or_else(|_| fail("no repository"));
     let resources = root.join("Resources");
-    let default = app_icon::variant(app_icon::DEFAULT).unwrap_or_else(|| fail("the default icon is not in the table"));
+    let document = resources.join("AppIcon.icon");
     let output: PathBuf = std::env::temp_dir().join(format!("velm-icon-{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap_or_else(|e| fail(&e.to_string()));
 
-    // The bundle's icon, compiled for macOS 26 and later.
-    let bundle_doc = resources.join("AppIcon.icon");
-    document(&bundle_doc, default);
+    // Compiled for macOS 26 and later.
     let status = Command::new("/usr/bin/xcrun")
-        .args(["actool", &bundle_doc.display().to_string(), "--compile", &output.display().to_string(), "--app-icon", "AppIcon", "--platform", "macosx", "--minimum-deployment-target", "26.0", "--output-partial-info-plist", &output.join("partial.plist").display().to_string()])
+        .args(["actool", &document.display().to_string(), "--compile", &output.display().to_string(), "--app-icon", "AppIcon", "--platform", "macosx", "--minimum-deployment-target", "26.0", "--output-partial-info-plist", &output.join("partial.plist").display().to_string()])
         .stdout(std::process::Stdio::null())
         .status()
         .unwrap_or_else(|e| fail(&format!("could not run actool (is Xcode installed?): {e}")));
@@ -223,28 +120,20 @@ fn main() {
     }
     std::fs::copy(output.join("Assets.car"), resources.join("Assets.car")).unwrap_or_else(|e| fail(&format!("actool did not produce Assets.car: {e}")));
 
-    // Every icon Settings offers, as macOS 27 draws it, framed for the Dock.
+    // As macOS 27 draws it, framed like the icons in the Dock.
     let tool = ictool();
-    let icons = resources.join("Icons");
-    let _ = std::fs::remove_dir_all(&icons);
-    std::fs::create_dir_all(&icons).unwrap_or_else(|e| fail(&e.to_string()));
-    for v in &VARIANTS {
-        let doc = output.join(format!("{}.icon", v.key));
-        document(&doc, v);
-        let tile = output.join(format!("{}.png", v.key));
-        render(&tool, &doc, &tile, 824);
-        write(&icons.join(format!("{}.png", v.key)), &framed(&tile, 512));
-        if v.key == app_icon::DEFAULT {
-            write(&root.join("Docs/icon.png"), &framed(&tile, 256));
-        }
-    }
+    let tile = output.join("tile.png");
+    render(&tool, &document, &tile, TILE as usize);
+    write(&root.join("Docs/icon.png"), &framed(&tile, 256));
 
-    // The .icns that actool writes stops at 256 pixels, so it is drawn here instead.
+    // The .icns that actool writes stops at 256 pixels, so it is built here instead.
     let iconset = output.join("AppIcon.iconset");
     std::fs::create_dir_all(&iconset).unwrap_or_else(|e| fail(&e.to_string()));
     for (name, side) in [("16x16", 16), ("16x16@2x", 32), ("32x32", 32), ("32x32@2x", 64), ("128x128", 128), ("128x128@2x", 256), ("256x256", 256), ("256x256@2x", 512), ("512x512", 512), ("512x512@2x", 1024)] {
-        let data = flat(default, side).unwrap_or_else(|| fail(&format!("could not draw the {side}-pixel icon")));
-        write(&iconset.join(format!("icon_{name}.png")), &data);
+        // Each size is rendered at its own size, so its lines stay sharp.
+        let tile = output.join(format!("tile-{side}.png"));
+        render(&tool, &document, &tile, (side as f64 * TILE / 1024.0).round().max(1.0) as usize);
+        write(&iconset.join(format!("icon_{name}.png")), &framed(&tile, side));
     }
     let status = Command::new("/usr/bin/iconutil")
         .args(["-c", "icns", &iconset.display().to_string(), "-o", &resources.join("AppIcon.icns").display().to_string()])
@@ -254,5 +143,5 @@ fn main() {
         fail(&format!("iconutil failed with status {status}"));
     }
     let _ = std::fs::remove_dir_all(&output);
-    println!("Wrote Resources/AppIcon.icon, Assets.car, AppIcon.icns, Icons/ and Docs/icon.png");
+    println!("Wrote Resources/Assets.car, Resources/AppIcon.icns and Docs/icon.png");
 }

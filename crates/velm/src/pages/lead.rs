@@ -1,8 +1,8 @@
-//! The top of a hardware page and the two columns under it: the page's name and range tabs, one
+//! The top of a hardware page and the tables under it: the page's name and range tabs, one
 //! big figure over its line with supporting figures beside it, then a table of the page's own
-//! beside the apps using the most of it. The Battery page and the gallery are laid out the same way.
+//! with the apps using the most of it under it. The Battery page and the gallery are laid out the same way.
 
-use super::common::{app_list, percent_text, range_tabs, rows_level_with, side_stat, table_head, TABLE_HEAD_H};
+use super::common::{app_list, percent_text, range_tabs, side_stat, table_head};
 use super::past;
 use crate::app::App;
 use crate::store::{AppMetric, ChartRange, Store};
@@ -10,8 +10,8 @@ use crate::ui::chart::{time_weighted, TimeChart};
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
 use crate::ui::paint::{baseline, cap_height, line_height, Truncate};
-use crate::ui::theme::{ds, metrics, role, size, Color, Typo};
-use crate::ui::widgets::{page_header, two_columns};
+use crate::ui::theme::{palette, metrics, role, size, Color, Typo};
+use crate::ui::widgets::page_header;
 use velm_core::format as fmt;
 use velm_core::history::MetricKey;
 use velm_core::link::PageId as Page;
@@ -89,14 +89,13 @@ pub fn span(st: &Store, range: ChartRange, preposition: &str) -> String {
 /// Returns the height, with the gap under it, and the moment under the pointer when the line is
 /// pointed at.
 pub fn lead(ui: &mut Ui, st: &Store, page: Page, chart: TimeChart, stats: &[Stat], read: impl Fn(Option<(f64, &[f64])>) -> (String, Color, String), x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
-    let (h, moment) = lead_over(ui, st, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w);
+    let (h, moment) = lead_over(ui, page, &st.page_ranges(page), st.chart_range(page), chart, stats, read, x, y, w);
     (h + metrics::LEAD_GAP, moment)
 }
 
 /// `lead`, over ranges of the page's own choosing, with the chart drawn as it comes.
 pub fn lead_over(
     ui: &mut Ui,
-    st: &Store,
     page: Page,
     ranges: &[ChartRange],
     range: ChartRange,
@@ -107,7 +106,7 @@ pub fn lead_over(
     y: f64,
     w: f64,
 ) -> (f64, Option<f64>) {
-    let mut cy = y + page_header(ui, st.title(page), x, y, w, |ui, right, ty| {
+    let mut cy = y + page_header(ui, crate::store::page_title(page), x, y, w, |ui, right, ty| {
         if ranges.len() > 1 {
             range_tabs(ui, page, ranges, right, ty, range);
         }
@@ -142,15 +141,15 @@ pub fn lead_over(
 pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &str, stats: &[Stat], x: f64, w: f64) {
     let dh = line_height(FIGURE);
     // The figure is drawn in its reading's colour, the line's, so it reads as the line's key: its
-    // subject's hue, amber or red past a threshold. Idle, the quiet gray would be too faint for
+    // state's colour, yellow or red past a threshold. Idle, the quiet gray would be too faint for
     // a figure, so it takes secondary text's.
-    let ink = if color == role::QUIET { ds::GRAY_900 } else { color };
+    let ink = if color == role::QUIET { palette::GRAY_9 } else { color };
     let mid = ((head_y + baseline(FIGURE) - cap_height(FIGURE) / 2.0) * 2.0).round() / 2.0;
     // Its ink starts where the caption's does: at 48 points the first digit's side bearing
     // would otherwise set the figure two and a half points in from the line under it.
     let caption_ink = x + crate::ui::paint::ink_inset(caption, CAPTION);
     ui.p.text_in_inked(value, FIGURE, ink, Rect::new(x, mid - dh / 2.0, w, dh), caption_ink, Truncate::Tail);
-    ui.p.text(caption, CAPTION, ds::GRAY_900, x, head_y + dh);
+    ui.p.text(caption, CAPTION, palette::GRAY_9, x, head_y + dh);
 
     // The supporting figures, on the right, their figures on the caption's baseline; the last
     // listed at the far right.
@@ -161,22 +160,15 @@ pub fn headline(ui: &mut Ui, head_y: f64, value: &str, color: Color, caption: &s
     }
 }
 
-/// The height of `headline`.
-pub fn headline_height() -> f64 {
-    line_height(FIGURE) + line_height(CAPTION)
-}
-
 /// A hardware page's headline figure (`heading-48`) and the line under it
 /// (`label-14`).
 const FIGURE: Typo = Typo::HEADING_48;
 const CAPTION: Typo = Typo::LABEL_14;
 
-/// Below a hardware page's line: a table of its own on the left beside the apps using the most
-/// of it on the right, side by side when each half has `metrics::MIN_COLUMN`, else one under the other. Side
-/// by side, the app list runs as long as the table so both columns end level. `left` draws the
-/// table at (x, y) across a width and returns its height (none, for no table). Over a range of
+/// Below a hardware page's line: a table of its own, then the apps using the most of it under it.
+/// `left` draws the table at (x, y) across a width and returns its height (none, for no table). Over a range of
 /// hours or days the apps are those that used the most over it, or in the minute at `moment`.
-pub fn beside_top_apps(
+pub fn top_apps_under(
     app: &App,
     ui: &mut Ui,
     metric: AppMetric,
@@ -189,27 +181,24 @@ pub fn beside_top_apps(
     left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64,
 ) -> f64 {
     let key = &format!("top.{metric:?}");
-    beside_list(ui, metrics::MIN_COLUMN, x, y, w, left, |ui, count, x, y, w| {
+    list_under(ui, x, y, w, left, |ui, x, y, w| {
         if !range.is_live() && past::has_usage(metric) {
-            past::range_apps(app, ui, key, metric, range, moment, count, x, y, w)
+            past::range_apps(app, ui, key, metric, range, moment, TOP_ROWS, x, y, w)
         } else {
             let h = table_head(ui, "Top apps", Some(column), x, y, w);
-            h + app_list(app, ui, key, metric, count, x, y + h, w)
+            h + app_list(app, ui, key, metric, TOP_ROWS, x, y + h, w)
         }
     })
 }
 
-/// A table on the left beside a list on the right, side by side when each half has `min_col`,
-/// else one under the other. Side by side, the list is given as many rows (`count`, at least 5)
-/// as run level with the left table, so both columns end level; one under the other, 5. Each
-/// side gets its x, y and width and returns its height. Returns the height.
-pub fn beside_list(ui: &mut Ui, min_col: f64, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64, right: impl FnOnce(&mut Ui, usize, f64, f64, f64) -> f64) -> f64 {
-    let (cw, side_by_side) = two_columns(w, min_col);
-    let left_h = left(ui, x, y, cw);
-    let (rx, ry) = if side_by_side { (x + cw + metrics::COLUMN_SPACE, y) } else if left_h > 0.0 { (x, y + left_h + metrics::SECTION_GAP) } else { (x, y) };
-    let count = if side_by_side { rows_level_with(left_h - TABLE_HEAD_H).max(5) } else { 5 };
-    let right_h = right(ui, count, rx, ry, cw);
-    let bottom = if side_by_side { y + f64::max(left_h, right_h) } else { ry + right_h };
-    bottom - y
+/// How many apps the list under a table shows.
+pub const TOP_ROWS: usize = 5;
+
+/// A table with a list under it: the list's `TOP_ROWS` rows. `left` and `right` each get their x,
+/// y and width and return their height (`left` none, for no table). Returns the height.
+pub fn list_under(ui: &mut Ui, x: f64, y: f64, w: f64, left: impl FnOnce(&mut Ui, f64, f64, f64) -> f64, right: impl FnOnce(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+    let left_h = left(ui, x, y, w);
+    let ry = if left_h > 0.0 { y + left_h + metrics::SECTION_GAP } else { y };
+    ry + right(ui, x, ry, w) - y
 }
 

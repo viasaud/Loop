@@ -2,14 +2,13 @@
 //! can keep to what changes.
 
 use super::common::fact_rows;
-use super::hardware::{big, count128};
-use super::text::capitalized;
+use super::text::{big, capitalized, count128};
 use crate::app::App;
 use crate::ui::ctx::Ui;
-use crate::ui::theme::metrics;
-use crate::ui::widgets::{flow_columns, page_title};
+use super::common::table_stack;
+use crate::ui::widgets::{page_title, Block};
 use velm_core::format as fmt;
-use velm_core::models::{BatterySnapshot, DiskSnapshot};
+use velm_core::models::{BatterySnapshot, DiskSnapshot, MemorySnapshot};
 use velm_core::specs::MacSpecs;
 
 type Facts = Vec<(String, String)>;
@@ -39,7 +38,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         ("Mac", mac(specs)),
         ("Processor", processor(specs)),
         ("Graphics", graphics(specs, s.gpu.states.as_ref().and_then(|g| g.max_mhz))),
-        ("Memory", memory(specs)),
+        ("Memory", memory(specs, &s.memory)),
         ("Storage", storage(&s.disk)),
         ("SSD health", drive_health(specs)),
         ("Battery", battery(specs, &s.battery)),
@@ -47,8 +46,9 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     sections.extend(app.page_state.displays.iter().map(|(name, facts)| (name.as_str(), facts.clone())));
     sections.retain(|(_, f)| !f.is_empty());
 
-    let tables = sections.iter().map(|(title, facts)| move |ui: &mut Ui, x, y, w| fact_rows(ui, title, facts, x, y, w));
-    cy - y + flow_columns(ui, x, cy, w, metrics::MIN_COLUMN, f64::INFINITY, tables)
+    let tables: Vec<_> = sections.iter().map(|(title, facts)| move |ui: &mut Ui, x, y, w| fact_rows(ui, title, facts, x, y, w)).collect();
+    let blocks: Vec<Block> = tables.iter().map(|t| t as Block).collect();
+    cy - y + table_stack(ui, x, cy, w, &blocks)
 }
 
 fn fact(name: &str, value: impl Into<String>) -> (String, String) {
@@ -115,16 +115,25 @@ fn graphics(s: &MacSpecs, max_mhz: Option<f64>) -> Facts {
     if let Some(m) = s.gpu_max_mhz.or(max_mhz).filter(|m| *m > 0.0) {
         f.push(fact("Clock speed", format!("Up to {}", fmt::clock(m))));
     }
+    // What caps the size of a model run on the GPU.
+    if let Some(mb) = s.gpu_wire_limit_mb {
+        f.push(fact("GPU memory limit", if mb == 0 { "Set by macOS".to_string() } else { fmt::bytes(mb << 20) }));
+    }
     f
 }
 
-fn memory(s: &MacSpecs) -> Facts {
+/// The memory's size and type, and whether memory tagging guards it (the kernel sets aside
+/// storage for its tags: none on a Mac without it, and no count on a kernel too old to give one).
+fn memory(s: &MacSpecs, m: &MemorySnapshot) -> Facts {
     let mut f = Vec::new();
     if s.memory > 0 {
         f.push(fact("Size", fmt::capacity(s.memory)));
     }
     if let Some(t) = &s.memory_type {
         f.push(fact("Type", t));
+    }
+    if m.pages.revision >= 3 && m.pages.tag_storage > 0 {
+        f.push(fact("Memory tagging", "On"));
     }
     f
 }
@@ -245,4 +254,35 @@ fn displays(app: &App) -> Vec<(String, Facts)> {
             (name, f)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value<'a>(facts: &'a Facts, name: &str) -> Option<&'a str> {
+        facts.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn graphics_says_the_gpus_memory_limit() {
+        let mut s = MacSpecs::default();
+        assert_eq!(value(&graphics(&s, None), "GPU memory limit"), None, "nothing read for it");
+        s.gpu_wire_limit_mb = Some(0);
+        assert_eq!(value(&graphics(&s, None), "GPU memory limit"), Some("Set by macOS"));
+        s.gpu_wire_limit_mb = Some(8192);
+        assert_eq!(value(&graphics(&s, None), "GPU memory limit"), Some("8.00 GB"));
+    }
+
+    #[test]
+    fn memory_says_whether_it_is_tagged() {
+        let mut m = MemorySnapshot::default();
+        assert_eq!(value(&memory(&MacSpecs::default(), &m), "Memory tagging"), None, "no tag storage");
+        m.pages.tag_storage = 49_152;
+        m.pages.revision = 3;
+        assert_eq!(value(&memory(&MacSpecs::default(), &m), "Memory tagging"), Some("On"));
+        // A kernel too old to count tag storage says nothing of it.
+        m.pages.revision = 2;
+        assert_eq!(value(&memory(&MacSpecs::default(), &m), "Memory tagging"), None);
+    }
 }

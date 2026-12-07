@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: Scripts/snapshot.sh <out-folder> [velm flags: --only cpu,apps --tab cpu --theme light --wait 10 --guides]
+# Usage: Scripts/snapshot.sh <out-folder> [velm flags: --only cpu,apps --tab cpu --wait 10 --guides]
 # Rebuilds the debug app first (check.sh never does, so a snapshot could show older code), then
 # saves the pages to PNG with the window hidden. One launch at a time across every caller, the same
 # lock as guides.sh, so several agents never load the Mac at once. Open a page at launch with
