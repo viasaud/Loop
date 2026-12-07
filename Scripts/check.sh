@@ -115,7 +115,6 @@ hits="$(grep -rn 'crate::pages' "$app/kit" | grep -vE '^[^:]+:[0-9]+:\s*//')"
 # paint less, and a page not listed paints nothing. Lower a number as its page sheds painting.
 allowance="background 2
 developer 2
-mole 4
 power 17
 settings 4
 specs 9

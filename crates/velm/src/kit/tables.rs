@@ -14,6 +14,9 @@ pub enum Lead<'a> {
     App(Option<&'a str>),
     /// A symbol for what the row is.
     Symbol(&'a str),
+    /// A symbol after a tick in the colour of the part of a whole the row stands for, as a
+    /// strip's key; with no colour, the tick's room is kept so the names still line up.
+    Keyed(&'a str, Option<Color>),
     /// Nothing: the name starts at the row's edge. A breakdown's rows, and readings of a
     /// condition, need no mark before their names; each row's meter, lit in its part's colour or
     /// its state's, is already its key.
@@ -25,11 +28,15 @@ impl Lead<'_> {
     /// so a table mixing icons and symbols keeps one edge for its names.
     pub const BOX: f64 = 20.0;
 
+    /// The room a `Keyed` lead's tick takes before its symbol.
+    pub const KEY: f64 = 12.0;
+
     /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
     /// leads it, in line with the table's heading.
     pub fn name_inset(&self) -> f64 {
         match self {
             Lead::Bare => 0.0,
+            Lead::Keyed(..) => Self::KEY + Self::BOX + 10.0,
             _ => Self::BOX + 10.0,
         }
     }
@@ -40,6 +47,12 @@ impl Lead<'_> {
         match *self {
             Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
             Lead::Symbol(s) => ui.p.symbol(s, icon::SIZE, palette::GRAY_9, centre),
+            Lead::Keyed(s, color) => {
+                if let Some(c) = color {
+                    ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, c);
+                }
+                ui.p.symbol(s, icon::SIZE, palette::GRAY_9, Point::new(centre.x + Self::KEY, mid));
+            }
             Lead::Bare => {}
         }
     }

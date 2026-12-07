@@ -90,6 +90,21 @@ pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
     ui.p.fill_rounds((at..n).map(tick), 1.0, TRACK);
 }
 
+/// One step of `segments`: a pill this wide.
+pub const SEGMENT_W: f64 = 14.0;
+
+/// How far a job of `n` steps has got: a pill a step side by side, the first `done` lit in `ink`,
+/// the rest in gray 5. Drawn ending at `right`, centred on `mid`. Returns its width.
+pub fn segments(ui: &Ui, n: usize, done: usize, ink: Color, right: f64, mid: f64) -> f64 {
+    let gap = 3.0;
+    let w = n as f64 * (SEGMENT_W + gap) - gap;
+    for i in 0..n {
+        let r = Rect::new(right - w + i as f64 * (SEGMENT_W + gap), mid - 2.0, SEGMENT_W, 4.0);
+        ui.p.fill_round(r, 2.0, if i < done { ink } else { palette::GRAY_5 });
+    }
+    w.max(0.0)
+}
+
 /// A ladder of ten steps, 8 by 2 points with two between, climbing from y_bottom, `filled` of them
 /// in `ink` and the rest in gray 5. Its height is `LADDER_H`.
 pub fn ladder(ui: &Ui, x: f64, y_bottom: f64, filled: usize, ink: Color) {
