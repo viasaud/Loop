@@ -17,6 +17,8 @@ pub enum Mark<'a> {
     App(Option<&'a str>),
     /// An app's icon after a small square in a colour.
     Share(Option<&'a str>, Color),
+    /// A tick in a colour alone, for a part of a whole drawn in that colour.
+    Swatch(Color),
 }
 
 impl Mark<'_> {
@@ -26,6 +28,7 @@ impl Mark<'_> {
             Mark::None => 0.0,
             Mark::App(_) => Lead::BOX + 10.0,
             Mark::Share(..) => 12.0 + Lead::BOX + 10.0,
+            Mark::Swatch(_) => 12.0,
         }
     }
 }
@@ -94,6 +97,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
             ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
             app_icon(ui, bundle, x + 12.0, mid, Lead::BOX);
         }
+        Mark::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
     }
     let nx = x + lead;
     let name_room = (w - lead - vw - 12.0).max(0.0);

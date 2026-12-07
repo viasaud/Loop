@@ -6,18 +6,19 @@
 //!   the range's peak and average in the foot. Pointed at, the chart's moment fills the figures
 //!   and the apps;
 //! - a card for each cluster, its clock in the head and a cell for each core with a ladder;
-//! - the apps that used the most, now, over the range, or in the minute pointed at.
+//! - the apps that used the most, now, over the range, or in the minute pointed at (the kit's
+//!   apps card).
 //!
 //! How busy the Mac and each core is comes from the kernel's tick counts, which is what Activity
 //! Monitor shows and what the apps add up to, given to the precision the ticks have. While this
 //! page is open, the chip's own counts (IOReport, on the 24 MHz timebase) add each core's clock
 //! and whether an idle core was awake or asleep with its cluster.
 
-use crate::kit::{cpu_capacity, empty_text, figure, percent_text, pick_top, range_tabs, CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, foot_ends, note, row_columns, sheet, split_unit, tick_chart, tick_count, Card, SheetCell, TickColumn, Mark, Row, share_text, Stat, past, page_title};
+use crate::kit::{range_tabs, CARD_ROW, GUTTER, MAX_W, aside, buckets, card, even_columns, foot_ends, sheet, split_unit, tick_chart, tick_count, Card, SheetCell, TickColumn, share_text, Stat, past, page_title};
 use crate::app::App;
-use crate::store::{AppMetric, ChartRange};
+use crate::store::AppMetric;
 use crate::ui::chart::{load_color, time_label};
-use crate::ui::ctx::{action, id, Ui};
+use crate::ui::ctx::{id, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, text, HEALTHY_HUE};
 use std::cell::Cell as Slot;
@@ -56,7 +57,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let name = cluster_name(*kind, ordinal, of_kind);
         cy += cluster_card(ui, *cluster, &name, &members, top, of_kind, x, cy, w) + GUTTER;
     }
-    cy += apps_card(app, ui, moment, x, cy, w);
+    cy += past::apps_card(app, ui, "cpu", AppMetric::Cpu, app.store.chart_range(PageId::Cpu), moment, x, cy, w);
     cy - y
 }
 
@@ -266,85 +267,6 @@ fn cluster_clock(mhz: Option<f64>, cores: &[&CoreLoad]) -> String {
     }
 }
 
-// MARK: Apps
-
-/// How many apps the card lists, in two columns.
-const APP_ROWS: usize = 6;
-
-/// One app as the card lists it.
-struct Listed {
-    id: String,
-    bundle: Option<String>,
-    name: String,
-    value: String,
-}
-
-/// The apps that used the most CPU: now, over the range, or in the minute under the pointer.
-/// The head says which. Returns the card's height.
-fn apps_card(app: &App, ui: &mut Ui, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
-    let st = &app.store;
-    let range = st.chart_range(PageId::Cpu);
-    let (listed, aside_words, empty) = match moment {
-        Some(m) => minute_apps(app, range, m),
-        None if !range.is_live() => range_apps(app, range),
-        None => live_apps(app, ui, x, y, w),
-    };
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &aside_words, right, mid);
-    let head = Card::new("square.grid.2x2", "Apps").control(&control);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        if listed.is_empty() {
-            return note(ui, &empty, x, y, w);
-        }
-        let rows = listed
-            .iter()
-            .map(|a| {
-                let mut row = Row::new(format!("cpu.app.{}", a.id), &a.name, a.value.clone());
-                row.mark = Mark::App(a.bundle.as_deref());
-                row.click = st.app(&a.id).is_some().then(|| a.id.clone()).map(|i| action(move |app: &mut App| app.store.reveal_app(&i)));
-                row
-            })
-            .collect();
-        row_columns(ui, rows, x, y, w)
-    })
-}
-
-/// The apps now, by their share of the whole CPU, in an order held while the pointer is over them.
-fn live_apps(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
-    let s = &app.store.snapshot;
-    let area = Rect::new(x, y, w, CARD_ROW * (1 + APP_ROWS.div_ceil(2)) as f64);
-    let shown = pick_top(app, ui, "cpu.apps", AppMetric::Cpu, APP_ROWS, area, true);
-    let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, AppMetric::Cpu, s).text }).collect();
-    (listed, String::new(), empty_text(app, AppMetric::Cpu))
-}
-
-/// The apps by the CPU time they used over the range.
-fn range_apps(app: &App, range: ChartRange) -> (Vec<Listed>, String, String) {
-    let all = app.store.app_usage(range);
-    let mut ranked: Vec<_> = all.iter().flatten().filter(|a| a.cpu_seconds > 0.0).collect();
-    ranked.sort_by(|a, b| b.cpu_seconds.total_cmp(&a.cpu_seconds).then(a.name.cmp(&b.name)));
-    let listed = ranked.iter().take(APP_ROWS).map(|a| Listed { id: a.id.clone(), bundle: a.id.ends_with(".app").then(|| a.id.clone()), name: a.name.clone(), value: cpu_time_text(a.cpu_seconds) }).collect();
-    let empty = if all.is_some() { format!("No app usage recorded in the last {}", range.raw()) } else { format!("Adding up the last {}", range.raw()) };
-    (listed, "CPU time".into(), empty)
-}
-
-/// The apps busiest in the minute at `moment`, by their share of the whole CPU.
-fn minute_apps(app: &App, range: ChartRange, moment: f64) -> (Vec<Listed>, String, String) {
-    let capacity = cpu_capacity(&app.store.snapshot);
-    let mut apps: Vec<_> = app.store.apps_at(moment).into_iter().map(|a| {
-        let share = if a.cpu.is_finite() { (a.cpu.max(0.0) / capacity).min(1.0) } else { 0.0 };
-        (a, share)
-    }).filter(|(_, s)| *s >= 0.00005).collect();
-    apps.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let when = time_label(moment, range.seconds());
-    let listed = apps.into_iter().take(APP_ROWS).map(|(a, s)| Listed { bundle: a.id.ends_with(".app").then(|| a.id.clone()), id: a.id, name: a.name, value: percent_text(s * 100.0) }).collect();
-    (listed, when, format!("No app usage recorded at {}", velm_core::time::format(moment, "%H:%M")))
-}
-
-/// CPU time as the apps card writes it: seconds under a minute, else as a duration.
-fn cpu_time_text(seconds: f64) -> String {
-    if seconds < 60.0 { format!("{}s", seconds.round() as i64) } else { fmt::duration(seconds) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,13 +318,6 @@ mod tests {
         assert_eq!(chart_top(0.19), 0.25);
         assert_eq!(chart_top(0.3), 0.5);
         assert_eq!(chart_top(0.51), 1.0);
-    }
-
-    #[test]
-    fn cpu_time_reads_in_seconds_under_a_minute() {
-        assert_eq!(cpu_time_text(4.4), "4s");
-        assert_eq!(cpu_time_text(59.4), "59s");
-        assert_eq!(cpu_time_text(3600.0), fmt::duration(3600.0));
     }
 
     #[test]
