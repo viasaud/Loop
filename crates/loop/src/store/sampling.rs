@@ -114,10 +114,16 @@ impl Store {
     /// Seconds between readings.
     fn interval(&self) -> f64 {
         let base = self.settings.update_interval.max(1.0);
-        // The menu bar item is always on show, so its readings keep the chosen pace. With no
-        // readings in the menu bar and nothing open, history and alerts need far less.
+        // With the window shut, the menu bar item's gauges need no more than a reading every
+        // three seconds; with no readings in it either, history and alerts need far less.
         let base = if self.settings.slow_on_battery && self.on_battery() { base.max(crate::settings::BATTERY_INTERVAL) } else { base };
-        if self.window_visible || !self.settings.menu_bar_readings.is_empty() { base } else { base.max(5.0) }
+        if self.window_visible {
+            base
+        } else if self.settings.menu_bar_readings.is_empty() {
+            base.max(5.0)
+        } else {
+            base.max(3.0)
+        }
     }
 
     /// What to read, for what is on show.
@@ -129,8 +135,8 @@ impl Store {
         SamplerOptions {
             developer: page.developer,
             per_app_network: visible && self.app_traffic.wanted(shows_app_traffic(self.page), sys::now()),
-            // With only the menu bar item on show, the list of every process is read less often.
-            process_interval: if visible { 0.0 } else { 5.0 },
+            // With only the menu bar item on show, the list of every process is read every 15 seconds.
+            process_interval: if visible { 0.0 } else { 15.0 },
             restricted_interval: if visible { 3.5 } else { 10.0 },
             // Each temperature is a round trip to a sensor, dozens of them a reading, and
             // temperatures move slowly: only their own page reads them at the full pace.
