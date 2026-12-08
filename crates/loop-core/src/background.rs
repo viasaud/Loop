@@ -251,7 +251,7 @@ fn read_uncached(print: &str, me: u32, overrides: &Overrides) -> Vec<BackgroundI
     let records = read_stores(me);
     let complete = records.is_some();
     let mut listed: Vec<BackgroundItem> = match records {
-        Some(records) => parse_records(&records, me).into_iter().map(resolve).collect(),
+        Some(records) => parse_records(&records, me).into_iter().filter(|i| !is_deleted_login_item(i)).map(resolve).collect(),
         // macOS won't show its list (no Full Disk Access), or keeps it in a shape this doesn't
         // know: what the last complete read found that only it knows, less property lists since
         // removed, already resolved when it was read. Never a prompt.
@@ -633,6 +633,13 @@ fn join(base: &str, relative: &str) -> String {
 
 /// The records that matter to the person `uid`: their login items, and every agent, daemon and
 /// background task, each once.
+/// macOS keeps a login item's record after its app is deleted; it can no longer open, so it isn't
+/// shown. An app on a disk that isn't connected stays.
+fn is_deleted_login_item(item: &BackgroundItem) -> bool {
+    item.kind == ItemKind::LoginItem
+        && item.url.as_deref().is_some_and(|u| u.starts_with('/') && !u.starts_with("/Volumes/") && !std::path::Path::new(u).exists())
+}
+
 pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
     let me = i64::from(uid);
     // Parents, so an item can say which app it came with.

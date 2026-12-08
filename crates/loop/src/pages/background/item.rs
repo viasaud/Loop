@@ -163,6 +163,12 @@ impl Entry {
         }
         (self.item.label.is_some() && bg::standalone_plist(&self.item).is_some()).then_some(Removal::PropertyList)
     }
+    /// The app to move to the Trash: a login item only System Settings can take off the list,
+    /// which leaves once the app is gone.
+    pub fn trashable_app(&self) -> Option<&str> {
+        let url = self.item.url.as_deref()?;
+        (self.item.kind == ItemKind::LoginItem && self.switch() == Switch::Settings && url.starts_with('/') && !url.starts_with("/System/") && url.ends_with(".app")).then_some(url)
+    }
     /// What its switch says on hover.
     pub fn switch_tip(&self) -> &'static str {
         let on = self.on();

@@ -22,6 +22,8 @@ const SIDE: f64 = 18.0;
 const GAUGE_W: f64 = 9.0;
 const GAUGE_H: f64 = 18.0;
 const GAP: f64 = 8.0;
+/// The mark's width, its link drawn edge to edge across it.
+const MARK_W: f64 = 19.0;
 
 enum Piece {
     Pause,
@@ -35,7 +37,7 @@ impl Piece {
         match self {
             Piece::Pause => 8.0,
             Piece::Tile { .. } => SIDE,
-            Piece::Mark => 16.0,
+            Piece::Mark => MARK_W,
             Piece::Space(w) => *w,
         }
     }
@@ -262,11 +264,11 @@ fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fil
     }
 }
 
-/// The app icon's link, 16 points across. This context's y grows upwards.
+/// The app icon's link, `MARK_W` points across. This context's y grows upwards.
 fn draw_mark(p: &Painter, x: f64, line: Color) {
-    let (cx, cy) = (x + 8.0, HEIGHT / 2.0);
+    let (cx, cy) = (x + MARK_W / 2.0, HEIGHT / 2.0);
     let outlines = mark::outlines();
-    let scale = 8.0 / mark::reach(&outlines);
+    let scale = MARK_W / 2.0 / mark::half_width(&outlines);
     let place = |(x, y): (f64, f64)| Point::new(cx + (x - mark::CENTRE) * scale, cy - (y - mark::CENTRE) * scale);
     let path = Path::new();
     for outline in outlines.iter().filter(|o| !o.is_empty()) {

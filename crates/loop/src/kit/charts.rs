@@ -3,7 +3,7 @@
 //! network) is drawn from.
 
 use super::fitted;
-use crate::ui::ctx::{id, Action, Ui, lit};
+use crate::ui::ctx::{id, Action, Ui};
 use crate::ui::geom::{Point, Rect};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
@@ -427,67 +427,54 @@ pub struct EventMark {
     pub click: Option<Action>,
 }
 
-/// The room one lane of `event_lane` takes under a chart.
-pub const EVENT_LANE: f64 = 12.0;
-
-/// The most lanes `event_lane` stacks; marks past them share the last.
-const MOST_LANES: usize = 3;
+/// How tall the row of ticks `event_lane` draws under a chart is.
+const EVENT_TICK: f64 = 6.0;
 
 /// `marks` under a tick chart drawn by `tick_chart` in `chart`, over the window from `start` to
-/// `end`: each a pill along a lane under the ticks from when it began to when it ended (to the
-/// chart's right edge while it goes on), a dot where it began, and a hairline from the dot up
-/// through the ticks, so the chart shows what was happening then. One that is over is drawn
-/// quieter than one going on; pointed at, a mark lights and says its tip. Marks that would touch
-/// take lanes of their own. Returns the lanes' height, none without marks.
+/// `end`: one row of ticks under the chart's columns, each lit in the colour of the mark going on
+/// then (the latest begun where they overlap), at least one tick each, so the chart shows what
+/// was happening when. One that is over is drawn quieter than one going on; pointed at, a mark
+/// says its tip and the others step back. Returns the row's height, none without marks.
 pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f64, f64), chart: Rect) -> f64 {
     let ticks = Ticks::across(chart.x, chart.w);
-    let span_w = ticks.span();
-    let x_of = |t: f64| ticks.left + ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * span_w;
+    let column = |t: f64| index(((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * fl(ticks.n)).min(ticks.n - 1);
     let mut order: Vec<&EventMark> = marks.iter().filter(|m| m.to.is_none_or(|t| t >= start) && m.from <= end).collect();
     if order.is_empty() {
         return 0.0;
     }
     order.sort_by(|a, b| a.from.total_cmp(&b.from));
-    // Each mark in the first lane it leaves a gap in.
-    let mut ends: Vec<f64> = Vec::new();
-    let placed: Vec<(&EventMark, usize, f64, f64)> = order
-        .into_iter()
-        .map(|m| {
-            let (a, b) = (x_of(m.from), x_of(m.to.unwrap_or(end)));
-            let b = b.max(a + 6.0).min(ticks.left + span_w).max(a);
-            let lane = ends.iter().position(|e| a > e + 6.0).unwrap_or(ends.len()).min(MOST_LANES - 1);
-            match ends.get_mut(lane) {
-                Some(e) => *e = e.max(b),
-                None => ends.push(b),
-            }
-            (m, lane, a, b)
-        })
-        .collect();
-    let top = chart.y + TICK_CHART_LABEL;
-    let lane_y = chart.max_y() + 4.0;
-    for (m, lane, a, b) in placed {
-        let mid = (lane_y + fl(lane) * EVENT_LANE + EVENT_LANE / 2.0).round();
-        let area = Rect::new(a - 4.0, mid - EVENT_LANE / 2.0, b - a + 8.0, EVENT_LANE);
+    let bottom = chart.max_y() + 4.0 + EVENT_TICK;
+    // The ticks each mark covers, and the mark pointed at.
+    let spans: Vec<(usize, usize)> = order.iter().map(|m| (column(m.from), column(m.to.unwrap_or(end)))).collect();
+    let mut pointed = None;
+    for (k, (m, &(a, b))) in order.iter().zip(&spans).enumerate() {
+        let x = ticks.rect(a, bottom, EVENT_TICK).x - 1.0;
+        let area = Rect::new(x, bottom - EVENT_TICK - 4.0, fl(b - a) * 4.0 + 4.0, EVENT_TICK + 8.0);
         let (hover, _) = ui.hit(id(&format!("{key}.{}", m.key)), area, m.click.clone());
         if !m.tip.is_empty() {
             ui.tip(&m.tip);
         }
-        let lit = lit(hover);
-        let rest = if m.to.is_none() { 1.0 } else { 0.5 };
-        let ink = m.ink.alpha(rest + (1.0 - rest) * lit);
-        if ui.dry() {
-            continue;
-        }
-        let began = m.from >= start;
-        if began {
-            ui.p.vline(a, top, mid - top, m.ink.alpha(0.25 + 0.5 * lit));
-        }
-        ui.p.fill_round(Rect::new(a, mid - 1.5, b - a, 3.0), 1.5, ink);
-        if began {
-            ui.p.fill_round(Rect::new(a - 3.0, mid - 3.0, 6.0, 6.0), 3.0, ink);
+        if hover {
+            pointed = Some(k);
         }
     }
-    4.0 + fl(ends.len().min(MOST_LANES)) * EVENT_LANE
+    if ui.dry() {
+        return 4.0 + EVENT_TICK + 4.0;
+    }
+    // Each tick takes the colour of the latest mark begun over it.
+    let mut owner: Vec<Option<usize>> = vec![None; ticks.n];
+    for (k, &(a, b)) in spans.iter().enumerate() {
+        owner[a..=b].fill(Some(k));
+    }
+    for (i, k) in owner.iter().enumerate() {
+        if let Some(k) = *k {
+            let m = order[k];
+            let rest = if m.to.is_none() { 1.0 } else { 0.6 };
+            let alpha = if pointed.is_some_and(|p| p != k) { rest * 0.4 } else if pointed == Some(k) { 1.0 } else { rest };
+            ui.p.fill_round(ticks.rect(i, bottom, EVENT_TICK), 1.0, m.ink.alpha(alpha));
+        }
+    }
+    4.0 + EVENT_TICK + 4.0
 }
 
 /// The top a chart of rates goes to, so its label reads round in the unit it is shown in: the

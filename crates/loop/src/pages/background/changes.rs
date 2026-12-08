@@ -280,3 +280,38 @@ fn remove_plist(item: &BackgroundItem, admin: bool) -> Option<String> {
     }
     std::fs::rename(&plist, &dest).err().map(|e| format!("Couldn't move {name} to the Trash: {e}"))
 }
+
+/// Asks before moving a login item's app to the Trash: the one way off the list when only System
+/// Settings holds its switch. The app is quit first if it is open.
+pub fn confirm_trash_app(item: &BackgroundItem, title: &str, path: &str, pids: Vec<i32>) {
+    if super::fake::active() {
+        return;
+    }
+    let message = format!("Moving {title} to the Trash also takes it off your login items. If it's open, Loop quits it first.");
+    let (id, path) = (item.id.clone(), path.to_string());
+    crate::app::confirm_then(&format!("Move {title} to the Trash?"), &message, "Move to Trash", move |app| {
+        mark_busy(app, &id, Change::Removing);
+        crate::app::job(move || {
+            for pid in &pids {
+                shell::run(&["/bin/kill".to_string(), pid.to_string()]);
+            }
+            let failure = trash_app(&path);
+            finish(id, failure);
+        });
+    });
+}
+
+/// Moves an app to the Trash.
+fn trash_app(path: &str) -> Option<String> {
+    if !std::path::Path::new(path).exists() {
+        // Already gone: its leftover record drops off the list on the next read.
+        return None;
+    }
+    let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
+    let trash = format!("{}/.Trash", loop_core::sys::home_dir());
+    let mut dest = format!("{trash}/{name}");
+    if std::path::Path::new(&dest).exists() {
+        dest = format!("{trash}/{} {}.app", name.trim_end_matches(".app"), loop_core::sys::now() as u64);
+    }
+    std::fs::rename(path, &dest).err().map(|e| format!("Couldn't move {name} to the Trash: {e}"))
+}

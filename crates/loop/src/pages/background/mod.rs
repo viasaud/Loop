@@ -23,7 +23,7 @@ use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, size, text};
 use crate::ui::widgets::{button_icon, button_icon_width, button_width, icon_only_button, toggle_at_right, write_width, TOGGLE_W};
-use changes::{confirm_remove, open_full_disk_access, open_settings, set_on, Removal, Switch};
+use changes::{confirm_remove, confirm_trash_app, open_full_disk_access, open_settings, set_on, Removal, Switch};
 use item::{kind_words, Entry, Running};
 use std::collections::HashMap;
 use loop_core::apphistory::AppUsage;
@@ -312,6 +312,12 @@ fn actions(ui: &mut Ui, e: &Entry, x: f64, y: f64, w: f64) -> f64 {
         }
         right -= bw + size::UNIT * 2.0;
     }
+    if let Some(path) = e.trashable_app() {
+        let bw = button_width(ui, "Move to Trash");
+        let click = trash_app_action(&e.item, &e.title, path, e.procs.iter().map(|p| p.pid).collect());
+        button_icon(ui, &format!("{key}.trash"), Rect::new(right - bw, top, bw, h), None, "Move to Trash", e.busy.is_none(), Some(click));
+        right -= bw + size::UNIT * 2.0;
+    }
     if let Some(pid) = e.procs.first().map(|p| p.pid) {
         let bw = button_width(ui, "Show in Apps");
         button_icon(ui, &format!("{key}.apps"), Rect::new(right - bw, top, bw, h), None, "Show in Apps", true, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
@@ -334,6 +340,12 @@ fn switch_action(item: &BackgroundItem, title: &str, on: bool) -> Action {
 fn remove_action(item: &BackgroundItem, title: &str, removal: Removal) -> Action {
     let (item, title) = (item.clone(), title.to_string());
     action(move |_| confirm_remove(&item, &title, removal))
+}
+
+/// Asks to move an app to the Trash, as its button does.
+fn trash_app_action(item: &BackgroundItem, title: &str, path: &str, pids: Vec<i32>) -> Action {
+    let (item, title, path) = (item.clone(), title.to_string(), path.to_string());
+    action(move |_| confirm_trash_app(&item, &title, &path, pids.clone()))
 }
 
 /// The row's right-click menu, and its ⋯ button's: everything its controls do, and the places it

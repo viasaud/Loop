@@ -1,7 +1,7 @@
 //! Development aid, debug builds only: the page drawn from a made-up list, so states this Mac is
 //! rarely in can be checked without touching a real item. Its switches and Remove do nothing.
 //! `--snapshot <folder> --only background --background-case
-//! <many|open|open-agent|locked|empty|bare|loading>`.
+//! <many|open|open-settings|open-agent|locked|empty|bare|loading>`.
 
 use loop_core::link::PageId;
 use super::item::Running;
@@ -25,6 +25,7 @@ pub fn apply(app: &mut App) -> bool {
     if !OPENED.swap(true, Ordering::Relaxed) {
         app.store.background.open = match case.as_str() {
             "open" => Some("fake.tinycast".into()),
+            "open-settings" => Some("fake.photos".into()),
             "open-agent" => Some("fake.sync".into()),
             _ => None,
         };

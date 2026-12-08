@@ -14,9 +14,9 @@ pub fn outlines() -> Vec<Vec<(f64, f64)>> {
     d.split('M').filter(|s| !s.is_empty()).map(points).collect()
 }
 
-/// How far the link reaches from the centre, the largest distance of any corner.
-pub fn reach(outlines: &[Vec<(f64, f64)>]) -> f64 {
-    outlines.iter().flatten().map(|&(x, y)| (x - CENTRE).hypot(y - CENTRE)).fold(0.0, f64::max)
+/// How far the link reaches sideways from the centre, its widest corner.
+pub fn half_width(outlines: &[Vec<(f64, f64)>]) -> f64 {
+    outlines.iter().flatten().map(|&(x, _)| (x - CENTRE).abs()).fold(0.0, f64::max)
 }
 
 fn points(path: &str) -> Vec<(f64, f64)> {
@@ -34,7 +34,7 @@ mod tests {
         // Two closed outlines, the ring's two halves meeting along the cut.
         assert_eq!(outlines.len(), 2, "{} outlines", outlines.len());
         assert!(outlines.iter().all(|o| o.len() >= 3));
-        let r = reach(&outlines);
-        assert!((300.0..=450.0).contains(&r), "reach {r}");
+        let w = half_width(&outlines);
+        assert!((250.0..=450.0).contains(&w), "half width {w}");
     }
 }

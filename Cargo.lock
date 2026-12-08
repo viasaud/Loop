@@ -43,7 +43,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "loop-app"
-version = "1.24.1"
+version = "1.24.2"
 dependencies = [
  "block2",
  "dispatch2",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "loop-core"
-version = "1.24.1"
+version = "1.24.2"
 dependencies = [
  "libc",
  "memmap2",
