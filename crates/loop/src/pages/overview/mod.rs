@@ -162,12 +162,12 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
 /// its figure, how high it runs (0 to 1) and its gauge's colour, none while it can't be read.
 fn cell(label: &str, page: PageId, shown: Option<(fmt::Reading, f64, Color)>, alert: Option<Severity>, tip: Option<String>) -> SheetCell {
     let (figure, gauge) = match shown {
-        Some((figure, share, ink)) => (figure, Some((steps(share), alert.map_or(ink, severity_color)))),
+        Some((figure, share, ink)) => (figure, Some(vec![(share.clamp(0.0, 1.0) * 100.0, alert.map_or(ink, severity_color))])),
         None => (fmt::bare("\u{2014}"), None),
     };
     let mut c = SheetCell::new(label, vec![figure]);
     c.ink = alert.map_or(palette::GRAY_10, severity_color);
-    c.ladder = gauge;
+    c.meter = gauge;
     c.tip = tip;
     c.click = Some(action(move |app: &mut App| app.store.go(page)));
     c
@@ -197,11 +197,6 @@ fn battery_state(b: &BatterySnapshot) -> String {
         (false, _, _, Some(l)) => format!("{l} left"),
         (false, _, _, None) => "On battery".into(),
     }
-}
-
-/// A gauge's lit steps, of ten, for a share: at least one for anything above nothing.
-fn steps(share: f64) -> usize {
-    if share <= 0.0 { 0 } else { ((share.min(1.0) * 10.0).round() as usize).max(1) }
 }
 
 /// How high a rate of bytes runs on a gauge: a step for each tenfold from 1 KB/s, so a
@@ -320,7 +315,7 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let head = Card::new("square.grid.2x2", "Apps").control(&control);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let area = Rect::new(x, y, w, APP_ROWS as f64 * CARD_ROW);
-        let apps = if seen.bare { Vec::new() } else { pick_top(app, ui, "overview.apps", metric, APP_ROWS, area, true) };
+        let apps = if seen.bare { Vec::new() } else { pick_top(app, ui, "overview.apps", metric, APP_ROWS, area) };
         if apps.is_empty() {
             let words = if seen.bare { "Measuring".to_string() } else { empty_text(app, metric) };
             return note(ui, &words, x, y, w);
@@ -365,14 +360,6 @@ mod tests {
         let now = loop_core::sys::now();
         assert!(alert_when(&event("a", now - 600.0, Status::Cleared(now - 300.0)), now).ends_with(&format!(" for {}", fmt::duration(300.0))));
         assert!(alert_when(&event("a", now - 600.0, Status::Open), now).starts_with("Active since "));
-    }
-
-    #[test]
-    fn a_gauge_lights_a_step_for_anything_above_nothing() {
-        assert_eq!(steps(0.0), 0);
-        assert_eq!(steps(0.001), 1);
-        assert_eq!(steps(0.46), 5);
-        assert_eq!(steps(1.4), 10);
     }
 
     #[test]

@@ -86,23 +86,20 @@ fn the_heat_is_macos_own_word() {
     assert_eq!(pressure(&s).1, "Critical");
 }
 
-/// A fan's dial: lit from its slowest running speed to its top, at least a tick while it turns,
-/// dark when stopped, unlit with no range; mint until past the load warning.
+/// A fan's cell: its speed, or Off, with a meter of its share of its top speed, mint until past
+/// the load warning, none with no range.
 #[test]
-fn a_fan_dial_spans_its_speed_range() {
-    let turning = fan_dial(&fan(4000.0, 7826.0));
-    assert!((turning.fraction.unwrap() - (4000.0 - 2317.0) / (7826.0 - 2317.0)).abs() < 1e-9);
+fn a_fan_cell_meters_its_share_of_its_top_speed() {
+    let turning = fan_cell(&fan(4000.0, 7826.0));
     assert_eq!(turning.figure, vec![("4,000".to_string(), "rpm".to_string())]);
-    assert_eq!(turning.ends, ("2,317".to_string(), "7,826".to_string()));
-    assert_eq!(turning.ink, role::HEALTHY);
-    assert_eq!(turning.tip.as_deref(), Some("51% of its top speed"));
-    assert_eq!(fan_dial(&fan(2317.0, 7826.0)).fraction, Some(0.01));
-    let stopped = fan_dial(&fan(0.0, 7826.0));
-    assert_eq!((stopped.fraction, stopped.figure[0].0.as_str(), stopped.ink), (Some(0.0), "Off", palette::GRAY_8));
-    let unknown = fan_dial(&fan(1800.0, 0.0));
-    assert_eq!((unknown.fraction, unknown.ends.0.as_str()), (None, ""));
-    assert_ne!(fan_dial(&fan(7800.0, 7826.0)).ink, role::HEALTHY);
-    assert_eq!(fan_dial(&FanReading { manual: true, target_rpm: Some(3000.0), ..fan(0.0, 7826.0) }).tip.as_deref(), Some("Target speed 3,000 rpm. Under manual control"));
+    assert_eq!(turning.meter.as_ref().map(|m| m[0].1), Some(role::HEALTHY));
+    assert!(turning.tip.as_deref().unwrap().starts_with("51% of its top speed"));
+    let stopped = fan_cell(&fan(0.0, 7826.0));
+    assert_eq!((stopped.figure[0].0.as_str(), stopped.ink), ("Off", palette::GRAY_8));
+    assert!(fan_cell(&fan(1800.0, 0.0)).meter.is_none());
+    assert_ne!(fan_cell(&fan(7800.0, 7826.0)).meter.unwrap()[0].1, role::HEALTHY);
+    let manual = fan_cell(&FanReading { manual: true, target_rpm: Some(3000.0), ..fan(0.0, 7826.0) });
+    assert!(manual.tip.as_deref().unwrap().ends_with("Target speed 3,000 rpm. Under manual control"));
 }
 
 #[test]

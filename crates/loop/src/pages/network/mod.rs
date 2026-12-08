@@ -135,10 +135,7 @@ struct Moment {
 fn traffic_cells(n: &NetworkSnapshot, m: &Moment, top: f64) -> Vec<SheetCell> {
     let rate = |label: &str, v: f64, ink: Color, tip: String| {
         let label = m.when.as_ref().map_or_else(|| label.to_string(), |w| format!("{label} at {w}"));
-        let mut c = SheetCell::new(label, vec![fmt::net_rate_reading(v)]);
-        c.meter = Some(vec![((v / top).min(1.0) * 100.0, ink)]);
-        c.tip = Some(tip);
-        c
+        SheetCell::new(label, vec![fmt::net_rate_reading(v)]).meter((v / top).min(1.0) * 100.0, ink).tip(tip)
     };
     let r = &n.rates;
     let (down_tip, up_tip) = match m.when {
@@ -157,9 +154,7 @@ fn traffic_cells(n: &NetworkSnapshot, m: &Moment, top: f64) -> Vec<SheetCell> {
 /// A total's cell: its figure, and in the tip its exact count, each link's share and what moved
 /// since Loop opened.
 fn total_cell(n: &NetworkSnapshot, label: &str, total: u64, session: u64, link: fn(&LinkCounters) -> u64) -> SheetCell {
-    let mut c = SheetCell::new(label, vec![fmt::bytes_reading(total)]);
-    c.tip = Some(format!("{} {SINCE_ATTACHED}{}. Since Loop opened: {}", exact_bytes(total), by_link(n, link), exact_bytes(session)));
-    c
+    SheetCell::new(label, vec![fmt::bytes_reading(total)]).tip(format!("{} {SINCE_ATTACHED}{}. Since Loop opened: {}", exact_bytes(total), by_link(n, link), exact_bytes(session)))
 }
 
 // MARK: Errors
@@ -242,40 +237,38 @@ fn radio_card(ui: &mut Ui, w: &WifiInfo, now: Date, x: f64, y: f64, width: f64) 
     })
 }
 
-/// The radio's readings as a sheet: the signal and the noise margin, each with a ladder of how
+/// The radio's readings as a sheet: the signal and the noise margin, each with a meter of how
 /// good it is, the rate it last sent at, and its channel with the band and width.
 fn radio_cells(w: &WifiInfo) -> Vec<SheetCell> {
     let iface = &w.interface;
     let mut cells = Vec::new();
     if let Some(rssi) = w.rssi {
-        let mut c = SheetCell::new("Signal", vec![(rssi.to_string(), "dBm".into())]);
-        c.ladder = Some((signal_steps(rssi), graded(rssi, -70, -80)));
-        c.tip = Some(format!("{} signal on {iface}. Excellent is −50 or higher, strong down to −60, good down to −70, weak down to −80, and anything lower poor", words::capitalized(signal_word(rssi))));
-        cells.push(c);
+        cells.push(
+            SheetCell::new("Signal", vec![(rssi.to_string(), "dBm".into())])
+                .meter(signal_percent(rssi), graded(rssi, -70, -80))
+                .tip(format!("{} signal on {iface}. Excellent is −50 or higher, strong down to −60, good down to −70, weak down to −80, and anything lower poor", words::capitalized(signal_word(rssi)))),
+        );
     }
     if let (Some(rssi), Some(noise)) = (w.rssi, w.noise) {
         let snr = rssi - noise;
-        let mut c = SheetCell::new("Signal-to-noise", vec![(snr.to_string(), "dB".into())]);
-        c.ladder = Some((((snr as f64 / 4.0).round() as usize).min(10), graded(snr, 25, 15)));
-        c.tip = Some(format!("How far the signal rises above the channel's noise floor of {}. At 25 or more the fastest rates hold; under 15, little gets through", noise.to_string().replace('-', "−")));
-        cells.push(c);
+        cells.push(
+            SheetCell::new("Signal-to-noise", vec![(snr.to_string(), "dB".into())])
+                .meter((snr as f64 * 2.5).clamp(0.0, 100.0), graded(snr, 25, 15))
+                .tip(format!("How far the signal rises above the channel's noise floor of {}. At 25 or more the fastest rates hold; under 15, little gets through", noise.to_string().replace('-', "−"))),
+        );
     }
     if let Some(rate) = w.tx_rate {
-        let mut c = SheetCell::new("Transmit rate", vec![(fmt::trimmed(rate), "Mbps".into())]);
-        c.tip = Some(format!("The rate at which {iface} last sent data; it changes with signal strength"));
-        cells.push(c);
+        cells.push(SheetCell::new("Transmit rate", vec![(fmt::trimmed(rate), "Mbps".into())]).tip(format!("The rate at which {iface} last sent data; it changes with signal strength")));
     }
     if let Some(ch) = w.channel {
-        let mut c = SheetCell::new("Channel", vec![(ch.to_string(), w.band.unwrap_or_default().to_string())]);
-        c.tip = w.width.map(|m| format!("{m} MHz wide"));
-        cells.push(c);
+        cells.push(SheetCell::new("Channel", vec![(ch.to_string(), w.band.unwrap_or_default().to_string())]).maybe_tip(w.width.map(|m| format!("{m} MHz wide"))));
     }
     cells
 }
 
-/// How many of a ladder's ten steps a signal lights: none at −90 dBm, all at −40.
-fn signal_steps(dbm: i64) -> usize {
-    ((dbm + 90).clamp(0, 50) as f64 / 5.0).round() as usize
+/// How much of a meter a signal lights, in percent: none at −90 dBm, all at −40.
+fn signal_percent(dbm: i64) -> f64 {
+    (dbm + 90).clamp(0, 50) as f64 * 2.0
 }
 
 /// A reading's colour: healthy from `healthy`, warning from `warning`, else poor.
@@ -448,11 +441,10 @@ fn interface_cells(n: &NetworkSnapshot) -> Vec<SheetCell> {
         .map(|i| {
             let (r, moving) = (rate(i), moving(i));
             let figure = if i.counters.is_some() { fmt::net_rate_reading(r) } else { ("—".into(), String::new()) };
-            let mut c = SheetCell::new(named(i), vec![figure]);
-            c.ink = if moving { palette::GRAY_10 } else { palette::GRAY_9 };
-            c.meter = Some(vec![(if moving { r / busiest * 100.0 } else { 0.0 }, HEALTHY_HUE.main)]);
-            c.tip = Some(interface_tip(i));
-            c
+            SheetCell::new(named(i), vec![figure])
+                .ink(if moving { palette::GRAY_10 } else { palette::GRAY_9 })
+                .meter(if moving { r / busiest * 100.0 } else { 0.0 }, HEALTHY_HUE.main)
+                .tip(interface_tip(i))
         })
         .collect()
 }
@@ -511,10 +503,7 @@ fn trouble(n: &NetworkSnapshot) -> Vec<SheetCell> {
     let (t, r) = (&n.totals, &n.rates);
     let over = if n.interval > 0.0 { format!(" over the last {:.2} s", n.interval) } else { String::new() };
     let cell = |label: &str, rate: f64, ink: Color, what: &str, (inbound, outbound): (u64, u64)| {
-        let mut c = SheetCell::new(label, vec![(per_second(rate), "/s".into())]);
-        c.ink = ink;
-        c.tip = Some(format!("Packets a second {what}, measured{over}. {}: {} in, {} out", words::capitalized(SINCE_ATTACHED), count(inbound), count(outbound)));
-        c
+        SheetCell::new(label, vec![(per_second(rate), "/s".into())]).ink(ink).tip(format!("Packets a second {what}, measured{over}. {}: {} in, {} out", words::capitalized(SINCE_ATTACHED), count(inbound), count(outbound)))
     };
     let mut cells = Vec::new();
     if r.errors > 0.0 {

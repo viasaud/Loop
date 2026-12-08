@@ -2,14 +2,13 @@
 //! (`kit::forms`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Loop raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use crate::kit::{image_strip, typo_width, key_tiles, KeyTile, change, field, page_title, section, strings, CARD_ROW, GUTTER, flow_network, status_note};
+use crate::kit::{action_keys, image_strip, ActionKey, KeyMark, change, field, page_title, section, strings, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, Settings, AlertKind, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::paint::{baseline, centred_baseline};
-use crate::ui::theme::{role, size, Typo};
-use crate::ui::widgets::{allow_link, button, button_width, select_at_right, toggle_at_right};
+use crate::ui::theme::{role, size};
+use crate::ui::widgets::{allow_link_end, button, button_width, select_at_right, toggle_at_right};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use loop_core::format as fmt;
 use crate::pages::page::{Group, Page};
@@ -55,12 +54,7 @@ fn set_login(state: &SettingsState, enabled: bool) -> Option<String> {
 
 /// The one step only System Settings can take, ending at `right`, left of a control.
 fn allow(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
-    let label = "Allow in System Settings";
-    let typo = Typo::LABEL_14.strong();
-    let lw = typo_width(ui, label, typo);
-    // Its capitals centred on the row's middle, as the name and the control are.
-    let top = centred_baseline(Rect::new(right - lw, mid - CARD_ROW / 2.0, lw, CARD_ROW), typo) - baseline(typo);
-    allow_link(ui, key, label, right - lw, top, None, click);
+    allow_link_end(ui, key, "Allow in System Settings", right, mid, click);
 }
 
 fn available(app: &App, r: MenuBarReading) -> bool {
@@ -74,18 +68,17 @@ fn available(app: &App, r: MenuBarReading) -> bool {
     }
 }
 
-/// A reading's key on the Menu bar card: its page's icon, the letters the menu bar item labels
-/// it with, and its figure now.
-fn reading_key(app: &App, r: MenuBarReading) -> (&'static str, &'static str, String) {
-    let s = &app.store.snapshot;
+/// A reading's key on the Menu bar card: its page's icon and the letters the menu bar item labels
+/// it with.
+fn reading_key(r: MenuBarReading) -> (&'static str, &'static str) {
     match r {
-        MenuBarReading::Cpu => ("cpu", "CPU", fmt::percent(s.cpu.total())),
-        MenuBarReading::Memory => ("memorychip", "RAM", fmt::percent(s.memory.used_fraction())),
-        MenuBarReading::Gpu => ("cube", "GPU", fmt::percent(s.gpu.utilization)),
-        MenuBarReading::Temperature => ("thermometer.medium", "TMP", s.sensors.hottest().map(|h| fmt::temperature(h.celsius, app.store.settings.fahrenheit)).unwrap_or_default()),
-        MenuBarReading::Network => ("arrow.up.arrow.down", "NET", flow_network(&s.network).0),
-        MenuBarReading::Power => ("bolt", "PWR", s.battery.system_power.map(fmt::power).unwrap_or_default()),
-        MenuBarReading::Battery => ("battery.100percent", "BAT", format!("{}%", s.battery.percent)),
+        MenuBarReading::Cpu => ("cpu", "CPU"),
+        MenuBarReading::Memory => ("memorychip", "RAM"),
+        MenuBarReading::Gpu => ("cube", "GPU"),
+        MenuBarReading::Temperature => ("thermometer.medium", "TMP"),
+        MenuBarReading::Network => ("arrow.up.arrow.down", "NET"),
+        MenuBarReading::Power => ("bolt", "PWR"),
+        MenuBarReading::Battery => ("battery.100percent", "BAT"),
     }
 }
 
@@ -105,7 +98,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let mut cy = y + page_title(ui, PAGE.title, x, y, w);
     if let Some(note) = &app.page_state.settings.login_note {
         cy += size::GAP_HALF;
-        cy += status_note(ui, "set.login.note", role::ERROR, note, "Loop can open at login only from the Applications folder", x, cy, w);
+        cy += status_note(ui, "set.login.note", role::ERROR, note, "Loop can open at login only from the Applications folder", None, x, cy, w);
     }
     cy += GUTTER;
     let cards: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 4] = [general, menu_bar, alerts, history];
@@ -161,16 +154,16 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let offered: Vec<MenuBarReading> = MenuBarReading::ALL.iter().copied().filter(|r| available(app, *r)).collect();
     section(ui, "display", "Menu bar", x, y, w, |r| {
         r.add(|ui, x, y, w| preview(app, ui, x, y, w));
-        let keys: Vec<KeyTile> = offered
+        let keys: Vec<ActionKey> = offered
             .iter()
             .enumerate()
             .map(|(i, m)| {
                 let m = *m;
-                let (symbol, name, value) = reading_key(app, m);
-                KeyTile { key: format!("set.show.{i}"), symbol, name, value, tip: (name != m.label()).then(|| m.label()), on: s.menu_bar_readings.contains(&m), enabled: true, click: change(move |s| s.toggle(m)) }
+                let (symbol, name) = reading_key(m);
+                ActionKey { key: format!("set.show.{i}"), symbol, mark: KeyMark::On(s.menu_bar_readings.contains(&m)), name, tip: (name != m.label()).then(|| m.label()), click: change(move |s| s.toggle(m)) }
             })
             .collect();
-        r.add(|ui, x, y, w| key_tiles(ui, &keys, x, y, w));
+        r.add(|ui, x, y, w| action_keys(ui, &keys, keys.len(), x, y, w));
     })
 }
 
@@ -220,16 +213,13 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 }));
             }
         });
-        let kinds: Vec<KeyTile> = AlertKind::ALL
+        let kinds: Vec<ActionKey> = AlertKind::ALL
             .into_iter()
-            .map(|kind| {
-                let on = !s.is_muted(kind);
-                KeyTile { key: format!("set.kinds.{}", kind.raw()), symbol: kind_symbol(kind), name: kind.label(), value: (if on { "On" } else { "Off" }).to_string(), tip: None, on, enabled: true, click: change(move |s| s.toggle_muted(kind)) }
-            })
+            .map(|kind| ActionKey { key: format!("set.kinds.{}", kind.raw()), symbol: kind_symbol(kind), mark: KeyMark::On(!s.is_muted(kind)), name: kind.label(), tip: None, click: change(move |s| s.toggle_muted(kind)) })
             .collect();
         // Which kinds notify, shown only while notifications are sent.
         if notify_on {
-            r.add(|ui, x, y, w| key_tiles(ui, &kinds, x, y, w));
+            r.add(|ui, x, y, w| action_keys(ui, &kinds, kinds.len(), x, y, w));
         }
     })
 }
@@ -247,7 +237,7 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         r.row("set.history", "Keep readings for", None, false, None, |ui, right, mid| keep_for(ui, right, mid, days, dsel, oldest));
         r.row("set.clear", "Clear history", kept.as_deref(), false, None, |ui, right, mid| {
             let label = "Clear";
-            let bw = button_width(ui, label);
+            let bw = button_width(ui, None, label);
             let clear = action(|_| {
                 crate::app::confirm_then("Delete all history?", "All saved readings and alerts will be deleted. This can't be undone.", "Delete", |app| {
                     app.store.clear_history();
@@ -255,7 +245,7 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 });
             });
             let h = size::SMALL;
-            button(ui, "set.clear", Rect::new(right - bw, mid - h / 2.0, bw, h), label, oldest.is_some(), Some(clear));
+            button(ui, "set.clear", Rect::new(right - bw, mid - h / 2.0, bw, h), None, label, oldest.is_some().then_some(clear));
         });
     })
 }

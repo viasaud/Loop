@@ -112,47 +112,39 @@ pub fn badge_width(ui: &Ui, text: &str) -> f64 {
 /// its label's (`px-1.5`).
 const BUTTON_PAD: f64 = 6.0 + 6.0;
 
-/// The width a button needs for its label.
-pub fn button_width(ui: &Ui, label: &str) -> f64 {
-    ui.p.text_width(label, Typo::BUTTON_14) + BUTTON_PAD * 2.0
+/// The width a button needs for its label, and its icon (`symbol`) when it has one.
+pub fn button_width(ui: &Ui, symbol: Option<&str>, label: &str) -> f64 {
+    ui.p.text_width(label, Typo::BUTTON_14) + BUTTON_PAD * 2.0 + if symbol.is_some() { icon::SIZE + 4.0 } else { 0.0 }
 }
 
-/// The width a `button_icon` needs.
-pub fn button_icon_width(ui: &Ui, label: &str) -> f64 {
-    button_width(ui, label) + icon::SIZE + 4.0
-}
-
-/// Geist's secondary button, small: a raised gray 4 inside a gray 5 ring, gray 5
-/// under the pointer, gray 4 sunken while held; disabled, gray 2 with gray 8 words. Draws in `r`; returns whether it is hovered.
-pub fn button(ui: &mut Ui, key: &str, r: Rect, label: &str, enabled: bool, click: Option<Action>) -> bool {
-    button_icon(ui, key, r, None, label, enabled, click)
-}
-
-/// A secondary button with an icon before its label (`prefix`), such as a lock on one that asks
-/// for a password.
-pub fn button_icon(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, enabled: bool, click: Option<Action>) -> bool {
-    let (hover, pressed) = ui.hit(id(key), r, if enabled { click } else { None });
-    let lit = lit(hover && enabled);
+/// Geist's secondary button, small: a raised gray 4 inside a gray 5 ring, gray 5 under the
+/// pointer, gray 4 sunken while held; with no `click`, gray 2 with gray 8 words. Draws in `r`; its
+/// label, with an icon before it (`symbol`), such as a lock on one that asks for a password; with
+/// no label, the icon alone, centred, in a square. Returns whether it is hovered.
+pub fn button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, click: Option<Action>) -> bool {
+    let enabled = click.is_some();
+    let (hover, pressed) = ui.hit(id(key), r, click);
     let face = match (enabled, pressed) {
         (false, _) => Face::Disabled,
         (true, true) => Face::Held,
         (true, false) => Face::Ready,
     };
-    button_frame(ui, r, face, lit);
+    button_frame(ui, r, face, lit(hover && enabled));
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
-    match symbol {
-        Some(s) => {
+    match (symbol, label.is_empty()) {
+        (Some(s), true) => ui.p.symbol(s, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y())),
+        (Some(s), false) => {
             let lw = ui.p.text_width(label, Typo::BUTTON_14);
             let x = r.mid_x() - (icon::SIZE + 4.0 + lw) / 2.0;
             ui.p.symbol(s, icon::SIZE, ink, Point::new(x + icon::SIZE / 2.0, r.mid_y()));
             let tx = x + icon::SIZE + 4.0;
             ui.p.text_in(label, Typo::BUTTON_14, ink, Rect::new(tx, r.y, (r.max_x() - BUTTON_PAD - tx).max(0.0), r.h), Align::Left, Truncate::Tail);
         }
-        None => {
+        (None, _) => {
             ui.p.text_in(label, Typo::BUTTON_14, ink, r.inset(BUTTON_PAD - 6.0, 0.0), Align::Center, Truncate::Tail);
         }
-    }
+    };
     hover
 }
 
@@ -173,21 +165,6 @@ enum Face {
     Disabled,
     Ready,
     Held,
-}
-
-/// A secondary button holding only an icon (`svgOnly`): square, the icon at Geist's 16 points.
-pub fn icon_only_button(ui: &mut Ui, key: &str, r: Rect, symbol: &str, click: Option<Action>) -> bool {
-    let enabled = click.is_some();
-    let (hover, pressed) = ui.hit(id(key), r, click);
-    let lit = lit(hover && enabled);
-    let face = match (enabled, pressed) {
-        (false, _) => Face::Disabled,
-        (true, true) => Face::Held,
-        (true, false) => Face::Ready,
-    };
-    button_frame(ui, r, face, lit);
-    ui.p.symbol(symbol, icon::SIZE, palette::GRAY_10, Point::new(r.mid_x(), r.mid_y()));
-    hover
 }
 
 // MARK: Switch
@@ -414,14 +391,21 @@ fn link_ink(ui: &mut Ui, key: &str, line: Rect, ink: Color, tip: Option<&str>, c
     ink.mix(palette::GRAY_10, lit(hover))
 }
 
-/// The one step only System Settings can take, as a link in the warning's text colour. Returns
-/// its width.
-pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, y: f64, tip: Option<&str>, click: Action) -> f64 {
+/// The one step only System Settings can take, as a link in the warning's text colour, starting
+/// at `x` and centred on `mid`. Returns its width.
+pub fn allow_link(ui: &mut Ui, key: &str, label: &str, x: f64, mid: f64, tip: Option<&str>, click: Action) -> f64 {
     let typo = Typo::LABEL_14.strong();
     let width = ui.p.text_width(label, typo);
+    let y = mid - line_height(typo) / 2.0;
     let ink = link_ink(ui, key, Rect::new(x, y, width, line_height(typo)), role::WARNING, tip, click);
     ui.p.text(label, typo, ink, x, y);
     width
+}
+
+/// `allow_link` ending at `right` instead of starting at a left edge.
+pub fn allow_link_end(ui: &mut Ui, key: &str, label: &str, right: f64, mid: f64, click: Action) {
+    let x = right - ui.p.text_width(label, Typo::LABEL_14.strong());
+    allow_link(ui, key, label, x, mid, None, click);
 }
 
 /// The way to the rest of a long list, or back to fewer, on a line of its own at (x, y). Returns

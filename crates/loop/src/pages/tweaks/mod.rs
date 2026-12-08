@@ -3,7 +3,7 @@
 //! a name on the left and its control on the right. The key turns the quick actions into the list
 //! that sets what Loop's menu shows and in what order. A line at the top asks for the Accessibility
 //! permission while a tweak that needs it is on and it is missing.
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hairline, page_header, icon_key, reorder_list, section, strings, typo_width, ActionKey, Fader, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note, DETAIL_LINE};
+use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -11,9 +11,8 @@ use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, FOCUS_DE
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::paint::line_height;
-use crate::ui::theme::{icon, palette, role, size, Typo};
-use crate::ui::widgets::{allow_link, segments_at_right};
+use crate::ui::theme::{palette, role, size};
+use crate::ui::widgets::segments_at_right;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use crate::pages::page::{Group, Page};
@@ -29,6 +28,8 @@ macro_rules! tweak {
     };
 }
 
+/// How many columns the quick actions' keys stand in.
+const QUICK_COLS: usize = 3;
 /// The round key in the header that edits Loop's menu.
 const KEY: f64 = 32.0;
 /// How long a finished action shows a check on its key.
@@ -71,11 +72,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 fn permission_note(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let words = "Loop needs Accessibility access for these tweaks";
     let tip = "macOS lets an app control the keyboard and mouse only after you allow it in Privacy & Security";
-    status_note(ui, "tweaks.permission", role::WARNING, words, tip, x, y, w);
-    let gap = icon::SMALL + 6.0 + typo_width(ui, words, Typo::LABEL_13) + size::GAP_HALF;
-    let top = y + (DETAIL_LINE - line_height(Typo::LABEL_14)) / 2.0;
-    allow_link(ui, "tweaks.permission.open", "Open Accessibility settings", x + gap, top, None, action(|_| tweaks::open_accessibility_settings()));
-    DETAIL_LINE
+    status_note(ui, "tweaks.permission", role::WARNING, words, tip, Some(("Open Accessibility settings", action(|_| tweaks::open_accessibility_settings()))), x, y, w)
 }
 
 // MARK: Header
@@ -105,18 +102,17 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     let ran = |t: Toggle| app.page_state.tweaks.ran.get(&t).is_some_and(|at| at.elapsed() < DONE_FOR);
     let keys: Vec<ActionKey> = actions
         .iter()
-        .map(|&t| ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), done: ran(t), name: t.title(), tip: t.description(), click: run_action(t) })
+        .map(|&t| ActionKey { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), mark: if ran(t) { KeyMark::Done } else { KeyMark::Plain }, name: t.title(), tip: t.description(), click: run_action(t) })
         .collect();
-    let keys_h = action_keys_height(keys.len());
+    let keys_h = action_keys_height(keys.len(), QUICK_COLS);
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, h), true);
     card_head(ui, "bolt", "Quick actions", x, y, w);
-    hairline(ui, ix, y + CARD_ROW, iw);
-    action_keys(ui, &keys, ix, y + CARD_ROW, iw);
+    action_keys(ui, &keys, QUICK_COLS, ix, y + CARD_ROW, iw);
     let items: Vec<Switch> = switches
         .iter()
-        .map(|&t| Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), enabled: true, click: run_action(t) })
+        .map(|&t| Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), click: run_action(t) })
         .collect();
     cells(ui, &items, ix, y + CARD_ROW + keys_h, iw);
     h

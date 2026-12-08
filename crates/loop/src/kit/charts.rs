@@ -340,29 +340,10 @@ fn light_parts(ui: &Ui, parts: &[(f64, Color)], extent: f64, dim: bool, rect: im
     }
 }
 
-/// A chart of ticks: a column of Loop's ticks for each of `columns` (as many as `tick_count`
-/// gives for w), each a track as tall as the chart, lit from the bottom by its parts. `top` says
-/// what the full height stands for, at the right over the ticks. Pointed at, the column under the
-/// pointer stays lit and the others step back; returns that column, when it was read. In `area`,
-/// the label's row included.
+/// A chart of ticks rising from a baseline: `mirror_chart` with one half. `top` says what the full
+/// height stands for, at the right over the ticks.
 pub fn tick_chart(ui: &mut Ui, key: &str, columns: &[TickColumn], top: &str, area: Rect) -> Option<usize> {
-    let ticks = Ticks::centred(columns.len().max(1), area.x, area.w);
-    let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL);
-    write(ui, text::META, top, Rect::new(area.x, area.y, area.w, 14.0), Align::Right);
-    let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
-    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), th), "chart");
-    let pointed = ui.mouse.filter(|_| hovered).map(|m| ticks.at(m.x)).filter(|&i| columns.get(i).is_some_and(Option::is_some));
-    let tick = |i: usize, from: f64, to: f64| ticks.rect(i, ty + th - from, to - from);
-    ui.p.fill_rounds(columns.iter().enumerate().filter(|(i, c)| c.is_some() && Some(*i) != pointed).map(|(i, _)| tick(i, 0.0, th)), 1.0, CHART_TRACK);
-    if let Some(i) = pointed {
-        ui.p.fill_round(tick(i, 0.0, th), 1.0, palette::GRAY_6);
-    }
-    for (i, parts) in columns.iter().enumerate() {
-        if let Some(parts) = parts {
-            light_parts(ui, parts, th, pointed.is_some_and(|p| p != i), |from, to| tick(i, from, to));
-        }
-    }
-    pointed
+    mirror_chart(ui, key, columns, &[], ["", top, ""], area)
 }
 
 /// A chart of ticks either side of a middle line, for a figure that moves two ways at once (read
@@ -378,9 +359,11 @@ pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColum
     /// Between the halves, so a column's two ticks read as two.
     const SPLIT: f64 = 2.0;
     let [upper, top, empty] = words;
+    // With no lower half the upper takes the whole height.
+    let (halves, split) = if down.is_empty() { (1, 0.0) } else { (2, SPLIT) };
     let ticks = Ticks::centred(up.len().max(down.len()).max(1), area.x, area.w);
     let (ty, th) = (area.y + TICK_CHART_LABEL, area.h - TICK_CHART_LABEL);
-    let half = ((th - SPLIT) / 2.0).floor();
+    let half = ((th - split) / fl(halves)).floor();
     let mid = ty + half;
     if !empty.is_empty() && up.iter().chain(down).all(Option::is_none) {
         write(ui, fitted(ui, text::MUTED, empty, area.w), empty, Rect::new(area.x, mid - 10.0, area.w, 20.0), Align::Center);
@@ -389,7 +372,7 @@ pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColum
     write(ui, text::META, upper, Rect::new(area.x, area.y, area.w / 2.0, 14.0), Align::Left);
     write(ui, text::META, top, Rect::new(area.x + area.w / 2.0, area.y, area.w / 2.0, 14.0), Align::Right);
     let (hovered, _) = ui.hit(id(key), Rect::new(area.x, ty, area.w, th), None);
-    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), half * 2.0 + SPLIT), "chart");
+    let _whole = note_whole(Rect::new(ticks.left, ty, ticks.span(), half * fl(halves) + split), "chart");
     let read = |i: usize| up.get(i).is_some_and(Option::is_some) || down.get(i).is_some_and(Option::is_some);
     let pointed = ui.mouse.filter(|_| hovered).map(|m| ticks.at(m.x)).filter(|&i| read(i));
     if ui.dry() {
@@ -398,9 +381,9 @@ pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColum
     // A tick from `from` to `to` points out of the middle, upward or downward.
     let tick = |i: usize, from: f64, to: f64, upward: bool| {
         let cx = ticks.left + fl(i) * 4.0;
-        if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + SPLIT + from, 2.0, to - from) }
+        if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + split + from, 2.0, to - from) }
     };
-    for upward in [true, false] {
+    for upward in [true, false].into_iter().take(halves) {
         ui.p.fill_rounds((0..ticks.n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, CHART_TRACK);
         if let Some(i) = pointed {
             ui.p.fill_round(tick(i, 0.0, half, upward), 1.0, palette::GRAY_6);

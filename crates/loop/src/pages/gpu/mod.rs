@@ -98,15 +98,11 @@ fn load_cells(r: &Reading, fahrenheit: bool, at: Option<&Moment>) -> Vec<SheetCe
     let busy = at.map_or(Some(g.utilization), |m| m.busy);
     let share = busy.unwrap_or(0.0).clamp(0.0, 1.0);
     let ink = load_color(HEALTHY_HUE.main, share);
-    let mut busy_cell = SheetCell::new(at.map_or("Busy", |m| m.when.as_str()), vec![fmt::or_dash(busy.map(share_reading))]);
-    busy_cell.ink = ink;
-    busy_cell.meter = Some(vec![(share * 100.0, ink)]);
-    busy_cell.tip = (live || busy.is_some()).then(|| format!("{} idle", share_text(1.0 - share)));
-    let figure = |label: &str, value: Option<String>, tip: String| {
-        let mut c = SheetCell::new(label, vec![split_reading(&value.filter(|_| live).unwrap_or_else(|| "—".into()))]);
-        c.tip = live.then_some(tip);
-        c
-    };
+    let busy_cell = SheetCell::new(at.map_or("Busy", |m| m.when.as_str()), vec![fmt::or_dash(busy.map(share_reading))])
+        .ink(ink)
+        .meter(share * 100.0, ink)
+        .maybe_tip((live || busy.is_some()).then(|| format!("{} idle", share_text(1.0 - share))));
+    let figure = |label: &str, value: Option<String>, tip: String| SheetCell::new(label, vec![split_reading(&value.filter(|_| live).unwrap_or_else(|| "—".into()))]).maybe_tip(live.then_some(tip));
     let over = g.states.as_ref().map_or("since the previous reading".to_string(), |s| format!("over the last {}", seconds(s.seconds)));
     let mut cells = vec![
         busy_cell,
@@ -224,10 +220,7 @@ fn memory_cells(g: &GpuSnapshot, mac_total: u64) -> Vec<SheetCell> {
         .into_iter()
         .map(|(name, bytes, color, what)| {
             let share = bytes as f64 / total;
-            let mut c = SheetCell::new(name, vec![fmt::bytes_reading(bytes)]);
-            c.meter = Some(vec![(share * 100.0, color)]);
-            c.tip = (mac_total > 0).then(|| format!("{} of RAM. {what}", share_text(share)));
-            c
+            SheetCell::new(name, vec![fmt::bytes_reading(bytes)]).meter(share * 100.0, color).maybe_tip((mac_total > 0).then(|| format!("{} of RAM. {what}", share_text(share))))
         })
         .collect()
 }

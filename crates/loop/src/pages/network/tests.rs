@@ -226,9 +226,9 @@ fn the_radio_in_each_state() {
     let figures: Vec<_> = cells.iter().map(|c| c.figure[0].clone()).collect();
     let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
     assert_eq!(figures, [pair("-68", "dBm"), pair("29", "dB"), pair("864", "Mbps"), pair("48", "5 GHz")]);
-    // −68 dBm is good: four of ten steps, healthy; 29 dB clears the 25 the fastest rates need.
-    assert_eq!(cells[0].ladder, Some((4, role::HEALTHY)));
-    assert_eq!(cells[1].ladder.map(|l| l.1), Some(role::HEALTHY));
+    // −68 dBm is good: 44% of the meter, healthy; 29 dB clears the 25 the fastest rates need.
+    assert_eq!(cells[0].meter, Some(vec![(44.0, role::HEALTHY)]));
+    assert_eq!(cells[1].meter.as_ref().map(|m| m[0].1), Some(role::HEALTHY));
     assert_eq!(cells[3].tip.as_deref(), Some("160 MHz wide"));
     assert!(cells[0].tip.as_deref().unwrap().starts_with("Good signal on en0") && cells[1].tip.as_deref().unwrap().contains("noise floor of −97"));
     let f = radio_facts(w, NOW);
@@ -245,7 +245,7 @@ fn the_radio_in_each_state() {
 
 #[test]
 fn the_radio_at_its_edges() {
-    assert_eq!((signal_steps(-95), signal_steps(-90), signal_steps(-65), signal_steps(-40), signal_steps(-20)), (0, 0, 5, 10, 10));
+    assert_eq!((signal_percent(-95), signal_percent(-90), signal_percent(-65), signal_percent(-40), signal_percent(-20)), (0.0, 0.0, 50.0, 100.0, 100.0));
     assert_eq!((graded(-70, -70, -80), graded(-71, -70, -80), graded(-80, -70, -80), graded(-81, -70, -80)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
     assert_eq!((graded(25, 25, 15), graded(24, 25, 15), graded(15, 25, 15), graded(14, 25, 15)), (role::HEALTHY, role::WARNING, role::WARNING, role::ERROR));
     assert_eq!((generation("802.11ax (Wi-Fi 6E)"), generation("802.11a")), ("Wi-Fi 6E", "802.11a"));

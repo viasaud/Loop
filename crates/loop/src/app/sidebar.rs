@@ -12,7 +12,7 @@ use crate::ui::geom::{Point, Rect};
 use crate::ui::motion;
 use crate::ui::paint::Align;
 use crate::ui::theme::{depth, icon, palette, role, severity_color, size, text};
-use crate::ui::widgets::{icon_only_button, raised, state_mark, write, write_width};
+use crate::ui::widgets::{button, raised, state_mark, write, write_width};
 use std::cell::Cell;
 use loop_core::insights::Severity;
 use loop_core::link::PageId as Page;
@@ -193,7 +193,7 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
     // One line: the alert's name, or that there is none.
     let headline = if paused { "Readings paused" } else { store.health.headline.split(" · ").next().unwrap_or_default() };
     write(ui, text::BODY.ink(palette::GRAY_10), headline, Rect::new(words.x, mid - 9.0, words.w, 18.0), Align::Left);
-    icon_only_button(ui, "sidebar.pause", br, if paused { "play.fill" } else { "pause.fill" }, Some(action(|app: &mut App| app.toggle_pause())));
+    button(ui, "sidebar.pause", br, Some(if paused { "play.fill" } else { "pause.fill" }), "", Some(action(|app: &mut App| app.toggle_pause())));
     ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }
 

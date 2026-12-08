@@ -89,11 +89,6 @@ fn minutes_figure(minutes: i64) -> Figure {
     if h > 0 { vec![(h.to_string(), "h".into()), (m.to_string(), "m".into())] } else { vec![(m.to_string(), "m".into())] }
 }
 
-/// How many of a ladder's ten steps a fraction lights, at least one.
-fn ladder_steps(fraction: f64) -> usize {
-    ((fraction * 10.0).ceil().max(1.0) as usize).min(10)
-}
-
 /// The colour of a charge (0 to 1): mint, warning when low, error when nearly out.
 fn charge_ink(fraction: f64) -> Color {
     if fraction < 0.1 {
@@ -112,8 +107,8 @@ struct Moment {
 }
 
 /// The sheet's quiet meter, filled `share` of the way (0 to 1).
-fn quiet_meter(share: f64) -> Option<Vec<(f64, Color)>> {
-    Some(vec![(share.clamp(0.0, 1.0) * 100.0, palette::GRAY_8)])
+fn quiet(cell: SheetCell, share: f64) -> SheetCell {
+    cell.meter(share.clamp(0.0, 1.0) * 100.0, palette::GRAY_8)
 }
 
 /// The cells of a Mac with a battery: the charge (or, pointed at, the chart's moment with its label
@@ -124,48 +119,36 @@ fn charge_cells(app: &App, b: &BatterySnapshot, at: Option<&Moment>) -> Vec<Shee
     let none = || vec![("\u{2014}".to_string(), String::new())];
     let (percent, label) = at.map_or((b.percent as f64, "Charge".to_string()), |m| (m.value * 100.0, m.when.clone()));
     let ink = charge_ink(percent / 100.0);
-    let mut charge = SheetCell::new(label, vec![((percent.round() as i64).to_string(), "%".into())]);
-    charge.ink = ink;
-    charge.meter = Some(vec![(percent, ink)]);
+    let charge = SheetCell::new(label, vec![((percent.round() as i64).to_string(), "%".into())]).ink(ink).meter(percent, ink);
 
     let elapsed = st.discharge.as_ref().filter(|s| !s.ended()).map(|s| s.duration());
-    let mut second = if b.on_ac && b.fully_charged {
+    let second = if b.on_ac && b.fully_charged {
         SheetCell::new("Until full", vec![("Full".into(), String::new())])
     } else if b.on_ac && !b.is_charging {
-        let mut c = SheetCell::new("Until full", none());
-        c.tip = Some("Not charging".into());
-        c
+        SheetCell::new("Until full", none()).tip("Not charging")
     } else {
         let share = match (b.on_ac, elapsed, b.minutes_remaining) {
             (false, Some(d), Some(m)) => d / (d + m as f64 * 60.0),
             _ => 0.0,
         };
-        let mut c = SheetCell::new(if b.on_ac { "Until full" } else { "Time left" }, b.minutes_remaining.map_or_else(none, minutes_figure));
-        c.meter = (share > 0.0).then(|| quiet_meter(share)).flatten();
-        c
+        let c = SheetCell::new(if b.on_ac { "Until full" } else { "Time left" }, b.minutes_remaining.map_or_else(none, minutes_figure));
+        if share > 0.0 { quiet(c, share) } else { c }
     };
-    second.ink = palette::GRAY_10;
 
-    let mut third = if b.on_ac {
+    let third = if b.on_ac {
         let flow = battery_flow(b);
         let adapter = b.detail.as_deref().and_then(|d| d.adapter.as_ref()).and_then(|a| a.watts).or(b.adapter_watts);
-        let mut c = SheetCell::new(if b.is_charging { "Charging" } else { "Into the battery" }, vec![signed_watts_short(flow)]);
-        c.meter = quiet_meter(adapter.map_or(0.0, |w| flow.abs() / w as f64));
-        c.tip = Some("The share of incoming power that goes into the battery. Negative when the battery is helping the adapter keep up".into());
-        c
+        let c = SheetCell::new(if b.is_charging { "Charging" } else { "Into the battery" }, vec![signed_watts_short(flow)]);
+        quiet(c, adapter.map_or(0.0, |w| flow.abs() / w as f64)).tip("The share of incoming power that goes into the battery. Negative when the battery is helping the adapter keep up")
     } else {
         let draw = mac_draw(b);
-        let mut c = SheetCell::new("Using", draw.map_or_else(none, |w| vec![fmt::power_reading(w)]));
-        c.meter = quiet_meter(draw.map_or(0.0, |w| w / 30.0));
-        c.tip = Some("What the Mac is using right now".into());
-        c
+        let c = SheetCell::new("Using", draw.map_or_else(none, |w| vec![fmt::power_reading(w)]));
+        quiet(c, draw.map_or(0.0, |w| w / 30.0)).tip("What the Mac is using right now")
     };
-    third.ink = palette::GRAY_10;
 
     let t = b.temperature;
-    let mut fourth = SheetCell::new("Temperature", t.map_or_else(none, |t| vec![fmt::temperature_reading(t, st.settings.fahrenheit)]));
-    fourth.meter = quiet_meter(t.map_or(0.0, |t| t / 90.0));
-    fourth.tip = Some(temperature_tip(b, st.settings.fahrenheit));
+    let fourth = SheetCell::new("Temperature", t.map_or_else(none, |t| vec![fmt::temperature_reading(t, st.settings.fahrenheit)]));
+    let fourth = quiet(fourth, t.map_or(0.0, |t| t / 90.0)).tip(temperature_tip(b, st.settings.fahrenheit));
     vec![charge, second, third, fourth]
 }
 
@@ -193,11 +176,9 @@ fn power_cells(app: &App, b: &BatterySnapshot, range: ChartRange, totals: &Total
     let none = || vec![("\u{2014}".to_string(), String::new())];
     let share = |w: f64| if totals.peak > 0.0 { w / totals.peak } else { 0.0 };
     let (watts, label) = at.map_or((b.system_power, "Using".to_string()), |m| (Some(m.value), m.when.clone()));
-    let mut using = SheetCell::new(label, watts.map_or_else(none, |w| vec![fmt::power_reading(w)]));
-    using.meter = quiet_meter(share(watts.unwrap_or(0.0)));
-    using.tip = at.is_none().then(|| "What the Mac is using right now".to_string());
-    let mut energy = SheetCell::new("Energy", totals.joules.map_or_else(none, |j| vec![fmt::energy_reading(j)]));
-    energy.tip = Some(format!("Total energy the Mac used {}", app.store.span_label(range)));
+    let using = SheetCell::new(label, watts.map_or_else(none, |w| vec![fmt::power_reading(w)]));
+    let using = quiet(using, share(watts.unwrap_or(0.0))).maybe_tip(at.is_none().then(|| "What the Mac is using right now".to_string()));
+    let energy = SheetCell::new("Energy", totals.joules.map_or_else(none, |j| vec![fmt::energy_reading(j)])).tip(format!("Total energy the Mac used {}", app.store.span_label(range)));
     vec![using, energy]
 }
 
@@ -362,16 +343,13 @@ fn sleep_view(app: &App) -> Option<cards::Sleep> {
     })
 }
 
-/// The battery's own figures, each with a ladder: its health, then the readings the gauge gives.
+/// The battery's own figures, each with a meter: its health, then the readings the gauge gives.
 fn battery_view(b: &BatterySnapshot, fahrenheit: bool) -> Vec<SheetCell> {
     let mut health = SheetCell::new("Health", vec![(b.health_percent.map_or("\u{2014}".to_string(), |h| h.to_string()), "%".to_string())]);
-    health.ladder = b.health_percent.map(|h| (ladder_steps(h as f64 / 100.0), palette::MINT));
+    health.meter = b.health_percent.map(|h| vec![(h as f64, palette::MINT)]);
     let mut cells = vec![health];
     let mut reading = |name: &'static str, figure: Figure, fraction: f64, tip: String| {
-        let mut c = SheetCell::new(name, figure);
-        c.ladder = Some((ladder_steps(fraction), palette::MINT));
-        c.tip = Some(tip);
-        cells.push(c);
+        cells.push(SheetCell::new(name, figure).meter(fraction.clamp(0.0, 1.0) * 100.0, palette::MINT).tip(tip));
     };
     if let Some(n) = b.cycle_count {
         let design = b.design_cycles.unwrap_or(1000).max(1);
@@ -772,7 +750,7 @@ mod tests {
     #[test]
     fn the_battery_view_gives_the_cycles_the_charge_the_cells_and_the_heat() {
         let b = charging();
-        let read = |b: &BatterySnapshot, f: bool| -> Vec<(String, String, usize)> { battery_view(b, f).into_iter().map(|c| (c.label.clone(), c.figure.iter().map(|(n, u)| format!("{n} {u}")).collect::<Vec<_>>().join(" "), c.ladder.map_or(0, |l| l.0))).collect() };
+        let read = |b: &BatterySnapshot, f: bool| -> Vec<(String, String, usize)> { battery_view(b, f).into_iter().map(|c| (c.label.clone(), c.figure.iter().map(|(n, u)| format!("{n} {u}")).collect::<Vec<_>>().join(" "), c.meter.as_ref().map_or(0, |m| m[0].0.round() as usize))).collect() };
         let all = read(&b, false);
         let names: Vec<&str> = all.iter().map(|r| r.0.as_str()).collect();
         assert!(names.ends_with(&["Charge left", "Cell balance", "Lifetime range"]));
@@ -782,8 +760,8 @@ mod tests {
         assert_eq!(get("Cell balance").1, "8 mV apart");
         assert_eq!(get("Lifetime range").1, "11 \u{b0}C to 41 \u{b0}C");
         assert_eq!(read(&b, true).iter().find(|r| r.0 == "Lifetime range").unwrap().1, "52 \u{b0}F to 106 \u{b0}F");
-        // 1,943 of 6,071 mAh is a third: four steps of ten.
-        assert_eq!(get("Charge left").2, 4);
+        // 1,943 of 6,071 mAh is a third of the meter.
+        assert_eq!(get("Charge left").2, 32);
 
         // One group of cells has no balance to give; a charge left without a full charge to set
         // it against is left out.

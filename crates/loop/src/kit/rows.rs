@@ -4,12 +4,12 @@
 
 use super::{app_icon, bold, fits, fitted, figure_cell, hairline, popover_surface, rich, spread, spread_span, MeterFigure, Spread, CARD_PAD, CARD_ROW, CARD_TINT_OUT, COLUMNS, COLUMN_GAP, COLUMN_W, GUTTER, METER_GAP, METER_W, TICK_H, TINT_INSET, TINT_RADIUS, TRACK, VALUE_W, percent_text};
 use crate::ui::num::fl;
-use crate::ui::widgets::{toggle_at_right, TOGGLE_W, row_button, write_width, write, badge_width, badge, button_width, button, state_mark, allow_link, chevron, button_icon_width, icon_only_button, button_icon};
+use crate::ui::widgets::{toggle_at_right, TOGGLE_W, row_button, write_width, write, badge_width, badge, button_width, button, state_mark, allow_link, chevron};
 use crate::ui::motion;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui, id, Action, lit};
 use crate::ui::geom::{Rect, Point};
-use crate::ui::paint::{Align, line_height, Truncate, centred_baseline};
+use crate::ui::paint::{Align, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, role, size, text, Color, Typo};
 
 /// What leads a table row, before its name.
@@ -609,8 +609,8 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64
     for (terms, words) in rows {
         let mut bx = x + pad;
         for term in *terms {
-            let bw = button_width(ui, term);
-            button(ui, &format!("{key}.{term}"), Rect::new(bx, cy, bw, row_h), term, true, Some(pick(term)));
+            let bw = button_width(ui, None, term);
+            button(ui, &format!("{key}.{term}"), Rect::new(bx, cy, bw, row_h), None, term, Some(pick(term)));
             bx += bw + 6.0;
         }
         let room = x + w - pad - bx - 8.0;
@@ -624,14 +624,17 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64
 pub const DETAIL_LINE: f64 = size::TINY;
 
 /// How something went, on a line under its row: its state's icon and a few words, with more on
-/// hover when `tip` says more. Returns `DETAIL_LINE`.
-pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, x: f64, y: f64, w: f64) -> f64 {
+/// hover when `tip` says more, and a link after them when it has one. Returns `DETAIL_LINE`.
+pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
     state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
     let tx = icon::SMALL + 6.0;
     let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
     if !tip.is_empty() && tip != text {
         ui.hit(id(key), Rect::new(x, y, tx + tw, DETAIL_LINE), None);
         ui.tip(tip);
+    }
+    if let Some((label, click)) = link {
+        allow_link(ui, &format!("{key}.link"), label, x + tx + tw + size::GAP_HALF, y + DETAIL_LINE / 2.0, None, click);
     }
     DETAIL_LINE
 }
@@ -648,31 +651,8 @@ pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, cli
     let lw = ui.p.text_width(link, link_typo);
     let room = (x + w - lw - size::GAP_HALF - tx).max(0.0);
     write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(tx, y, room, CARD_ROW), Align::Left);
-    allow_link(ui, key, link, x + w - lw, mid - line_height(link_typo) / 2.0, Some(tip), click);
+    allow_link(ui, key, link, x + w - lw, mid, Some(tip), click);
     CARD_ROW
-}
-
-/// Small lines (`label-13`: a name on the left in its ink, a figure at the right in secondary text) down as many columns as fit, up
-/// to `cols`: fewer when a line would be cut short. Each column fills before the next, a gap
-/// between them, at x, y across w. Returns the height.
-pub fn detail_columns(ui: &Ui, lines: &[(String, Color, String)], cols: usize, x: f64, y: f64, w: f64) -> f64 {
-    let gap = 28.0;
-    let width = |cols: usize| (w - gap * fl(cols - 1)) / fl(cols);
-    let typo = Typo::LABEL_13;
-    let fits = |cw: f64| lines.iter().all(|(n, _, f)| ui.p.text_width(n, typo) + 16.0 + ui.p.text_width(f, typo) <= cw);
-    let cols = (1..=cols.max(1)).rev().find(|&c| fits(width(c))).unwrap_or(1);
-    let per = lines.len().div_ceil(cols);
-    let cw = width(cols);
-    for (i, (name, ink, figure)) in lines.iter().enumerate() {
-        let (col, row) = (i / per.max(1), i % per.max(1));
-        let (lx, ly) = (x + fl(col) * (cw + gap), y + fl(row) * DETAIL_LINE);
-        let fw = if figure.is_empty() { 0.0 } else { ui.p.text_width(figure, typo).min(cw * 0.4) };
-        ui.p.text_in(name, typo, *ink, Rect::new(lx, ly, cw - fw - if fw > 0.0 { 16.0 } else { 0.0 }, DETAIL_LINE), Align::Left, Truncate::Tail);
-        if fw > 0.0 {
-            ui.p.text_in(figure, typo, palette::GRAY_9, Rect::new(lx + cw - fw, ly, fw, DETAIL_LINE), Align::Right, Truncate::Tail);
-        }
-    }
-    fl(per) * DETAIL_LINE
 }
 
 /// One button of an `action_row`: its icon, its label (the icon alone when it has none), what it
@@ -694,19 +674,12 @@ pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x:
     let top = y + (CARD_ROW - sh) / 2.0;
     let mut right = x + w;
     for act in actions.iter().rev() {
-        let at = |bw: f64| Rect::new(right - bw, top, bw, sh);
         let bw = match (act.symbol, act.label) {
             (None, None) => continue,
-            (Some(symbol), None) => {
-                icon_only_button(ui, &act.key, at(sh), symbol, act.click.clone());
-                sh
-            }
-            (symbol, Some(label)) => {
-                let bw = if symbol.is_some() { button_icon_width(ui, label) } else { button_width(ui, label) };
-                button_icon(ui, &act.key, at(bw), symbol, label, act.click.is_some(), act.click.clone());
-                bw
-            }
+            (_, None) => sh,
+            (symbol, Some(label)) => button_width(ui, symbol, label),
         };
+        button(ui, &act.key, Rect::new(right - bw, top, bw, sh), act.symbol, act.label.unwrap_or(""), act.click.clone());
         if let Some(tip) = &act.tip {
             ui.tip(tip);
         }

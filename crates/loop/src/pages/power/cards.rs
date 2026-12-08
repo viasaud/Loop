@@ -66,11 +66,7 @@ pub fn sleep(ui: &mut Ui, v: &Sleep, x: f64, y: f64, w: f64) -> f64 {
         foot_ends(ui, [("power.sleep.you", "Woken by you", &you, None), ("power.sleep.itself", "Woken by itself", &itself, v.tip.as_deref())], x, y, w);
     };
     let head = Card::plain("Sleep").foot(&foot);
-    let mut asleep = SheetCell::new("Asleep", v.asleep.clone());
-    asleep.swatch = Some(palette::MINT);
-    let mut awake = SheetCell::new("Awake", v.awake.clone());
-    awake.swatch = Some(TRACK);
-    let cells = [asleep, awake];
+    let cells = [SheetCell::new("Asleep", v.asleep.clone()).swatch(palette::MINT), SheetCell::new("Awake", v.awake.clone()).swatch(TRACK)];
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let top = y + sheet(ui, &cells, 2, x, y, w) + 16.0;
         let (left, span) = tick_strip(ui, &v.asleep_slots, palette::MINT, x, top, w, DAY_TICK_H);

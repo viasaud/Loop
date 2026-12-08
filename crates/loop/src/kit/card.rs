@@ -271,8 +271,8 @@ pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, 
         at += 20.0;
         if let Some((label, click)) = &button_label {
             at += 14.0;
-            let button_w = button_width(ui, label);
-            button(ui, key, Rect::new(left + (width - button_w) / 2.0, at, button_w, size::SMALL), label, true, Some(click.clone()));
+            let button_w = button_width(ui, None, label);
+            button(ui, key, Rect::new(left + (width - button_w) / 2.0, at, button_w, size::SMALL), None, label, Some(click.clone()));
             at += size::SMALL;
         }
         at + 28.0 - top

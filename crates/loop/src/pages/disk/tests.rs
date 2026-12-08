@@ -95,8 +95,8 @@ fn a_healthy_drive_shows_its_health_and_lifetime_counts() {
     assert_eq!(gauge(&g, "Temperature").fact.value, "36°C");
     assert!(gauge(&g, "Temperature").fact.tip.contains("36°C"));
     assert_eq!(gauge(&g, "Wear").fact.value, "0%");
-    assert_eq!(gauge(&g, "Wear").ladder, Some((0, load_color(role::HEALTHY, 0.0))));
-    assert_eq!(gauge(&g, "Spare").ladder, Some((10, role::HEALTHY)));
+    assert_eq!(gauge(&g, "Wear").meter, Some((0.0, load_color(role::HEALTHY, 0.0))));
+    assert_eq!(gauge(&g, "Spare").meter, Some((1.0, role::HEALTHY)));
     assert_eq!(gauge(&life(&healthy(), true), "Temperature").fact.value, "97°F");
 }
 
@@ -104,11 +104,11 @@ fn a_healthy_drive_shows_its_health_and_lifetime_counts() {
 fn a_worn_drive_short_of_spare_blocks_says_so_on_its_gauges() {
     let worn = DriveHealth { percent_used: 87, available_spare: 6, spare_threshold: 10, ..healthy() };
     let g = life(&worn, false);
-    assert_eq!(gauge(&g, "Wear").ladder, Some((9, load_color(role::HEALTHY, 0.87))));
-    assert_eq!(gauge(&g, "Spare").ladder, Some((1, role::ERROR)));
+    assert_eq!(gauge(&g, "Wear").meter, Some((0.87, load_color(role::HEALTHY, 0.87))));
+    assert_eq!(gauge(&g, "Spare").meter, Some((0.06, role::ERROR)));
     // Past its rated life a drive keeps a full gauge.
     let spent = DriveHealth { percent_used: 140, ..healthy() };
-    assert_eq!(gauge(&life(&spent, false), "Wear").ladder.unwrap().0, 10);
+    assert_eq!(gauge(&life(&spent, false), "Wear").meter.unwrap().0, 1.0);
 }
 
 #[test]
