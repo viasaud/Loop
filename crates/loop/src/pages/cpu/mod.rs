@@ -78,30 +78,20 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
 fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Vec<SheetCell> {
     let cpu = &app.store.snapshot.cpu;
     let total = (user + system).clamp(0.0, 1.0);
-    let share = |label: &str, v: f64, ink| {
-        let mut c = SheetCell::new(label, vec![share_reading(v)]);
-        c.meter = Some(vec![(v * 100.0, ink)]);
-        c
-    };
+    let share = |label: &str, v: f64, ink| SheetCell::new(label, vec![share_reading(v)]).meter(v * 100.0, ink);
     let busy = load_color(HEALTHY_HUE.main, total);
-    let mut total_cell = share(when.as_deref().unwrap_or("Total"), total, busy);
-    total_cell.ink = busy;
-    total_cell.tip = Some(format!("{} idle", share_text(1.0 - total)));
+    let total_cell = share(when.as_deref().unwrap_or("Total"), total, busy).ink(busy).tip(format!("{} idle", share_text(1.0 - total)));
     let mut cells = vec![total_cell, share("User", user, USER), share("System", system, SYSTEM)];
     let cores = cpu.core_count().max(1) as f64;
-    let mut load = SheetCell::new("Load average", vec![(format!("{:.2}", cpu.load1), String::new())]);
-    load.meter = Some(vec![((cpu.load1 / cores).min(1.0) * 100.0, load_color(HEALTHY_HUE.main, cpu.load1 / cores))]);
-    load.tip = Some(format!(
+    let tip = format!(
         "The number of threads running or waiting to run, averaged over the last minute. This Mac has {} cores. Over 5 minutes: {:.2}; over 15 minutes: {:.2}",
         cpu.core_count(),
         cpu.load5,
         cpu.load15
-    ));
-    cells.push(load);
+    );
+    cells.push(SheetCell::new("Load average", vec![(format!("{:.2}", cpu.load1), String::new())]).meter((cpu.load1 / cores).min(1.0) * 100.0, load_color(HEALTHY_HUE.main, cpu.load1 / cores)).tip(tip));
     if let Some(p) = cpu.power {
-        let mut power = SheetCell::new("Power", vec![fmt::power_reading(p)]);
-        power.tip = Some("The CPU's average power draw since the previous reading".into());
-        cells.push(power);
+        cells.push(SheetCell::new("Power", vec![fmt::power_reading(p)]).tip("The CPU's average power draw since the previous reading"));
     }
     cells
 }
@@ -141,16 +131,15 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
 /// A core under this share reads as nothing.
 const IDLE_SHARE: f64 = 0.005;
 
-/// A core's cell: its share, in its load's colour and quiet when it reads as nothing, a ladder
+/// A core's cell: its share, in its load's colour and quiet when it reads as nothing, a meter
 /// of it, and its split and clock on hover.
 fn core_cell(cpu: usize, core: &CoreLoad) -> SheetCell {
     let share = core.total().clamp(0.0, 1.0);
     let ink = if share < IDLE_SHARE { palette::GRAY_8 } else { load_color(HEALTHY_HUE.main, share) };
-    let mut c = SheetCell::new(format!("CPU {cpu}"), vec![fmt::percent_reading(share * 100.0, 0)]);
-    c.ink = if share < IDLE_SHARE { palette::GRAY_9 } else { palette::GRAY_10 };
-    c.ladder = Some(((share * 10.0).round() as usize, ink));
-    c.tip = core_tip(core);
-    c
+    SheetCell::new(format!("CPU {cpu}"), vec![fmt::percent_reading(share * 100.0, 0)])
+        .ink(if share < IDLE_SHARE { palette::GRAY_9 } else { palette::GRAY_10 })
+        .meter(share * 100.0, ink)
+        .maybe_tip(core_tip(core))
 }
 
 /// What a core's cell says on hover: its split and the clock it ran at. An idle core's split is

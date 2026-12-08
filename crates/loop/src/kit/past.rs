@@ -147,7 +147,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
 fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
     let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * fl(1 + CARD_APPS.div_ceil(2)));
-    let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area, true);
+    let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area);
     let tip = |a: &AppGroup| (metric == AppMetric::Network).then(|| format!("{} in, {} out", capitalized(&other_unit(a.net_in_rate)), other_unit(a.net_out_rate)));
     let listed = shown.iter().map(|a| Listed { id: a.id.clone(), bundle: a.bundle_path.clone(), name: a.name.clone(), value: figure(a, metric, s).text, tip: tip(a) }).collect();
     // Traffic is measured only now, never saved: over a longer range the head says so.

@@ -137,18 +137,12 @@ fn state_words(a: &AgentSession) -> (&'static str, &'static str) {
 /// The agents together: how many were busy, and their CPU and memory, each with a meter.
 fn agent_cells(agents: &[AgentSession], capacity: f64, ram: u64) -> Vec<SheetCell> {
     let working = agents.iter().filter(|a| a.is_working).count();
-    let mut busy = SheetCell::new("Busy", vec![(working.to_string(), format!("of {}", agents.len()))]);
-    busy.tip = Some("Agents that used at least 1% of a core in the last 15 seconds".into());
+    let busy = SheetCell::new("Busy", vec![(working.to_string(), format!("of {}", agents.len()))]).tip("Agents that used at least 1% of a core in the last 15 seconds");
     let cpu = agents.iter().map(|a| a.cpu).sum::<f64>() / capacity.max(1.0);
-    let ink = crate::kit::load_color(HEALTHY_HUE.main, cpu);
-    let mut c = SheetCell::new("CPU", vec![fmt::percent_reading(cpu * 100.0, 2)]);
-    c.meter = Some(vec![(cpu * 100.0, ink)]);
-    c.tip = Some("The agents and their subprocesses, as a share of the whole processor".into());
+    let c = SheetCell::new("CPU", vec![fmt::percent_reading(cpu * 100.0, 2)]).meter(cpu * 100.0, crate::kit::load_color(HEALTHY_HUE.main, cpu)).tip("The agents and their subprocesses, as a share of the whole processor");
     let bytes: u64 = agents.iter().map(|a| a.memory).sum();
     let share = bytes as f64 / ram.max(1) as f64;
-    let mut m = SheetCell::new("Memory", vec![fmt::bytes_reading(bytes)]);
-    m.meter = Some(vec![(share * 100.0, crate::kit::load_color(HEALTHY_HUE.main, share))]);
-    m.tip = (ram > 0).then(|| format!("{} of RAM, the agents and their subprocesses together", share_text(share)));
+    let m = SheetCell::new("Memory", vec![fmt::bytes_reading(bytes)]).meter(share * 100.0, crate::kit::load_color(HEALTHY_HUE.main, share)).maybe_tip((ram > 0).then(|| format!("{} of RAM, the agents and their subprocesses together", share_text(share))));
     vec![busy, c, m]
 }
 

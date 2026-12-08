@@ -7,14 +7,14 @@ mod model;
 
 pub use model::{AppSection, AppsModel, Selection};
 
-use crate::kit::{self, figure, flip, hue, is_idle, percent_text, Trail, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
+use crate::kit::{self, figure, flip, is_idle, percent_text, Trail, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::paint::Align;
 use crate::ui::theme::{metrics, palette, role, size, text, Typo};
-use crate::ui::widgets::{button_icon, button_icon_width, button_width, disclosure, icon_only_button, show_more, write};
+use crate::ui::widgets::{button, button_width, disclosure, show_more, write};
 use crate::control::{self, Target};
 use std::collections::{HashMap, HashSet};
 use loop_core::format as fmt;
@@ -426,7 +426,7 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
                 AppMetric::Gpu => (trail.iter().map(|t| t.gpu).collect(), 2.0, 100.0),
                 AppMetric::Memory | AppMetric::Disk | AppMetric::Network => (trail.iter().map(|t| t.memory).collect(), 64.0 * 1024.0 * 1024.0, s.memory.total.max(1) as f64),
             };
-            kit::Trend { label: column_title(m).into(), values, hue: hue(m).main, full, min_span }
+            kit::Trend { label: column_title(m).into(), values, hue: crate::ui::theme::HEALTHY_HUE.main, full, min_span }
         })
         .collect();
     let band = kit::fact_grid(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), nx, cy, cols_x - COLUMN_GAP - nx, kit::TRENDS_H);
@@ -479,15 +479,16 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
     }
     let more = Rect::new(x + w - sh, top, sh, sh);
     let ma = a.clone();
-    icon_only_button(ui, &format!("apps.more.{}", a.id), more, "ellipsis", Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
+    button(ui, &format!("apps.more.{}", a.id), more, Some("ellipsis"), "", Some(action(move |app: &mut App| control::menu(Target::app(&app.store, &ma), false))));
     // Behind macOS's password prompt, with a lock on the button, when the app isn't the person's.
     let (qa, restricted) = (a.clone(), a.is_restricted());
     // Quit that has not worked becomes Force Quit.
     let force = crate::control::quit_overdue(&a.id);
     let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), force));
     let label = if force { "Force Quit" } else { "Quit" };
-    let qw = if restricted { button_icon_width(ui, label) } else { button_width(ui, label) };
-    button_icon(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, top, qw, sh), restricted.then_some("lock.fill"), label, true, Some(quit));
+    let lock = restricted.then_some("lock.fill");
+    let qw = button_width(ui, lock, label);
+    button(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, top, qw, sh), lock, label, Some(quit));
     if restricted {
         let whose = if a.is_system { "Part of macOS" } else { "Belongs to another user" };
         ui.tip(&format!("{whose}. Quitting it requires an administrator's password."));

@@ -135,11 +135,7 @@ struct Moment {
 /// (the read's label saying when, at a moment pointed at), then how long each direction's
 /// requests took.
 fn activity_cells(m: &Moment, top: f64) -> Vec<SheetCell> {
-    let rate = |label: &str, v: f64, ink: Color| {
-        let mut c = SheetCell::new(label, vec![fmt::rate_reading(v)]);
-        c.meter = Some(vec![((v / top).min(1.0) * 100.0, ink)]);
-        c
-    };
+    let rate = |label: &str, v: f64, ink: Color| SheetCell::new(label, vec![fmt::rate_reading(v)]).meter((v / top).min(1.0) * 100.0, ink);
     let mut read = rate(m.when.as_deref().unwrap_or("Read"), m.read, READ);
     let mut write = rate("Write", m.write, WRITE);
     if m.live {
@@ -148,9 +144,7 @@ fn activity_cells(m: &Moment, top: f64) -> Vec<SheetCell> {
     }
     let took = |label: &str, what: &str, of: fn(&IoRates) -> (f64, f64)| {
         let (value, tip) = if m.live { takes(m.rates, what, of) } else { ("—".to_string(), None) };
-        let mut c = SheetCell::new(label, vec![split_reading(&value)]);
-        c.tip = tip;
-        c
+        SheetCell::new(label, vec![split_reading(&value)]).maybe_tip(tip)
     };
     vec![read, write, took("Read latency", "reads", |r| (r.reads, r.read_queue)), took("Write latency", "writes", |r| (r.writes, r.write_queue))]
 }
@@ -266,10 +260,8 @@ fn volumes_card(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) ->
 fn volume_cell(v: &VolumeInfo) -> SheetCell {
     let used = v.used_fraction();
     let (n, unit) = fmt::storage_reading(v.available);
-    let mut c = SheetCell::new(&v.name, vec![(n, format!("{unit} free"))]);
     // Nothing can be written to a read-only volume, so how full it is is no warning.
     let ink = if v.read_only { crate::ui::theme::palette::GRAY_8 } else { crate::kit::load_color(role::HEALTHY, used) };
-    c.meter = Some(vec![(used * 100.0, ink)]);
     let mut traits = vec![if v.internal { "Internal" } else { "External" }];
     if v.ejectable {
         traits.push("ejectable");
@@ -280,8 +272,7 @@ fn volume_cell(v: &VolumeInfo) -> SheetCell {
     if v.encrypted == Some(true) {
         traits.push("encrypted");
     }
-    c.tip = Some(format!("{} of {} used · {} · {}\nMounted at {}", fmt::storage(v.used()), fmt::storage(v.total), v.file_system, traits.join(", "), v.mount_point));
-    c
+    SheetCell::new(&v.name, vec![(n, format!("{unit} free"))]).meter(used * 100.0, ink).tip(format!("{} of {} used · {} · {}\nMounted at {}", fmt::storage(v.used()), fmt::storage(v.total), v.file_system, traits.join(", "), v.mount_point))
 }
 
 #[cfg(test)]

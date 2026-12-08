@@ -2,7 +2,7 @@
 //! figure; and a whole split into kinds, each a row with its share.
 
 use crate::ui::num::{fl, index};
-use super::{card, split_reading, Card, Fact, Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, ladder, stack};
+use super::{card, split_reading, Card, Fact, Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, stack};
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
@@ -16,13 +16,11 @@ pub fn aside(ui: &Ui, style: text::Style, words: &str, right: f64, mid: f64) {
     write(ui, style, words, Rect::new(right - room, mid - CARD_ROW / 2.0, room, CARD_ROW), Align::Right);
 }
 
-/// One reading of a sheet: what it is, its figure, and perhaps a ladder at its right.
+/// One reading of a sheet: what it is, its figure, and perhaps a meter under it.
 pub struct SheetCell {
     pub label: String,
     pub figure: Figure,
     pub ink: Color,
-    /// Steps lit on a ladder, and its colour.
-    pub ladder: Option<(usize, Color)>,
     /// A tick meter under the figure, of parts as `stack` takes them.
     pub meter: Option<Vec<(f64, Color)>>,
     pub tip: Option<String>,
@@ -35,7 +33,37 @@ pub struct SheetCell {
 
 impl SheetCell {
     pub fn new(label: impl Into<String>, figure: Figure) -> SheetCell {
-        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, ladder: None, meter: None, tip: None, swatch: None, click: None }
+        SheetCell { label: label.into(), figure, ink: palette::GRAY_10, meter: None, tip: None, swatch: None, click: None }
+    }
+
+    /// What it says on hover.
+    pub fn tip(mut self, tip: impl Into<String>) -> SheetCell {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    /// What it says on hover, when it says anything.
+    pub fn maybe_tip(mut self, tip: Option<String>) -> SheetCell {
+        self.tip = tip;
+        self
+    }
+
+    /// The figure's ink.
+    pub fn ink(mut self, ink: Color) -> SheetCell {
+        self.ink = ink;
+        self
+    }
+
+    /// A tick in `color` before the label.
+    pub fn swatch(mut self, color: Color) -> SheetCell {
+        self.swatch = Some(color);
+        self
+    }
+
+    /// A meter of one part under the figure, lit `percent` of the way in `color`.
+    pub fn meter(mut self, percent: f64, color: Color) -> SheetCell {
+        self.meter = Some(vec![(percent, color)]);
+        self
     }
 }
 
@@ -72,7 +100,7 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         }
         let room = cw - CELL_PAD * 2.0;
         let lead = if c.swatch.is_some() { 8.0 } else { 0.0 };
-        let label_room = if c.ladder.is_some() { room - 14.0 } else { room } - lead;
+        let label_room = room - lead;
         if let Some(color) = c.swatch {
             Lead::Swatch(color).draw(ui, cx + CELL_PAD, cy + 20.0);
         }
@@ -90,9 +118,6 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
             let mut style = text::FIGURE.ink(c.ink);
             style.typo.size *= (fit / figure_width(ui, &bare)).max(0.5);
             write(ui, style, &words, Rect::new(cx + CELL_PAD, cy + 30.0, fit, 28.0), Align::Left);
-        }
-        if let Some((steps, ink)) = c.ladder {
-            ladder(ui, cx + cw - CELL_PAD - 8.0, cy + CELL_H - 12.0, steps, ink);
         }
         if let Some(parts) = &c.meter {
             stack(ui, cx + CELL_PAD, cy + 62.0, room, TICK_H, parts);

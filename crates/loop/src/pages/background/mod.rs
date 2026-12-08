@@ -22,7 +22,7 @@ use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{palette, role, size, text};
-use crate::ui::widgets::{button_icon, button_icon_width, button_width, icon_only_button, toggle_at_right, write_width, TOGGLE_W};
+use crate::ui::widgets::{button, toggle_at_right, write_width, TOGGLE_W};
 use changes::{confirm_remove, confirm_trash_app, open_full_disk_access, open_settings, set_on, Removal, Switch};
 use item::{kind_words, Entry, Running};
 use std::collections::HashMap;
@@ -81,7 +81,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
     let mut cy = y + kit::page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
         let r = Rect::new(right - size::SMALL, ty, size::SMALL, size::SMALL);
-        icon_only_button(ui, "bg.settings", r, "gearshape", Some(action(|_| open_settings())));
+        button(ui, "bg.settings", r, Some("gearshape"), "", Some(action(|_| open_settings())));
         ui.tip("Open Login Items & Extensions");
     }) + GUTTER;
 
@@ -128,22 +128,14 @@ fn readings(entries: &[Entry], cap: f64) -> Vec<SheetCell> {
     let memory: u64 = live.iter().map(|e| e.memory()).sum();
     let doubtful: Vec<&Entry> = entries.iter().filter(|e| e.doubtful).collect();
 
-    let mut turned_on = SheetCell::new("Turned on", vec![(on.to_string(), format!("/ {}", entries.len()))]);
-    turned_on.tip = Some(match entries.len() - on {
+    let turned_on = SheetCell::new("Turned on", vec![(on.to_string(), format!("/ {}", entries.len()))]).tip(match entries.len() - on {
         0 => "All of them are turned on".to_string(),
         off => format!("{} turned off", plural(off, "item")),
     });
-
-    let mut running = SheetCell::new("Running", vec![(live.len().to_string(), String::new())]);
-    running.tip = (!live.is_empty()).then(|| format!("Using {} CPU between them", percent_text(cpu / cap * 100.0)));
-
+    let running = SheetCell::new("Running", vec![(live.len().to_string(), String::new())]).maybe_tip((!live.is_empty()).then(|| format!("Using {} CPU between them", percent_text(cpu / cap * 100.0))));
     let (number, unit) = if live.is_empty() { ("—".to_string(), String::new()) } else { fmt::bytes_reading(memory) };
-    let mut held = SheetCell::new("Memory", vec![(number, unit)]);
-    held.tip = (!live.is_empty()).then(|| "Held by the items that are running".to_string());
-
-    let mut unverified = SheetCell::new("Unverified", vec![(doubtful.len().to_string(), String::new())]);
-    unverified.ink = if doubtful.is_empty() { palette::GRAY_10 } else { role::WARNING };
-    unverified.tip = Some(unverified_words(&doubtful));
+    let held = SheetCell::new("Memory", vec![(number, unit)]).maybe_tip((!live.is_empty()).then(|| "Held by the items that are running".to_string()));
+    let unverified = SheetCell::new("Unverified", vec![(doubtful.len().to_string(), String::new())]).ink(if doubtful.is_empty() { palette::GRAY_10 } else { role::WARNING }).tip(unverified_words(&doubtful));
     vec![turned_on, running, held, unverified]
 }
 
@@ -295,39 +287,28 @@ fn facts(e: &Entry, now: f64) -> Vec<Fact> {
 /// The row of an open item's actions, at its right: Show in Finder, Show in Apps while it runs,
 /// Remove where it can be removed (a lock on it when macOS will ask for a password), then the menu of the rest.
 fn actions(ui: &mut Ui, e: &Entry, x: f64, y: f64, w: f64) -> f64 {
-    kit::hairline(ui, x, y, w);
-    let h = size::TINY;
-    let top = y + (CARD_ROW - h) / 2.0;
     let key = format!("bg.act.{}", e.item.id);
-    let more = Rect::new(x + w - h, top, h, h);
-    icon_only_button(ui, &format!("{key}.more"), more, "ellipsis", Some(row_menu(e)));
-    let mut right = more.x - size::UNIT * 2.0;
-    if let Some(removal) = e.removal() {
-        let admin = bg::needs_admin(&e.item, true) && removal == Removal::PropertyList;
-        let bw = if admin { button_icon_width(ui, "Remove") } else { button_width(ui, "Remove") };
-        let click = remove_action(&e.item, &e.title, removal);
-        button_icon(ui, &format!("{key}.remove"), Rect::new(right - bw, top, bw, h), admin.then_some("lock.fill"), "Remove", e.busy.is_none(), Some(click));
-        if admin {
-            ui.tip("macOS will ask for an administrator's password");
-        }
-        right -= bw + size::UNIT * 2.0;
-    }
-    if let Some(path) = e.trashable_app() {
-        let bw = button_width(ui, "Move to Trash");
-        let click = trash_app_action(&e.item, &e.title, path, e.procs.iter().map(|p| p.pid).collect());
-        button_icon(ui, &format!("{key}.trash"), Rect::new(right - bw, top, bw, h), None, "Move to Trash", e.busy.is_none(), Some(click));
-        right -= bw + size::UNIT * 2.0;
+    let act = |name: &str, symbol, label, tip, click| kit::RowAction { key: format!("{key}.{name}"), symbol, label, tip, click: Some(click) };
+    // A button is disabled while the item is being changed.
+    let idle = |a: kit::RowAction<'static>| kit::RowAction { click: a.click.filter(|_| e.busy.is_none()), ..a };
+    let mut buttons = Vec::new();
+    if let Some(p) = e.location().map(str::to_owned) {
+        buttons.push(act("finder", None, Some("Show in Finder"), None, action(move |_| crate::app::reveal_in_finder(&p))));
     }
     if let Some(pid) = e.procs.first().map(|p| p.pid) {
-        let bw = button_width(ui, "Show in Apps");
-        button_icon(ui, &format!("{key}.apps"), Rect::new(right - bw, top, bw, h), None, "Show in Apps", true, Some(action(move |app: &mut App| app.store.reveal_process(pid))));
-        right -= bw + size::UNIT * 2.0;
+        buttons.push(act("apps", None, Some("Show in Apps"), None, action(move |app: &mut App| app.store.reveal_process(pid))));
     }
-    if let Some(p) = e.location().map(str::to_owned) {
-        let bw = button_width(ui, "Show in Finder");
-        button_icon(ui, &format!("{key}.finder"), Rect::new(right - bw, top, bw, h), None, "Show in Finder", true, Some(action(move |_| crate::app::reveal_in_finder(&p))));
+    if let Some(path) = e.trashable_app() {
+        let click = trash_app_action(&e.item, &e.title, path, e.procs.iter().map(|p| p.pid).collect());
+        buttons.push(idle(act("trash", None, Some("Move to Trash"), None, click)));
     }
-    CARD_ROW
+    if let Some(removal) = e.removal() {
+        let admin = bg::needs_admin(&e.item, true) && removal == Removal::PropertyList;
+        let tip = admin.then(|| "macOS will ask for an administrator's password".to_string());
+        buttons.push(idle(act("remove", admin.then_some("lock.fill"), Some("Remove"), tip, remove_action(&e.item, &e.title, removal))));
+    }
+    buttons.push(act("more", Some("ellipsis"), None, None, row_menu(e)));
+    kit::action_row(ui, &key, "", &buttons, x, y, w)
 }
 
 /// Flips an item that is `on` now, as its switch and its menu do.

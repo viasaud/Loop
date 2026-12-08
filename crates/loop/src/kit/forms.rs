@@ -54,22 +54,19 @@ pub fn section(ui: &mut Ui, symbol: &str, name: &str, x: f64, y: f64, w: f64, ro
     h
 }
 
-/// A switch that stands in a column: its icon, its name, whether it is on, whether it can be
-/// changed now, and what a click does.
+/// A switch that stands in a column: its icon, its name, whether it is on, and what a click does.
 pub struct SwitchCell<'a> {
     pub key: String,
     pub symbol: &'a str,
     pub name: &'a str,
     pub tip: Option<&'a str>,
     pub on: bool,
-    pub enabled: bool,
     pub click: Action,
 }
 
 /// Switches in two columns, a hairline over each line and one down between the columns, from the
 /// inner x, y and width of a card. Each is a row in its column: its icon, mint while it is on, its
-/// name, and its switch; a click anywhere on it flips it, and one that can't be changed now is
-/// drawn in gray 8. Read across, set down. Returns the height.
+/// name, and its switch; a click anywhere on it flips it. Read across, set down. Returns the height.
 pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
     let across = items.iter().step_by(2).chain(items.iter().skip(1).step_by(2));
     hairline(ui, x, y, w);
@@ -78,12 +75,9 @@ pub fn cells(ui: &mut Ui, items: &[SwitchCell], x: f64, y: f64, w: f64) -> f64 {
 
 impl<'a> SwitchCell<'a> {
     fn row(&self) -> Row<'a> {
-        let ink = if !self.enabled { palette::GRAY_7 } else if self.on { role::ACCENT } else { palette::GRAY_9 };
-        let click = self.enabled.then(|| self.click.clone());
-        let mut r = Row::new(format!("{}.row", self.key), Lead::Symbol(self.symbol, ink), self.name);
-        r.name_style = if self.enabled { text::BODY } else { text::BODY.ink(palette::GRAY_8) };
-        r.cells = vec![Trail::Switch(self.key.clone(), self.on, click.clone())];
-        r.click = click;
+        let mut r = Row::new(format!("{}.row", self.key), Lead::Symbol(self.symbol, if self.on { role::ACCENT } else { palette::GRAY_9 }), self.name);
+        r.cells = vec![Trail::Switch(self.key.clone(), self.on, Some(self.click.clone()))];
+        r.click = Some(self.click.clone());
         r.tip = self.tip.map(str::to_string);
         r
     }

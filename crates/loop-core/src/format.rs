@@ -1,6 +1,5 @@
 //! Human-readable formatting for every reading Loop shows.
 
-use crate::models::NetworkSnapshot;
 use crate::sys::Date;
 
 /// Decimals shown in each unit, smallest first; the last holds for any unit past the table.
@@ -484,10 +483,4 @@ fn parts_in(a: f64, b: f64, one: Rate, parts: Parts) -> (String, String) {
     }
     let (_, x, y) = parts(a, b);
     (x, y)
-}
-
-/// (total, note) for the network, in bytes or bits as chosen in Settings.
-pub fn flow_network(n: &NetworkSnapshot) -> (String, String) {
-    let (down, up) = parts_in(n.down_rate, n.up_rate, net_rate, net_rate_parts);
-    (total_in(n.down_rate, n.up_rate, net_rate, net_rate_parts), format!("↓ {down} · ↑ {up}"))
 }

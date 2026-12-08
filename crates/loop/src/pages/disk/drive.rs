@@ -58,10 +58,10 @@ pub(super) fn device(dev: &BlockDevice) -> Fact {
 
 // MARK: Health
 
-/// A figure of the health log, with a gauge of ten steps beside it where it has one.
+/// A figure of the health log, with a meter under it where it has one: its share (0 to 1) and colour.
 pub(super) struct Gauge {
     pub fact: Fact,
-    pub ladder: Option<(usize, Color)>,
+    pub meter: Option<(f64, Color)>,
 }
 
 /// The startup drive's card: its model in the head, its health log's critical warning on a line
@@ -76,13 +76,13 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
     }
     let warning = d.health.as_ref().map(|h| h.warnings()).filter(|w| !w.is_empty()).map(|w| words::capitalized(&w.join(", ")));
     let title = d.drive.as_ref().map_or("Drive", |dr| dr.model.as_str());
-    let life_cells: Vec<SheetCell> = gauges.iter().map(|g| cell(&g.fact, g.ladder, None)).collect();
+    let life_cells: Vec<SheetCell> = gauges.iter().map(|g| cell(&g.fact, g.meter, None)).collect();
     let trouble_cells: Vec<SheetCell> = trouble.iter().map(|(f, ink)| cell(f, None, Some(*ink))).collect();
     let h = card(ui, &Card::plain(title).fitted(ui, w - crate::kit::CARD_PAD * 2.0), x, y, w, 0.0, |ui, x, y, w| {
         let mut cy = y;
         if let Some(warning) = &warning {
             cy += 12.0;
-            cy += status_note(ui, "disk.warning", role::ERROR, warning, "The critical warning in the drive's health log", x, cy, w);
+            cy += status_note(ui, "disk.warning", role::ERROR, warning, "The critical warning in the drive's health log", None, x, cy, w);
             cy += 12.0;
         }
         for cells in [&life_cells, &trouble_cells] {
@@ -99,10 +99,10 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
     h + crate::kit::GUTTER
 }
 
-/// A fact as a cell of a sheet: its figure split from its unit, its tip, a gauge and an ink.
-fn cell(f: &Fact, ladder: Option<(usize, Color)>, ink: Option<Color>) -> SheetCell {
+/// A fact as a cell of a sheet: its figure split from its unit, its tip, a meter and an ink.
+fn cell(f: &Fact, meter: Option<(f64, Color)>, ink: Option<Color>) -> SheetCell {
     let mut c = SheetCell::from(f);
-    c.ladder = ladder;
+    c.meter = meter.map(|(share, ink)| vec![(share * 100.0, ink)]);
     if let Some(ink) = ink {
         c.ink = ink;
     }
@@ -113,7 +113,7 @@ fn cell(f: &Fact, ladder: Option<(usize, Color)>, ink: Option<Color>) -> SheetCe
 /// turning yellow, then red, as it wears), its spare blocks (a gauge, red below the drive's own
 /// threshold), then its lifetime counts.
 pub(super) fn life(h: &DriveHealth, fahrenheit: bool) -> Vec<Gauge> {
-    let plain = |fact| Gauge { fact, ladder: None };
+    let plain = |fact| Gauge { fact, meter: None };
     let mut g = Vec::new();
     if let Some(t) = h.temperature {
         g.push(plain(Fact::new("Temperature", fmt::temperature(t, fahrenheit), format!("Reported by the SSD in its health log as {}", fmt::temperature(t, fahrenheit)))));
@@ -121,12 +121,12 @@ pub(super) fn life(h: &DriveHealth, fahrenheit: bool) -> Vec<Gauge> {
     let worn = (h.percent_used as f64 / 100.0).min(1.0);
     g.push(Gauge {
         fact: Fact::new("Wear", format!("{}%", h.percent_used), "The drive's own estimate of how much of its rated endurance is used"),
-        ladder: Some(((worn * 10.0).ceil() as usize, load_color(role::HEALTHY, worn))),
+        meter: Some((worn, load_color(role::HEALTHY, worn))),
     });
     let low = h.available_spare < h.spare_threshold;
     g.push(Gauge {
         fact: Fact::new("Spare", format!("{}%", h.available_spare), format!("Blocks held in reserve to replace worn ones. The drive warns when fewer than {}% are left", h.spare_threshold)),
-        ladder: Some(((h.available_spare.min(100) as f64 / 10.0).round() as usize, if low { role::ERROR } else { role::HEALTHY })),
+        meter: Some((h.available_spare.min(100) as f64 / 100.0, if low { role::ERROR } else { role::HEALTHY })),
     });
     g.push(plain(Fact::new("Unsafe shutdowns", count(h.unsafe_shutdowns), "Times the drive lost power without being told to shut down first")));
     g.push(plain(Fact::new("Written", words::big(h.bytes_written), "Everything written to the drive over its life")));
