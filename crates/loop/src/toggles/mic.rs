@@ -3,9 +3,10 @@
 //! A device with a settable mute switch gets it set. One without (many USB microphones) has its
 //! input volume remembered and set to zero instead, and put back when unmuted. While muted, a
 //! listener on the device list mutes inputs plugged in later. Quitting leaves the microphones
-//! as the person set them.
+//! as the person set them; the remembered volumes are saved, so a muted microphone is given its
+//! level back even after Loop was quit or relaunched in between.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use crate::sys::{read, settable, write, Address, AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectRemovePropertyListener, GLOBAL, INPUT, SYSTEM_OBJECT};
 use std::ffi::c_void;
@@ -23,8 +24,35 @@ const DEFAULT_LEVEL: f32 = 0.5;
 thread_local! {
     /// Whether Loop has the microphones muted (not whether they are, which is `is_muted`).
     static MUTED: Cell<bool> = const { Cell::new(false) };
-    /// The volumes of devices muted by volume, by device and channel, to put back.
-    static VOLUMES: RefCell<HashMap<(u32, u32), f32>> = RefCell::new(HashMap::new());
+}
+
+/// Where the volumes of devices muted by volume are saved, by `volume_key`.
+const SAVED_KEY: &str = "micVolumesJSON";
+const UID: u32 = 0x7569_6420; // 'uid '
+
+/// The saved volumes to put back. Empty when there are none or they cannot be read.
+fn saved_volumes() -> HashMap<String, f32> {
+    crate::settings::get_data(SAVED_KEY).and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+}
+
+fn save_volumes(map: &HashMap<String, f32>) {
+    let data = if map.is_empty() { None } else { serde_json::to_vec(map).ok() };
+    crate::settings::set_data(SAVED_KEY, data.as_deref());
+}
+
+/// A device's volume channel as a saved key. The device UID, not its id, which changes between
+/// launches.
+fn volume_key(uid: &str, channel: u32) -> String {
+    format!("{uid}#{channel}")
+}
+
+/// The device's persistent UID.
+fn device_uid(device: u32) -> Option<String> {
+    let raw = read::<usize>(device, &Address { selector: UID, scope: GLOBAL, element: 0 }).filter(|p| *p != 0)?;
+    // SAFETY: Core Audio hands over a retained CFString for this property; it is toll-free
+    // bridged to NSString, and the `Retained` takes over the one reference.
+    let s = unsafe { objc2::rc::Retained::from_raw(raw as *mut objc2_foundation::NSString) }?;
+    Some(s.to_string())
 }
 
 fn input(selector: u32, element: u32) -> Address {
@@ -74,17 +102,35 @@ fn mute_device(device: u32, on: bool) {
         }
         return;
     }
+    // Without a UID the level cannot be kept across launches; it is still muted and restored by
+    // the default.
+    let uid = device_uid(device);
+    let mut saved = saved_volumes();
+    let before = saved.clone();
     for e in controls(device, VOLUME) {
         let a = input(VOLUME, e);
+        let key = uid.as_deref().map(|u| volume_key(u, e));
         if on {
             // A volume already at zero is the person's, or ours from before: keep what was remembered.
             if let Some(v) = read::<f32>(device, &a).filter(|v| *v > 0.0) {
-                VOLUMES.with(|m| m.borrow_mut().insert((device, e), v));
+                // Saved before the volume drops, so a quit in between loses nothing.
+                if let Some(k) = &key {
+                    saved.insert(k.clone(), v);
+                    save_volumes(&saved);
+                }
                 write(device, &a, &0.0f32);
             }
-        } else if let Some(level) = VOLUMES.with(|m| m.borrow_mut().remove(&(device, e))).or_else(|| (read::<f32>(device, &a) == Some(0.0)).then_some(DEFAULT_LEVEL)) {
-            write(device, &a, &level);
+        } else if let Some(level) = key.as_ref().and_then(|k| saved.get(k).copied()).or_else(|| (read::<f32>(device, &a) == Some(0.0)).then_some(DEFAULT_LEVEL)) {
+            // The entry goes once the level is back.
+            if write(device, &a, &level)
+                && let Some(k) = &key
+            {
+                saved.remove(k);
+            }
         }
+    }
+    if saved != before {
+        save_volumes(&saved);
     }
 }
 
@@ -117,9 +163,8 @@ pub fn set_muted(on: bool) {
         }
     } else {
         watch(false);
+        // A device unplugged since keeps its saved level, for when it is back.
         mute_all(false);
-        // A device unplugged since has nothing to restore.
-        VOLUMES.with(|m| m.borrow_mut().clear());
     }
 }
 
@@ -158,4 +203,22 @@ extern "C" fn devices_changed(_object: u32, _count: u32, _addresses: *const Addr
         }
     });
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_tell_devices_and_channels_apart() {
+        assert_ne!(volume_key("AppleUSB:1", 0), volume_key("AppleUSB:1", 1));
+        assert_ne!(volume_key("AppleUSB:1", 1), volume_key("AppleUSB:2", 1));
+    }
+
+    #[test]
+    fn saved_levels_round_trip_as_json() {
+        let map = HashMap::from([(volume_key("BuiltInMic", 0), 0.75f32)]);
+        let back: HashMap<String, f32> = serde_json::from_slice(&serde_json::to_vec(&map).unwrap()).unwrap();
+        assert_eq!(back, map);
+    }
 }

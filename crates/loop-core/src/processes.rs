@@ -303,6 +303,9 @@ struct Static {
     name: String,
     path: String,
     responsible: Pid,
+    /// The responsible process's start time when it was recorded: if that number now has another
+    /// start time, the leader exited and its number was reused, so the link is dropped.
+    responsible_start: Option<Date>,
     user: String,
     is_system: bool,
     /// The owner it had when the kernel last refused its accounting. Another user's processes
@@ -320,12 +323,27 @@ pub fn counter_rate(now: u64, then: u64, seconds: f64) -> f64 {
     }
 }
 
+/// Whether two start times are the same process's: a process number seen with another start time
+/// belongs to a new process.
+fn same_start(a: Date, b: Date) -> bool {
+    (a - b).abs() < 0.001
+}
+
+/// The leader a process is filed under: its recorded one while that is still the same process, else
+/// itself, so a reused number never files it under an unrelated app.
+fn live_leader(pid: Pid, responsible: Pid, recorded: Option<Date>, starts: &FastMap<Pid, Date>) -> Pid {
+    match (recorded, starts.get(&responsible)) {
+        (Some(then), Some(&now)) if same_start(then, now) => responsible,
+        _ => pid,
+    }
+}
+
 /// What stays the same for a process's life, read the first time it is seen: a number seen with
 /// another start time is a new process. Returns whether it is new, and what is known of it.
-fn remember<'a>(statics: &'a mut FastMap<Pid, Static>, info: &KinfoProc, my_uid: Uid) -> (bool, &'a mut Static) {
+fn remember<'a>(statics: &'a mut FastMap<Pid, Static>, starts: &FastMap<Pid, Date>, info: &KinfoProc, my_uid: Uid) -> (bool, &'a mut Static) {
     let pid = info.pid;
     let entry = match statics.entry(pid) {
-        Entry::Occupied(known) if (known.get().start - info.start).abs() < 0.001 => return (false, known.into_mut()),
+        Entry::Occupied(known) if same_start(known.get().start, info.start) => return (false, known.into_mut()),
         entry @ (Entry::Occupied(_) | Entry::Vacant(_)) => entry,
     };
     let p = path(pid);
@@ -337,7 +355,8 @@ fn remember<'a>(statics: &'a mut FastMap<Pid, Static>, info: &KinfoProc, my_uid:
         display_name(&p)
     };
     let is_system = is_system_path(&p) || (info.uid != my_uid && info.uid < 500);
-    let fixed = Static { start: info.start, name, path: p, responsible: responsible(pid), user: user_name(info.uid), is_system, refused_as: None };
+    let leader = responsible(pid);
+    let fixed = Static { start: info.start, name, path: p, responsible: leader, responsible_start: starts.get(&leader).copied(), user: user_name(info.uid), is_system, refused_as: None };
     (true, entry.insert_entry(fixed).into_mut())
 }
 
@@ -356,10 +375,10 @@ impl Static {
     }
 
     /// A sample of the process with what is known of it for life, and nothing measured yet.
-    fn sample(&self, info: &KinfoProc) -> ProcessSample {
+    fn sample(&self, info: &KinfoProc, starts: &FastMap<Pid, Date>) -> ProcessSample {
         let mut s = ProcessSample::blank(info.pid, &self.name, &self.path);
         s.ppid = info.ppid;
-        s.responsible_pid = self.responsible;
+        s.responsible_pid = live_leader(info.pid, self.responsible, self.responsible_start, starts);
         s.uid = info.uid;
         s.user = self.user.clone();
         s.start_time = info.start;
@@ -408,6 +427,7 @@ fn born_in_interval(start: Date, last_read: Date, interval: f64) -> Option<Count
 
 #[derive(Clone, Copy)]
 struct Restricted {
+    start: Date,
     cpu_time: f64,
     memory: u64,
     cpu: f64,
@@ -447,7 +467,8 @@ impl ProcessSampler {
     /// None when the process list could not be read: the caller keeps what it had.
     pub fn sample(&mut self, interval: f64, now: Date, network: &HashMap<Pid, (f64, f64)>) -> Option<ProcessSnapshot> {
         let list = list_all()?;
-        self.refresh_restricted(now);
+        let starts: FastMap<Pid, Date> = list.iter().map(|i| (i.pid, i.start)).collect();
+        self.refresh_restricted(now, &starts);
 
         let mut samples = Vec::with_capacity(list.len());
         let mut seen = fasthash::set_with_capacity(list.len());
@@ -467,8 +488,8 @@ impl ProcessSampler {
             if pid < 0 || !seen.insert(pid) {
                 continue;
             }
-            let (fresh, fixed) = remember(&mut self.statics, info, self.my_uid);
-            let mut s = fixed.sample(info);
+            let (fresh, fixed) = remember(&mut self.statics, &starts, info, self.my_uid);
+            let mut s = fixed.sample(info, &starts);
             if let Some(u) = fixed.accounting(info, self.my_uid) {
                 let current = Counters::of(&u, tb);
                 s.memory = u.phys_footprint;
@@ -482,7 +503,7 @@ impl ProcessSampler {
                 next_counters.insert(pid, current);
             } else {
                 s.is_restricted = true;
-                if let Some(f) = self.restricted.get(&pid) {
+                if let Some(f) = self.restricted.get(&pid).filter(|f| same_start(f.start, info.start)) {
                     s.cpu = f.cpu;
                     s.memory = f.memory;
                 }
@@ -514,7 +535,7 @@ impl ProcessSampler {
 
     /// The kernel only shares detailed accounting for our own processes. `ps` is setuid root, so
     /// its output fills in CPU time and memory for everything else without a privileged helper.
-    fn refresh_restricted(&mut self, now: Date) {
+    fn refresh_restricted(&mut self, now: Date, starts: &FastMap<Pid, Date>) {
         let elapsed = now - self.restricted_refreshed;
         if elapsed < self.restricted_interval {
             return;
@@ -526,13 +547,22 @@ impl ProcessSampler {
         }
         let mut next = fasthash::map_with_capacity(rows.len());
         for (pid, cpu_time, memory) in rows {
-            let mut cpu = 0.0;
-            if let Some(prev) = self.restricted.get(&pid) && elapsed < 60.0 && cpu_time >= prev.cpu_time {
-                cpu = (cpu_time - prev.cpu_time) / elapsed * 100.0;
-            }
-            next.insert(pid, Restricted { cpu_time, memory, cpu });
+            // A row for a number not in the list just read, or whose start time changed since the
+            // last row, is another process's: it has no past to measure from.
+            let Some(&start) = starts.get(&pid) else { continue };
+            let before = self.restricted.get(&pid).filter(|prev| same_start(prev.start, start)).map(|prev| prev.cpu_time);
+            next.insert(pid, Restricted { start, cpu_time, memory, cpu: restricted_cpu(cpu_time, before, elapsed) });
         }
         self.restricted = next;
+    }
+}
+
+/// CPU percent from `ps` times: 0 with no earlier time of the same process, a stretch too long to
+/// trust, or a time that went back.
+fn restricted_cpu(time: f64, before: Option<f64>, elapsed: f64) -> f64 {
+    match before {
+        Some(prev) if elapsed < 60.0 && time >= prev => (time - prev) / elapsed * 100.0,
+        _ => 0.0,
     }
 }
 
@@ -600,6 +630,20 @@ pub fn group(processes: &[ProcessSample]) -> Vec<AppGroup> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_number_keeps_nothing_of_the_old_process() {
+        let starts: FastMap<Pid, Date> = [(10, 500.0), (11, 700.0)].into_iter().collect();
+        // Same leader: kept. Leader's number reused (other start), gone, or never recorded: itself.
+        assert_eq!(live_leader(11, 10, Some(500.0), &starts), 10);
+        assert_eq!(live_leader(11, 10, Some(400.0), &starts), 11);
+        assert_eq!(live_leader(11, 12, Some(400.0), &starts), 11);
+        assert_eq!(live_leader(11, 10, None, &starts), 11);
+        assert!(same_start(5.0, 5.0005) && !same_start(5.0, 6.0));
+        assert_eq!(restricted_cpu(3.0, Some(2.0), 2.0), 50.0);
+        assert_eq!(restricted_cpu(3.0, None, 2.0), 0.0);
+        assert_eq!(restricted_cpu(1.0, Some(2.0), 2.0), 0.0);
+    }
 
     #[test]
     fn a_process_born_since_the_last_read_is_measured_from_zero() {

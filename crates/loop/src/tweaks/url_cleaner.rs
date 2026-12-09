@@ -60,12 +60,15 @@ fn tick() {
     }
     // SAFETY: NSPasteboardTypeString is a constant AppKit provides.
     let Some(text) = pb.stringForType(unsafe { NSPasteboardTypeString }) else { return };
-    let Some(cleaned) = loop_core::urlclean::clean(&text.to_string()) else { return };
+    let text = text.to_string();
+    let Some(cleaned) = loop_core::urlclean::clean(&text) else { return };
+    let original = text.trim();
     let cleaned = NSString::from_str(&cleaned);
-    // Everything else the item carries (a link's title, rich text, HTML) is written back as it was.
+    // Everything else the item carries (a link's title, rich text, HTML) is written back as it was,
+    // except a type that still holds the tracked link (the rich URL types Notes and Mail paste from).
     // SAFETY: the type constants are AppKit's own.
     let (string, url) = unsafe { (NSPasteboardTypeString, NSPasteboardTypeURL) };
-    let kept: Vec<_> = pb.types().map(|types| types.iter().filter(|t| **t != *string && **t != *url).filter_map(|t| pb.dataForType(&t).map(|d| (t, d))).collect()).unwrap_or_default();
+    let kept: Vec<_> = pb.types().map(|types| types.iter().filter(|t| **t != *string && **t != *url).filter_map(|t| pb.dataForType(&t).map(|d| (t, d))).filter(|(_, d)| !holds(&d.to_vec(), original)).collect()).unwrap_or_default();
     pb.clearContents();
     for (t, d) in kept {
         pb.setData_forType(Some(&d), &t);
@@ -73,4 +76,31 @@ fn tick() {
     pb.setString_forType(&cleaned, string);
     pb.setString_forType(&cleaned, url);
     SEEN.with(|s| s.set(pb.changeCount()));
+}
+
+/// Whether `data` holds `url`, as UTF-8 or UTF-16 text of either byte order (where HTML, RTF and
+/// property lists keep it).
+fn holds(data: &[u8], url: &str) -> bool {
+    let utf16 = |be: bool| -> Vec<u8> { url.encode_utf16().flat_map(|u| if be { u.to_be_bytes() } else { u.to_le_bytes() }).collect() };
+    [url.as_bytes().to_vec(), utf16(true), utf16(false)].iter().any(|needle| !needle.is_empty() && data.windows(needle.len()).any(|w| w == needle.as_slice()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds;
+
+    const URL: &str = "https://example.com/a?utm_source=x";
+
+    #[test]
+    fn finds_the_url_in_text_and_utf16() {
+        assert!(holds(format!("<a href=\"{URL}\">t</a>").as_bytes(), URL));
+        assert!(holds(&URL.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>(), URL));
+        assert!(holds(&URL.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>(), URL));
+    }
+
+    #[test]
+    fn keeps_a_title_without_it() {
+        assert!(!holds(b"Example page", URL));
+        assert!(!holds(b"https://example.com/a", URL));
+    }
 }

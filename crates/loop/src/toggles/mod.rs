@@ -166,13 +166,27 @@ impl Toggle {
         match self.spec().kind {
             Kind::Action(act) => act(),
             Kind::Switch { get, set, slow, .. } => {
-                let was = get();
+                let cached = seen.0.borrow().get(&self).map(|&(at, on)| (at.elapsed(), on));
+                let was = state_before(slow, cached, get);
                 set(!was);
                 let now = get();
                 let shown = if now == was && slow { !was } else { now };
                 seen.0.borrow_mut().insert(self, (std::time::Instant::now(), shown));
             }
         }
+    }
+}
+
+/// How long a slow switch's state, read or set by Loop, is trusted over the Mac's own report.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The state a click flips. A `slow` switch reports a change late, so one read or set by Loop
+/// within `SETTLE` (`cached`: its age and value) stands in for the live state; two quick clicks
+/// then go on and off rather than setting the same value twice.
+fn state_before(slow: bool, cached: Option<(std::time::Duration, bool)>, live: impl FnOnce() -> bool) -> bool {
+    match cached {
+        Some((age, on)) if slow && age < SETTLE => on,
+        _ => live(),
     }
 }
 
@@ -304,3 +318,21 @@ mod tests {
 }
 
 
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn slow_switch_trusts_a_recent_state() {
+        assert!(state_before(true, Some((Duration::from_millis(200), true)), || false));
+    }
+
+    #[test]
+    fn stale_or_fast_state_is_read_live() {
+        assert!(!state_before(true, Some((Duration::from_secs(10), true)), || false));
+        assert!(!state_before(false, Some((Duration::from_millis(200), true)), || false));
+        assert!(state_before(true, None, || true));
+    }
+}

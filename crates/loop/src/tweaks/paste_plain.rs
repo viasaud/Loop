@@ -1,7 +1,7 @@
 //! Pastes the clipboard as plain text with a shortcut of its own (⇧⌥⌘V).
 //!
 //! The shortcut swaps the clipboard for its text alone, presses ⌘V (which needs Accessibility),
-//! and half a second later puts the original contents back, unless something was copied since.
+//! and a moment later puts the original contents back, unless something else was copied since.
 
 use super::settings::{Tweak, Tweaks};
 use super::tap::{post_key, COMMAND};
@@ -16,7 +16,8 @@ const HOTKEY_ID: u32 = 2;
 const V_KEY: u32 = 9;
 /// Carbon's shift (0x0200), option (0x0800) and command (0x0100) bits.
 const MODIFIERS: u32 = 0x0200 | 0x0800 | 0x0100;
-const RESTORE_AFTER: f64 = 0.5;
+/// Long enough for a slow target (an Electron app) to have read the plain text by then.
+const RESTORE_AFTER: f64 = 1.5;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {
@@ -25,8 +26,8 @@ unsafe extern "C" {
 
 thread_local! {
     static REGISTERED: Cell<bool> = const { Cell::new(false) };
-    /// The clipboard to put back, with the change count of the plain text standing in for it.
-    static SAVED: RefCell<Option<(isize, Retained<NSArray<NSPasteboardItem>>)>> = const { RefCell::new(None) };
+    /// The clipboard to put back, with the change count and text of the plain stand-in for it.
+    static SAVED: RefCell<Option<(isize, String, Retained<NSArray<NSPasteboardItem>>)>> = const { RefCell::new(None) };
 }
 
 pub fn set(t: &Tweaks, trusted: bool) {
@@ -66,7 +67,7 @@ fn pressed() {
     pb.clearContents();
     // SAFETY: the type constant is AppKit's own.
     unsafe { pb.setString_forType(&text, NSPasteboardTypeString) };
-    SAVED.with(|s| *s.borrow_mut() = Some((pb.changeCount(), saved)));
+    SAVED.with(|s| *s.borrow_mut() = Some((pb.changeCount(), text.to_string(), saved)));
     press_command_v();
     dispatch_after(RESTORE_AFTER, restore);
 }
@@ -83,6 +84,10 @@ fn snapshot(pb: &NSPasteboard) -> Retained<NSArray<NSPasteboardItem>> {
                     for ty in &item.types() {
                         if let Some(data) = item.dataForType(&ty) {
                             copy.setData_forType(&data, &ty);
+                        } else if let Some(list) = item.propertyListForType(&ty) {
+                            // A type with no data (a property list) is kept as one, not dropped.
+                            // SAFETY: the list came from this pasteboard item for this type.
+                            unsafe { copy.setPropertyList_forType(&list, &ty) };
                         }
                     }
                     copy
@@ -93,11 +98,19 @@ fn snapshot(pb: &NSPasteboard) -> Retained<NSArray<NSPasteboardItem>> {
     NSArray::from_retained_slice(&copies)
 }
 
-/// Puts the clipboard back, unless the user copied something in the meantime.
+/// Whether the clipboard is still ours to put back over: untouched since the write, or (a
+/// clipboard manager re-writing what it saw) still holding the very text written.
+fn still_ours(count_moved: bool, now: Option<&str>, written: &str) -> bool {
+    !count_moved || now == Some(written)
+}
+
+/// Puts the clipboard back, unless the user copied something else in the meantime.
 fn restore() {
-    let Some((count, items)) = SAVED.with(|s| s.borrow_mut().take()) else { return };
+    let Some((count, written, items)) = SAVED.with(|s| s.borrow_mut().take()) else { return };
     let pb = NSPasteboard::generalPasteboard();
-    if pb.changeCount() != count {
+    // SAFETY: NSPasteboardTypeString is a constant AppKit provides.
+    let now = (pb.changeCount() != count).then(|| pb.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string()));
+    if !still_ours(now.is_some(), now.flatten().as_deref(), &written) {
         return;
     }
     pb.clearContents();
@@ -110,5 +123,22 @@ fn press_command_v() {
     // key press; no tap ignores these, so they carry no mark.
     for down in [true, false] {
         post_key(i64::from(V_KEY), COMMAND, down, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::still_ours;
+
+    #[test]
+    fn restores_when_untouched_or_rewritten_to_the_same_text() {
+        assert!(still_ours(false, None, "a"));
+        assert!(still_ours(true, Some("a"), "a"));
+    }
+
+    #[test]
+    fn leaves_a_newer_copy_alone() {
+        assert!(!still_ours(true, Some("b"), "a"));
+        assert!(!still_ours(true, None, "a"));
     }
 }
