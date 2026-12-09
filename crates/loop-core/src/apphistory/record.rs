@@ -109,7 +109,7 @@ pub fn header() -> Vec<u8> {
     d
 }
 
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.replace(['\t', '\n'], " ")
 }
 

@@ -102,6 +102,8 @@ pub struct Store {
     pub background: crate::pages::background::BackgroundModel,
     /// Each switch's state and when it was read (`Toggle::state`).
     pub toggles_seen: crate::toggles::Seen,
+    /// Whether `stop` has run.
+    stopped: bool,
 }
 
 impl Store {
@@ -155,6 +157,7 @@ impl Store {
             sleep_log: Fetch::default(),
             background: crate::pages::background::BackgroundModel::default(),
             toggles_seen: crate::toggles::Seen::default(),
+            stopped: false,
         };
         store.load_events();
         store.load_discharge();
@@ -165,6 +168,10 @@ impl Store {
 
     /// Saves what must outlive this run, and stops the sampling thread.
     pub fn stop(&mut self) {
+        // Quit stops it from inside the app, and `will_terminate` asks again when it can.
+        if std::mem::replace(&mut self.stopped, true) {
+            return;
+        }
         self.end_events_at_quit(sys::now());
         self.save_discharge();
         self.stop_sampler();

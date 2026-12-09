@@ -304,13 +304,14 @@ fn generation(standard: &str) -> &str {
 // MARK: The line
 
 /// A stepped line's average from `start` to `end`, each step weighted by how long it held on
-/// show. A pause of more than a minute between two readings is a gap, not a step.
+/// show. A pause longer than the line's usual step allows (`gap_after`) is a gap, not a step.
 fn held_average(points: &[TimedValue], start: f64, end: f64) -> Option<f64> {
     let (mut area, mut covered) = (0.0, 0.0);
+    let gap = crate::kit::charts::gap_after(points);
     for (i, p) in shown_steps(points, start) {
         let until = points.get(i + 1).map_or(end, |n| n.date).min(end);
         let from = p.date.max(start);
-        if until > from && until - from <= 60.0 {
+        if until > from && until - from <= gap {
             area += p.value * (until - from);
             covered += until - from;
         }

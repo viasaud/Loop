@@ -427,6 +427,7 @@ impl NetworkSampler {
             let Some(mib) = link_mib(link.index) else {
                 link.last = None;
                 link.mib = None;
+                link.rates = LinkRates::default();
                 continue;
             };
             // Timed as it is read, so its rate is over the time between its own two reads.

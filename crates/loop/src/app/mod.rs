@@ -435,7 +435,12 @@ impl App {
 
     pub fn quit(&mut self) {
         let app = NSApplication::sharedApplication(self.mtm);
-        post(move |_| app.terminate(None));
+        // Stopped here, inside the app: `terminate` runs `will_terminate` while the app is borrowed,
+        // where it can't reach it. `stop` does nothing the second time.
+        post(move |app_| {
+            app_.store.stop();
+            app.terminate(None);
+        });
     }
 
     // MARK: The window
@@ -626,10 +631,18 @@ impl App {
             if let Some(s) = app.surfaces.get_mut(&Surface::Page) {
                 s.hits.clear();
             }
+            // A menu or tip left open belonged to the window that is going; its canvas went with it.
+            app.overlay = overlay::Overlay::Closed;
+            if let Some(s) = app.surfaces.get_mut(&Surface::Overlay) {
+                *s = Default::default();
+            }
         });
         let ns_app = NSApplication::sharedApplication(self.mtm);
-        post(move |_| {
-            ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        post(move |app| {
+            // Not while a window is up again (reopened before this ran).
+            if app.window.as_ref().is_none_or(|w| !w.window.isVisible()) {
+                ns_app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+            }
         });
     }
 

@@ -248,7 +248,8 @@ pub fn cpu(percent_of_core: f64) -> String {
     if percent_of_core < 0.05 {
         return "0.0%".into();
     }
-    if percent_of_core < 100.0 {
+    // Judged as rounded, so 99.96 reads 100% and never 100.0%.
+    if (percent_of_core * 10.0).round() < 1000.0 {
         return format!("{percent_of_core:.1}%");
     }
     format!("{percent_of_core:.0}%")
@@ -296,6 +297,8 @@ pub fn cpu_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 || seconds >= 1e12 {
         return "—".into();
     }
+    // Rounded to the hundredths shown first, so 59.999 reads 1:00.00 and never 0:60.00.
+    let seconds = (seconds * 100.0).round() / 100.0;
     let total = seconds as i64;
     let (h, m) = (total / 3600, (total % 3600) / 60);
     let s = seconds - (h * 3600 + m * 60) as f64;
@@ -380,8 +383,8 @@ pub fn energy_nj(nanojoules: u64) -> String {
     match wh {
         _ if nanojoules == 0 => "0 Wh".into(),
         _ if (wh * 1000.0).round() < 1.0 => "<1 mWh".into(),
-        _ if wh < 1.0 => format!("{wh:.3} Wh"),
-        _ if wh < 100.0 => format!("{wh:.2} Wh"),
+        _ if (wh * 1000.0).round() < 1000.0 => format!("{wh:.3} Wh"),
+        _ if (wh * 100.0).round() < 10000.0 => format!("{wh:.2} Wh"),
         _ => format!("{wh:.1} Wh"),
     }
 }
@@ -483,4 +486,27 @@ fn parts_in(a: f64, b: f64, one: Rate, parts: Parts) -> (String, String) {
     }
     let (_, x, y) = parts(a, b);
     (x, y)
+}
+
+#[cfg(test)]
+mod rounding_tests {
+    use super::*;
+
+    #[test]
+    fn cpu_time_carries_a_rounded_up_minute() {
+        assert_eq!(cpu_time(59.999), "1:00.00");
+        assert_eq!(cpu_time(61.5), "1:01.50");
+    }
+
+    #[test]
+    fn energy_changes_precision_after_rounding() {
+        assert_eq!(energy_nj((0.9996 * 3.6e12) as u64), "1.00 Wh");
+        assert_eq!(energy_nj((0.5 * 3.6e12) as u64), "0.500 Wh");
+    }
+
+    #[test]
+    fn cpu_reads_100_without_a_decimal() {
+        assert_eq!(cpu(99.96), "100%");
+        assert_eq!(cpu(99.94), "99.9%");
+    }
 }

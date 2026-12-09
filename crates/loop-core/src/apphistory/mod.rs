@@ -275,20 +275,22 @@ impl Inner {
         let entries = minutes
             .into_iter()
             .map(|m| {
-                if let Some(&i) = self.index_by_id.get(&m.id) {
-                    let name = &mut self.names[i as usize].1;
-                    if *name != m.name {
-                        name.clone_from(&m.name);
+                // As the names file will read them back, so a reload finds the same lines.
+                let (id, name) = (record::clean(&m.id), record::clean(&m.name));
+                if let Some(&i) = self.index_by_id.get(&id) {
+                    let line = &mut self.names[i as usize].1;
+                    if *line != name {
+                        line.clone_from(&name);
                         change = NameChange::Renamed;
                     }
                     return (i, m);
                 }
                 let i = self.names.len() as u32;
-                self.names.push((m.id.clone(), m.name.clone()));
-                self.index_by_id.insert(m.id.clone(), i);
+                self.names.push((id.clone(), name.clone()));
+                self.index_by_id.insert(id.clone(), i);
                 match &mut change {
-                    NameChange::None => change = NameChange::Added(vec![(m.id.clone(), m.name.clone())]),
-                    NameChange::Added(added) => added.push((m.id.clone(), m.name.clone())),
+                    NameChange::None => change = NameChange::Added(vec![(id, name)]),
+                    NameChange::Added(added) => added.push((id, name)),
                     NameChange::Renamed => {}
                 }
                 (i, m)
@@ -860,5 +862,22 @@ impl AppHistoryStore {
         let mut inner = crate::sys::lock(&self.inner);
         self.refresh(&mut inner);
         if inner.record_count() > 0 { Some(inner.timestamp(0)) } else { None }
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn an_id_with_a_tab_keeps_one_line() {
+        let store = AppHistoryStore::new(None, 1, true);
+        let mut inner = crate::sys::lock(&store.inner);
+        let app = AppMinute { id: "a\tb".into(), name: "A\nB".into(), cpu: 0.0, memory: 0.0, power: 0.0, disk: 0.0 };
+        inner.number(vec![app.clone()]);
+        let (entries, change) = inner.number(vec![app]);
+        assert_eq!(inner.names, vec![("a b".to_string(), "A B".to_string())]);
+        assert_eq!(entries[0].0, 0);
+        assert!(matches!(change, NameChange::None));
     }
 }

@@ -178,7 +178,7 @@ impl InsightEngine {
         let mut pressure = memory.pressure;
         if pressure != MemoryPressure::Normal {
             self.pressure_seen = Some((pressure, found.now));
-        } else if let Some((held, _)) = self.pressure_seen.filter(|(_, at)| found.now - at < 30.0) {
+        } else if let Some((held, _)) = self.pressure_seen.filter(|(_, at)| !crate::time::due(found.now, *at, 30.0)) {
             pressure = held;
         } else {
             self.pressure_seen = None;
@@ -219,18 +219,19 @@ impl InsightEngine {
     /// stays above half the limit and a quarter.
     fn memory_growth(&mut self, snapshot: &Snapshot, found: &mut Found) {
         let (now, t, apps) = (found.now, &self.thresholds, &snapshot.processes.apps);
-        if self.last_trail_sample.is_none_or(|l| now - l >= 60.0) {
+        if self.last_trail_sample.is_none_or(|l| crate::time::due(now, l, 60.0)) {
             self.last_trail_sample = Some(now);
             let large: Vec<_> = apps.iter().filter(|a| a.memory > 200 << 20).collect();
             for app in &large {
                 let trail = self.memory_trail.entry(app.id.clone()).or_default();
                 trail.push((now, app.memory));
-                trail.retain(|(d, _)| now - d <= t.growth_window * 2.0);
+                // Notes from a clock since set back are dropped with the old ones.
+                trail.retain(|(d, _)| (0.0..=t.growth_window * 2.0).contains(&(now - d)));
             }
             self.memory_trail.retain(|id, _| large.iter().any(|a| &a.id == id));
         }
         for app in apps {
-            let baseline = self.memory_trail.get(&app.id).and_then(|trail| trail.iter().find(|(d, _)| now - d <= t.growth_window)).copied();
+            let baseline = self.memory_trail.get(&app.id).and_then(|trail| trail.iter().find(|(d, _)| (0.0..=t.growth_window).contains(&(now - d)))).copied();
             let (since, from) = baseline.unwrap_or((now, u64::MAX));
             let growth = app.memory.saturating_sub(from);
             let grown = |bytes: u64, share: f64| growth >= bytes && growth as f64 >= from as f64 * share;

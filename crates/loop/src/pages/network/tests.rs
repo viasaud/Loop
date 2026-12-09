@@ -19,14 +19,21 @@ fn peak_and_average_are_of_the_line_on_show() {
 
 #[test]
 fn the_line_at_its_edges() {
-    // A point exactly at the window's start is on show; a pause of over a minute is a gap,
+    // A point exactly at the window's start is on show; a pause far over its usual step is a gap,
     // not a step held across it.
-    let line = [at(10.0, 4.0), at(11.0, 8.0), at(200.0, 1.0)];
+    let line = [at(10.0, 4.0), at(11.0, 8.0), at(12.0, 6.0), at(13.0, 2.0), at(200.0, 1.0)];
     assert_eq!(held_peak(&line, 10.0), Some(at(11.0, 8.0)));
-    assert_eq!(held_average(&line, 10.0, 201.0), Some((4.0 + 1.0) / 2.0));
+    assert_eq!(held_average(&line, 10.0, 201.0), Some((4.0 + 8.0 + 6.0 + 1.0) / 4.0));
     assert_eq!(held_peak(&[], 0.0), None);
     // Nothing on show at all.
     assert_eq!(held_peak(&[at(1.0, 5.0)], 10.0), None);
+}
+
+#[test]
+fn a_thinned_long_range_still_has_an_average() {
+    // Steps of 300 s, as a long range's history is thinned to: each holds, none is a gap.
+    let line: Vec<_> = (0..4).map(|i| at(f64::from(i) * 300.0, f64::from(i) * 100.0)).collect();
+    assert_eq!(held_average(&line, 0.0, 1200.0), Some((0.0 + 100.0 + 200.0 + 300.0) / 4.0));
 }
 
 #[test]

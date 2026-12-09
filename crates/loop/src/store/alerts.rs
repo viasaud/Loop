@@ -114,6 +114,10 @@ impl Store {
             let Some(latest) = by_id.get(e.insight.id.as_str()) else {
                 e.status = Status::Cleared(date);
                 self.events_dirty = true;
+                // The quiet time runs from when it cleared, so one that flickers isn't announced again.
+                if let Some(at) = self.notified.get_mut(&e.insight.id) {
+                    *at = date;
+                }
                 withdraw.push(e.insight.id.clone());
                 continue;
             };
@@ -138,8 +142,9 @@ impl Store {
         if self.events_dirty {
             self.save_events();
         }
-        let carried = &self.carried_over;
-        self.notified.retain(|k, v| date - *v < QUIET || carried.contains(k));
+        // One still open keeps its entry, so its quiet time can run from when it clears.
+        let (carried, events) = (&self.carried_over, &self.events);
+        self.notified.retain(|k, v| date - *v < QUIET || carried.contains(k) || events.iter().any(|e| e.is_open() && e.insight.id == *k));
         match self.first_reading {
             Some(first) => {
                 if date - first > 150.0 {

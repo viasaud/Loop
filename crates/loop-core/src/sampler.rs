@@ -163,7 +163,7 @@ impl Sampler {
             s.battery.temperature = s.sensors.temperatures.iter().find(|t| t.group == SensorGroup::Battery && !t.own).map(|t| t.celsius);
         }
         if s.battery.system_power.is_none() || !s.battery.present {
-            if now - self.system_power.0 >= 5.0 {
+            if crate::time::due(now, self.system_power.0, 5.0) {
                 self.system_power = (now, self.sensors.system_power());
             }
             s.battery.system_power = self.system_power.1.or(s.battery.system_power);
@@ -176,7 +176,7 @@ impl Sampler {
             HashMap::new()
         };
 
-        let due = self.last_process_sample.is_none_or(|l| now - l >= options.process_interval - 0.25);
+        let due = self.last_process_sample.is_none_or(|l| crate::time::due(now, l, options.process_interval - 0.25));
         if due {
             // Per-process rates are measured over the time since processes were last read, which
             // is longer than the sampling interval when a pass skipped them, and timed when the

@@ -323,13 +323,13 @@ fn quit_bundled_app(a: &AppGroup, members: &[ProcessSample], mine: Vec<ProcessSa
     message += "If the app doesn't offer to save your changes, they may be lost.";
     let leader = members.iter().find(|m| m.pid == a.leader_pid).or(members.first()).cloned();
     Act::Quit.ask(&a.name, message, move || {
-        let Some(leader) = leader.filter(still_running) else { return true };
-        let asked = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(leader.pid).is_some_and(|r| r.terminate())
-            || ProcessAction::Terminate.send(leader.pid);
+        let Some(leader) = leader.filter(|l| l.pid != std::process::id().cast_signed() && still_running(l)) else { return true };
+        // Resumed first: a suspended app can't answer the request to quit.
         for m in mine.iter().filter(|m| m.is_suspended && still_running(m)) {
             ProcessAction::Resume.send(m.pid);
         }
-        asked
+        objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(leader.pid).is_some_and(|r| r.terminate())
+            || ProcessAction::Terminate.send(leader.pid)
     })
 }
 

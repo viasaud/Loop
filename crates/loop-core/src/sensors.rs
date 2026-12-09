@@ -356,9 +356,14 @@ impl SensorSampler {
         let mut fans = Vec::new();
         for index in (0..8u8).take_while(|&i| f64::from(i) < count.trunc()).map(usize::from) {
             let Some(rpm) = smc.read_number(&format!("F{index}Ac")) else { continue };
-            let (min_rpm, max_rpm) = *self.fan_limits.entry(index).or_insert_with(|| {
-                (smc.read_number(&format!("F{index}Mn")).unwrap_or(0.0), smc.read_number(&format!("F{index}Mx")).unwrap_or(0.0))
-            });
+            // Kept only once the maximum has been read, so a failed read is tried again.
+            let (min_rpm, max_rpm) = if let Some(&limits) = self.fan_limits.get(&index) { limits } else {
+                let limits = (smc.read_number(&format!("F{index}Mn")).unwrap_or(0.0), smc.read_number(&format!("F{index}Mx")).unwrap_or(0.0));
+                if limits.1 > 0.0 {
+                    self.fan_limits.insert(index, limits);
+                }
+                limits
+            };
             let target_rpm = smc.read_number(&format!("F{index}Tg")).filter(|&t| t >= 1.0);
             let manual = smc.read_number(&format!("F{index}md")).is_some_and(|m| (m - 1.0).abs() < f64::EPSILON);
             fans.push(FanReading { id: index, rpm: rpm.max(0.0), min_rpm, max_rpm, target_rpm, manual });

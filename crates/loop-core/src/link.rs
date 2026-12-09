@@ -94,7 +94,8 @@ pub(crate) fn percent_decode(s: &str) -> String {
 
 impl LoopLink {
     pub fn parse(url: &str) -> Option<LoopLink> {
-        let rest = url.strip_prefix("loop://")?;
+        // A fragment is not part of the query.
+        let rest = url.strip_prefix("loop://")?.split('#').next().unwrap_or("");
         let (host, query) = match rest.find(['/', '?']) {
             Some(i) => {
                 let q = rest[i..].find('?').map_or("", |j| &rest[i + j + 1..]);
@@ -119,5 +120,17 @@ impl LoopLink {
             filter: value("filter"),
             select_top: value("select").as_deref() == Some("top"),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fragment_is_not_part_of_the_filter() {
+        let link = LoopLink::parse("loop://open?tab=apps&filter=chrome#top").unwrap();
+        assert_eq!(link.filter.as_deref(), Some("chrome"));
+        assert_eq!(link.page, Some(PageId::Apps));
     }
 }

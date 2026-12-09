@@ -208,7 +208,7 @@ pub fn tokenize(text: &str) -> Vec<String> {
             if c == open {
                 delimiter = None;
             }
-        } else if c == '"' && current.is_empty() {
+        } else if c == '"' && (current.is_empty() || current.ends_with(':')) {
             delimiter = Some(c);
             current.push(c);
         } else if c == ' ' {
@@ -251,12 +251,14 @@ pub fn parse(token: &str) -> Option<Term> {
             Field::Power => parse_power(value_text),
             Field::Memory | Field::Network | Field::Disk => parse_size(value_text),
         };
-        return value.map(|v| Term::Compare(field, cmp, v));
+        // "nan" and "inf" parse as numbers but compare as nothing sensible.
+        return value.filter(|v| v.is_finite()).map(|v| Term::Compare(field, cmp, v));
     }
 
     if let Some(colon) = token.find(':') {
         let key = token[..colon].to_lowercase();
-        let value = &token[colon + 1..];
+        // A quoted value ("name:\"foo bar\"") is the phrase without its quotes.
+        let value = token[colon + 1..].trim_matches('"');
         match key.as_str() {
             "name" => return if value.is_empty() { None } else { Some(Term::Text(value.to_lowercase())) },
             "pid" => return value.parse().ok().map(Term::Pid),
@@ -334,4 +336,24 @@ fn text_matches(text: &str, s: &QuerySubject) -> bool {
     }
     let path = s.path.to_lowercase();
     if text.contains('/') { path.contains(text) } else { last_component(&path).contains(text) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quote_after_a_key_keeps_the_phrase_whole() {
+        assert_eq!(tokenize("name:\"foo bar\" cpu>1"), vec!["name:\"foo bar\"", "cpu>1"]);
+        assert_eq!(parse("name:\"foo bar\""), Some(Term::Text("foo bar".into())));
+        assert_eq!(parse("user:\"Root\""), Some(Term::User("root".into())));
+    }
+
+    #[test]
+    fn non_finite_figures_are_unreadable() {
+        for t in ["cpu>nan", "cpu>inf", "cpu<infinity", "power>nan"] {
+            assert_eq!(parse(t), None, "{t}");
+        }
+        assert_eq!(parse("cpu>10"), Some(Term::Compare(Field::Cpu, Comparison::Greater, 10.0)));
+    }
 }

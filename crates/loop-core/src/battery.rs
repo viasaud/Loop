@@ -86,7 +86,7 @@ impl BatterySampler {
             if let Some(c) = &p.condition {
                 s.condition = Some(c.clone());
             }
-            let should = p.requested.is_none_or(|r| now - r > 3600.0);
+            let should = p.requested.is_none_or(|r| crate::time::due(now, r, 3600.0));
             if should {
                 p.requested = Some(now);
             }
@@ -100,8 +100,9 @@ impl BatterySampler {
             let (health, condition) = run_profiler();
             if let Some(p) = profiler.upgrade() {
                 let mut p = crate::sys::lock(&p);
-                p.health = health;
-                p.condition = condition;
+                // A failed run keeps what an earlier one found.
+                p.health = health.or(p.health);
+                p.condition = condition.or(p.condition.take());
             }
         });
     }
@@ -204,7 +205,8 @@ pub fn health(props: &Dict) -> Option<i64> {
     let data = props.dict("BatteryData").unwrap_or(&empty);
     let number = |key: &str| data.get(key).or(props.get(key)).and_then(Value::as_f64);
     let design = number("DesignCapacity").filter(|&d| d > 0.0)?;
-    let capacity = number("NominalChargeCapacity").or(number("AppleRawMaxCapacity")).filter(|&c| c > 0.0)?;
+    let positive = |key: &str| number(key).filter(|&c| c > 0.0);
+    let capacity = positive("NominalChargeCapacity").or(positive("AppleRawMaxCapacity"))?;
     Some(((capacity / design * 100.0).round() as i64).min(100))
 }
 
@@ -214,7 +216,7 @@ pub fn read_detail(top: &Dict, pack: Option<&Dict>, banks: &[Dict]) -> BatteryDe
     let empty = Dict::new();
     let data = top.dict("BatteryData").unwrap_or(&empty);
     let pack_data = pack.and_then(|p| p.dict("BatteryData")).unwrap_or(&empty);
-    let mah = |key: &str| data.i64(key).or(top.i64(key)).or(pack_data.i64(key)).filter(|&n| n > 0);
+    let mah = |key: &str| [data, top, pack_data].iter().filter_map(|d| d.i64(key)).find(|&n| n > 0);
     let milli = |d: &Dict, key: &str| d.i64(key).map(|n| n as f64 / 1000.0);
     let telemetry = top.dict("PowerTelemetryData").unwrap_or(&empty);
     let positive = |v: Option<f64>| v.filter(|&v| v > 0.0);
@@ -277,4 +279,25 @@ pub fn parse_profiler(data: &[u8]) -> (Option<i64>, Option<String>) {
         return (percent, h.get("sppower_battery_health").and_then(|v| v.as_str()).map(str::to_owned));
     }
     (None, None)
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_capacity_falls_back_to_the_next_source() {
+        let mut props = Dict::new();
+        props.insert("DesignCapacity".into(), Value::Int(1000));
+        props.insert("NominalChargeCapacity".into(), Value::Int(0));
+        props.insert("AppleRawMaxCapacity".into(), Value::Int(900));
+        assert_eq!(health(&props), Some(90));
+        let mut data = Dict::new();
+        data.insert("DesignCapacity".into(), Value::Int(5000));
+        let mut pack = Dict::new();
+        pack.insert("BatteryData".into(), Value::Dict(data));
+        let mut top = Dict::new();
+        top.insert("DesignCapacity".into(), Value::Int(0));
+        assert_eq!(read_detail(&top, Some(&pack), &[]).design_mah, Some(5000));
+    }
 }

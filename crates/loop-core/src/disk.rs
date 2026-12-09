@@ -87,7 +87,7 @@ impl Default for DiskSampler {
 impl DiskSampler {
     pub fn sample(&mut self, now: Date) -> DiskSnapshot {
         let mut snapshot = DiskSnapshot::default();
-        if now - self.volumes_refreshed > 20.0 {
+        if crate::time::due(now, self.volumes_refreshed, 20.0) {
             self.refresh_volumes(now);
             let mounts: Vec<String> = self.volumes.iter().map(|v| v.mount_point.clone()).collect();
             if self.startup_mounts.as_ref() != Some(&mounts) {
@@ -103,7 +103,7 @@ impl DiskSampler {
         snapshot.booted = *self.booted.get_or_insert_with(boot_time);
 
         match self.health_interval {
-            Some(every) if now - self.health_read >= every => {
+            Some(every) if crate::time::due(now, self.health_read, every) => {
                 self.health = self.startup_device.and_then(nvme::read_health_of).or_else(nvme::read_health);
                 self.health_read = now;
             }
@@ -194,7 +194,7 @@ impl DiskSampler {
     /// Reads the volumes again, asking what each could purge only once `purgeable_interval`
     /// has passed since the last ask.
     fn refresh_volumes(&mut self, now: Date) {
-        let ask = now - self.purgeable_refreshed >= self.purgeable_interval;
+        let ask = crate::time::due(now, self.purgeable_refreshed, self.purgeable_interval);
         let mut volumes = volumes(ask);
         if ask {
             self.purgeable = volumes.iter().map(|(path, v)| (path.clone(), v.purgeable())).collect();

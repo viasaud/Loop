@@ -235,9 +235,14 @@ pub const COLUMN_GAP: f64 = size::GAP;
 /// The colour of a meter's unlit ticks: the line gray a meter's empty track is left in.
 pub const TRACK: Color = palette::GRAY_4;
 
+/// How many of the meter's ticks a share lights. Not a number (a reading that failed) lights none.
+fn lit_ticks(fraction: f64) -> usize {
+    if fraction.is_nan() || fraction <= 0.0 { 0 } else { index((fraction.min(1.0) * fl(TICKS)).ceil()) }.min(TICKS)
+}
+
 /// A meter of discrete ticks: as many lit as the share they stand for.
 pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: f64) {
-    let lit = if fraction <= 0.0 { 0 } else { index((fraction.min(1.0) * fl(TICKS)).ceil()) }.min(TICKS);
+    let lit = lit_ticks(fraction);
     let ticks = Ticks { n: TICKS, left: x };
     let tick = |i: usize| ticks.rect(i, cy + TICK_H / 2.0, TICK_H);
     let _whole = note_whole(Rect::new(x, cy - TICK_H / 2.0, METER_W, TICK_H), "meter");
@@ -624,6 +629,13 @@ mod tests {
 
     fn at(date: f64, value: f64) -> TimedValue {
         TimedValue { date, value }
+    }
+
+    #[test]
+    fn a_meter_lights_nothing_for_a_share_that_is_not_a_number() {
+        assert_eq!((lit_ticks(f64::NAN), lit_ticks(-1.0), lit_ticks(0.0)), (0, 0, 0));
+        assert_eq!((lit_ticks(1.0), lit_ticks(7.0), lit_ticks(f64::INFINITY)), (TICKS, TICKS, TICKS));
+        assert_eq!(lit_ticks(0.001), 1);
     }
 
     #[test]

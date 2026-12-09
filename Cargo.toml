@@ -4,7 +4,7 @@ members = ["crates/loop-core", "crates/loop"]
 
 # Loop's one version number: bump it here.
 [workspace.package]
-version = "1.25.1"
+version = "1.25.2"
 rust-version = "1.88"
 
 [profile.release]

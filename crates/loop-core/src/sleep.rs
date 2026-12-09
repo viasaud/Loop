@@ -845,7 +845,7 @@ pub fn for_each_message(
     let domain_key = "com.apple.iokit.domain";
     let mut offset = clamp(u64_at(16));
     let mut visited = 0;
-    while offset >= 80 && offset + 6 + 108 <= count && visited < 5_000_000 {
+    while offset >= 80 && offset.checked_add(6 + 108).is_some_and(|end| end <= count) && visited < 5_000_000 {
         visited += 1;
         let payload = offset + 6;
         let length = u32_at(offset + 2);
@@ -903,5 +903,18 @@ fn drained(start: &PowerEvent, wake: &PowerEvent, since: Date) -> i64 {
     match (start.charge, wake.charge) {
         (Some(before), Some(after)) if start.date >= since && on_battery && before >= after => before - after,
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::*;
+
+    #[test]
+    fn a_first_record_offset_past_the_end_is_not_followed() {
+        let mut raw = vec![0u8; 128];
+        raw[..6].copy_from_slice(b"ASL DB");
+        raw[16..24].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(for_each_message(&raw, &["x"], |_, _, _, _| panic!("no record")));
     }
 }

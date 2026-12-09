@@ -201,8 +201,8 @@ impl DeveloperSampler {
         if let Some(first) = arguments.first() && let Some(a) = agent_label(&proc_kit::last_component(first).to_lowercase()) {
             return Some(a);
         }
-        if interpreter && arguments.len() > 1 {
-            let script = proc_kit::deleting_extension(proc_kit::last_component(&arguments[1])).to_lowercase();
+        if interpreter && let Some(script) = script_argument(&arguments) {
+            let script = proc_kit::deleting_extension(proc_kit::last_component(script)).to_lowercase();
             if let Some(a) = agent_label(&script) {
                 return Some(a);
             }
@@ -225,6 +225,12 @@ impl DeveloperSampler {
         }
         Some(proc_kit::last_component(cwd).to_string())
     }
+}
+
+/// The script an interpreter runs: the first argument after the program that is not a flag
+/// (`node --no-warnings cli.js` runs `cli.js`).
+fn script_argument(arguments: &[String]) -> Option<&String> {
+    arguments.iter().skip(1).find(|a| !a.starts_with('-'))
 }
 
 /// The processor and memory a process and its helpers (`tree`) use together.
@@ -257,4 +263,16 @@ fn descendants(pid: Pid, children: &HashMap<Pid, Vec<Pid>>) -> Vec<Pid> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::script_argument;
+
+    #[test]
+    fn flags_before_the_script_are_skipped() {
+        let args: Vec<String> = ["node", "--no-warnings", "-r", "cli.js"].map(String::from).into();
+        assert_eq!(script_argument(&args), Some(&args[3]));
+        assert_eq!(script_argument(&args[..1]), None);
+    }
 }

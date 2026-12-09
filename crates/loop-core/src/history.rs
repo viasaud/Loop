@@ -308,6 +308,10 @@ impl HistoryStore {
         if inner.records.last().is_some_and(|l| minute <= l.timestamp) {
             return None;
         }
+        // Nor may it start a bucket before the one still open, which would be flushed after it.
+        if inner.bucket.as_ref().is_some_and(|b| minute < b.start) {
+            return None;
+        }
         let finished = if inner.bucket.as_ref().is_some_and(|b| b.start != minute) { self.flush_locked(&mut inner) } else { None };
         let bucket = inner.bucket.get_or_insert(Bucket { start: minute, sums: [(0.0, 0); MinuteRecord::FIELD_COUNT] });
         for (key, (sum, count)) in MetricKey::ALL.iter().zip(&mut bucket.sums) {
@@ -435,5 +439,22 @@ impl Snapshot {
             v.insert(MetricKey::AppsPower, total);
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_set_back_inside_the_open_minute_adds_nothing() {
+        let store = HistoryStore::new(None, 1, false);
+        let values = HashMap::new();
+        assert!(store.add(600.0, &values).is_none());
+        assert!(store.add(480.0, &values).is_none());
+        let done = store.add(660.0, &values).unwrap();
+        assert_eq!(done.timestamp, 600.0);
+        assert!(store.add(540.0, &values).is_none());
+        assert_eq!(store.snapshot().len(), 1);
     }
 }
