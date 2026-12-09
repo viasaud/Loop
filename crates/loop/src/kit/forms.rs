@@ -206,7 +206,9 @@ pub fn fader(ui: &mut Ui, set: &Fader, pick: impl Fn(i64) -> Action, x: f64, y: 
     // While held, the fill follows the pointer.
     let dragging = ui.pressed == Some(sid);
     let value = ui.mouse.filter(|_| dragging).map_or(set.value, |m| at(m.x));
-    let shown = ui.glide(motion::key(sid, "at"), fli(value), motion::CONTROL);
+    // Held, it is the pointer's value exactly; the glide is for a click's jump and the release.
+    let glided = ui.glide(motion::key(sid, "at"), fli(value), motion::CONTROL);
+    let shown = if dragging && ui.mouse.is_some() { fli(value) } else { glided };
     let fill_end = bar.x + bar.w * shown / 100.0;
     if ui.dry() {
         return FADER_ROW;

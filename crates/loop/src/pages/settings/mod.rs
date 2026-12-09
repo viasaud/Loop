@@ -4,7 +4,7 @@
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
 use crate::kit::{action_keys, image_strip, ActionKey, KeyMark, change, field, page_title, section, strings, GUTTER, status_note};
 use crate::app::App;
-use crate::settings::{MenuBarReading, Settings, AlertKind, BATTERY_INTERVAL};
+use crate::settings::{MenuBarReading, NotchReading, Settings, AlertKind, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
 use crate::ui::theme::{role, size};
@@ -57,13 +57,21 @@ fn allow(ui: &mut Ui, key: &str, right: f64, mid: f64, click: Action) {
     allow_link_end(ui, key, "Allow in System Settings", right, mid, click);
 }
 
+/// Whether this Mac has a battery: the reading's say once it is in, before it the registry's.
+fn battery_here(app: &App) -> bool {
+    static BUILT_IN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if app.store.has_data { app.store.snapshot.battery.present } else { *BUILT_IN.get_or_init(loop_core::specs::has_battery) }
+}
+
 fn available(app: &App, r: MenuBarReading) -> bool {
     let s = &app.store.snapshot;
+    // Before the first reading: what Apple silicon Macs all report, and a battery as the registry has it.
+    let known = app.store.has_data;
     match r {
-        MenuBarReading::Gpu => s.gpu.available,
-        MenuBarReading::Battery => s.battery.present,
-        MenuBarReading::Power => s.battery.system_power.is_some(),
-        MenuBarReading::Temperature => s.sensors.hottest().is_some(),
+        MenuBarReading::Gpu => !known || s.gpu.available,
+        MenuBarReading::Battery => battery_here(app),
+        MenuBarReading::Power => if known { s.battery.system_power.is_some() } else { battery_here(app) },
+        MenuBarReading::Temperature => !known || s.sensors.hottest().is_some(),
         MenuBarReading::Cpu | MenuBarReading::Memory | MenuBarReading::Network => true,
     }
 }
@@ -101,7 +109,12 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         cy += status_note(ui, "set.login.note", role::ERROR, note, "Loop can open at login only from the Applications folder", None, x, cy, w);
     }
     cy += GUTTER;
-    let cards: [fn(&App, &mut Ui, f64, f64, f64) -> f64; 4] = [general, menu_bar, alerts, history];
+    let mut cards: Vec<fn(&App, &mut Ui, f64, f64, f64) -> f64> = vec![general, menu_bar];
+    // Only a Mac with a camera notch has the notch summary to set.
+    if crate::app::notch_present(app.mtm) {
+        cards.push(notch);
+    }
+    cards.extend([alerts as fn(&App, &mut Ui, f64, f64, f64) -> f64, history]);
     for (i, card) in cards.into_iter().enumerate() {
         if i > 0 {
             cy += GUTTER;
@@ -114,7 +127,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// What Loop does at login and launch, how often it reads, and in what unit.
 fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
-    let battery = app.store.snapshot.battery.present;
+    let battery = battery_here(app);
     let approval = login_needs_approval(&app.page_state.settings);
     let enabled = approval || login_status(&app.page_state.settings) == SMAppServiceStatus::Enabled;
     section(ui, "gearshape", "General", x, y, w, |r| {
@@ -147,6 +160,42 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
+/// The summary that opens from the camera notch: whether it does, then, while it does, a key for
+/// each reading it can show and whether it shows the alert going on.
+fn notch(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    let s = app.store.settings.clone();
+    section(ui, "menubar.rectangle", "Notch", x, y, w, |r| {
+        r.switch("Open on hover", None, "set.notch", field!(s, notch_summary), false);
+        if s.notch_summary {
+            let keys: Vec<ActionKey> = NotchReading::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let m = *m;
+                    let (symbol, name) = notch_key(m);
+                    ActionKey { key: format!("set.notch.{i}"), symbol, mark: KeyMark::On(s.notch_readings.contains(&m)), name, tip: (name != m.label()).then(|| m.label()), click: change(move |s| s.toggle_notch(m)) }
+                })
+                .collect();
+            r.add(|ui, x, y, w| action_keys(ui, &keys, keys.len(), x, y, w));
+            r.switch("Alerts", None, "set.notch.alert", field!(s, notch_alert), false);
+        }
+    })
+}
+
+/// The symbol and short name on a notch reading's key.
+fn notch_key(r: NotchReading) -> (&'static str, &'static str) {
+    match r {
+        NotchReading::Cpu => ("cpu", "CPU"),
+        NotchReading::Memory => ("memorychip", "RAM"),
+        NotchReading::Gpu => ("cube", "GPU"),
+        NotchReading::Network => ("arrow.up.arrow.down", "NET"),
+        NotchReading::Disk => ("internaldrive", "DSK"),
+        NotchReading::Storage => ("externaldrive", "STO"),
+        NotchReading::Battery => ("battery.100percent", "BAT"),
+        NotchReading::Temperature => ("thermometer.medium", "TMP"),
+    }
+}
+
 /// The menu bar item as it looks now, on a strip of dark menu bar, then a key for each reading it
 /// can show, in one line.
 fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
@@ -177,7 +226,7 @@ fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 /// When Loop raises an alert, then whether it sends a notification, and for which kinds.
 fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = app.store.settings.clone();
-    let battery = app.store.snapshot.battery.present;
+    let battery = battery_here(app);
     let denied = app.store.notifications_denied;
     let notify_on = s.notifications && !denied;
     let temps = [85.0, 95.0, 105.0];

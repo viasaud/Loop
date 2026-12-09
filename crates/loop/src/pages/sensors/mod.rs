@@ -4,7 +4,7 @@
 //! beside the lid's angle and the light around the Mac.
 
 use crate::app::App;
-use crate::kit::{Chevron, Foot, Lead, Load, LoadChart, Plot, Pointed, Row, Scale, Spread, Trail, VALUE_W, load_card, page_title, pair, sheet, sheet_card, spread_scale, spread_span, buckets, card, even_columns, fact_grid, flip, note, opening_row, Card, Fact, Figure, Half, SheetCell, Stat, TickColumn, CARD_PAD, CARD_ROW, CELL_MIN, GUTTER};
+use crate::kit::{empty_cell, Chevron, Foot, Lead, Load, LoadChart, Plot, Pointed, Row, Scale, Spread, Trail, VALUE_W, load_card, page_title, pair, sheet, sheet_card, spread_scale, spread_span, buckets, card, even_columns, fact_grid, flip, note, opening_row, Card, Fact, Figure, Half, SheetCell, Stat, TickColumn, CARD_PAD, CARD_ROW, CELL_MIN, GUTTER};
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::ChartRange;
 use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
@@ -35,7 +35,13 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let s = made_up.as_ref().unwrap_or(&st.snapshot.sensors);
     let f = st.settings.fahrenheit;
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    cy += temperature_card(app, ui, s, x, cy, w) + GUTTER;
+    cy += temperature_card(app, ui, s, x, cy, w);
+    // Which sensors and fans this Mac has isn't known before the first reading: their cards come
+    // in below, moving nothing.
+    if !st.has_data {
+        return cy - y;
+    }
+    cy += GUTTER;
     cy += groups_card(ui, s, f, &app.page_state.sensors_open, x, cy, w);
     let mut halves: Vec<Half> = Vec::new();
     if !s.fans.is_empty() {
@@ -82,8 +88,9 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
         let columns: Vec<TickColumn> = heat.iter().map(|v| v.map(|v| vec![(((v - lo) / (top - lo)).clamp(0.0, 1.0), heat_color(v))])).collect();
         LoadChart { plot: Plot::Ticks { columns, top: fmt::temperature(top, f) }, readings: points, values: vec![heat] }
     };
-    let cells = |c: &LoadChart, at: Option<Pointed>| match at.and_then(|p| Some((c.values[0][p.column]?, time_label(p.date?, range.seconds())))) {
+    let cells = |c: &LoadChart, at: Option<Pointed>| match at.filter(|_| st.has_data).and_then(|p| Some((c.values[0][p.column]?, time_label(p.date?, range.seconds())))) {
         Some((v, when)) => temperature_cells(s, f, Some(v), Some(&when)),
+        None if !st.has_data => ["Hottest", "Thermal pressure"].map(empty_cell).into(),
         None => temperature_cells(s, f, hottest, None),
     };
     load_card(app, ui, &load, chart, cells, x, y, w).0

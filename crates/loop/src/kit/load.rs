@@ -4,7 +4,7 @@
 //! the page's apps.
 
 use crate::ui::num::fl;
-use super::{mirror_chart, note, TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, EventMark, FootEnd, card, tick_count, event_lane, even_columns, sheet, tick_chart, past, CELL_MIN};
+use super::{mirror_chart, note, TickColumn, SheetCell, Stat, share_text, range_tabs, foot_ends, Card, EventMark, FootEnd, card, tick_count, event_lane, EVENT_LANE_H, even_columns, sheet, tick_chart, past, CELL_MIN};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::ctx::Ui;
@@ -115,7 +115,9 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
             Plot::Note(words) => {
                 sheet(ui, &now, cols, x, y, w);
                 note(ui, words, x, chart_y, w);
-                return chart_y + CHART_H - y;
+                // The height of a drawn chart, its event lane and its axis row, so a reading
+                // arriving doesn't resize the card.
+                return chart_y + CHART_H + EVENT_LANE_H + 26.0 - y;
             }
         };
         let pointed = column.map(|i| Pointed { column: i, date: column_date(&made.readings, start, window, n, i) });

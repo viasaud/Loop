@@ -19,6 +19,25 @@ pub fn half_width(outlines: &[Vec<(f64, f64)>]) -> f64 {
     outlines.iter().flatten().map(|&(x, _)| (x - CENTRE).abs()).fold(0.0, f64::max)
 }
 
+/// The link as a path `width` points across, centred on `centre`; `y_up` for a context whose y
+/// grows upwards (the menu bar's), else y grows downwards as on Loop's canvases.
+pub fn path(centre: crate::ui::geom::Point, width: f64, y_up: bool) -> crate::ui::paint::Path {
+    let outlines = outlines();
+    let scale = width / 2.0 / half_width(&outlines);
+    let flip = if y_up { -1.0 } else { 1.0 };
+    let place = |(x, y): (f64, f64)| crate::ui::geom::Point::new(centre.x + (x - CENTRE) * scale, centre.y + flip * (y - CENTRE) * scale);
+    let path = crate::ui::paint::Path::new();
+    for outline in outlines.iter().filter(|o| !o.is_empty()) {
+        path.move_to(place(outline[0]));
+        for &corner in &outline[1..] {
+            path.line_to(place(corner));
+        }
+        path.close();
+    }
+    path.even_odd();
+    path
+}
+
 fn points(path: &str) -> Vec<(f64, f64)> {
     let numbers: Vec<f64> = path.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter_map(|s| s.parse().ok()).collect();
     numbers.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect()

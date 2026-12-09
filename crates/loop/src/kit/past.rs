@@ -127,8 +127,11 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
     let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, crate::ui::theme::text::MUTED, &aside_words, right, mid);
     let head = Card::new("square.grid.2x2", "Apps").control(&control);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+        // The card always has the height of a full list, so a quit app, a first measurement or an
+        // empty range moves nothing below it.
+        let full = fl(CARD_APPS.div_ceil(2)) * CARD_ROW;
         if listed.is_empty() {
-            return note(ui, &empty, x, y, w);
+            return note(ui, &empty, x, y, w).max(full);
         }
         let rows = listed
             .iter()
@@ -139,7 +142,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
                 row
             })
             .collect();
-        row_columns(ui, rows, x, y, w)
+        row_columns(ui, rows, x, y, w).max(full)
     })
 }
 

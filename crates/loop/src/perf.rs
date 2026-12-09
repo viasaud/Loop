@@ -40,6 +40,7 @@ fn name(surface: Surface) -> &'static str {
         Surface::Sidebar => "sidebar",
         Surface::Page => "page",
         Surface::Overlay => "overlay",
+        Surface::Notch => "notch",
     }
 }
 

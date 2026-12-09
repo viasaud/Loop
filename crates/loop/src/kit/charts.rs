@@ -253,6 +253,11 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
 /// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
 /// 100 and a colour each). At x, y across w.
 pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
+    stack_faded(ui, x, y, w, h, parts, 1.0);
+}
+
+/// As `stack`, at `alpha`: for a meter fading in with what holds it.
+pub fn stack_faded(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], alpha: f64) {
     // Loop's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a
     // bar of height h would sit. Each part lights its share of them, at least one if it has any.
     let ticks = Ticks::across(x, w);
@@ -264,10 +269,10 @@ pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
     for &(share, color) in parts.iter().filter(|p| p.0 > 0.0) {
         sum += share;
         let end = index((sum / 100.0 * fl(ticks.n)).round()).max(at + 1).min(ticks.n);
-        ui.p.fill_rounds((at..end).map(tick), 1.0, color);
+        ui.p.fill_rounds((at..end).map(tick), 1.0, color.alpha(alpha));
         at = end;
     }
-    ui.p.fill_rounds((at..ticks.n).map(tick), 1.0, TRACK);
+    ui.p.fill_rounds((at..ticks.n).map(tick), 1.0, TRACK.alpha(alpha));
 }
 
 /// A day, or any stretch, as one row of Loop's ticks, `h` tall: each tick a slice of `slots`
@@ -423,18 +428,21 @@ pub struct EventMark {
 
 /// How tall the row of ticks `event_lane` draws under a chart is.
 const EVENT_TICK: f64 = 6.0;
+/// The room an event lane takes under its chart, marks or not.
+pub const EVENT_LANE_H: f64 = 4.0 + EVENT_TICK + 4.0;
 
 /// `marks` under a tick chart drawn by `tick_chart` in `chart`, over the window from `start` to
 /// `end`: one row of ticks under the chart's columns, each lit in the colour of the mark going on
 /// then (the latest begun where they overlap), at least one tick each, so the chart shows what
 /// was happening when. One that is over is drawn quieter than one going on; pointed at, a mark
-/// says its tip and the others step back. Returns the row's height, none without marks.
+/// says its tip and the others step back. Returns the row's height, `EVENT_LANE_H`: its room is
+/// kept with no marks too, so the first alert of a range doesn't make the card taller.
 pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f64, f64), chart: Rect) -> f64 {
     let ticks = Ticks::across(chart.x, chart.w);
     let column = |t: f64| index(((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0) * fl(ticks.n)).min(ticks.n - 1);
     let mut order: Vec<&EventMark> = marks.iter().filter(|m| m.to.is_none_or(|t| t >= start) && m.from <= end).collect();
     if order.is_empty() {
-        return 0.0;
+        return EVENT_LANE_H;
     }
     order.sort_by(|a, b| a.from.total_cmp(&b.from));
     let bottom = chart.max_y() + 4.0 + EVENT_TICK;
@@ -453,7 +461,7 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f6
         }
     }
     if ui.dry() {
-        return 4.0 + EVENT_TICK + 4.0;
+        return EVENT_LANE_H;
     }
     // Each tick takes the colour of the latest mark begun over it.
     let mut owner: Vec<Option<usize>> = vec![None; ticks.n];
@@ -468,7 +476,7 @@ pub fn event_lane(ui: &mut Ui, key: &str, marks: &[EventMark], (start, end): (f6
             ui.p.fill_round(ticks.rect(i, bottom, EVENT_TICK), 1.0, m.ink.alpha(alpha));
         }
     }
-    4.0 + EVENT_TICK + 4.0
+    EVENT_LANE_H
 }
 
 /// The top a chart of rates goes to, so its label reads round in the unit it is shown in: the

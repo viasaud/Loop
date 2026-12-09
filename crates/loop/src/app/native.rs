@@ -57,13 +57,14 @@ pub fn style_search_field(field: &NSSearchField, placeholder: &str) {
     field.setPlaceholderAttributedString(Some(&attributed));
 }
 
-/// Places a native view (a text field) inside the page canvas, at a rectangle in its flipped space.
+/// Places a native view (a text field) over the page's canvas, at a rectangle in the page's
+/// flipped space: in the document the tiles lie in, over them.
 pub fn place_in_page(app: &App, view: &NSView, r: Option<Rect>) {
-    let Some(page) = app.window.as_ref().map(|w| &w.page) else { return };
+    let Some(doc) = app.window.as_ref().map(|w| &w.doc) else { return };
     match r {
         Some(r) => {
             if unsafe { view.superview() }.is_none() {
-                page.addSubview(view);
+                doc.addSubview(view);
             }
             view.setFrame(r.ns());
             view.setHidden(false);

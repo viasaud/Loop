@@ -13,7 +13,7 @@
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open:
 //! until its second sample they show a dash, never a gap.
 
-use crate::kit::{card, load_card, page_title, past, share_reading, share_text, share_top, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Foot, Load, LoadChart, Plot, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL, CELL_MIN, sheet_card};
+use crate::kit::{empty_cell, card, load_card, page_title, past, share_reading, share_text, share_top, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Foot, Load, LoadChart, Plot, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL, CELL_MIN, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -77,6 +77,9 @@ fn gpu_load_card(app: &App, ui: &mut Ui, r: &Reading, x: f64, y: f64, w: f64) ->
         LoadChart { plot: Plot::Ticks { columns, top: format!("{:.0}%", top * 100.0) }, readings, values: vec![busy] }
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| {
+        if !st.has_data {
+            return ["Busy", "Power", "Temperature"].map(empty_cell).into();
+        }
         let moment = at.and_then(|p| p.date.map(|d| Moment { when: time_label(d, range.seconds()), busy: c.values[0][p.column] }));
         load_cells(r, fahrenheit, moment.as_ref())
     };
@@ -219,6 +222,10 @@ fn memory_cells(g: &GpuSnapshot, mac_total: u64) -> Vec<SheetCell> {
     kinds
         .into_iter()
         .map(|(name, bytes, color, what)| {
+            // Before the first reading the RAM's size isn't known either: nothing to show yet.
+            if mac_total == 0 {
+                return empty_cell(name);
+            }
             let share = bytes as f64 / total;
             SheetCell::new(name, vec![fmt::bytes_reading(bytes)]).meter(share * 100.0, color).maybe_tip((mac_total > 0).then(|| format!("{} of RAM. {what}", share_text(share))))
         })

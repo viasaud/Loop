@@ -6,7 +6,7 @@ use super::{card, split_reading, Card, Fact, Lead, percent_text, MeterFigure, fi
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
 use crate::ui::geom::Rect;
-use crate::ui::paint::Align;
+use crate::ui::paint::{baseline, Align};
 use crate::ui::theme::{kind, palette, text, Color};
 
 /// Words at a card head's right in `style`, ending at `right`, centred on `mid`.
@@ -105,19 +105,15 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
             Lead::Swatch(color).draw(ui, cx + CELL_PAD, cy + 20.0);
         }
         write(ui, fitted(ui, text::META, &c.label, label_room), &c.label, Rect::new(cx + CELL_PAD + lead, cy + 12.0, label_room, 16.0), Align::Left);
-        // A figure too wide for its cell gives up its units, then steps its size down; it never
-        // runs into the next cell.
+        // The figure's size is decided by the widest it can be (`FIGURE_DIGITS` digits to a number,
+        // units included), not by the value on show, so a live value never flips the size; a
+        // figure too wide for its cell steps down, its units kept, and never runs into the next.
         let fit = room - 6.0;
-        let bare: Figure = c.figure.iter().map(|(n, _)| (n.clone(), String::new())).collect();
-        if figure_width(ui, &c.figure) <= fit {
+        let scale = (fit / figure_width(ui, &widest(&c.figure))).clamp(0.5, 1.0);
+        if scale >= 1.0 {
             draw_figure(ui, &c.figure, c.ink, cx + CELL_PAD, cy + 30.0);
-        } else if figure_width(ui, &bare) <= fit {
-            draw_figure(ui, &bare, c.ink, cx + CELL_PAD, cy + 30.0);
         } else {
-            let words = bare.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" ");
-            let mut style = text::FIGURE.ink(c.ink);
-            style.typo.size *= (fit / figure_width(ui, &bare)).max(0.5);
-            write(ui, style, &words, Rect::new(cx + CELL_PAD, cy + 30.0, fit, 28.0), Align::Left);
+            draw_figure_scaled(ui, &c.figure, c.ink, cx + CELL_PAD, cy + 30.0, scale);
         }
         if let Some(parts) = &c.meter {
             stack(ui, cx + CELL_PAD, cy + 62.0, room, TICK_H, parts);
@@ -135,6 +131,33 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         }
     }
     fl(rows) * cell_h
+}
+
+/// The digits a cell's number is reckoned at, when it has fewer: monospaced, so a template of
+/// zeros is as wide as any number of that length.
+const FIGURE_DIGITS: usize = 5;
+
+/// `figure` with each number padded to `FIGURE_DIGITS` characters: the widest it will be drawn.
+fn widest(figure: &Figure) -> Figure {
+    figure.iter().map(|(n, u)| ("0".repeat(n.chars().count().max(FIGURE_DIGITS)), u.clone())).collect()
+}
+
+/// `draw_figure` with both type sizes multiplied by `scale`.
+fn draw_figure_scaled(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64, scale: f64) {
+    let (mut number, mut unit) = (text::FIGURE.ink(ink), text::META);
+    number.typo.size *= scale;
+    unit.typo.size *= scale;
+    let lift = baseline(number.typo) - baseline(unit.typo);
+    let mut cx = x;
+    for (i, (n, u)) in figure.iter().enumerate() {
+        if i > 0 {
+            cx += 6.0;
+        }
+        cx += write(ui, number, n, Rect::new(cx, y, 200.0, 28.0), Align::Left);
+        if !u.is_empty() {
+            cx += 3.0 + write(ui, unit, u, Rect::new(cx + 3.0, y + lift, 240.0, 16.0), Align::Left);
+        }
+    }
 }
 
 /// A card of `cells` under `head`, in even columns none narrower than `min_w`, at least `min_h`

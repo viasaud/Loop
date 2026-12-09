@@ -320,7 +320,13 @@ pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
     for (i, h) in heads.into_iter().enumerate() {
         let tw = ui.p.text_width(h.name, typo);
         let x = h.right - tw;
-        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(h.click));
+        // A click to sort lets the rows glide to their new places.
+        let click = h.click;
+        let click = action(move |app: &mut crate::app::App| {
+            app.views.tweens.arm_slide();
+            click(app);
+        });
+        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
         let ink = if h.sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit(hover)) };
         ui.p.text_in(h.name, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
         if h.sorted {
@@ -424,14 +430,9 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     let aside = r.aside.as_ref().filter(|words| whole(room - 8.0 - write_width(ui, text::META, words)));
     let aside_w = aside.map_or(0.0, |words| 8.0 + write_width(ui, text::META, words));
     let badge_w = r.badge.map_or(0.0, |label| 8.0 + badge_width(ui, label));
-    // A name that would be cut beside its badge keeps the room, and the badge's words take the
-    // line under it instead.
-    let badge_below = r.badge.is_some() && r.note.is_none() && !whole(room - aside_w - badge_w);
-    let name_room = (room - aside_w - if badge_below { 0.0 } else { badge_w }).max(24.0);
-    let note = match (badge_below, r.badge) {
-        (true, Some(label)) => Some((label.to_string(), role::WARNING)),
-        _ => r.note.clone().map(|words| (words, r.note_ink)),
-    };
+    // The badge stays on the name's line; the name is cut to leave it room.
+    let name_room = (room - aside_w - badge_w).max(24.0);
+    let note = r.note.clone().map(|words| (words, r.note_ink));
     let style = fitted(ui, r.name_style, r.name, name_room);
     if let Some(menu) = r.menu.clone() {
         ui.menu(menu);
@@ -451,7 +452,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     if let Some(a) = r.aside.as_deref().filter(|_| aside.is_none()) {
         tip.push(r.aside_tip.as_deref().unwrap_or(a));
     }
-    if note_cut && !badge_below {
+    if note_cut {
         tip.push(r.note.as_deref().unwrap_or_default());
     }
     if let Some(t) = r.tip.as_deref().filter(|tip| !tip.is_empty()) {
@@ -466,7 +467,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
         ui.p.text_at_baseline(words, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
         ax += aw + 8.0;
     }
-    if let Some(label) = r.badge.filter(|_| !badge_below) {
+    if let Some(label) = r.badge {
         badge(ui, label, ax, top + (lh - size::TINY) / 2.0);
     }
     if r.chevron != Chevron::None {
@@ -484,27 +485,47 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
 /// only as much as it has grown, within `x` and `w` from `y`. Returns the height now, and how
 /// far open it is (0 to 1).
 pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: impl Fn(&mut Ui, bool) -> f64) -> (f64, f64) {
-    let opened = ui.glide(motion::key(id(key), "open"), if open { 1.0 } else { 0.0 }, motion::OPEN);
+    let opened = ui.glide(motion::key(id(key), "open"), if open { 1.0 } else { 0.0 }, if open { motion::OPEN } else { motion::CLOSE });
+    let tween = motion::key(id(key), "open");
     if opened == 0.0 {
+        if !ui.state.unfold_heights.is_empty() {
+            ui.state.unfold_heights.remove(&tween);
+        }
         return (draw(ui, false), 0.0);
     }
-    let full = ui.measure(|ui| draw(ui, true));
-    // Fully open it is as tall as it is open: the closed height is only needed on the way.
+    // Fully open it is as tall as it is open: both heights are only needed on the way, and are
+    // measured once as it begins.
     let h = if opened < 1.0 {
-        let closed = ui.measure(|ui| draw(ui, false));
+        ui.state.tweens.mark_reflow();
+        let (full, closed) = if let Some(&both) = ui.state.unfold_heights.get(&tween) {
+            both
+        } else {
+            let both = (ui.measure(|ui| draw(ui, true)), ui.measure(|ui| draw(ui, false)));
+            ui.state.unfold_heights.insert(tween, both);
+            both
+        };
         closed + (full - closed) * opened
     } else {
-        full
+        ui.state.unfold_heights.remove(&tween);
+        ui.measure(|ui| draw(ui, true))
     };
     if !ui.dry() {
         let part = opened < 1.0;
         if part {
+            // The shut part stays opaque; what is below it fades in over the second half.
+            let closed = ui.state.unfold_heights.get(&tween).map_or(0.0, |both| both.1);
             ui.p.save();
-            ui.p.clip(Rect::new(x, y, w, h));
-        }
-        draw(ui, true);
-        if part {
+            ui.p.clip(Rect::new(x, y, w, closed.min(h)));
+            draw(ui, true);
             ui.p.restore();
+            ui.p.save();
+            ui.p.clip(Rect::new(x, y + closed, w, (h - closed).max(0.0)));
+            ui.p.begin_fade(((opened - 0.4) / 0.6).clamp(0.0, 1.0));
+            draw(ui, true);
+            ui.p.end_fade();
+            ui.p.restore();
+        } else {
+            draw(ui, true);
         }
     }
     (h, opened)
@@ -513,6 +534,8 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
 /// A row of a list in a card, as `line` makes it, opening in place to what `detail` draws under
 /// it. Returns its height.
 pub fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, make: impl Fn() -> Row<'a>, detail: impl Fn(&mut Ui, f64, f64, f64) -> f64, x: f64, y: f64, w: f64) -> f64 {
+    // Glides to its place when a column click re-sorts the list; else it is there.
+    let y = ui.slide(motion::key(id(key), "slide"), y, motion::OPEN);
     let (h, _) = unfold(ui, key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
         let mut hy = y + row(ui, make(), x, y, w);
         if full {

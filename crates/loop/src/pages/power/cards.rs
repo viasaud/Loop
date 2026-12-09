@@ -60,17 +60,23 @@ pub struct Sleep {
 }
 
 /// Sleep: what was asleep and awake, the day as one strip with its axis, and who woke the Mac.
-pub fn sleep(ui: &mut Ui, v: &Sleep, x: f64, y: f64, w: f64) -> f64 {
-    let (you, itself) = (fmt::count(v.by_you), fmt::count(v.by_itself));
+///
+/// With none (the log not read yet), the same card empty, so its height is there from the start.
+pub fn sleep(ui: &mut Ui, v: Option<&Sleep>, now: f64, x: f64, y: f64, w: f64) -> f64 {
+    let count = |n: Option<i64>| n.map_or_else(String::new, fmt::count);
+    let (you, itself) = (count(v.map(|v| v.by_you)), count(v.map(|v| v.by_itself)));
+    let tip = v.and_then(|v| v.tip.as_deref());
     let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("power.sleep.you", "Woken by you", &you, None), ("power.sleep.itself", "Woken by itself", &itself, v.tip.as_deref())], x, y, w);
+        foot_ends(ui, [("power.sleep.you", "Woken by you", &you, None), ("power.sleep.itself", "Woken by itself", &itself, tip)], x, y, w);
     };
     let head = Card::plain("Sleep").foot(&foot);
-    let cells = [SheetCell::new("Asleep", v.asleep.clone()).swatch(palette::MINT), SheetCell::new("Awake", v.awake.clone()).swatch(TRACK)];
+    let figure = |f: fn(&Sleep) -> &Figure| v.map_or_else(Vec::new, |v| f(v).clone());
+    let cells = [SheetCell::new("Asleep", figure(|v| &v.asleep)).swatch(palette::MINT), SheetCell::new("Awake", figure(|v| &v.awake)).swatch(TRACK)];
+    let slots = v.map_or_else(|| vec![false; 96], |v| v.asleep_slots.clone());
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let top = y + sheet(ui, &cells, 2, x, y, w) + 16.0;
-        let (left, span) = tick_strip(ui, &v.asleep_slots, palette::MINT, x, top, w, DAY_TICK_H);
-        past::axis(ui, 86400.0, v.now, left, top + DAY_TICK_H, span);
+        let (left, span) = tick_strip(ui, &slots, palette::MINT, x, top, w, DAY_TICK_H);
+        past::axis(ui, 86400.0, now, left, top + DAY_TICK_H, span);
         top + DAY_TICK_H + 26.0 - y
     })
 }
@@ -83,8 +89,11 @@ const DAY_TICK_H: f64 = 24.0;
 /// What holds off sleep: a row for each app with its icon, its name, the plainest reason after
 /// it (said on hover when it doesn't fit) and how long it has held on. A row opens the process in
 /// the Apps page.
-pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64) -> f64 {
+pub fn awake(app: &App, ui: &mut Ui, holders: Option<&[Holder]>, x: f64, y: f64, w: f64) -> f64 {
     let now = app.store.snapshot.date;
+    // Not read yet: a body of the empty note's height, claiming nothing.
+    let unread = holders.is_none();
+    let holders = holders.unwrap_or_default();
     let count = (!holders.is_empty()).then(|| holders.len().to_string());
     let head = Card::plain("Keeping it awake");
     let head = match &count {
@@ -92,6 +101,9 @@ pub fn awake(app: &App, ui: &mut Ui, holders: &[Holder], x: f64, y: f64, w: f64)
         None => head,
     };
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+        if unread {
+            return CARD_ROW;
+        }
         if holders.is_empty() {
             return note(ui, "Nothing is keeping the Mac awake", x, y, w);
         }

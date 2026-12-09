@@ -361,18 +361,11 @@ impl Painter {
         if self.dry {
             return;
         }
-        for &(dy, blur, spread, alpha) in layers {
-            NSGraphicsContext::saveGraphicsState_class();
-            let shadow = objc2_app_kit::NSShadow::new();
-            // A flipped context still offsets shadows in its unflipped space: up is positive.
-            shadow.setShadowOffset(objc2_foundation::NSSize::new(0.0, -dy));
-            shadow.setShadowBlurRadius(blur);
-            shadow.setShadowColor(Some(&Color::BLACK.alpha(alpha).ns()));
-            shadow.set();
-            let shape = r.inset(-spread, -spread);
-            Color::BLACK.ns().setFill();
-            Path::round(shape, (radius + spread).max(0.0)).0.fill();
-            NSGraphicsContext::restoreGraphicsState_class();
+        for &layer in layers {
+            let blurred = |shape: Rect| shadow_layer(shape, radius, layer);
+            if !super::shadow::draw(r, radius, layer, &blurred) {
+                blurred(r);
+            }
         }
     }
     pub fn stroke_round(&self, r: Rect, radius: f64, color: Color, width: f64) {
@@ -445,6 +438,43 @@ impl Painter {
     pub fn restore(&self) {
         if !self.dry {
             NSGraphicsContext::restoreGraphicsState_class();
+        }
+    }
+
+    /// Draws what follows scaled by `s` about the centre of `r`, until `restore`; call after `save`.
+    pub fn scale_about(&self, r: Rect, s: f64) {
+        if !self.dry {
+            let t: Retained<AnyObject> = unsafe { objc2::msg_send![objc2::class!(NSAffineTransform), transform] };
+            unsafe {
+                let _: () = objc2::msg_send![&*t, translateXBy: r.mid_x(), yBy: r.mid_y()];
+                let _: () = objc2::msg_send![&*t, scaleBy: s];
+                let _: () = objc2::msg_send![&*t, translateXBy: -r.mid_x(), yBy: -r.mid_y()];
+                let _: () = objc2::msg_send![&*t, concat];
+            }
+        }
+    }
+
+    /// Draws what follows, until `end_fade`, as one group at `alpha`.
+    pub fn begin_fade(&self, alpha: f64) {
+        if !self.dry {
+            self.save();
+            if let Some(cg) = cg_context() {
+                // SAFETY: a live context of the current graphics state.
+                unsafe {
+                    CGContextSetAlpha(cg, alpha);
+                    CGContextBeginTransparencyLayer(cg, std::ptr::null());
+                }
+            }
+        }
+    }
+
+    pub fn end_fade(&self) {
+        if !self.dry {
+            if let Some(cg) = cg_context() {
+                // SAFETY: closes the layer `begin_fade` opened on the same context.
+                unsafe { CGContextEndTransparencyLayer(cg) };
+            }
+            self.restore();
         }
     }
 
@@ -576,6 +606,21 @@ pub fn bitmap(width: isize, height: isize, points: Option<objc2_foundation::NSSi
     Some(rep)
 }
 
+/// One layer of a rounded rectangle's shadow, blurred by Core Graphics.
+pub(super) fn shadow_layer(r: Rect, radius: f64, (dy, blur, spread, alpha): (f64, f64, f64, f64)) {
+    NSGraphicsContext::saveGraphicsState_class();
+    let shadow = objc2_app_kit::NSShadow::new();
+    // A flipped context still offsets shadows in its unflipped space: up is positive.
+    shadow.setShadowOffset(objc2_foundation::NSSize::new(0.0, -dy));
+    shadow.setShadowBlurRadius(blur);
+    shadow.setShadowColor(Some(&Color::BLACK.alpha(alpha).ns()));
+    shadow.set();
+    let shape = r.inset(-spread, -spread);
+    Color::BLACK.ns().setFill();
+    Path::round(shape, (radius + spread).max(0.0)).0.fill();
+    NSGraphicsContext::restoreGraphicsState_class();
+}
+
 fn draw_line(text: &str, typo: Typo, color: Color, r: Rect, baseline: f64, align: Align, truncate: Truncate) {
     let h = text_size(text, typo).1;
     let y = baseline - ascender(typo);
@@ -649,5 +694,19 @@ mod tests {
         let differ = pieces.iter().zip(&whole).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 0, "{differ} bytes differ at {scale}x");
     }
+
 }
 
+
+fn cg_context() -> Option<*mut std::ffi::c_void> {
+    let ctx = NSGraphicsContext::currentContext()?;
+    // SAFETY: `-[NSGraphicsContext CGContext]` returns the context it draws into.
+    Some(unsafe { objc2::msg_send![&*ctx, CGContext] })
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGContextSetAlpha(ctx: *mut std::ffi::c_void, alpha: f64);
+    fn CGContextBeginTransparencyLayer(ctx: *mut std::ffi::c_void, aux: *const std::ffi::c_void);
+    fn CGContextEndTransparencyLayer(ctx: *mut std::ffi::c_void);
+}

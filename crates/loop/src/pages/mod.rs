@@ -72,10 +72,6 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
         let _mute = crate::ui::guides::mute();
         ui.p.fill_rect(bounds, palette::GRAY_1);
     }
-    if !app.store.has_data {
-        crate::ui::widgets::write(ui, crate::ui::theme::text::MUTED, "Waiting for the first reading", Rect::new(bounds.mid_x() - 90.0, bounds.mid_y() - 16.0, 220.0, crate::kit::CARD_ROW), crate::ui::paint::Align::Left);
-        return bounds.h;
-    }
     let m = metrics::PAGE_MARGIN;
     let w = bounds.w - m * 2.0;
     let x = m;
@@ -134,7 +130,7 @@ pub fn place_native(app: &mut App) {
 
 pub fn key(app: &mut App, surface: Surface, code: u16) -> bool {
     match surface {
-        Surface::Sidebar | Surface::Overlay => crate::app::sidebar::key(app, code),
+        Surface::Sidebar | Surface::Overlay | Surface::Notch => crate::app::sidebar::key(app, code),
         Surface::Page => (page(app.store.page).key)(app, code),
     }
 }

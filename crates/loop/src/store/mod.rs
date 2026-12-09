@@ -55,6 +55,8 @@ pub struct Store {
     pub insights: Vec<Insight>,
     pub events: Vec<InsightEvent>,
     pub has_data: bool,
+    /// The drive's last health log, kept across visits to the Disk page.
+    drive_health: Option<loop_core::nvme::DriveHealth>,
     /// When per-app traffic is measured, and whether it means anything yet.
     pub app_traffic: AppTraffic,
     pub page: Page,
@@ -152,6 +154,7 @@ impl Store {
             app_usage: RefCell::new(HashMap::new()),
             discharge: None,
             last_on_ac: None,
+            drive_health: None,
             discharge_log_seen: None,
             discharge_usage: RefCell::new(Fetch::default()),
             sleep_log: Fetch::default(),
@@ -206,6 +209,7 @@ impl Store {
     pub fn ingest(&mut self, snapshot: Snapshot, values: HashMap<MetricKey, f64>, health: Health, insights: Vec<Insight>, minute_finished: bool) {
         let was_on_battery = self.on_battery();
         self.snapshot = snapshot;
+        self.keep_drive_health();
         // Plugged in or unplugged: the pace may follow.
         if self.settings.slow_on_battery && self.on_battery() != was_on_battery {
             self.update_options();
@@ -312,7 +316,25 @@ impl Store {
         if shows_app_traffic(old) {
             self.app_traffic.left_page(sys::now());
         }
+        if destination == Page::Disk {
+            self.keep_drive_health();
+        }
         self.update_options();
+    }
+
+    /// Remembers the drive's health log when the snapshot has one. On the Disk page a snapshot
+    /// without one gets the last (read at once, the first time: a few milliseconds, in process), so
+    /// the drive's card is there from the first frame.
+    fn keep_drive_health(&mut self) {
+        let health = &mut self.snapshot.disk.health;
+        if health.is_some() {
+            self.drive_health.clone_from(health);
+        } else if self.page == Page::Disk {
+            if self.drive_health.is_none() {
+                self.drive_health = loop_core::nvme::read_health();
+            }
+            health.clone_from(&self.drive_health);
+        }
     }
 
     /// Where an alert leads: the app it is about, or the page that explains it.

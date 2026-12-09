@@ -9,5 +9,6 @@ pub mod motion;
 pub mod num;
 pub mod paint;
 pub mod scroller;
+pub mod shadow;
 pub mod theme;
 pub mod widgets;

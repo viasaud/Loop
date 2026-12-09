@@ -124,11 +124,14 @@ pub fn button_width(ui: &Ui, symbol: Option<&str>, label: &str) -> f64 {
 pub fn button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
+    let squeeze = press(ui, key, pressed && enabled);
     let face = match (enabled, pressed) {
         (false, _) => Face::Disabled,
         (true, true) => Face::Held,
         (true, false) => Face::Ready,
     };
+    ui.p.save();
+    ui.p.scale_about(r, squeeze);
     button_frame(ui, r, face, lit(hover && enabled));
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
@@ -145,7 +148,15 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str
             ui.p.text_in(label, Typo::BUTTON_14, ink, r.inset(BUTTON_PAD - 6.0, 0.0), Align::Center, Truncate::Tail);
         }
     };
+    ui.p.restore();
     hover
+}
+
+/// How a control held down is scaled, about its centre: at once on press, easing back on release.
+/// Not under Reduce Motion.
+fn press(ui: &mut Ui, key: &str, held: bool) -> f64 {
+    let held = ui.glide(super::motion::key(id(key), "press"), if held { 1.0 } else { 0.0 }, if held { 0.0 } else { super::motion::PRESS_BACK });
+    1.0 - (1.0 - super::motion::PRESS_SCALE) * held
 }
 
 /// A secondary button's fill and ring, `lit` (0 to 1) as far as the pointer has lit it.
@@ -208,7 +219,8 @@ pub fn segments_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &
         let (hover, _) = ui.hit(id(&format!("{key}.{i}")), slot, Some(pick(i)));
         let lit = lit(hover);
         // Primary as the ground arrives, and under the pointer.
-        let chosen = (1.0 - (at - fl(i)).abs()).max(0.0);
+        // Its colour fades even where the ground does not glide (Reduce Motion).
+        let chosen = ui.fade(super::motion::key(id(key), &format!("choice.ink.{i}")), if i == selected { 1.0 } else { 0.0 }, super::motion::CONTROL);
         // The chosen one in the accent; another lights to primary under the pointer.
         let ink = palette::GRAY_9.mix(palette::GRAY_10, lit).mix(role::ACCENT, chosen);
         ui.p.text_in(label, SWITCH_TYPO, ink, slot, Align::Center, Truncate::Tail);
@@ -238,6 +250,9 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let (hover, pressed) = ui.hit(id(key), r, Some(open));
     let lit = lit(hover);
     let _whole = super::guides::note_whole(r, "select");
+    let squeeze = press(ui, key, pressed);
+    ui.p.save();
+    ui.p.scale_about(r, squeeze);
     if pressed {
         sunken(ui, r, SELECT_RADIUS, palette::GRAY_3);
     } else {
@@ -246,6 +261,7 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let label = labels.get(selected).map_or("", String::as_str);
     ui.p.text_in(label, typo, palette::GRAY_10, Rect::new(r.x + 12.0, r.y, w - 48.0, r.h), Align::Left, Truncate::Tail);
     ui.p.symbol("chevron.down", icon::SIZE, palette::GRAY_9.mix(palette::GRAY_10, lit), Point::new(r.max_x() - 12.0 - 8.0, r.mid_y()));
+    ui.p.restore();
     w
 }
 
@@ -293,13 +309,15 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
     let enabled = click.is_some();
     let line = size::TINY;
     let iw = CHECKBOX + 8.0 + ui.p.text_width(label, Typo::LABEL_13);
-    let (hover, _) = ui.hit(id(key), Rect::new(x, y, iw, line), click);
+    let (hover, pressed) = ui.hit(id(key), Rect::new(x, y, iw, line), click);
     let lit = lit(hover && enabled);
+    // Held, the face lightens a step.
+    let held = if pressed && enabled { 0.12 } else { 0.0 };
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
     let (fill, edge) = if enabled {
-        (palette::GRAY_3.mix(palette::GRAY_4, lit).mix(role::ACCENT, on), palette::GRAY_7.mix(role::ACCENT, on))
+        (palette::GRAY_3.mix(palette::GRAY_4, lit).mix(role::ACCENT, on).mix(palette::GRAY_10, held), palette::GRAY_7.mix(role::ACCENT, on))
     } else if checked {
         (palette::GRAY_6, palette::GRAY_6)
     } else {
@@ -342,19 +360,23 @@ const THUMB: f64 = 17.0;
 pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, click: Option<Action>) -> Rect {
     let enabled = click.is_some();
     let r = Rect::new(x, y, TOGGLE_W, TOGGLE_H);
-    ui.hit(id(key), r.inset(-6.0, -6.0), click);
-    // How far across the thumb is, as it is switched.
+    let (_, pressed) = ui.hit(id(key), r.inset(-6.0, -6.0), click);
+    // How far across the thumb is, as it is switched, and (fading even under Reduce Motion) how far
+    // the colours have changed.
     let across = ui.glide(super::motion::key(id(key), "on"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
+    let tone = ui.fade(super::motion::key(id(key), "on.ink"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
+    // Held, the face lightens a step.
+    let held = if pressed && enabled { 0.12 } else { 0.0 };
     let _whole = super::guides::note_whole(r, "toggle");
     let live_thumb = palette::GRAY_10.alpha(0.84);
     let (track, thumb) = match (enabled, on) {
         // On in the interface's accent; the thumb darkens as it crosses.
-        (true, _) => (palette::GRAY_5.mix(role::ACCENT, across), live_thumb.mix(palette::GRAY_0, across)),
+        (true, _) => (palette::GRAY_5.mix(role::ACCENT, tone).mix(palette::GRAY_10, held), live_thumb.mix(palette::GRAY_0, tone).mix(palette::GRAY_10, held)),
         (false, true) => (palette::GRAY_5, palette::GRAY_6),
         (false, false) => (palette::GRAY_4, palette::GRAY_5),
     };
     // A well while off; once on, a flat accent.
-    if across < 0.5 { sunken(ui, r, TOGGLE_H / 2.0, track) } else { ui.p.fill_round(r, TOGGLE_H / 2.0, track) }
+    if tone < 0.5 { sunken(ui, r, TOGGLE_H / 2.0, track) } else { ui.p.fill_round(r, TOGGLE_H / 2.0, track) }
     let knob_x = x + 1.5 + across * (TOGGLE_W - THUMB - 3.0);
     let center = Point::new(knob_x + THUMB / 2.0, y + TOGGLE_H / 2.0);
     let knob = Rect::new(center.x - THUMB / 2.0, center.y - THUMB / 2.0, THUMB, THUMB);
@@ -373,11 +395,15 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     let lit = lit(hover && enabled);
+    let squeeze = press(ui, key, pressed && enabled);
+    ui.p.save();
+    ui.p.scale_about(r, squeeze);
     if pressed && enabled {
         ui.p.fill_round(r, radius, palette::GRAY_5);
     } else if lit > 0.0 {
         ui.p.fill_round(r, radius, palette::GRAY_4.alpha(lit));
     }
+    ui.p.restore();
     hover
 }
 

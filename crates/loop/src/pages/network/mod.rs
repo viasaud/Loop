@@ -18,7 +18,7 @@
 
 pub mod fake;
 
-use crate::kit::{aside, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CARD_ROW, CELL_MIN, GUTTER, sheet_card};
+use crate::kit::{empty_cell, aside, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CARD_ROW, CELL_MIN, GUTTER, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -56,6 +56,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         cy += trouble_card(ui, &trouble, x, cy, w) + GUTTER;
     }
     cy += past::apps_card(app, ui, "network", AppMetric::Network, app.store.chart_range(PageId::Network), None, x, cy, w) + GUTTER;
+    // What the connection is (Wi-Fi, a cable, none) isn't known before the first reading: its
+    // cards come in below everything that is, moving nothing.
+    if !app.store.has_data {
+        return cy - y - GUTTER;
+    }
     cy += connection_card(ui, n, now, x, cy, w);
     if let Some(wifi) = n.wifi().filter(|w| !on_radio(n, w)) {
         cy += GUTTER;
@@ -108,11 +113,14 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
                 _ => Some(vec![(share(&c).unwrap_or(0.0) / top, ink)]),
             }).collect()
         };
-        let empty = if n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
+        let empty = if st.has_data && n.primary_interface.is_none() { "No network connection" } else { "No readings yet" };
         let words = ["Download".to_string(), words::round_scale(&fmt::net_rate(top)), empty.to_string()];
         LoadChart { plot: Plot::Mirror { up: half(&|c| c.0, DOWN), down: half(&|c| c.1, UP), words, lower: "Upload" }, readings: downs_read, values: vec![downs, ups] }
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| {
+        if !st.has_data {
+            return ["Download", "Upload", "Received", "Sent"].map(empty_cell).into();
+        }
         let shown = match at {
             Some(p) => Moment { down: c.values[0][p.column].unwrap_or(0.0), up: c.values[1][p.column].unwrap_or(0.0), when: p.date.map(|d| time_label(d, window)) },
             None => Moment { down: n.down_rate, up: n.up_rate, when: None },

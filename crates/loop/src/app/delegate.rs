@@ -9,7 +9,7 @@ use crate::settings::Settings;
 use crate::store::Store;
 use crate::ui::canvas::{MouseKind, Surface};
 use crate::ui::ctx::ViewState;
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::Point;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, MainThreadOnly};
@@ -18,11 +18,16 @@ use objc2_app_kit::{
     NSMenuItemValidation, NSRunningApplication, NSSearchField, NSWindowDelegate, NSWorkspace, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSString, NSURL};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use loop_core::link::PageId as Page;
 
+/// How long after the last scroll step the page counts as at rest.
+const SCROLL_REST: f64 = 0.08;
+
 thread_local! {
+    /// Counts scroll steps since the page was last at rest; zero while it is still.
+    static SCROLL_TURN: Cell<u64> = const { Cell::new(0) };
     static DELEGATE: RefCell<Option<Retained<Delegate>>> = const { RefCell::new(None) };
 }
 
@@ -232,25 +237,26 @@ define_class!(
             });
         }
 
-        /// Scrolling moves the page's pixels as they are, without painting it again; only what
-        /// the pointer rests on can change, so the pointer is told it moved over the page.
+        /// Scrolling moves the page's pixels as they are, without painting it again. What the
+        /// pointer rests on is looked at only once the page comes to rest: a hover changing under
+        /// a moving page would paint the whole canvas again at every row it passed.
         #[unsafe(method(pageScrolled:))]
         fn page_scrolled(&self, _n: &NSNotification) {
             // A tooltip stays with what it spoke for, which has moved.
             with(|app| {
                 app.leave_tip();
-                if let Some(w) = &app.window {
-                    w.place_band();
+                app.place_tiles();
+            });
+            let turn = SCROLL_TURN.with(|t| {
+                t.set(t.get().wrapping_add(1));
+                t.get()
+            });
+            super::dispatch_after(SCROLL_REST, move || {
+                if SCROLL_TURN.with(Cell::get) == turn {
+                    SCROLL_TURN.with(|t| t.set(0));
+                    page_rested();
                 }
             });
-            let Some((page, window)) = with(|app| app.window.as_ref().map(|w| (w.page.clone(), w.window.clone()))).flatten() else { return };
-            let p = page.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
-            let p = Point::new(p.x, p.y);
-            if Rect::from_ns(page.visibleRect()).contains(p) {
-                pointer(Surface::Page, MouseKind::Move, p);
-            } else if with(|app| app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())) == Some(true) {
-                pointer(Surface::Page, MouseKind::Exit, p);
-            }
         }
 
         /// Down in the Apps search steps into the list below it.
@@ -353,9 +359,11 @@ fn launched() {
         fields: HashMap::new(),
         status_drawn: None,
         last_page: None,
+        placed: Vec::new(),
         refresh_queued: false,
         page_state: crate::pages::PageState::default(),
         overlay: super::overlay::Overlay::default(),
+        notch: super::notch::Notch::default(),
     });
     // The menu bar item is light or dark as the menu bar is: told when macOS changes.
     with_delegate(|d| unsafe {
@@ -369,6 +377,7 @@ fn launched() {
     with(|app| {
         app.build_menu();
         app.build_status_item();
+        app.notch_sync();
         // A snapshot only draws: it changes nothing about the Mac, whatever its settings say.
         if arg(&args, "--snapshot").is_none() {
             crate::tweaks::apply(&app.store.settings.tweaks);
@@ -386,4 +395,24 @@ fn launched() {
         crate::perf::mark("menu bar item and window set up");
         snapshot::start(app, &args);
     });
+}
+
+/// Whether the page is scrolling: until it rests, the pointer moving over it changes nothing.
+pub fn page_scrolling() -> bool {
+    SCROLL_TURN.with(Cell::get) != 0
+}
+
+/// The page came to rest: the pointer is told it moved over what is now under it.
+fn page_rested() {
+    let rested = with(|app| {
+        let w = app.window.as_ref()?;
+        let p = w.doc.convertPoint_fromView(w.window.mouseLocationOutsideOfEventStream(), None);
+        let p = Point::new(p.x, p.y);
+        Some((p, app.page_shows(p), app.surfaces.get(&Surface::Page).is_some_and(|s| s.mouse.is_some())))
+    });
+    match rested.flatten() {
+        Some((p, true, _)) => pointer(Surface::Page, MouseKind::Move, p),
+        Some((p, false, true)) => pointer(Surface::Page, MouseKind::Exit, p),
+        Some((_, false, false)) | None => {}
+    }
 }

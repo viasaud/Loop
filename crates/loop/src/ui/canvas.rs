@@ -17,6 +17,8 @@ pub enum Surface {
     Page,
     /// A menu or tooltip floating over the window (`app::overlay`), its canvas only as big as it.
     Overlay,
+    /// The summary over the camera notch (`app::notch`).
+    Notch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +45,7 @@ pub struct CanvasIvars {
     /// A later look at the buffers off screen is due, to let macOS reclaim them once free.
     settle_pending: Cell<bool>,
     /// A menu or tooltip's first frame fades in, starting this many points below where it ends.
-    appear: Cell<Option<f64>>,
+    appear: Cell<Option<(f64, bool)>>,
     /// A closed menu or tooltip fading out: it takes no more pointer events.
     leaving: Cell<bool>,
     /// While something on the surface is moving (`ui::motion`), the display's own clock, which
@@ -209,7 +211,8 @@ impl CanvasView {
         self.ivars().passes_clicks.set(passes);
     }
 
-    /// Asks for a frame at each of the display's frames while `moving`, at up to 60 a second, and
+    /// Asks for a frame at each of the display's frames while `moving`, at up to 60 a second (the
+    /// notch's, 120), and
     /// stops asking when not. The clock holds the view, so it is let go, not paused, when still.
     pub fn keep_moving(&self, moving: bool) {
         let mut ticker = self.ivars().ticker.borrow_mut();
@@ -217,7 +220,10 @@ impl CanvasView {
             (true, false) => {
                 let link: Option<Retained<objc2_quartz_core::CADisplayLink>> = unsafe { msg_send![self, displayLinkWithTarget: self, selector: objc2::sel!(tick:)] };
                 if let Some(link) = link {
-                    link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange { minimum: 30.0, maximum: 60.0, preferred: 60.0 });
+                    // The notch's panel is a large shape changing size, on a 120 Hz display on every
+                    // Mac that has a notch: at 60 it judders, so it alone may take every frame.
+                    let most = if self.ivars().surface.get() == Surface::Notch { 120.0 } else { 60.0 };
+                    link.setPreferredFrameRateRange(objc2_quartz_core::CAFrameRateRange { minimum: 30.0, maximum: most, preferred: most });
                     unsafe { link.addToRunLoop_forMode(&objc2_foundation::NSRunLoop::mainRunLoop(), objc2_foundation::NSRunLoopCommonModes) };
                     *ticker = Some(link);
                 }
@@ -232,9 +238,9 @@ impl CanvasView {
     }
 
     /// Fades the first frame in, starting `from_y` points below where it ends (above when
-    /// negative).
-    pub fn appear_from(&self, from_y: f64) {
-        self.ivars().appear.set(Some(from_y));
+    /// negative); a `menu` grows too.
+    pub fn appear_from(&self, from_y: f64, menu: bool) {
+        self.ivars().appear.set(Some((from_y, menu)));
     }
 
     /// Fades the view out where it is, deaf to the pointer; its owner takes it away after
@@ -295,7 +301,7 @@ impl CanvasView {
         // The sidebar and page paint every pixel with their opaque background, so they are
         // neither cleared first nor blended over what is behind them; an overlay is mostly
         // shadow, so it starts clear and is blended.
-        let overlay = self.ivars().surface.get() == Surface::Overlay;
+        let overlay = matches!(self.ivars().surface.get(), Surface::Overlay | Surface::Notch);
         buffer.paint(overlay, |ctx| unsafe {
             // Flipped, in points: the top-left of the view's bounds at the top-left pixel.
             bitmap::CGContextTranslateCTM(ctx, 0.0, fl(h));
@@ -314,8 +320,8 @@ impl CanvasView {
             let _: () = msg_send![layer, setContentsScale: scale];
             let _: () = msg_send![layer, setOpaque: !overlay];
             let _: () = msg_send![layer, setContents: buffer.surface.cast::<AnyObject>()];
-            if let Some(from_y) = self.ivars().appear.take() {
-                super::motion::appear(layer, from_y);
+            if let Some((from_y, menu)) = self.ivars().appear.take() {
+                super::motion::appear(layer, from_y, menu);
             }
         }
         self.ivars().shown.set(Some(index));
@@ -364,7 +370,7 @@ impl CanvasView {
 
 define_class!(
     /// The page's document view in the scroll view: as tall as the whole page, drawing nothing.
-    /// The page's canvas lies in it, only as tall as a band round what is on show, so that a
+    /// The page's canvas lies in it in tiles round what is on show (`app::tiles`), so that a
     /// very tall page never needs pixels past what Core Animation takes.
     #[unsafe(super(NSView, NSResponder))]
     #[thread_kind = MainThreadOnly]

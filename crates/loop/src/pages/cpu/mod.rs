@@ -3,7 +3,7 @@
 //! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
 //! read only while this page is open.
 
-use crate::kit::{CARD_ROW, GUTTER, aside, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
+use crate::kit::{empty_cell, CARD_ROW, GUTTER, aside, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -31,18 +31,27 @@ const SYSTEM: crate::ui::theme::Color = palette::VIOLET;
 
 pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
+    let bare = !app.store.has_data;
     let cpu = &app.store.snapshot.cpu;
+    // Before the first reading the cores are those the kernel lists, each at nothing.
+    let placeholder;
+    let cores: &[CoreLoad] = if bare {
+        placeholder = silent_cores();
+        &placeholder
+    } else {
+        &cpu.cores
+    };
     let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
     let (load_h, moment) = load_card(app, ui, x, cy, w);
     cy += load_h + GUTTER;
-    let clusters = clusters_in_order(&cpu.cores);
+    let clusters = clusters_in_order(cores);
     for (gi, (cluster, kind)) in clusters.iter().enumerate() {
-        let members: Vec<(usize, &CoreLoad)> = cpu.cores.iter().enumerate().filter(|(_, c)| c.cluster == *cluster).collect();
+        let members: Vec<(usize, &CoreLoad)> = cores.iter().enumerate().filter(|(_, c)| c.cluster == *cluster).collect();
         let of_kind = clusters.iter().filter(|k| k.1 == *kind).count();
         let ordinal = clusters.iter().take(gi).filter(|k| k.1 == *kind).count();
         let top = cpu.clocks.iter().find(|c| c.kind == *kind);
         let name = cluster_name(*kind, ordinal, of_kind);
-        cy += cluster_card(ui, *cluster, &name, &members, top, of_kind, x, cy, w) + GUTTER;
+        cy += cluster_card(ui, *cluster, &name, &members, top, of_kind, bare, x, cy, w) + GUTTER;
     }
     cy += past::apps_card(app, ui, "cpu", AppMetric::Cpu, app.store.chart_range(PageId::Cpu), moment, x, cy, w);
     cy - y
@@ -68,9 +77,15 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
     };
     let cells = |c: &LoadChart, at: Option<Pointed>| match at {
         Some(p) => load_cells(app, (c.values[0][p.column].unwrap_or(0.0), c.values[1][p.column].unwrap_or(0.0), p.date.map(|d| time_label(d, range.seconds())))),
+        None if !st.has_data => bare_load_cells(),
         None => load_cells(app, (cpu.user, cpu.system, None)),
     };
     crate::kit::load_card(app, ui, &load, chart, cells, x, y, w)
+}
+
+/// The load's cells before the first reading: each in its place, none with a figure.
+fn bare_load_cells() -> Vec<SheetCell> {
+    ["Total", "User", "System", "Load average", "Power"].map(empty_cell).into()
 }
 
 /// The load's figures: the total, user and system shares (at the moment pointed at, the total's
@@ -90,9 +105,9 @@ fn load_cells(app: &App, (user, system, when): (f64, f64, Option<String>)) -> Ve
         cpu.load15
     );
     cells.push(SheetCell::new("Load average", vec![(format!("{:.2}", cpu.load1), String::new())]).meter((cpu.load1 / cores).min(1.0) * 100.0, load_color(HEALTHY_HUE.main, cpu.load1 / cores)).tip(tip));
-    if let Some(p) = cpu.power {
-        cells.push(SheetCell::new("Power", vec![fmt::power_reading(p)]).tip("The CPU's average power draw since the previous reading"));
-    }
+    // Always there (every Mac Loop runs on reports it), so the first reading fills it in place.
+    let power = cpu.power.map_or_else(Vec::new, |p| vec![fmt::power_reading(p)]);
+    cells.push(SheetCell::new("Power", power).tip("The CPU's average power draw since the previous reading"));
     cells
 }
 
@@ -110,7 +125,7 @@ const CORE_CELL_MIN: f64 = 96.0;
 /// A cluster's clock comes from the chip's own counts (`CoreResidency`), which lag behind a core
 /// that changes no state, so they are never used for how busy it was.
 #[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
-fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreLoad)], top: Option<&ClusterClock>, of_kind: usize, x: f64, y: f64, w: f64) -> f64 {
+fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreLoad)], top: Option<&ClusterClock>, of_kind: usize, bare: bool, x: f64, y: f64, w: f64) -> f64 {
     let cores: Vec<&CoreLoad> = members.iter().map(|m| m.1).collect();
     let mhz = cluster_mhz(&cores, top, of_kind);
     let clock = cluster_clock(mhz, &cores);
@@ -124,8 +139,16 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
         }
     };
     let head = Card::plain(name).control(&control);
-    let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| core_cell(*cpu, core)).collect();
+    let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| if bare { empty_cell(format!("CPU {cpu}")) } else { core_cell(*cpu, core) }).collect();
     sheet_card(ui, &head, &cells, CORE_CELL_MIN, 0.0, x, y, w)
+}
+
+/// The Mac's cores as the kernel lists them, none busy: the cards the page has before the first
+/// reading, so it takes no new shape when that arrives. Its topology is read once.
+fn silent_cores() -> Vec<CoreLoad> {
+    static TOPOLOGY: std::sync::OnceLock<loop_core::cpu::CpuTopology> = std::sync::OnceLock::new();
+    let t = TOPOLOGY.get_or_init(loop_core::cpu::CpuTopology::detect);
+    t.kinds.iter().zip(&t.clusters).map(|(&kind, &cluster)| CoreLoad { kind, cluster, user: 0.0, system: 0.0, residency: None }).collect()
 }
 
 /// A core under this share reads as nothing.

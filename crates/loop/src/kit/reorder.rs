@@ -97,13 +97,25 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
     }
     // The row taken, over the rest, kept within the list.
     if let (Some((_, grab)), Some(m), Some(row)) = (taken, ui.mouse, taken.and_then(|(at, _)| rows.get(at))) {
-        let row_y = (m.y - grab).clamp(top, top + fl(count - 1) * CARD_ROW);
+        let row_y = banded(m.y - grab, top, top + fl(count - 1) * CARD_ROW);
         // Placed at once when it is let go, rather than gliding back from where it was.
         let _ = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), row_y, 0.0);
         raised(ui, tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4);
         reorder_row(ui, list.key, row, false, left, row_y, width);
     }
     height
+}
+
+/// `y` held within `lo` to `hi` by a rubber band: past an end it goes on a little, less and less.
+fn banded(y: f64, lo: f64, hi: f64) -> f64 {
+    let stretch = |d: f64| (d * 0.55 / (1.0 + d / 60.0)).min(CARD_ROW / 3.0);
+    if y < lo {
+        lo - stretch(lo - y)
+    } else if y > hi {
+        hi + stretch(y - hi)
+    } else {
+        y
+    }
 }
 
 /// The row of `count`, the first at `top`, that `py` is on; the nearest end's when it is past them.

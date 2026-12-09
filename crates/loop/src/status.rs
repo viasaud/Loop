@@ -1,7 +1,7 @@
 //! The menu bar item, drawn as an image: three letters and a gauge per reading, or the app's
 //! mark.
 
-use crate::kit::{capitalized};
+use crate::kit::capitalized;
 use crate::settings::MenuBarReading;
 use crate::store::Store;
 use crate::ui::font::font;
@@ -26,8 +26,8 @@ const GAP: f64 = 8.0;
 const MARK_W: f64 = 19.0;
 
 enum Piece {
-    Pause,
-    Tile { letters: &'static str, fraction: f64, fill: Color },
+    /// `dim`: the reading has nothing to show, so its tile is drawn empty and faint.
+    Tile { letters: &'static str, fraction: f64, fill: Color, dim: bool },
     Mark,
     Space(f64),
 }
@@ -35,7 +35,6 @@ enum Piece {
 impl Piece {
     fn width(&self) -> f64 {
         match self {
-            Piece::Pause => 8.0,
             Piece::Tile { .. } => SIDE,
             Piece::Mark => MARK_W,
             Piece::Space(w) => *w,
@@ -114,7 +113,6 @@ pub fn accessibility_label(store: &Store) -> String {
 pub struct Look {
     pieces: Vec<Piece>,
     paused: bool,
-    faint_from: usize,
     dark: bool,
     /// The item's ink: letters, outlines, the mark and a calm gauge's fill.
     ink: Color,
@@ -134,14 +132,13 @@ impl Look {
     /// image, a gauge in half-point steps, mostly doesn't, and is then left as it is.
     pub fn key(&self) -> String {
         let [r, g, b, _] = self.ink.components();
-        let mut key = format!("{}{}{}:{r:.3},{g:.3},{b:.3}", self.dark, self.paused, self.faint_from);
+        let mut key = format!("{}{}:{r:.3},{g:.3},{b:.3}", self.dark, self.paused);
         for piece in &self.pieces {
             match piece {
-                Piece::Pause => key.push_str("|pause"),
                 Piece::Mark => key.push_str("|mark"),
                 Piece::Space(w) => key.push_str(&format!("|{w}")),
-                Piece::Tile { letters, fraction, fill } => {
-                    key.push_str(&format!("|{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.components()[0], fill.components()[1], fill.components()[2], fill.components()[3]));
+                Piece::Tile { letters, fraction, fill, dim } => {
+                    key.push_str(&format!("|{dim}{letters}{}:{:.3},{:.3},{:.3},{:.3}", filled(*fraction), fill.components()[0], fill.components()[1], fill.components()[2], fill.components()[3]));
                 }
             }
         }
@@ -183,27 +180,29 @@ pub fn look(store: &Store, bar: Bar) -> Look {
     let dark = bar.dark;
     let mut pieces: Vec<Piece> = Vec::new();
     let calm = ink(store, bar);
-    let readings = store.settings.menu_bar_readings.iter().filter_map(|r| shown(*r, store)).filter(|_| store.has_data);
-    for r in readings {
-        if !pieces.is_empty() {
+    // One tile per chosen reading, whether or not it has a value yet: the item's width depends
+    // only on the choice, so the icons to its left never move.
+    for (i, reading) in store.settings.menu_bar_readings.iter().enumerate() {
+        if i > 0 {
             pieces.push(Piece::Space(GAP));
         }
-        // The item's ink while the reading has nothing to say, else its state.
-        let state = role::state(r.level);
-        let fill = if state == role::QUIET { calm } else { on_bar(state, dark) };
-        pieces.push(Piece::Tile { letters: r.letters, fraction: r.fraction, fill });
+        let now = shown(*reading, store).filter(|_| store.has_data);
+        pieces.push(match now {
+            Some(r) => {
+                // The item's ink while the reading has nothing to say, else its state.
+                let state = role::state(r.level);
+                let fill = if state == role::QUIET { calm } else { on_bar(state, dark) };
+                Piece::Tile { letters: r.letters, fraction: r.fraction, fill, dim: false }
+            }
+            None => Piece::Tile { letters: reading.letters(), fraction: 0.0, fill: calm, dim: true },
+        });
     }
     if pieces.is_empty() {
         pieces.push(Piece::Mark);
     }
+    // Paused, everything is drawn faint: no bars, so the item keeps its width.
     let paused = store.paused;
-    let mut faint_from = 0;
-    if paused {
-        pieces.insert(0, Piece::Space(4.0));
-        pieces.insert(0, Piece::Pause);
-        faint_from = 2;
-    }
-    Look { pieces, paused, faint_from, dark, ink: calm }
+    Look { pieces, paused, dark, ink: calm }
 }
 
 /// Draws a look, at 1x and 2x.
@@ -216,17 +215,11 @@ pub fn image(look: &Look) -> Retained<NSImage> {
             // Drawn upside down to the canvas convention: this context's origin is bottom-left.
             let p = Painter::new(false);
             let mut cursor = 0.0;
-            for (i, piece) in look.pieces.iter().enumerate() {
-                // While paused, everything after the pause bars is drawn faint.
-                let alpha = if look.paused && i >= look.faint_from { 0.45 } else { 1.0 };
+            for piece in &look.pieces {
+                let alpha = if look.paused || matches!(piece, Piece::Tile { dim: true, .. }) { 0.45 } else { 1.0 };
                 let line = ink.alpha(alpha);
                 match piece {
-                    Piece::Pause => {
-                        let y = (HEIGHT - 8.0) / 2.0;
-                        p.fill_round(Rect::new(cursor + 1.0, y, 2.5, 8.0), 1.0, line);
-                        p.fill_round(Rect::new(cursor + 4.5, y, 2.5, 8.0), 1.0, line);
-                    }
-                    Piece::Tile { letters, fraction, fill } => draw_tile(&p, cursor, letters, *fraction, line, fill.alpha(alpha)),
+                    Piece::Tile { letters, fraction, fill, .. } => draw_tile(&p, cursor, letters, *fraction, line, fill.alpha(alpha)),
                     Piece::Mark => draw_mark(&p, cursor, line),
                     Piece::Space(_) => {}
                 }
@@ -266,18 +259,21 @@ fn draw_tile(p: &Painter, x: f64, letters: &str, fraction: f64, line: Color, fil
 
 /// The app icon's link, `MARK_W` points across. This context's y grows upwards.
 fn draw_mark(p: &Painter, x: f64, line: Color) {
-    let (cx, cy) = (x + MARK_W / 2.0, HEIGHT / 2.0);
-    let outlines = mark::outlines();
-    let scale = MARK_W / 2.0 / mark::half_width(&outlines);
-    let place = |(x, y): (f64, f64)| Point::new(cx + (x - mark::CENTRE) * scale, cy - (y - mark::CENTRE) * scale);
-    let path = Path::new();
-    for outline in outlines.iter().filter(|o| !o.is_empty()) {
-        path.move_to(place(outline[0]));
-        for &corner in &outline[1..] {
-            path.line_to(place(corner));
+    p.fill(&mark::path(Point::new(x + MARK_W / 2.0, HEIGHT / 2.0), MARK_W, true), line);
+}
+
+impl MenuBarReading {
+    /// The letters of a reading's tile when it has no value to name them (a battery's are
+    /// "CHG" only while charging).
+    fn letters(self) -> &'static str {
+        match self {
+            MenuBarReading::Cpu => "CPU",
+            MenuBarReading::Memory => "RAM",
+            MenuBarReading::Gpu => "GPU",
+            MenuBarReading::Network => "NET",
+            MenuBarReading::Temperature => "TMP",
+            MenuBarReading::Battery => "BAT",
+            MenuBarReading::Power => "PWR",
         }
-        path.close();
     }
-    path.even_odd();
-    p.fill(&path, line);
 }

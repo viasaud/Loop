@@ -487,7 +487,8 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
     let quit = action(move |app: &mut App| control::quit(&Target::app(&app.store, &qa), force));
     let label = if force { "Force Quit" } else { "Quit" };
     let lock = restricted.then_some("lock.fill");
-    let qw = button_width(ui, lock, label);
+    // As wide as the wider label, so Quit turning to Force Quit does not move under the pointer.
+    let qw = button_width(ui, lock, label).max(button_width(ui, lock, "Force Quit"));
     button(ui, &format!("apps.quit.{}", a.id), Rect::new(more.x - 6.0 - qw, top, qw, sh), lock, label, Some(quit));
     if restricted {
         let whose = if a.is_system { "Part of macOS" } else { "Belongs to another user" };
@@ -512,10 +513,23 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
     let mut members: Vec<&ProcessSample> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
     members.sort_by(|l, r| rank(r).total_cmp(&rank(l)).then(l.pid.cmp(&r.pid)));
     let show_all = app.page_state.apps.show_all.contains(&a.id);
-    let limit = if show_all { members.len() } else { FEW };
     let mut cy = y;
-    for p in members.iter().take(limit) {
+    for p in members.iter().take(FEW) {
         cy += kit::row(ui, process_line(app, a, p, m, cols), x, cy, w);
+    }
+    // The rest grow open under the first few, and close again, as an app's details do.
+    let rest = members.get(FEW..).unwrap_or_default();
+    if !rest.is_empty() {
+        let (h, _) = kit::unfold(ui, &format!("apps.procs.rest.{}", a.id), show_all, x, cy, w, |ui, open| {
+            let mut ry = cy;
+            if open {
+                for p in rest {
+                    ry += kit::row(ui, process_line(app, a, p, m, cols), x, ry, w);
+                }
+            }
+            ry - cy
+        });
+        cy += h;
     }
     if members.len() > FEW {
         let aid = a.id.clone();

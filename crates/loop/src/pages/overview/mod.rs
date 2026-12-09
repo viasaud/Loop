@@ -1,7 +1,7 @@
 //! The first page: the Mac at a glance, a summary of the pages after it. Top to bottom:
 //!
 //! - the Mac's name, and what tells it apart under it;
-//! - what needs attention now, a row for each alert going on, each opening what it is about;
+//! - on the title's right, the most serious alert going on, opening what it is about;
 //! - a sheet of the readings each hardware page leads with, each opening its page;
 //! - the load over the range as a chart of ticks, with the alerts of that time marked along it;
 //! - the busiest apps by CPU, GPU and memory, ranked by the one whose name was clicked.
@@ -9,18 +9,18 @@
 pub mod fake;
 
 use crate::app::App;
-use crate::kit::{card, column_title, empty_text, event_lane, figure, foot_ends, row, note, page_title, pick_top, range_tabs, share_reading, share_text, share_top, tick_chart, tick_count, buckets, capitalized, column_heads, past, Card, EventMark, Head, Lead, Row, Trail, SheetCell, Stat, TickColumn, CARD_ROW, GUTTER, CHART_H, sheet_card};
+use crate::kit::{card, column_title, empty_text, titled_header, Notice, event_lane, figure, foot_ends, row, note, pick_top, range_tabs, share_text, share_top, tick_chart, tick_count, buckets, capitalized, active_alerts, empty_readings, lead_readings, column_heads, past, Card, EventMark, Head, Lead, LeadReading, Row, Shown, Trail, SheetCell, Stat, TickColumn, CARD_ROW, GUTTER, CHART_H, sheet_card};
 use crate::pages::page::{Group, Page};
 use crate::store::{AppMetric, ChartRange, InsightEvent};
-use crate::kit::{heat_color, load_color, time_label};
+use crate::kit::{load_color, time_label};
 use crate::ui::ctx::{action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, pressure_color, severity_color, text, Color, HEALTHY_HUE};
+use crate::ui::theme::{palette, severity_color, HEALTHY_HUE};
 use loop_core::format as fmt;
 use loop_core::history::MetricKey;
 use std::borrow::Cow;
 use loop_core::insights::{Insight, Severity};
-use loop_core::models::{BatterySnapshot, Snapshot};
+use loop_core::models::Snapshot;
 use loop_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
@@ -35,10 +35,6 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     app.store.mac_name.get_or_insert_with(loop_core::specs::mac_name);
     let seen = Seen::new(app);
     let mut cy = y + title(&seen, ui, x, y, w) + GUTTER;
-    let active = active_alerts(&seen.insights);
-    if !active.is_empty() {
-        cy += attention(&seen, ui, &active, x, cy, w) + GUTTER;
-    }
     cy += readings(&seen, ui, x, cy, w) + GUTTER;
     cy += load_card(&seen, ui, x, cy, w) + GUTTER;
     cy += apps_card(&seen, ui, x, cy, w);
@@ -67,51 +63,25 @@ impl<'a> Seen<'a> {
             None => Seen { app, snapshot: Cow::Borrowed(&st.snapshot), insights: Cow::Borrowed(&st.insights), events: Cow::Borrowed(&st.events), mac, bare: !st.has_data },
         }
     }
-
-    /// The most serious alert going on whose id starts with one of `prefixes`.
-    fn alert_on(&self, prefixes: &[&str]) -> Option<Severity> {
-        self.insights.iter().filter(|i| i.severity >= Severity::Warning && prefixes.iter().any(|p| i.id.starts_with(p))).map(|i| i.severity).max()
-    }
 }
 
-/// The Mac's name as the page's title; the page's name until it is read.
+/// The Mac's name as the page's title; the page's name until it is read. On its right the most
+/// serious alert going on, with how many more there are; it opens what the alert is about.
 fn title(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    page_title(ui, seen.mac.unwrap_or(PAGE.title), x, y, w)
-}
-
-// MARK: Attention
-
-/// The alerts going on that need attention, the most serious first.
-fn active_alerts(insights: &[Insight]) -> Vec<&Insight> {
-    let mut active: Vec<&Insight> = insights.iter().filter(|i| i.severity >= Severity::Warning).collect();
-    active.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.since.total_cmp(&b.since)));
-    active
-}
-
-/// A row for each alert going on: its symbol, its title in its state's colour, how long it has
-/// been going on, and why under it. A row opens what the alert is about.
-fn attention(seen: &Seen, ui: &mut Ui, active: &[&Insight], x: f64, y: f64, w: f64) -> f64 {
-    let now = seen.snapshot.date;
-    card(ui, &Card::headless(), x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
-        for (n, i) in active.iter().enumerate() {
-            let (iid, iapp) = (i.id.clone(), i.app_id.clone());
-            let mut l = Row::new(format!("overview.alert.{}", i.id), Lead::Symbol(&i.symbol, palette::GRAY_9), &i.title);
-            l.name_style = text::BODY.ink(severity_color(i.severity));
-            l.note = (!i.detail.is_empty()).then(|| i.detail.clone());
-            l.cells = vec![Trail::Text(fmt::duration((now - i.since).max(0.0)), palette::GRAY_9, 60.0)];
-            l.h = ATTENTION_ROW;
-            l.tip = Some(format!("Active since {}", fmt::when(i.since, now)));
-            l.rule = (n > 0).into();
-            l.click = Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref())));
-            cy += row(ui, l, x, cy, w);
+    let active = active_alerts(&seen.insights);
+    let first = active.first().map(|i| {
+        let (iid, iapp) = (i.id.clone(), i.app_id.clone());
+        Notice {
+            key: "overview.alert",
+            symbol: Some(&i.symbol),
+            words: &i.title,
+            ink: severity_color(i.severity),
+            more: active.len() - 1,
+            click: Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))),
         }
-        cy - y
-    })
+    });
+    titled_header(ui, seen.mac.unwrap_or(PAGE.title), x, y, w, first.as_ref())
 }
-
-/// An alert's row: its title over a line saying why.
-const ATTENTION_ROW: f64 = 56.0;
 
 // MARK: Readings
 
@@ -126,83 +96,25 @@ fn readings(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 }
 
 fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
-    let (st, s) = (&seen.app.store, &*seen.snapshot);
-    if seen.bare {
-        // Nothing read yet: every reading's place, empty, so the sheet doesn't shift when they come.
-        let pages = [("CPU", PageId::Cpu), ("Memory", PageId::Memory), ("GPU", PageId::Gpu), ("Network", PageId::Network), ("Disk", PageId::Disk), ("Storage", PageId::Disk), ("Battery", PageId::Power), ("Temperature", PageId::Sensors)];
-        return pages.into_iter().map(|(label, page)| cell(label, page, None, None, None)).collect();
-    }
-    let healthy = HEALTHY_HUE.main;
-    let load = |v: f64| (share_reading(v), v, load_color(healthy, v));
-    let cpu = s.cpu.total().clamp(0.0, 1.0);
-    let used = s.memory.used_fraction();
-    let gpu = s.gpu.utilization.clamp(0.0, 1.0);
-    let (net, disk) = (&s.network, &s.disk);
-    let memory = cell("Memory", PageId::Memory, Some((share_reading(used), used, pressure_color(s.memory.pressure))), seen.alert_on(&["memory.pressure", "growth."]), Some(format!("{} of {} used", fmt::bytes(s.memory.used()), fmt::bytes(s.memory.total))));
-    let storage = disk.boot().map(|b| {
-        let (amount, unit) = fmt::storage_reading(b.available);
-        ((amount, format!("{unit} free")), if b.total > 0 { 1.0 - b.available as f64 / b.total as f64 } else { 0.0 }, healthy)
-    });
-    let storage = cell("Storage", PageId::Disk, storage, seen.alert_on(&["disk.low"]), disk.boot().map(|b| format!("The startup disk holds {}", fmt::storage(b.total))));
-    let hottest = s.sensors.hottest();
-    let heat = cell("Temperature", PageId::Sensors, hottest.map(|h| (fmt::temperature_reading(h.celsius, st.settings.fahrenheit), h.celsius / 100.0, heat_color(h.celsius))), seen.alert_on(&["thermal"]), hottest.map(|h| format!("The hottest of the Mac's sensors: {}", h.name)));
-    vec![
-        cell("CPU", PageId::Cpu, Some(load(cpu)), seen.alert_on(&["cpu."]), None),
-        memory,
-        cell("GPU", PageId::Gpu, s.gpu.available.then(|| load(gpu)), None, None),
-        cell("Network", PageId::Network, Some((fmt::net_rate_reading(net.down_rate + net.up_rate), rate_share(net.down_rate + net.up_rate), healthy)), None, None),
-        cell("Disk", PageId::Disk, Some((fmt::rate_reading(disk.read_rate + disk.write_rate), rate_share(disk.read_rate + disk.write_rate), healthy)), None, None),
-        storage,
-        power_cell(seen),
-        heat,
-    ]
+    let fahrenheit = seen.app.store.settings.fahrenheit;
+    let readings = if seen.bare { empty_readings() } else { lead_readings(&seen.snapshot, &seen.insights, fahrenheit) };
+    readings.into_iter().map(cell).collect()
 }
 
-/// A reading's cell: white while all is well, its alert's colour while one is going on; `shown` is
-/// its figure, how high it runs (0 to 1) and its gauge's colour, none while it can't be read.
-fn cell(label: &str, page: PageId, shown: Option<(fmt::Reading, f64, Color)>, alert: Option<Severity>, tip: Option<String>) -> SheetCell {
-    let (figure, gauge) = match shown {
-        Some((figure, share, ink)) => (figure, Some(vec![(share.clamp(0.0, 1.0) * 100.0, alert.map_or(ink, severity_color))])),
-        None => (fmt::bare("\u{2014}"), None),
+/// A reading's cell: white while all is well, its alert's colour while one is going on, with a
+/// gauge of how high it runs; none of either while it can't be read.
+fn cell(r: LeadReading) -> SheetCell {
+    let (figure, gauge) = match r.shown {
+        Some(Shown { figure, share, ink }) => (figure, Some(vec![(share.clamp(0.0, 1.0) * 100.0, r.alert.map_or(ink, severity_color))])),
+        None => (fmt::bare("\u{2014}"), Some(Vec::new())),
     };
-    let mut c = SheetCell::new(label, vec![figure]);
-    c.ink = alert.map_or(palette::GRAY_10, severity_color);
+    let mut c = SheetCell::new(r.label, vec![figure]);
+    c.ink = r.alert.map_or(palette::GRAY_10, severity_color);
     c.meter = gauge;
-    c.tip = tip;
+    c.tip = r.tip;
+    let page = r.page;
     c.click = Some(action(move |app: &mut App| app.store.go(page)));
     c
-}
-
-/// The battery's charge, or on a Mac without one, what it draws.
-fn power_cell(seen: &Seen) -> SheetCell {
-    let b = &seen.snapshot.battery;
-    if b.present {
-        let shown = Some(((b.percent.to_string(), "%".into()), b.percent as f64 / 100.0, HEALTHY_HUE.main));
-        return cell("Battery", PageId::Power, shown, seen.alert_on(&["battery"]), Some(battery_state(b)));
-    }
-    cell("Power", PageId::Power, b.system_power.map(|w| (fmt::power_reading(w), w / POWER_FULL, HEALTHY_HUE.main)), None, None)
-}
-
-/// What a desktop Mac's gauge stands for when full, in watts.
-const POWER_FULL: f64 = 100.0;
-
-/// What the battery is doing, in a few words.
-fn battery_state(b: &BatterySnapshot) -> String {
-    let left = b.minutes_remaining.map(|m| fmt::duration(m as f64 * 60.0));
-    match (b.on_ac, b.is_charging, b.fully_charged, left) {
-        (true, _, true, _) => "Fully charged".into(),
-        (true, true, _, Some(l)) => format!("Charging, {l} until full"),
-        (true, true, _, None) => "Charging".into(),
-        (true, false, _, _) => "Not charging".into(),
-        (false, _, _, Some(l)) => format!("{l} left"),
-        (false, _, _, None) => "On battery".into(),
-    }
-}
-
-/// How high a rate of bytes runs on a gauge: a step for each tenfold from 1 KB/s, so a
-/// trickle and a download both read; full at 100 MB/s.
-fn rate_share(bytes_per_second: f64) -> f64 {
-    if bytes_per_second < 1024.0 { 0.0 } else { ((bytes_per_second / 1024.0).log10() / 5.0).clamp(0.0, 1.0) }
 }
 
 // MARK: Load
@@ -314,11 +226,13 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     };
     let head = Card::new("square.grid.2x2", "Apps").control(&control);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let area = Rect::new(x, y, w, APP_ROWS as f64 * CARD_ROW);
+        // Always the height of a full list, so a quit app or a quiet moment moves nothing below.
+        let full = APP_ROWS as f64 * CARD_ROW;
+        let area = Rect::new(x, y, w, full);
         let apps = if seen.bare { Vec::new() } else { pick_top(app, ui, "overview.apps", metric, APP_ROWS, area) };
         if apps.is_empty() {
             let words = if seen.bare { "Measuring".to_string() } else { empty_text(app, metric) };
-            return note(ui, &words, x, y, w);
+            return note(ui, &words, x, y, w).max(full);
         }
         let mut cy = y;
         for (n, a) in apps.iter().enumerate() {
@@ -329,7 +243,7 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             l.click = Some(action(move |app: &mut App| app.store.reveal_app(&aid)));
             cy += row(ui, l, x, cy, w);
         }
-        cy - y
+        (cy - y).max(full)
     })
 }
 
@@ -360,21 +274,5 @@ mod tests {
         let now = loop_core::sys::now();
         assert!(alert_when(&event("a", now - 600.0, Status::Cleared(now - 300.0)), now).ends_with(&format!(" for {}", fmt::duration(300.0))));
         assert!(alert_when(&event("a", now - 600.0, Status::Open), now).starts_with("Active since "));
-    }
-
-    #[test]
-    fn a_rates_gauge_climbs_a_step_pair_for_each_tenfold() {
-        assert_eq!(rate_share(500.0), 0.0);
-        assert!((rate_share(1000.0 * 1024.0) - 0.6).abs() < 1e-9, "1,000 KB/s is three tenfolds of five");
-        assert_eq!(rate_share(1e12), 1.0);
-    }
-
-    #[test]
-    fn the_battery_says_what_it_is_doing() {
-        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, fully_charged: true, ..Default::default() }), "Fully charged");
-        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, is_charging: true, ..Default::default() }), "Charging");
-        assert_eq!(battery_state(&BatterySnapshot { on_ac: true, ..Default::default() }), "Not charging");
-        assert_eq!(battery_state(&BatterySnapshot::default()), "On battery");
-        assert_eq!(battery_state(&BatterySnapshot { minutes_remaining: Some(90), ..Default::default() }), format!("{} left", fmt::duration(5400.0)));
     }
 }

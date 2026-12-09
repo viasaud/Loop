@@ -6,6 +6,7 @@
 //! - `menus`: the main menu, and the menu bar item's menu.
 //! - `dialogs`: alerts that confirm, tell, or ask for a password.
 //! - `native`: search fields, opening files and links, the clipboard.
+//! - `notch`: the summary that grows out of the camera notch.
 //! - `overlay`: the menus and tooltips Loop draws over the window.
 //! - `snapshot`: saving pages as pictures, for development.
 
@@ -14,13 +15,16 @@ mod dialogs;
 mod dispatch;
 mod menus;
 mod native;
+mod notch;
 mod overlay;
 pub mod sidebar;
 mod snapshot;
+mod tiles;
 
 pub use delegate::run;
 pub use dialogs::{act, ask, confirm_then, notice, Pending};
 pub use dispatch::{dispatch_after, mtm, job, job_then, post, post_send, run_free, with};
+pub use notch::present as notch_present;
 pub use overlay::{choice_menu_under, dismiss_overlay, on_menu_anchor, popup_menu};
 pub use native::{bundle_identifier, copy_to_clipboard, make_search_field, open_url, place_in_page, reveal_in_finder, style_search_field, SearchField};
 
@@ -58,7 +62,8 @@ pub const WINDOW_H: f64 = 780.0;
 /// What the pointer is doing over one surface, and where its hit regions are.
 #[derive(Default)]
 pub struct SurfaceState {
-    pub hits: Vec<Hit>,
+    /// What each of its canvases last drew: the page's tiles (`tiles`), or the one canvas.
+    pub passes: Vec<tiles::Pass>,
     pub mouse: Option<Point>,
     pub pressed: Option<u64>,
     /// The topmost region under the pointer, and where it is: regions sharing an id (the rows
@@ -83,10 +88,11 @@ enum WindowChange {
 pub struct MainWindow {
     pub window: Retained<NSWindow>,
     sidebar: Retained<CanvasView>,
-    /// The scroll view's document, as tall as the page, and in it the page's canvas, which covers
-    /// only a band of it (`place_band`).
+    /// The scroll view's document, as tall as the page, and in it the page's canvas in tiles
+    /// over what is on show (`tiles`): the first always there, the rest as many as it takes.
     doc: Retained<DocumentView>,
     page: Retained<CanvasView>,
+    tiles: std::cell::RefCell<Vec<Retained<CanvasView>>>,
     scroll: Retained<NSScrollView>,
     knob: Retained<ScrollKnob>,
     /// The sidebar's gray under the whole window, and the ring around the page's panel: drawn
@@ -109,39 +115,6 @@ impl MainWindow {
         let y = y.min(doc - clip.bounds().size.height).max(0.0);
         clip.scrollToPoint(NSPoint::new(0.0, y));
         self.scroll.reflectScrolledClipView(&clip);
-    }
-}
-
-impl MainWindow {
-    /// Places the page's canvas over the document: all of it while the page is short, and for a
-    /// tall one a band of what is on show with a screen's height more above and below, so its
-    /// pixels stay few. The canvas's bounds begin where its frame does, so it draws and takes
-    /// the pointer in the page's own space. The band moves once what is on show comes within
-    /// half a screen of its edge.
-    fn place_band(&self) {
-        let doc = self.doc.frame().size;
-        let shown = self.scroll.contentView().bounds();
-        let (top, height) = (shown.origin.y, shown.size.height);
-        let now = self.page.frame();
-        let (now_top, now_bottom) = (now.origin.y, now.origin.y + now.size.height);
-        let (y, h) = if snapshot::active() || doc.height <= height * 3.0 {
-            (0.0, doc.height)
-        } else if now.size.height <= height * 3.0 + 1.0
-            && now.size.width == doc.width
-            && (now_top <= 0.0 || top >= now_top + height / 2.0)
-            && (now_bottom >= doc.height || top + height <= now_bottom - height / 2.0)
-        {
-            return;
-        } else {
-            let y = (top - height).max(0.0).floor();
-            (y, ((top + height * 2.0).min(doc.height) - y).ceil())
-        };
-        let band = NSRect::new(NSPoint::new(0.0, y), NSSize::new(doc.width, h));
-        if now != band {
-            self.page.setFrame(band);
-            self.page.setBoundsOrigin(band.origin);
-            self.page.setNeedsDisplay(true);
-        }
     }
 }
 
@@ -201,11 +174,15 @@ pub struct App {
     /// The menu bar image's key and spoken label, as last set.
     status_drawn: Option<(String, String)>,
     last_page: Option<Page>,
+    /// Where the page's cards stood at its last layout, for holding the scroll position.
+    placed: Vec<crate::kit::Placed>,
     /// A `refresh` is queued for the next run-loop turn.
     refresh_queued: bool,
     pub page_state: pages::PageState,
     /// The menu or tooltip floating over the window, if any.
     pub overlay: overlay::Overlay,
+    /// The summary over the camera notch, if this Mac has one and it is on.
+    pub notch: notch::Notch,
 }
 
 impl App {
@@ -230,6 +207,7 @@ impl App {
     /// `refresh`, at once: for a caller that draws or lays out right after.
     pub fn refresh_now(&mut self) {
         self.refresh_status_item();
+        self.notch_refresh();
         if self.store.window_visible {
             if self.last_page != Some(self.store.page) {
                 self.last_page = Some(self.store.page);
@@ -248,33 +226,57 @@ impl App {
 
     /// A later look at a surface's spare pixel buffers, from the canvas itself.
     pub fn settle_buffers(&self, surface: Surface) {
-        if let Some(v) = self.canvas(surface) {
+        for v in self.canvases(surface) {
             v.settle_done();
         }
     }
 
     /// The display is about to show a frame and something on `surface` is on its way: the page
-    /// is laid out again, as what moves may change its height, and drawn.
+    /// is laid out again if what moves changes its height, and drawn.
     fn next_frame(&mut self, surface: Surface) {
-        if surface == Surface::Page {
+        // Only what changes the page's height needs it measured again at each frame.
+        let reflowing = self.surfaces.get(&Surface::Page).is_some_and(|s| s.passes.iter().any(|t| t.reflow));
+        if surface == Surface::Page && (reflowing || self.views.tweens.reflowing()) {
             self.layout();
         }
         self.redraw(surface);
     }
 
     pub fn redraw(&self, surface: Surface) {
-        if let Some(v) = self.canvas(surface) {
+        for v in self.canvases(surface) {
             v.setNeedsDisplay(true);
         }
     }
 
+    /// Every canvas a surface is drawn in: the page's tiles, or the one.
+    fn canvases(&self, surface: Surface) -> Vec<Retained<CanvasView>> {
+        match (surface, &self.window) {
+            (Surface::Page, Some(w)) => w.page_canvases(),
+            _ => self.canvas(surface).map(objc2::Message::retain).into_iter().collect(),
+        }
+    }
+
     fn canvas(&self, surface: Surface) -> Option<&CanvasView> {
+        if surface == Surface::Notch {
+            return self.notch.view();
+        }
         let w = self.window.as_ref()?;
         Some(match surface {
             Surface::Sidebar => &w.sidebar,
+            Surface::Notch => return None,
             Surface::Page => &w.page,
             Surface::Overlay => w.overlay.view()?,
         })
+    }
+
+    /// Trades the views' tweens for the ones a surface keeps of its own (the sidebar's and the
+    /// notch's), and back: they must outlast the page's, which are forgotten with each page.
+    fn swap_own_tweens(&mut self, surface: Surface, views: &mut ViewState) {
+        match surface {
+            Surface::Sidebar => std::mem::swap(&mut views.tweens, &mut self.sidebar_tweens),
+            Surface::Notch => std::mem::swap(&mut views.tweens, &mut self.notch.tweens),
+            Surface::Page | Surface::Overlay => {}
+        }
     }
 
     /// Renders a surface: measuring when `dry`, drawing otherwise. Returns its height.
@@ -283,16 +285,14 @@ impl App {
         let state = self.surfaces.entry(surface).or_default();
         let (mouse, pressed) = (state.mouse, state.pressed);
         let mut views = std::mem::take(&mut self.views);
-        if surface == Surface::Sidebar {
-            std::mem::swap(&mut views.tweens, &mut self.sidebar_tweens);
-        }
+        self.swap_own_tweens(surface, &mut views);
         views.tweens.begin();
         let (h, hits) = {
             let mut ui = Ui::new(dry, mouse, pressed, &mut views);
             ui.still = snapshot::active();
             ui.reduce = crate::ui::motion::reduced();
             ui.view = (!dry && surface == Surface::Page).then_some(bounds);
-            let guided = !dry && surface != Surface::Overlay && crate::ui::guides::enabled();
+            let guided = !dry && matches!(surface, Surface::Sidebar | Surface::Page) && crate::ui::guides::enabled();
             if guided {
                 crate::ui::guides::begin();
             }
@@ -300,20 +300,24 @@ impl App {
                 Surface::Sidebar => sidebar::render(self, &mut ui, bounds),
                 Surface::Page => pages::render_page(self, &mut ui, bounds),
                 Surface::Overlay => overlay::render(self, &mut ui, bounds),
+                Surface::Notch => notch::render(self, &mut ui, bounds),
             };
             if guided {
                 crate::ui::guides::finish(&ui.p, bounds, if surface == Surface::Page { "page" } else { "sidebar" }, &ui.hits);
             }
             (h, ui.hits)
         };
-        let moving = views.tweens.moving();
-        if surface == Surface::Sidebar {
-            std::mem::swap(&mut views.tweens, &mut self.sidebar_tweens);
-        }
+        let (moving, reflow) = (views.tweens.moving(), views.tweens.reflowing());
+        self.swap_own_tweens(surface, &mut views);
         self.views = views;
         if !dry {
             let state = self.surfaces.entry(surface).or_default();
-            state.hits = hits;
+            // The page's tiles each keep their own pass, and it moves while any of them does.
+            if surface != Surface::Page {
+                state.passes.clear();
+            }
+            state.record(tiles::Pass { rect: bounds, hits, moving, reflow });
+            let moving = state.passes.iter().any(|t| t.moving);
             let stopped = state.moving && !moving;
             state.moving = moving;
             if let Some(v) = self.canvas(surface) {
@@ -333,6 +337,20 @@ impl App {
         h
     }
 
+    /// The card the reader is at, and how far its top is below the top of what is shown: the first
+    /// card (by a name no other card has) whose bottom is on show or below. None at the very top,
+    /// where growth below is what the reader should see, while the reader is scrolling (the
+    /// pointer's wheel is the one moving the page then), or when no named card is there.
+    fn scroll_anchor(&self, scroll: &NSScrollView) -> Option<(u64, f64)> {
+        let top = scroll.contentView().bounds().origin.y;
+        if top <= 0.5 || delegate::page_scrolling() {
+            return None;
+        }
+        let (key, card_top, _) = *self.placed.iter().find(|p| p.2 > top + 1.0)?;
+        // A name two cards share can't say which one it was.
+        (self.placed.iter().filter(|p| p.0 == key).count() == 1).then_some((key, card_top - top))
+    }
+
     /// Sizes the page to its content, and places its native fields.
     pub fn layout(&mut self) {
         let Some((scroll, doc)) = self.window.as_ref().map(|w| (w.scroll.clone(), w.doc.clone())) else { return };
@@ -341,7 +359,10 @@ impl App {
         // As tall as what the page shows, not the window: below a short page the scroll view's
         // own background, the same shade, fills in, and the canvas has that many fewer pixels to
         // paint and keep. A snapshot keeps the window's full height.
+        let anchor = self.scroll_anchor(&scroll);
+        crate::kit::begin_placing();
         let content = self.render(Surface::Page, bounds, true).ceil();
+        self.placed = crate::kit::take_placed();
         let frame = doc.frame();
         let moving = self.surfaces.get(&Surface::Page).is_some_and(|s| s.moving);
         let h = if snapshot::active() {
@@ -356,9 +377,16 @@ impl App {
         if (frame.size.height - h).abs() > 0.5 || (frame.size.width - size.width).abs() > 0.5 {
             doc.setFrameSize(NSSize::new(size.width, h));
         }
-        if let Some(w) = &self.window {
-            w.place_band();
+        if let (Some((key, offset)), Some(w)) = (anchor, &self.window)
+            && let Some(now) = self.placed.iter().find(|p| p.0 == key)
+        {
+            // Held to the card it showed: what changed above it moves the scroll, not the card.
+            let at = now.1 - offset;
+            if (at - scroll.contentView().bounds().origin.y).abs() > 0.5 {
+                w.scroll_to(at);
+            }
         }
+        self.place_tiles();
         pages::place_native(self);
         if self.store.apps.requests.scroll && let Some((y, h)) = self.page_state.apps.open_y {
             self.store.apps.requests.scroll = false;
@@ -418,6 +446,7 @@ impl App {
         crate::tweaks::apply(&self.store.settings.tweaks);
         self.store.update_options();
         self.status_drawn = None;
+        self.notch_sync();
         self.refresh();
     }
 
@@ -579,7 +608,7 @@ impl App {
             );
         });
 
-        let w = MainWindow { window, sidebar, doc, page, scroll, knob, backdrop, edge, overlay: overlay::Shown::None, leaving: None };
+        let w = MainWindow { window, sidebar, doc, page, tiles: std::cell::RefCell::new(Vec::new()), scroll, knob, backdrop, edge, overlay: overlay::Shown::None, leaving: None };
         w.paint_frame();
         w.place_panel(crate::settings::WINDOW_FRAME);
         w
@@ -629,7 +658,7 @@ impl App {
                 field.removeFromSuperview();
             }
             if let Some(s) = app.surfaces.get_mut(&Surface::Page) {
-                s.hits.clear();
+                s.passes.clear();
             }
             // A menu or tip left open belonged to the window that is going; its canvas went with it.
             app.overlay = overlay::Overlay::Closed;
@@ -710,13 +739,23 @@ fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
 
 /// What the pointer did, or where it now is as the page scrolls under it.
 pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
+    // Under a scrolling page, hovers wait for it to rest (`delegate::page_scrolling`).
+    if surface == Surface::Page && kind == MouseKind::Move && delegate::page_scrolling() {
+        return;
+    }
     let mut run: Option<Action> = None;
     with(|app| {
+        // Out of one of the page's tiles into the next is still over the page.
+        let kind = if surface == Surface::Page && kind == MouseKind::Exit && app.page_shows(p) { MouseKind::Move } else { kind };
         let state = app.surfaces.entry(surface).or_default();
         let before_top = state.top;
         state.mouse = if kind == MouseKind::Exit { None } else { Some(p) };
-        let hit = state.mouse.and_then(|m| top_hit(&state.hits, m)).cloned();
+        let hit = state.mouse.and_then(|m| top_hit(state.hits_at(m), m)).cloned();
         state.top = hit.as_ref().map(|h| (h.id, h.rect));
+        if surface == Surface::Notch {
+            notch::pointer(app, kind);
+        }
+        let state = app.surfaces.entry(surface).or_default();
         match kind {
             MouseKind::Down => {
                 state.pressed = hit.as_ref().filter(|h| h.click.is_some()).map(|h| h.id);
@@ -745,7 +784,7 @@ pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
         }
         // The topmost region there speaks for itself in a tooltip, so a control drawn over a row
         // says its own; one with nothing to say closes any tooltip showing.
-        if surface != Surface::Overlay {
+        if !matches!(surface, Surface::Overlay | Surface::Notch) {
             match (&hit, kind) {
                 (Some(h), MouseKind::Move) if h.tip.is_some() => app.rest_on_tip(surface, h.id, h.rect, h.tip.clone().unwrap_or_default()),
                 _ => app.leave_tip(),
@@ -768,6 +807,9 @@ pub fn key(surface: Surface, event: &NSEvent) -> bool {
     let code = event.keyCode();
     if surface == Surface::Overlay {
         return with(|app| app.overlay_key(code)).unwrap_or(false);
+    }
+    if surface == Surface::Notch {
+        return false;
     }
     with(|app| {
         // What a key changes shows at once.

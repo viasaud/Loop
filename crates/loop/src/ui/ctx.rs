@@ -52,6 +52,9 @@ pub struct ViewState {
     pub focused_field: Option<&'static str>,
     /// While a list row is dragged: its place, and how far down it the pointer took it.
     pub drag: Option<(usize, f64)>,
+    /// What an opening row measured shut and open when it began opening, by its key, until it
+    /// settles: its text isn't measured again every frame.
+    pub unfold_heights: HashMap<u64, (f64, f64)>,
 }
 
 pub struct Ui<'a> {
@@ -129,6 +132,19 @@ impl<'a> Ui<'a> {
     /// Motion.
     pub fn glide(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
         self.state.tweens.ease(key, to, if self.still || self.reduce { 0.0 } else { seconds })
+    }
+
+    /// As `glide`, along `curve`.
+    pub fn glide_with(&mut self, key: u64, to: f64, seconds: f64, curve: super::motion::Curve) -> f64 {
+        self.state.tweens.ease_with(key, to, if self.still || self.reduce { 0.0 } else { seconds }, curve)
+    }
+
+    /// A row's place under `key` on its way to `to`: it glides only while a column click's
+    /// re-sort is on (`Tweens::arm_slide`), else it is where it belongs, so live readings that
+    /// reorder a list don't move it.
+    pub fn slide(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
+        let seconds = if self.state.tweens.sliding() { seconds } else { 0.0 };
+        self.glide(key, to, seconds)
     }
 
     /// Runs `f` without drawing, to find out how tall it would be.

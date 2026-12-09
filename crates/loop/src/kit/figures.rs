@@ -18,6 +18,14 @@ use loop_core::link::PageId as Page;
 /// A figure: each number in FIGURE with its unit after it in META, as pairs of the two.
 pub type Figure = Vec<(String, String)>;
 
+/// A cell before its first reading: its place at full size, the figure the dash and the meter
+/// unlit, so the reading arriving changes no height.
+pub fn empty_cell(label: impl Into<String>) -> crate::kit::SheetCell {
+    let mut cell = crate::kit::SheetCell::new(label, Vec::new());
+    cell.meter = Some(Vec::new());
+    cell
+}
+
 /// A formatted reading such as "12.0 W", "30°C" or "<1 KB/s" as a figure's piece: its number and
 /// its unit, or words alone ("—", "Off") set as the number.
 pub fn split_reading(reading: &str) -> (String, String) {

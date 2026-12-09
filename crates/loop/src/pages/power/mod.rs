@@ -16,16 +16,13 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, rate_top, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, capitalized, plural, Figure, page_title};
+use crate::kit::{self, buckets, rate_top, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, capitalized, plural, Figure, titled_header, Notice};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::kit::{time_label, time_weighted};
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Rect;
-use crate::ui::paint::Align;
 use crate::ui::theme::palette::PARTS;
-use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
-use crate::ui::widgets::{write};
+use crate::ui::theme::{palette, role, Color, HEALTHY_HUE};
 use loop_core::apphistory::{OTHER_APPS, SLOTS};
 use loop_core::discharge::{DischargeSession, DrainBreakdown};
 use loop_core::format as fmt;
@@ -187,45 +184,54 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     refresh_blockers(app);
     let app = &*app;
     let st = &app.store;
-    let b = fake::battery(&st.snapshot.battery).unwrap_or_else(|| st.snapshot.battery.clone());
+    let mut b = fake::battery(&st.snapshot.battery).unwrap_or_else(|| st.snapshot.battery.clone());
+    // Before the first reading the registry still says whether this Mac has a battery.
+    if !st.has_data {
+        b.present = loop_core::specs::has_battery();
+    }
     let end = st.snapshot.date;
     let has_battery = b.present;
 
-    // The header: the name, and under it a condition macOS isn't happy with.
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
-    if let Some(c) = b.condition.as_ref().filter(|_| has_battery && !condition_is_good(&b)) {
-        let l = c.to_lowercase();
-        let color = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
-        write(ui, text::META.ink(color), &capitalized(&l), Rect::new(x, cy, w, 16.0), Align::Left);
-        cy += crate::kit::SUMMARY_H;
-    }
+    // The header: the name, and on its right a condition macOS isn't happy with.
+    let condition = b.condition.as_ref().filter(|_| has_battery && !condition_is_good(&b)).map(|c| capitalized(&c.to_lowercase()));
+    let notice = condition.as_deref().map(|words| {
+        let l = words.to_lowercase();
+        let ink = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
+        Notice { key: "power.condition", symbol: None, words, ink, more: 0, click: None }
+    });
+    let mut cy = y + titled_header(ui, PAGE.title, x, y, w, notice.as_ref());
     cy += GUTTER;
 
     let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Power) };
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
     cy += charge_card(app, ui, &b, range, session.as_ref(), x, cy, w) + GUTTER;
 
-    // Where the charge went (or the power flowing now), sleep, then the apps.
+    // Sleep, then the apps: cards every Mac has, drawn at full size before the first reading.
+    // Until the power log is read the card stands empty, and a log with no events keeps it with
+    // its figures for none, so it never comes or goes.
     let stretch = session.as_ref().map(|s| stretch_view(app, s));
+    let slept = sleep_view(app);
+    cy += cards::sleep(ui, slept.as_ref(), slept.as_ref().map_or(end, |s| s.now), x, cy, w) + GUTTER;
+    cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1[..]), x, cy, w) + GUTTER;
+
+    // The battery's figures and what keeps the Mac awake.
+    if has_battery {
+        let cells = if st.has_data { battery_view(&b, st.settings.fahrenheit) } else { ["Health", "Cycles"].map(kit::empty_cell).into() };
+        cy += cards::cells_card(ui, "Battery", &cells, None, x, cy, w) + GUTTER;
+    }
+    let held = app.page_state.power.blockers.get().map(|l| holders(l));
+    cy += cards::awake(app, ui, held.as_deref(), x, cy, w);
+
+    // Below what is there from the start, what only a reading knows: where the charge went (or
+    // the power flowing now), and the USB-C ports.
     if let Some((u, _)) = &stretch {
-        cy += cards::since_unplugged(ui, u, x, cy, w) + GUTTER;
+        cy += GUTTER + cards::since_unplugged(ui, u, x, cy + GUTTER, w);
     } else {
         let flow: Vec<SheetCell> = power_facts(&b).iter().map(SheetCell::from).collect();
         if !flow.is_empty() {
-            cy += cards::cells_card(ui, "Power now", &flow, None, x, cy, w) + GUTTER;
+            cy += GUTTER + cards::cells_card(ui, "Power now", &flow, None, x, cy + GUTTER, w);
         }
     }
-    if let Some(s) = sleep_view(app) {
-        cy += cards::sleep(ui, &s, x, cy, w) + GUTTER;
-    }
-    cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1[..]), x, cy, w) + GUTTER;
-
-    // The battery's figures, what keeps the Mac awake, and the USB-C ports.
-    if has_battery {
-        cy += cards::cells_card(ui, "Battery", &battery_view(&b, st.settings.fahrenheit), None, x, cy, w) + GUTTER;
-    }
-    let held = app.page_state.power.blockers.get().map(|l| holders(l)).unwrap_or_default();
-    cy += cards::awake(app, ui, &held, x, cy, w);
     let ports = &st.snapshot.sensors.ports;
     if ports.iter().any(PortReading::is_live) {
         cy += GUTTER;
@@ -278,6 +284,10 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, s
         kit::LoadChart { plot, readings: points, values: vec![values] }
     };
     let cells = |c: &kit::LoadChart, at: Option<kit::Pointed>| {
+        if !st.has_data {
+            let names: &[&str] = if has_battery { &["Charge", "Time left", "Using", "Temperature"] } else { &["Using", "Energy"] };
+            return names.iter().map(|n| kit::empty_cell(*n)).collect();
+        }
         let moment = at.and_then(|p| Some(Moment { when: tile_time(p.date?, range.seconds()), value: c.values[0][p.column]? }));
         match &totals {
             None => charge_cells(app, b, moment.as_ref()),
@@ -329,9 +339,6 @@ fn sleep_view(app: &App) -> Option<cards::Sleep> {
     let now = st.sleep_log.read_at()?;
     // Every event is passed, so a sleep already going on at `since` counts from then.
     let s = SleepSummary::new(st.sleep_events(), now - 86400.0);
-    if s.sleeps == 0 && s.wakes_by_person + s.wakes_on_its_own == 0 {
-        return None;
-    }
     Some(cards::Sleep {
         asleep_slots: sleep_slots(&sleep::asleep_intervals(st.sleep_events()), now),
         asleep: minutes_figure((s.asleep / 60.0).round() as i64),

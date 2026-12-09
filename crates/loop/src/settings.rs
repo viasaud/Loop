@@ -54,6 +54,20 @@ choices! {
     }
 }
 
+choices! {
+    /// A reading the notch summary can show, in the order of the Overview.
+    NotchReading {
+        Cpu => ("cpu", "CPU"),
+        Memory => ("memory", "Memory"),
+        Gpu => ("gpu", "GPU"),
+        Network => ("network", "Network"),
+        Disk => ("disk", "Disk"),
+        Storage => ("storage", "Storage"),
+        Battery => ("battery", "Battery"),
+        Temperature => ("temperature", "Temperature"),
+    }
+}
+
 /// The fastest pace readings keep on battery while `slow_on_battery` is on, in seconds.
 pub const BATTERY_INTERVAL: f64 = 5.0;
 
@@ -172,6 +186,12 @@ pub struct Settings {
     pub menu_bar_readings: Vec<MenuBarReading>,
     pub notifications: bool,
     pub open_window_at_launch: bool,
+    /// On a Mac with a camera notch, pointing at it opens a summary of the readings.
+    pub notch_summary: bool,
+    /// Which readings the notch summary shows.
+    pub notch_readings: Vec<NotchReading>,
+    /// Whether the notch summary shows the most serious alert.
+    pub notch_alert: bool,
     pub history_days: i64,
     /// An app's CPU, as a percent of the whole Mac, that raises an alert once held.
     pub cpu_alert_percent: f64,
@@ -207,6 +227,9 @@ impl Settings {
             menu_bar_readings: Vec::<String>::read("menuBarReadings").map(|v| v.iter().filter_map(|s| MenuBarReading::parse(s)).collect()).unwrap_or_else(|| vec![MenuBarReading::Cpu, MenuBarReading::Memory]),
             notifications: get("notifications", false),
             open_window_at_launch: get("openWindowAtLaunch", true),
+            notch_summary: get("notchSummary", true),
+            notch_readings: Vec::<String>::read("notchReadings").map(|v| v.iter().filter_map(|s| NotchReading::parse(s)).collect()).unwrap_or_else(|| NotchReading::ALL.to_vec()),
+            notch_alert: get("notchAlert", true),
             history_days: get("historyDays", 30),
             cpu_alert_percent: get("appCpuAlertShare", 10.0),
             hot_alert_celsius: get("hotAlertCelsius", 95.0),
@@ -231,6 +254,9 @@ impl Settings {
         self.menu_bar_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("menuBarReadings");
         self.notifications.write("notifications");
         self.open_window_at_launch.write("openWindowAtLaunch");
+        self.notch_summary.write("notchSummary");
+        self.notch_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("notchReadings");
+        self.notch_alert.write("notchAlert");
         self.history_days.write("historyDays");
         self.cpu_alert_percent.write("appCpuAlertShare");
         self.hot_alert_celsius.write("hotAlertCelsius");
@@ -244,6 +270,11 @@ impl Settings {
         loop_core::format::set_network_bits(self.network_bits);
         self.tweaks.save();
         self.toggles.save();
+    }
+
+    /// Adds or removes a reading of the notch summary, keeping the Overview's order.
+    pub fn toggle_notch(&mut self, reading: NotchReading) {
+        self.notch_readings = NotchReading::ALL.iter().copied().filter(|r| self.notch_readings.contains(r) != (*r == reading)).collect();
     }
 
     pub fn toggle(&mut self, reading: MenuBarReading) {
@@ -304,6 +335,9 @@ mod tests {
             menu_bar_readings: vec![MenuBarReading::Gpu, MenuBarReading::Battery],
             notifications: true,
             open_window_at_launch: false,
+            notch_summary: false,
+            notch_readings: vec![NotchReading::Gpu, NotchReading::Storage],
+            notch_alert: false,
             history_days: 90,
             cpu_alert_percent: 33.0,
             hot_alert_celsius: 88.0,

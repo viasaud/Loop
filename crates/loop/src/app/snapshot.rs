@@ -1,11 +1,12 @@
 //! Development aid, debug builds only: `loop --snapshot <folder> [--size 920x780]
 //! [--only overview,cpu] [--wait 10] [--range 1m] [--mouse 600,300]
-//! [--<page>-case <name>, one of the made-up states that page offers] [--guides]`
+//! [--<page>-case <name>, one of the made-up states that page offers] [--guides] [--scroll 900]`
 //! saves every page (or the ones named) as a PNG, at that window size, once it has been measuring
 //! for that many seconds; with the pages' charts over that range, and the pointer resting at that point of the page. The menu bar item and the whole
 //! window (also under a sample menu and tooltip) are saved too, then Loop quits. With `--guides`,
 //! each picture carries a red line at every element's edge, and its list is saved beside it (see
-//! `ui::guides`).
+//! `ui::guides`). With `--scroll`, the whole window is saved scrolled that far down its page, the
+//! page drawn in tiles as it is on screen (`app::tiles`).
 
 use super::delegate::arg;
 use super::{dispatch_after, post, with, App};
@@ -21,6 +22,9 @@ use loop_core::link::PageId as Page;
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static MOUSE: Cell<Option<Point>> = const { Cell::new(None) };
+    /// How far down the page the whole window is saved, and whether it is being saved so now.
+    static SCROLL: Cell<Option<f64>> = const { Cell::new(None) };
+    static TILED: Cell<bool> = const { Cell::new(false) };
     /// Pages waiting to be saved, with the app free: drawing calls back into it.
     static PENDING: RefCell<Vec<(Retained<CanvasView>, Retained<NSBitmapImageRep>, String)>> = const { RefCell::new(Vec::new()) };
 }
@@ -28,6 +32,11 @@ thread_local! {
 /// Whether this launch is saving snapshots: the page canvas then keeps the window's full height.
 pub(super) fn active() -> bool {
     ACTIVE.with(Cell::get)
+}
+
+/// Whether a snapshot is saving the page as it is on screen, in tiles (`--scroll`).
+pub(super) fn tiled() -> bool {
+    TILED.with(Cell::get)
 }
 
 /// Sets up the snapshots `args` ask for, if any. Debug builds only.
@@ -56,6 +65,7 @@ pub(super) fn start(app: &mut App, args: &[String]) {
         Some(Point::new(x.parse().ok()?, y.parse().ok()?))
     });
     MOUSE.with(|m| m.set(mouse));
+    SCROLL.with(|s| s.set(arg(args, "--scroll").and_then(|s| s.parse::<f64>().ok())));
     ACTIVE.with(|s| s.set(true));
     // Read as if the window were open from the start, even with `--hidden`: a page's own
     // readings (agents, each app's traffic, every sensor) are taken only while it is on show.
@@ -144,7 +154,19 @@ impl App {
                     std::fs::write(path.replace(".png", ".tips.txt"), tips).ok();
                 }
             }
-            // The whole window too, sidebar and all, on the last page saved.
+            // The notch's panel, open, on a made-up notch.
+            if let Some(view) = with(super::notch::snapshot_view).flatten() {
+                view.displayIfNeeded();
+                if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+                    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+                    write_png(&rep, &window_path.replace("window.png", "notch.png"));
+                }
+            }
+            // The whole window too, sidebar and all, on the last page saved, scrolled if asked.
+            if let Some(y) = SCROLL.with(Cell::get) {
+                TILED.with(|t| t.set(true));
+                with(|app| app.scroll_for_snapshot(y));
+            }
             let content = with(|app| app.window.as_ref().and_then(|w| w.window.contentView())).flatten();
             if let Some(view) = content {
                 save_window(&view, &window_path);
@@ -159,6 +181,15 @@ impl App {
         if let Some(w) = &self.window {
             w.window.setContentSize(NSSize::new(size.0, size.1));
         }
+    }
+
+    /// Lays the page out as on screen, scrolled `y` down, in tiles.
+    fn scroll_for_snapshot(&mut self, y: f64) {
+        self.layout();
+        if let Some(w) = &self.window {
+            w.scroll_to(y);
+        }
+        self.place_tiles();
     }
 
     /// Opens a page to be saved, with the pointer where it was asked to rest, if anywhere.

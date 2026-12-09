@@ -154,6 +154,7 @@ impl App {
             Surface::Sidebar => &w.sidebar,
             Surface::Page => &w.page,
             Surface::Overlay => return Some(r),
+            Surface::Notch => return None,
         };
         let c = view.convertRect_toView(r.ns(), Some(&content));
         let h = content.bounds().size.height;
@@ -203,6 +204,15 @@ impl App {
         }
         self.overlay = Overlay::Closed;
         self.place_overlay();
+    }
+
+    /// As `close_overlay`, with no fade: nothing done from the keyboard animates.
+    fn close_overlay_now(&mut self) {
+        if matches!(self.overlay, Overlay::Closed) {
+            return;
+        }
+        self.overlay = Overlay::Closed;
+        self.place_overlay_with(true);
     }
 
     /// The pointer came to rest on `region` of `surface`, which has `tip`: shown after Geist's
@@ -258,6 +268,11 @@ impl App {
 
     /// Puts the overlay's canvas where what floats is, the right size, or takes it away.
     pub(super) fn place_overlay(&mut self) {
+        self.place_overlay_with(false);
+    }
+
+    /// As `place_overlay`; `instant` takes a closing canvas away at once rather than fading it.
+    fn place_overlay_with(&mut self, instant: bool) {
         let Some(h) = self.content_height() else { return };
         // Where it is, whether it is a tooltip, and where it comes in from: a menu from the
         // pointer's side, a tooltip from its region's.
@@ -281,7 +296,12 @@ impl App {
         match frame {
             None => {
                 let (view, catcher) = std::mem::take(&mut w.overlay).into_parts();
-                if let Some(v) = view {
+                if let Some(v) = view.filter(|v| {
+                    if instant {
+                        v.removeFromSuperview();
+                    }
+                    !instant
+                }) {
                     v.vanish();
                     let gone = Retained::as_ptr(&v) as usize;
                     if let Some(older) = w.leaving.replace(v) {
@@ -303,7 +323,7 @@ impl App {
                 let (old_view, old_catcher) = std::mem::take(&mut w.overlay).into_parts();
                 let view = old_view.unwrap_or_else(|| {
                     let view = CanvasView::new(mtm, Surface::Overlay);
-                    view.appear_from(from_y);
+                    view.appear_from(from_y, !is_tip);
                     view
                 });
                 if unsafe { view.superview() }.is_none() {
@@ -356,7 +376,7 @@ impl App {
             119 => Some(items.len().saturating_sub(1)),
             36 | 76 | 49 => {
                 let chosen = keyed.and_then(|k| entries.get(k)).and_then(|e| e.action.clone());
-                self.close_overlay();
+                self.close_overlay_now();
                 if let Some(a) = chosen {
                     a(self);
                     self.refresh();
@@ -364,7 +384,7 @@ impl App {
                 return true;
             }
             53 => {
-                self.close_overlay();
+                self.close_overlay_now();
                 return true;
             }
             _ => None,

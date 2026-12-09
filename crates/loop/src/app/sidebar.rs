@@ -40,7 +40,7 @@ const CARD_PAD: f64 = 12.0;
 const CARD_RADIUS: f64 = 12.0;
 /// How long the highlight's leading and trailing edges take to reach a page clicked.
 const LEAD: f64 = 0.18;
-const TRAIL: f64 = 0.3;
+const TRAIL: f64 = 0.26;
 
 /// A page's row: the group it starts, if any, and its live figure.
 struct Item {
@@ -171,10 +171,13 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
     // ending where their figures end.
     let mid = card.mid_y();
     let at = Point::new(INSET + ICON_MID, mid);
-    if paused {
-        ui.p.symbol("stop.circle", icon::SIZE, palette::GRAY_8, at);
-    } else {
-        state_mark(ui, at, severity_color(store.health.severity), icon::SIZE);
+    // Pausing, changed only by a click, crossfades the icons and the words.
+    let off = ui.fade(motion::key(id("sidebar.pause"), "paused"), if paused { 1.0 } else { 0.0 }, if paused { motion::APPEAR } else { motion::VANISH });
+    if off > 0.0 {
+        ui.p.symbol("stop.circle", icon::SIZE, palette::GRAY_8.alpha(off), at);
+    }
+    if off < 1.0 {
+        state_mark(ui, at, severity_color(store.health.severity).alpha(1.0 - off), icon::SIZE);
     }
     let br = Rect::new(card.max_x() - CARD_PAD - size::TINY, mid - size::TINY / 2.0, size::TINY, size::TINY);
     let tx = INSET + NAME_X;
@@ -191,9 +194,21 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
         ui.tip(&if store.health.detail.is_empty() { score } else { format!("{score}\n{}", store.health.detail) });
     }
     // One line: the alert's name, or that there is none.
-    let headline = if paused { "Readings paused" } else { store.health.headline.split(" · ").next().unwrap_or_default() };
-    write(ui, text::BODY.ink(palette::GRAY_10), headline, Rect::new(words.x, mid - 9.0, words.w, 18.0), Align::Left);
-    button(ui, "sidebar.pause", br, Some(if paused { "play.fill" } else { "pause.fill" }), "", Some(action(|app: &mut App| app.toggle_pause())));
+    let line = Rect::new(words.x, mid - 9.0, words.w, 18.0);
+    if off > 0.0 {
+        write(ui, text::BODY.ink(palette::GRAY_10.alpha(off)), "Readings paused", line, Align::Left);
+    }
+    if off < 1.0 {
+        write(ui, text::BODY.ink(palette::GRAY_10.alpha(1.0 - off)), store.health.headline.split(" · ").next().unwrap_or_default(), line, Align::Left);
+    }
+    button(ui, "sidebar.pause", br, None, "", Some(action(|app: &mut App| app.toggle_pause())));
+    let centre = Point::new(br.mid_x(), br.mid_y());
+    if off > 0.0 {
+        ui.p.symbol("play.fill", icon::SIZE, palette::GRAY_10.alpha(off), centre);
+    }
+    if off < 1.0 {
+        ui.p.symbol("pause.fill", icon::SIZE, palette::GRAY_10.alpha(1.0 - off), centre);
+    }
     ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }
 

@@ -81,6 +81,25 @@ pub fn tint_rect(x: f64, y: f64, w: f64) -> Rect {
     Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, CARD_ROW - TINT_INSET * 2.0)
 }
 
+/// Where a card stood in a layout pass: a hash of its name, its top and its bottom.
+pub type Placed = (u64, f64, f64);
+
+thread_local! {
+    /// The cards of the layout pass under way, in the order they were drawn.
+    static PLACED: std::cell::RefCell<Vec<Placed>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Starts a layout pass's record of where each named card stands.
+pub fn begin_placing() {
+    PLACED.with(|p| p.borrow_mut().clear());
+}
+
+/// The cards the pass since `begin_placing` placed, top to bottom: what the window keeps the
+/// scroll position by, so a card changing height above what is read doesn't move it.
+pub fn take_placed() -> Vec<Placed> {
+    PLACED.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
 /// What folds a card: whether it is open, what opens or shuts it, and a key for its head's hit area.
 struct Fold<'a> {
     key: &'a str,
@@ -173,6 +192,12 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
     let foot_h = if spec.foot.is_some() && !shut { CARD_ROW } else { 0.0 };
     let body_h = if shut { 0.0 } else { ui.measure(|ui| body(ui, ix, top, iw)) };
     let h = (head_h + body_h + foot_h).max(min_h);
+    if ui.dry() && !spec.name.is_empty() {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        spec.name.hash(&mut hasher);
+        PLACED.with(|p| p.borrow_mut().push((hasher.finish(), y, y + h)));
+    }
     card_frame(ui, Rect::new(x, y, w, h), headed);
     let mid = y + CARD_ROW / 2.0;
     match &spec.head {
@@ -278,9 +303,6 @@ pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, 
         at + 28.0 - top
     })
 }
-
-/// The height of a line of words under a page's title: a condition macOS reports, never a summary.
-pub const SUMMARY_H: f64 = 16.0;
 
 /// The width of a page's search field in its header.
 pub const FILTER_W: f64 = 180.0;

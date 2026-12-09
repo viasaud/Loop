@@ -152,6 +152,15 @@ pub fn gpu_wire_limit_mb() -> Option<u64> {
     sysctl::int("iogpu.wired_limit_mb").and_then(|v| u64::try_from(v).ok())
 }
 
+/// Whether the registry lists a battery: a Mac that has one, before its first reading is in.
+pub fn has_battery() -> bool {
+    let service = ioreg::service("AppleSmartBattery");
+    if service != 0 {
+        ioreg::release(service);
+    }
+    service != 0
+}
+
 fn battery() -> Option<BatterySpecs> {
     let service = ioreg::service("AppleSmartBattery");
     if service == 0 {
