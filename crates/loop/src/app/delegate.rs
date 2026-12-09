@@ -90,8 +90,16 @@ define_class!(
         }
 
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
-        fn should_handle_reopen(&self, _a: &NSApplication, _visible: bool) -> bool {
-            post(App::show_window);
+        fn should_handle_reopen(&self, _a: &NSApplication, visible: bool) -> bool {
+            if visible && crate::tweaks::dock_click::minimizes_self() {
+                post(|app| {
+                    if let Some(w) = &app.window {
+                        w.window.miniaturize(None);
+                    }
+                });
+            } else {
+                post(App::show_window);
+            }
             true
         }
 

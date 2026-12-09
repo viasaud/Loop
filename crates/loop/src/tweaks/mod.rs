@@ -4,7 +4,7 @@
 
 pub(crate) mod ax;
 mod disk_image;
-mod dock_click;
+pub(crate) mod dock_click;
 mod finder_keys;
 mod focus;
 mod keymap;

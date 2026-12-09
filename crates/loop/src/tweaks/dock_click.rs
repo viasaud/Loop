@@ -133,12 +133,23 @@ fn work(x: f64, y: f64, front: i32, refresh: bool) {
     let running = objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications();
     let pid = running.iter().find(|a| a.bundleURL().and_then(|u| u.path()).is_some_and(|p| p.to_string().trim_end_matches('/') == wanted)).map(|a| a.processIdentifier());
     // Only the icon of the app that was already in front: clicking another icon just switches to it.
-    if pid != Some(front) {
+    // Loop's own windows are AppKit's, reachable only from the main thread: `minimizes_self` does those.
+    if pid != Some(front) || front == own_pid() {
         return;
     }
     if ON.load(Relaxed) {
         minimize(front);
     }
+}
+
+fn own_pid() -> i32 {
+    i32::try_from(std::process::id()).unwrap_or(-1)
+}
+
+/// Whether the Dock's reopen of Loop comes from a plain click on its icon while Loop was in front,
+/// so Loop minimizes its window itself. Main thread.
+pub fn minimizes_self() -> bool {
+    ON.load(Relaxed) && DOWN_FRONT.load(Relaxed) == own_pid() && ax::now_ns().saturating_sub(DOWN_AT.load(Relaxed)) < 2 * CLICK_NS + RECT_TTL_NS
 }
 
 /// The app's standard windows that are not minimized, in the order the app lists them.
