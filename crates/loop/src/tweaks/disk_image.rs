@@ -272,8 +272,19 @@ fn show(mtm: MainThreadMarker, title: &str, text: &str, buttons: &[&str]) -> isi
     for b in buttons {
         alert.addButtonWithTitle(&NSString::from_str(b));
     }
-    NSApplication::sharedApplication(mtm).activate();
-    alert.runModal()
+    let app = NSApplication::sharedApplication(mtm);
+    // With the window closed (⌘Q leaves only the menu bar item) Loop has no Dock icon, and the
+    // polite `activate` is refused while Finder, which just opened the image, stays in front: the
+    // alert would open behind its windows, unreachable, with the run loop held by it.
+    #[allow(deprecated, reason = "the replacement `activate` is only polite, and the alert must come forward")]
+    app.activateIgnoringOtherApps(true);
+    alert.window().setLevel(objc2_app_kit::NSFloatingWindowLevel);
+    let chosen = alert.runModal();
+    // Without a window of its own, Loop hands the keyboard back to the app before it.
+    if app.activationPolicy() == objc2_app_kit::NSApplicationActivationPolicy::Accessory {
+        app.deactivate();
+    }
+    chosen
 }
 
 fn is_running(destination: &str) -> bool {
