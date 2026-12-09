@@ -161,10 +161,16 @@ pub fn sensors_dot(celsius: f64, thermal: ThermalLevel) -> Color {
     zones.get(by_heat.max(by_state)).or(zones.last()).map_or(role::HEALTHY, |zone| zone.1)
 }
 
-/// The charge's colour: its line, its dot and the menu bar's gauge. A condition, so an error under
-/// 10%, a warning under 20%, healthy mint above.
+/// The charge's colour: its line, its dot and the menu bar's gauge. A condition, so an error at 20%
+/// or under, a warning at 30% or under, healthy mint above.
 pub fn charge_color(percent: f64) -> Color {
-    zone_color(&[(f64::NEG_INFINITY, role::ERROR), (0.10, role::WARNING), (0.20, role::HEALTHY)], percent / 100.0)
+    if percent <= 20.0 {
+        role::ERROR
+    } else if percent <= 30.0 {
+        role::WARNING
+    } else {
+        role::HEALTHY
+    }
 }
 
 /// A stepped line over the last readings, with a marker at the latest carrying its figure and a
@@ -735,9 +741,10 @@ mod zone_tests {
     #[test]
     fn charge_colours_follow_the_level() {
         assert_eq!(charge_color(4.0), role::ERROR);
-        assert_eq!(charge_color(10.0), role::WARNING);
-        assert_eq!(charge_color(19.0), role::WARNING);
-        assert_eq!(charge_color(20.0), role::HEALTHY);
+        assert_eq!(charge_color(20.0), role::ERROR);
+        assert_eq!(charge_color(21.0), role::WARNING);
+        assert_eq!(charge_color(30.0), role::WARNING);
+        assert_eq!(charge_color(31.0), role::HEALTHY);
         assert_eq!(charge_color(100.0), role::HEALTHY);
     }
 }
