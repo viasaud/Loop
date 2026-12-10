@@ -124,14 +124,12 @@ pub fn button_width(ui: &Ui, symbol: Option<&str>, label: &str) -> f64 {
 pub fn button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str, click: Option<Action>) -> bool {
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
-    let squeeze = press(ui, key, pressed && enabled);
+    squeeze(ui, key, r, pressed && enabled);
     let face = match (enabled, pressed) {
         (false, _) => Face::Disabled,
         (true, true) => Face::Held,
         (true, false) => Face::Ready,
     };
-    ui.p.save();
-    ui.p.scale_about(r, squeeze);
     button_frame(ui, r, face, lit(hover && enabled));
     let _whole = super::guides::note_whole(r, "button");
     let ink = if enabled { palette::GRAY_10 } else { palette::GRAY_8 };
@@ -152,12 +150,16 @@ pub fn button(ui: &mut Ui, key: &str, r: Rect, symbol: Option<&str>, label: &str
     hover
 }
 
-/// How a control held down is scaled, about its centre: at once on press, easing back on release.
-/// Not under Reduce Motion.
-fn press(ui: &mut Ui, key: &str, held: bool) -> f64 {
+/// Saves the painter and scales what follows (until the caller's `restore`) about `r`'s centre
+/// when held down: at once on press, easing back on release. Not under Reduce Motion.
+fn squeeze(ui: &mut Ui, key: &str, r: Rect, held: bool) {
     let held = ui.glide(super::motion::key(id(key), "press"), if held { 1.0 } else { 0.0 }, if held { 0.0 } else { super::motion::PRESS_BACK });
-    1.0 - (1.0 - super::motion::PRESS_SCALE) * held
+    ui.p.save();
+    ui.p.scale_about(r, 1.0 - (1.0 - super::motion::PRESS_SCALE) * held);
 }
+
+/// How far a held checkbox or toggle lightens towards primary.
+const HELD_LIGHTEN: f64 = 0.12;
 
 /// A secondary button's fill and ring, `lit` (0 to 1) as far as the pointer has lit it.
 fn button_frame(ui: &Ui, r: Rect, face: Face, lit: f64) {
@@ -250,9 +252,7 @@ pub fn select_at_right(ui: &mut Ui, key: &str, right: f64, mid: f64, labels: &[S
     let (hover, pressed) = ui.hit(id(key), r, Some(open));
     let lit = lit(hover);
     let _whole = super::guides::note_whole(r, "select");
-    let squeeze = press(ui, key, pressed);
-    ui.p.save();
-    ui.p.scale_about(r, squeeze);
+    squeeze(ui, key, r, pressed);
     if pressed {
         sunken(ui, r, SELECT_RADIUS, palette::GRAY_3);
     } else {
@@ -312,7 +312,7 @@ pub fn checkbox(ui: &mut Ui, key: &str, x: f64, y: f64, label: &str, checked: bo
     let (hover, pressed) = ui.hit(id(key), Rect::new(x, y, iw, line), click);
     let lit = lit(hover && enabled);
     // Held, the face lightens a step.
-    let held = if pressed && enabled { 0.12 } else { 0.0 };
+    let held = if pressed && enabled { HELD_LIGHTEN } else { 0.0 };
     // How far it has filled, as it is ticked or cleared.
     let on = ui.fade(super::motion::key(id(key), "checked"), if checked { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let b = Rect::new(x, y + (line - CHECKBOX) / 2.0, CHECKBOX, CHECKBOX);
@@ -366,7 +366,7 @@ pub fn toggle(ui: &mut Ui, key: &str, x: f64, y: f64, on: bool, click: Option<Ac
     let across = ui.glide(super::motion::key(id(key), "on"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
     let tone = ui.fade(super::motion::key(id(key), "on.ink"), if on { 1.0 } else { 0.0 }, super::motion::CONTROL);
     // Held, the face lightens a step.
-    let held = if pressed && enabled { 0.12 } else { 0.0 };
+    let held = if pressed && enabled { HELD_LIGHTEN } else { 0.0 };
     let _whole = super::guides::note_whole(r, "toggle");
     let live_thumb = palette::GRAY_10.alpha(0.84);
     let (track, thumb) = match (enabled, on) {
@@ -395,9 +395,7 @@ pub fn row_button(ui: &mut Ui, key: &str, r: Rect, radius: f64, click: Option<Ac
     let enabled = click.is_some();
     let (hover, pressed) = ui.hit(id(key), r, click);
     let lit = lit(hover && enabled);
-    let squeeze = press(ui, key, pressed && enabled);
-    ui.p.save();
-    ui.p.scale_about(r, squeeze);
+    squeeze(ui, key, r, pressed && enabled);
     if pressed && enabled {
         ui.p.fill_round(r, radius, palette::GRAY_5);
     } else if lit > 0.0 {

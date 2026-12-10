@@ -458,7 +458,7 @@ impl Painter {
     pub fn begin_fade(&self, alpha: f64) {
         if !self.dry {
             self.save();
-            if let Some(cg) = cg_context() {
+            if let Some((cg, _)) = super::shadow::current() {
                 // SAFETY: a live context of the current graphics state.
                 unsafe {
                     CGContextSetAlpha(cg, alpha);
@@ -470,7 +470,7 @@ impl Painter {
 
     pub fn end_fade(&self) {
         if !self.dry {
-            if let Some(cg) = cg_context() {
+            if let Some((cg, _)) = super::shadow::current() {
                 // SAFETY: closes the layer `begin_fade` opened on the same context.
                 unsafe { CGContextEndTransparencyLayer(cg) };
             }
@@ -694,14 +694,6 @@ mod tests {
         let differ = pieces.iter().zip(&whole).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 0, "{differ} bytes differ at {scale}x");
     }
-
-}
-
-
-fn cg_context() -> Option<*mut std::ffi::c_void> {
-    let ctx = NSGraphicsContext::currentContext()?;
-    // SAFETY: `-[NSGraphicsContext CGContext]` returns the context it draws into.
-    Some(unsafe { objc2::msg_send![&*ctx, CGContext] })
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]

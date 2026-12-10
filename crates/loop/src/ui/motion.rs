@@ -189,10 +189,8 @@ impl Tweens {
         let t = self.values.entry(key).or_insert_with(|| Tween::settled(to, now, pass));
         t.seen = pass;
         if t.to.total_cmp(&to).is_ne() {
-            *t = if still { Tween::settled(to, now, pass) } else { {
-                let seconds = played(seconds);
-                Tween { from: t.value(now), to, start: now, seconds, seen: pass, curve, velocity: t.speed(now) * seconds }
-            } };
+            let seconds = played(seconds);
+            *t = if still { Tween::settled(to, now, pass) } else { Tween { from: t.value(now), to, start: now, seconds, seen: pass, curve, velocity: t.speed(now) * seconds } };
         }
         if t.progress(now) < 1.0 {
             self.moving = true;

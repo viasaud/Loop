@@ -86,14 +86,13 @@ pub fn draw(r: Rect, radius: f64, layer: Layer, blur_layer: &dyn Fn(Rect)) -> bo
 /// What of a side's piece lies outside the solid middle of the shape; a corner's is all drawn.
 fn side_outside(place: Rect, solid: Rect, row: usize, col: usize) -> Option<Rect> {
     let (x0, x1, y0, y1) = (place.x, place.max_x(), place.y, place.max_y());
-    let kept = match (row, col) {
+    Some(match (row, col) {
         (1, 0) => Rect::new(x0, y0, (solid.x - x0).min(place.w), place.h),
         (1, 2) => Rect::new(solid.max_x().max(x0), y0, x1 - solid.max_x().max(x0), place.h),
         (0, 1) => Rect::new(x0, y0, place.w, (solid.y - y0).min(place.h)),
         (2, 1) => Rect::new(x0, solid.max_y().max(y0), place.w, y1 - solid.max_y().max(y0)),
         _ => return None,
-    };
-    Some(kept)
+    })
 }
 
 /// Draws a piece over `place`, clipped to `within` when given.
@@ -286,7 +285,7 @@ fn make(t: &Template, blur_layer: &dyn Fn(Rect)) -> Option<Pieces> {
 }
 
 /// The context being drawn into, and whether it is flipped.
-fn current() -> Option<(Ref, bool)> {
+pub(super) fn current() -> Option<(Ref, bool)> {
     let ctx = NSGraphicsContext::currentContext()?;
     // SAFETY: `-[NSGraphicsContext CGContext]` returns the context it draws into.
     let cg: *mut CGContext = unsafe { msg_send![&*ctx, CGContext] };

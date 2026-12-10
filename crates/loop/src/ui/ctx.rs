@@ -131,7 +131,7 @@ impl<'a> Ui<'a> {
     /// A place or size under `key` on its way to `to`, over `seconds`: at once under Reduce
     /// Motion.
     pub fn glide(&mut self, key: u64, to: f64, seconds: f64) -> f64 {
-        self.state.tweens.ease(key, to, if self.still || self.reduce { 0.0 } else { seconds })
+        self.glide_with(key, to, seconds, super::motion::Curve::EaseOut)
     }
 
     /// As `glide`, along `curve`.
