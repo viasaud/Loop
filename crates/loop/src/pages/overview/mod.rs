@@ -105,12 +105,12 @@ fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
 /// gauge of how high it runs; none of either while it can't be read.
 fn cell(r: LeadReading) -> SheetCell {
     let (figure, gauge) = match r.shown {
-        Some(Shown { figure, share, ink }) => (figure, Some(vec![(share.clamp(0.0, 1.0) * 100.0, r.alert.map_or(ink, severity_color))])),
-        None => (fmt::bare("\u{2014}"), Some(Vec::new())),
+        Some(Shown { figure, share, ink }) => (figure, vec![(share.clamp(0.0, 1.0) * 100.0, r.alert.map_or(ink, severity_color))]),
+        None => (fmt::bare("\u{2014}"), Vec::new()),
     };
     let mut c = SheetCell::new(r.label, vec![figure]);
     c.ink = r.alert.map_or(palette::GRAY_10, severity_color);
-    c.meter = gauge;
+    c.meter = Some(gauge);
     c.tip = r.tip;
     let page = r.page;
     c.click = Some(action(move |app: &mut App| app.store.go(page)));
