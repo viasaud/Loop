@@ -21,7 +21,7 @@
 mod drive;
 pub mod fake;
 
-use crate::kit::{empty_cell, aside, breakdown, exact_bytes, buckets, card, even_columns, held_peak, load_card, nothing, hairline, page_title, past, sheet, split_reading, stack, sum_series, tick_count, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, Space, TickColumn, CELL_MIN, GUTTER, TICK_H, TRACK, sheet_card};
+use crate::kit::{empty_cell, breakdown, exact_bytes, buckets, card, even_columns, held_peak, load_card, nothing, hairline, page_title, past, sheet, split_reading, stack, sum_series, tick_count, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, Space, TickColumn, CELL_MIN, GUTTER, TICK_H, TRACK, sheet_card};
 use crate::app::App;
 use crate::pages::page::{Group, Page, Reads};
 use crate::store::AppMetric;
@@ -192,9 +192,8 @@ fn storage_card(ui: &mut Ui, d: &DiskSnapshot, has_data: bool, x: f64, y: f64, w
     };
     let (kinds, parts) = breakdown(space_kinds(boot, d.startup.as_ref()), boot.total.max(1) as f64, fmt::storage);
     let total = fmt::storage(boot.total);
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &total, right, mid);
     let room = w - crate::kit::CARD_PAD * 2.0 - crate::ui::widgets::write_width(ui, text::MUTED, &total) - 16.0;
-    let head = Card::plain(&boot.name).fitted(ui, room).control(&control);
+    let head = Card::plain(&boot.name).fitted(ui, room).tag(&total, None);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let strip: Vec<(f64, Color)> = parts.iter().map(|(f, c)| (f * 100.0, *c)).collect();
         stack(ui, x, y + 16.0, w, TICK_H, &strip);

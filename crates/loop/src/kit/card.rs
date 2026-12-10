@@ -123,6 +123,8 @@ pub struct Card<'a> {
     name: &'a str,
     head: Head<'a>,
     control: Option<&'a dyn Fn(&mut Ui, f64, f64)>,
+    /// Quiet words at the head's right, and with them what a hit area over them says on hover.
+    tag: Option<(&'a str, Option<(&'a str, &'a str)>)>,
     foot: Option<&'a dyn Fn(&mut Ui, f64, f64, f64)>,
 }
 
@@ -130,7 +132,7 @@ impl<'a> Card<'a> {
     /// A head of an icon and the name; an empty icon is a head of the name alone.
     pub fn new(symbol: &'a str, name: &'a str) -> Card<'a> {
         let head = if symbol.is_empty() { Head::Plain { fit: None, count: None, fold: None } } else { Head::Icon(symbol) };
-        Card { name, head, control: None, foot: None }
+        Card { name, head, control: None, tag: None, foot: None }
     }
     /// A head of the name alone, with no icon.
     pub fn plain(name: &'a str) -> Card<'a> {
@@ -151,6 +153,12 @@ impl<'a> Card<'a> {
     /// A control at the head's right, drawn given the right edge and the head's middle.
     pub fn control(mut self, control: &'a dyn Fn(&mut Ui, f64, f64)) -> Card<'a> {
         self.control = Some(control);
+        self
+    }
+    /// Quiet words at the head's right; with `tip` (a hit area's key and what it says), they
+    /// say it on hover.
+    pub fn tag(mut self, words: &'a str, tip: Option<(&'a str, &'a str)>) -> Card<'a> {
+        self.tag = Some((words, tip));
         self
     }
     /// The icon in a ring, for the page's leading card.
@@ -233,8 +241,17 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
             }
         }
     }
+    let right = x + w - CARD_PAD;
+    if let Some((words, tip)) = spec.tag {
+        super::aside(ui, text::MUTED, words, right, mid);
+        if let Some((key, tip)) = tip {
+            let tw = write_width(ui, text::MUTED, words);
+            ui.hit(id(key), Rect::new(right - tw, mid - CARD_ROW / 2.0, tw, CARD_ROW), None);
+            ui.tip(tip);
+        }
+    }
     if let Some(control) = spec.control {
-        control(ui, x + w - CARD_PAD, mid);
+        control(ui, right, mid);
     }
     if shut {
         return h;

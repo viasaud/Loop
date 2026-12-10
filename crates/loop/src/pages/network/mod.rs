@@ -18,13 +18,12 @@
 
 pub mod fake;
 
-use crate::kit::{empty_cell, aside, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CARD_ROW, CELL_MIN, GUTTER, sheet_card};
+use crate::kit::{empty_cell, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CELL_MIN, GUTTER, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
-use crate::ui::ctx::{id, Ui};
-use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, role, text, Color, HEALTHY_HUE};
+use crate::ui::ctx::Ui;
+use crate::ui::theme::{palette, role, Color, HEALTHY_HUE};
 use loop_core::format as fmt;
 use loop_core::history::{MetricKey, TimedValue};
 use loop_core::models::{LinkCounters, NetworkInterface, NetworkSnapshot, WifiInfo};
@@ -205,15 +204,7 @@ fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, x: f64, y: f64, 
     let symbol = link_symbol(n.primary_kind.as_deref().unwrap_or(&kind));
     let radio = n.wifi().filter(|w| on_radio(n, w));
     let tip = primary.map(interface_tip);
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        aside(ui, text::MUTED, name, right, mid);
-        if let Some(tip) = &tip {
-            let nw = crate::ui::widgets::write_width(ui, text::MUTED, name);
-            ui.hit(id("network.primary"), Rect::new(right - nw, mid - CARD_ROW / 2.0, nw, CARD_ROW), None);
-            ui.tip(tip);
-        }
-    };
-    let head = Card::new(symbol, &kind).control(&control);
+    let head = Card::new(symbol, &kind).tag(name, tip.as_deref().map(|t| ("network.primary", t)));
     let mut facts = connection(n);
     if let Some(r) = radio {
         facts.extend(radio_facts(r, now));
@@ -232,8 +223,7 @@ fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, x: f64, y: f64, 
 /// goes another way, with its readings then.
 fn radio_card(ui: &mut Ui, w: &WifiInfo, now: Date, x: f64, y: f64, width: f64) -> f64 {
     let state = if !w.power_on { "Off" } else if !w.associated() { "Not connected" } else { "" };
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, state, right, mid);
-    let head = Card::new(if w.power_on { "wifi" } else { "wifi.slash" }, "Wi-Fi").control(&control);
+    let head = Card::new(if w.power_on { "wifi" } else { "wifi.slash" }, "Wi-Fi").tag(state, None);
     let joined = w.power_on && w.associated();
     card(ui, &head, x, y, width, 0.0, |ui, x, y, cw| {
         if !joined {
