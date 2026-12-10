@@ -2,7 +2,6 @@
 //! images, in a flipped space. A painter in measuring mode draws nothing and only answers sizes,
 //! so a layout can be worked out with the same code that draws it.
 
-use super::num::fl;
 use super::font::font;
 use super::guides;
 use super::geom::{Point, Rect};
@@ -336,8 +335,8 @@ impl Painter {
             path.0.fill();
         }
     }
-    /// Several rounded rectangles of one colour, filled as one shape.
-    pub fn fill_rounds(&self, rects: impl IntoIterator<Item = Rect>, radius: f64, color: Color) {
+    /// Several rectangles of one colour, 1 point round, filled as one shape.
+    pub fn fill_rounds(&self, rects: impl IntoIterator<Item = Rect>, color: Color) {
         if self.dry || color.is_clear() {
             return;
         }
@@ -345,7 +344,7 @@ impl Painter {
         let mut union: Option<Rect> = None;
         for r in rects {
             union = Some(union.map_or(r, |u| u.union(r)));
-            let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+            let radius = 1f64.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
             path.0.appendBezierPathWithRoundedRect_xRadius_yRadius(r.ns(), radius, radius);
         }
         if let Some(u) = union {
@@ -535,30 +534,20 @@ impl Painter {
     }
 
 
-    /// Wrapped text within a width. Returns the height used. `max_lines` of 0 means no limit.
-    pub fn paragraph(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64, w: f64, max_lines: usize) -> f64 {
+    /// Wrapped text within a width. Returns the height used.
+    pub fn paragraph(&self, text: &str, typo: Typo, color: Color, x: f64, y: f64, w: f64) -> f64 {
         use objc2_app_kit::{NSAttributedStringNSExtendedStringDrawing, NSStringDrawingOptions};
         let opts = NSStringDrawingOptions::UsesLineFragmentOrigin;
         let key = (text.to_string(), typo.key(), w.to_bits());
-        let full = if let Some(cached) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { cached } else {
+        let height = if let Some(cached) = with_text_cache(|c| c.paragraphs.get(&key).copied()) { cached } else {
             let measured = attributed_as(text, typo, color, None, Align::Left, true);
             let height = measured.boundingRectWithSize_options_context(objc2_foundation::NSSize::new(w, 100_000.0), opts, None).size.height.ceil();
             with_text_cache(|c| c.paragraphs.insert(key, height));
             height
         };
-        let lh = line_height(typo);
-        let mut height = full;
-        if max_lines > 0 {
-            height = height.min(lh * fl(max_lines));
-        }
         if !self.dry {
-            let opts = if max_lines > 0 {
-                NSStringDrawingOptions::UsesLineFragmentOrigin | NSStringDrawingOptions::TruncatesLastVisibleLine
-            } else {
-                opts
-            };
             guides::note_text(text, x, y + baseline(typo), "baseline");
-            let styled = attributed_as(text, typo, color, if max_lines == 1 { Some(Truncate::Tail) } else { None }, Align::Left, true);
+            let styled = attributed_as(text, typo, color, None, Align::Left, true);
             styled.drawWithRect_options_context(Rect::new(x, y, w, height).ns(), opts, None);
         }
         height

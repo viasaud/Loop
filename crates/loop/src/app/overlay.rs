@@ -127,12 +127,12 @@ fn measure_tip(text: &str) -> (f64, f64) {
     let p = crate::ui::paint::Painter::new(true);
     let one_line = text_width(text, TIP_TYPO);
     let mut w = one_line.min(TIP_MAX_W);
-    let h = p.paragraph(text, TIP_TYPO, palette::GRAY_10, 0.0, 0.0, w, 0);
+    let h = p.paragraph(text, TIP_TYPO, palette::GRAY_10, 0.0, 0.0, w);
     if one_line > TIP_MAX_W {
         let (mut narrow, mut wide) = (0.0_f64, w.ceil());
         while wide - narrow > 1.0 {
             let mid = f64::midpoint(narrow, wide).floor();
-            if p.paragraph(text, TIP_TYPO, palette::GRAY_10, 0.0, 0.0, mid, 0) <= h { wide = mid } else { narrow = mid }
+            if p.paragraph(text, TIP_TYPO, palette::GRAY_10, 0.0, 0.0, mid) <= h { wide = mid } else { narrow = mid }
         }
         w = wide;
     }
@@ -504,7 +504,7 @@ fn draw_tip(ui: &Ui, text: &str, r: Rect, stem_x: f64, above: bool) {
     stem.line_to(Point::new(stem_x + STEM_W / 2.0, base));
     stem.close();
     ui.p.fill(&stem, palette::GRAY_3);
-    ui.p.paragraph(text, TIP_TYPO, palette::GRAY_10, r.x + TIP_PAD_X, r.y + TIP_PAD_Y, r.w - TIP_PAD_X * 2.0, 0);
+    ui.p.paragraph(text, TIP_TYPO, palette::GRAY_10, r.x + TIP_PAD_X, r.y + TIP_PAD_Y, r.w - TIP_PAD_X * 2.0);
 }
 
 /// Opens a menu of (title, action) entries at the pointer; an empty title is a divider.
