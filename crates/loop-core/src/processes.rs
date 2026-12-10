@@ -228,7 +228,7 @@ pub fn is_loopback_v6(bytes: &[u8]) -> bool {
 
 pub fn user_name(uid: Uid) -> String {
     static NAMES: OnceLock<Mutex<HashMap<Uid, String>>> = OnceLock::new();
-    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut names = sys::lock(NAMES.get_or_init(Default::default));
     names.entry(uid).or_insert_with(|| sys::user_name(uid)).clone()
 }
 
