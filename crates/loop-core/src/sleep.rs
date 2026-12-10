@@ -235,7 +235,7 @@ pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
     static CACHE: std::sync::Mutex<Option<(i64, std::time::Instant, Vec<PowerEvent>)>> = std::sync::Mutex::new(None);
     // The lock is let go while pmset runs, which can take most of its 90 s.
     {
-        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cache = sys::lock(&CACHE);
         if let Some((d, at, events)) = &*cache
             && *d == days
             && at.elapsed() < PMSET_CACHE
@@ -244,7 +244,7 @@ pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
         }
     }
     let events = read_from_pmset(since);
-    *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((days, std::time::Instant::now(), events.clone()));
+    *sys::lock(&CACHE) = Some((days, std::time::Instant::now(), events.clone()));
     events
 }
 

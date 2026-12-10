@@ -151,7 +151,7 @@ pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
 static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 unsafe fn read_log(service: u32) -> Option<Vec<u8>> {
-    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _turn = crate::sys::lock(&TURN);
     for attempt in 0..3 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(20));

@@ -5,7 +5,7 @@ use crate::sys::{self, Date};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// Fixed-capacity buffer that overwrites its oldest element.
 #[derive(Clone, Debug)]
@@ -198,10 +198,6 @@ struct Inner {
 }
 
 impl Inner {
-    fn lock(mutex: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
-        mutex.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Keeps only the records no older than `cutoff`.
     fn retain_since(&mut self, cutoff: f64) {
         Arc::make_mut(&mut self.records).retain(|r| r.timestamp >= cutoff);
@@ -250,7 +246,7 @@ impl HistoryStore {
 
     /// Changes how long history is kept, at once. A shorter period drops the older records now.
     pub fn set_retention(&self, days: i64) {
-        let mut inner = Inner::lock(&self.inner);
+        let mut inner = sys::lock(&self.inner);
         inner.retention = seconds(days);
         let cutoff = sys::now() - inner.retention;
         if inner.records.first().is_some_and(|r| r.timestamp < cutoff) {
@@ -261,7 +257,7 @@ impl HistoryStore {
 
     /// Deletes every saved minute, here and on disk.
     pub fn clear(&self) {
-        let mut inner = Inner::lock(&self.inner);
+        let mut inner = sys::lock(&self.inner);
         Arc::make_mut(&mut inner.records).clear();
         self.rewrite(&inner.records);
     }
@@ -279,7 +275,7 @@ impl HistoryStore {
             }
             return;
         };
-        let mut inner = Inner::lock(&self.inner);
+        let mut inner = sys::lock(&self.inner);
         let cutoff = sys::now() - inner.retention;
         let mut records: Vec<MinuteRecord> = parsed.iter().filter(|r| r.timestamp >= cutoff).copied().collect();
         records.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
@@ -301,7 +297,7 @@ impl HistoryStore {
 
     /// Feeds one live sample. Returns the minute record it completed, if any.
     pub fn add(&self, date: Date, values: &HashMap<MetricKey, f64>) -> Option<MinuteRecord> {
-        let mut inner = Inner::lock(&self.inner);
+        let mut inner = sys::lock(&self.inner);
         let minute = (date / 60.0).floor() * 60.0;
         // A clock set back must not put an older minute after a newer one: the records are
         // searched in time order.
@@ -349,13 +345,13 @@ impl HistoryStore {
     }
 
     pub fn flush(&self) {
-        self.flush_locked(&mut Inner::lock(&self.inner));
+        self.flush_locked(&mut sys::lock(&self.inner));
     }
 
     /// Every record kept, oldest first. Taking it is free: the vector is shared, and copied once
     /// the next time a minute is added while the caller still holds it.
     pub fn snapshot(&self) -> Arc<Vec<MinuteRecord>> {
-        Inner::lock(&self.inner).records.clone()
+        sys::lock(&self.inner).records.clone()
     }
 }
 

@@ -29,7 +29,7 @@ use crate::sys::{self, Date, DISTANT_PAST};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 /// Seconds in one chunk.
 pub const CHUNK: f64 = 600.0;
@@ -427,7 +427,7 @@ impl AppEnergyStore {
     fn write(&self, mut inner: MutexGuard<'_, Inner>, early: Option<Job>) {
         let job = if early.is_none() || inner.needs_rewrite { self.prepare(&mut inner) } else { early };
         let (Some(job), Some(path)) = (job, &self.path) else { return };
-        let turn = self.io.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = sys::lock(&self.io);
         drop(inner);
         let ok = match &job {
             Job::Whole(text) => sys::write_atomic(path, text.as_bytes()),
