@@ -173,12 +173,7 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
     let at = Point::new(INSET + ICON_MID, mid);
     // Pausing, changed only by a click, crossfades the icons and the words.
     let off = ui.fade(motion::key(id("sidebar.pause"), "paused"), if paused { 1.0 } else { 0.0 }, if paused { motion::APPEAR } else { motion::VANISH });
-    if off > 0.0 {
-        ui.p.symbol("stop.circle", icon::SIZE, palette::GRAY_8.alpha(off), at);
-    }
-    if off < 1.0 {
-        state_mark(ui, at, severity_color(store.health.severity).alpha(1.0 - off), icon::SIZE);
-    }
+    crossfade(off, |paused, a| if paused { ui.p.symbol("stop.circle", icon::SIZE, palette::GRAY_8.alpha(a), at) } else { state_mark(ui, at, severity_color(store.health.severity).alpha(a), icon::SIZE) });
     let br = Rect::new(card.max_x() - CARD_PAD - size::TINY, mid - size::TINY / 2.0, size::TINY, size::TINY);
     let tx = INSET + NAME_X;
     let words = Rect::new(tx, card.y + CARD_PAD - 2.0, br.x - size::GAP_QUARTER - tx, CARD_H - CARD_PAD * 2.0 + 4.0);
@@ -195,21 +190,25 @@ fn footer(app: &App, ui: &mut Ui, card: Rect) {
     }
     // One line: the alert's name, or that there is none.
     let line = Rect::new(words.x, mid - 9.0, words.w, 18.0);
-    if off > 0.0 {
-        write(ui, text::BODY.ink(palette::GRAY_10.alpha(off)), "Readings paused", line, Align::Left);
-    }
-    if off < 1.0 {
-        write(ui, text::BODY.ink(palette::GRAY_10.alpha(1.0 - off)), store.health.headline.split(" · ").next().unwrap_or_default(), line, Align::Left);
-    }
+    crossfade(off, |paused, a| {
+        let words = if paused { "Readings paused" } else { store.health.headline.split(" · ").next().unwrap_or_default() };
+        write(ui, text::BODY.ink(palette::GRAY_10.alpha(a)), words, line, Align::Left);
+    });
     button(ui, "sidebar.pause", br, None, "", Some(action(|app: &mut App| app.toggle_pause())));
     let centre = Point::new(br.mid_x(), br.mid_y());
+    crossfade(off, |paused, a| ui.p.symbol(if paused { "play.fill" } else { "pause.fill" }, icon::SIZE, palette::GRAY_10.alpha(a), centre));
+    ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
+}
+
+/// Draws the paused look at `off` and the running look at the rest, each only while it shows:
+/// `draw(paused, alpha)`.
+fn crossfade(off: f64, mut draw: impl FnMut(bool, f64)) {
     if off > 0.0 {
-        ui.p.symbol("play.fill", icon::SIZE, palette::GRAY_10.alpha(off), centre);
+        draw(true, off);
     }
     if off < 1.0 {
-        ui.p.symbol("pause.fill", icon::SIZE, palette::GRAY_10.alpha(1.0 - off), centre);
+        draw(false, 1.0 - off);
     }
-    ui.tip(if paused { "Resume monitoring" } else { "Pause monitoring" });
 }
 
 /// Up and down walk the pages from the keyboard, instantly.

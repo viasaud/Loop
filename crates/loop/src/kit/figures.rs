@@ -42,20 +42,23 @@ pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
     parts.iter().sum::<f64>() + 6.0 * fl(figure.len().saturating_sub(1))
 }
 
-/// Draws `figure` with the top of its 28 point line at y, from x. Returns its width.
-pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64) -> f64 {
-    let lift = baseline(text::FIGURE.typo) - baseline(text::META.typo);
+/// Draws `figure` with the top of its 28 point line at y, from x, both type sizes multiplied by
+/// `scale`.
+pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64, scale: f64) {
+    let (mut number, mut unit) = (text::FIGURE.ink(ink), text::META);
+    number.typo.size *= scale;
+    unit.typo.size *= scale;
+    let lift = baseline(number.typo) - baseline(unit.typo);
     let mut cx = x;
     for (i, (n, u)) in figure.iter().enumerate() {
         if i > 0 {
             cx += 6.0;
         }
-        cx += write(ui, text::FIGURE.ink(ink), n, Rect::new(cx, y, 200.0, 28.0), Align::Left);
+        cx += write(ui, number, n, Rect::new(cx, y, 200.0, 28.0), Align::Left);
         if !u.is_empty() {
-            cx += 3.0 + write(ui, text::META, u, Rect::new(cx + 3.0, y + lift, 240.0, 16.0), Align::Left);
+            cx += 3.0 + write(ui, unit, u, Rect::new(cx + 3.0, y + lift, 240.0, 16.0), Align::Left);
         }
     }
-    cx - x
 }
 
 /// A supporting figure: the figure and what it means on hover.

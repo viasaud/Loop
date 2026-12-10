@@ -59,43 +59,45 @@ struct Shown {
 
 fn shown(r: MenuBarReading, store: &Store) -> Option<Shown> {
     let s = &store.snapshot;
-    let (spoken, letters, fraction, level) = match r {
+    let (spoken, fraction, level) = match r {
         MenuBarReading::Cpu => {
             let f = s.cpu.total();
-            (format!("CPU {}", fmt::percent(f)), "CPU", f, load_color(HEALTHY_HUE.main, f))
+            (format!("CPU {}", fmt::percent(f)), f, load_color(HEALTHY_HUE.main, f))
         }
         MenuBarReading::Memory => {
             let f = s.memory.used_fraction();
-            (format!("memory {}", fmt::percent(f)), "RAM", f, pressure_color(s.memory.pressure))
+            (format!("memory {}", fmt::percent(f)), f, pressure_color(s.memory.pressure))
         }
         MenuBarReading::Gpu if s.gpu.available => {
             let f = s.gpu.utilization;
-            (format!("GPU {}", fmt::percent(f)), "GPU", f, load_color(HEALTHY_HUE.main, f))
+            (format!("GPU {}", fmt::percent(f)), f, load_color(HEALTHY_HUE.main, f))
         }
         // Each tenfold step is a fifth of the gauge: 1 KB/s is empty and 100 MB/s is full.
         MenuBarReading::Network => {
             let rate = s.network.down_rate + s.network.up_rate;
             let f = if rate > 1024.0 { (rate / 1024.0).log10() / 5.0 } else { 0.0 };
-            (format!("network {} down and {} up", fmt::net_rate(s.network.down_rate), fmt::net_rate(s.network.up_rate)), "NET", f, role::QUIET)
+            (format!("network {} down and {} up", fmt::net_rate(s.network.down_rate), fmt::net_rate(s.network.up_rate)), f, role::QUIET)
         }
         MenuBarReading::Temperature => {
             let h = s.sensors.hottest()?;
             // From a cool 30 °C to a hot 100 °C.
             let f = (h.celsius - 30.0) / 70.0;
-            (format!("temperature {}", fmt::temperature(h.celsius, store.settings.fahrenheit)), "TMP", f, sensors_dot(h.celsius, s.sensors.thermal))
+            (format!("temperature {}", fmt::temperature(h.celsius, store.settings.fahrenheit)), f, sensors_dot(h.celsius, s.sensors.thermal))
         }
         MenuBarReading::Battery if s.battery.present => {
             let b = &s.battery;
             let spoken = format!("battery {}%{}", b.percent, if b.is_charging { " and charging" } else { "" });
-            (spoken, if b.is_charging { "CHG" } else { "BAT" }, b.percent as f64 / 100.0, charge_color(b.percent as f64))
+            (spoken, b.percent as f64 / 100.0, charge_color(b.percent as f64))
         }
         MenuBarReading::Power => {
             let p = s.battery.system_power?;
             // Of what the charger can give, or of a laptop's usual most when that is not known.
-            (format!("power {} watts", fmt::whole(p)), "PWR", p / (s.battery.adapter_watts.unwrap_or(0).max(60) as f64), role::QUIET)
+            (format!("power {} watts", fmt::whole(p)), p / (s.battery.adapter_watts.unwrap_or(0).max(60) as f64), role::QUIET)
         }
         MenuBarReading::Gpu | MenuBarReading::Battery => return None,
     };
+    // A battery's letters are "CHG" while it charges.
+    let letters = if r == MenuBarReading::Battery && s.battery.is_charging { "CHG" } else { r.letters() };
     Some(Shown { spoken, letters, fraction, level })
 }
 
@@ -263,8 +265,7 @@ fn draw_mark(p: &Painter, x: f64, line: Color) {
 }
 
 impl MenuBarReading {
-    /// The letters of a reading's tile when it has no value to name them (a battery's are
-    /// "CHG" only while charging).
+    /// The letters of a reading's tile.
     fn letters(self) -> &'static str {
         match self {
             MenuBarReading::Cpu => "CPU",

@@ -204,12 +204,12 @@ fn facts_card(ui: &mut Ui, name: &str, facts: Vec<Fact>, bare: bool, x: f64, y: 
     card(ui, &Card::plain(name), x, y, w, min_h, |ui, x, y, w| sheet(ui, &cells, 2, x, y, w))
 }
 
-/// Facts as they read before the first reading: each a dash, none with a tip.
 /// A fact's tip, when it has one.
 fn tip_of(f: &Fact) -> Option<&str> {
     (!f.tip.is_empty()).then_some(f.tip.as_str())
 }
 
+/// A fact as it reads before the first reading: a dash, no tip.
 fn blanked(f: Fact, bare: bool) -> Fact {
     if bare { Fact::new(f.name, "\u{2014}", "") } else { f }
 }
