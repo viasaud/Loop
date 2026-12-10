@@ -154,7 +154,6 @@ pub fn default_directory() -> Option<PathBuf> {
     crate::history::HistoryStore::default_path().parent().map(std::path::Path::to_path_buf)
 }
 
-/// The running totals for the app on name line `ni`, started the first time it is met.
 /// Adds one finished hour's per-app totals into `totals`.
 fn add_hour(totals: &mut [Option<AppUsage>], names: &[(String, String)], hour: &[HourTotal]) {
     for h in hour {
@@ -169,6 +168,7 @@ fn add_hour(totals: &mut [Option<AppUsage>], names: &[(String, String)], hour: &
     }
 }
 
+/// The running totals for the app on name line `ni`, started the first time it is met.
 fn entry<'a>(totals: &'a mut [Option<AppUsage>], names: &[(String, String)], ni: u32) -> Option<&'a mut AppUsage> {
     let (id, name) = names.get(ni as usize)?;
     Some(totals.get_mut(ni as usize)?.get_or_insert_with(|| AppUsage::new(id, name)))

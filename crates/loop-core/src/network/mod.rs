@@ -303,6 +303,15 @@ struct Link {
     rates: LinkRates,
 }
 
+impl Link {
+    /// Drops its reading, so its next read starts a fresh stretch.
+    fn forget(&mut self) {
+        self.last = None;
+        self.mib = None;
+        self.rates = LinkRates::default();
+    }
+}
+
 /// What a refresh learns about the interfaces and the network.
 #[derive(Default)]
 struct Info {
@@ -419,15 +428,11 @@ impl NetworkSampler {
         for link in &mut self.links {
             if !(link.counted || (detail && link.shown)) {
                 // Not read now: its next read starts a fresh stretch rather than spanning the gap.
-                link.last = None;
-                link.mib = None;
-                link.rates = LinkRates::default();
+                link.forget();
                 continue;
             }
             let Some(mib) = link_mib(link.index) else {
-                link.last = None;
-                link.mib = None;
-                link.rates = LinkRates::default();
+                link.forget();
                 continue;
             };
             // Timed as it is read, so its rate is over the time between its own two reads.

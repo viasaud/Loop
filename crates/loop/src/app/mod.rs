@@ -525,8 +525,8 @@ impl App {
         self.show_window();
     }
 
-    fn build_window(&self) -> MainWindow {
-        let mtm = self.mtm;
+    /// The titled window itself: dark, centred, its saved frame restored and its delegate set.
+    fn window_chrome(mtm: MainThreadMarker) -> Retained<NSWindow> {
         let style = NSWindowStyleMask::Titled
             | NSWindowStyleMask::Closable
             | NSWindowStyleMask::Miniaturizable
@@ -561,21 +561,12 @@ impl App {
             window.setFrame_display(f, false);
         }
         with_delegate_class(|d| window.setDelegate(Some(ProtocolObject::from_ref(d))));
+        window
+    }
 
-        let content = window.contentView().unwrap_or_else(|| {
-            let view = NSView::new(mtm);
-            window.setContentView(Some(&view));
-            view
-        });
-        let bounds = content.bounds();
-        let backdrop = frame_box(mtm, bounds, 0.0, 0.0);
-        content.addSubview(&backdrop);
-        let sidebar = CanvasView::new(mtm, Surface::Sidebar);
-        sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR_WIDTH, bounds.size.height)));
-        sidebar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
-        content.addSubview(&sidebar);
-
-        // The page's panel, placed by `place_panel`.
+    /// The page's panel: a scroll view clipped to rounded corners, over a document holding the
+    /// page's canvas. Placed by `place_panel`.
+    fn page_panel(mtm: MainThreadMarker, content: &NSView, bounds: NSRect) -> (Retained<NSScrollView>, Retained<DocumentView>, Retained<CanvasView>) {
         let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), bounds);
         scroll.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         scroll.setDrawsBackground(true);
@@ -592,11 +583,11 @@ impl App {
         doc.addSubview(&page);
         scroll.setDocumentView(Some(&doc));
         content.addSubview(&scroll);
-        // Its edge over it: the ring, and the shade cast inside it, still as the page scrolls.
-        let edge = crate::ui::edge::PanelEdge::new(mtm);
-        content.addSubview(&edge);
-        let knob = ScrollKnob::attach(mtm, &scroll, &content);
-        // What the pointer rests on is looked at again as the page scrolls under it.
+        (scroll, doc, page)
+    }
+
+    /// What the pointer rests on is looked at again as the page scrolls under it.
+    fn observe_page_scroll(scroll: &NSScrollView) {
         let clip = scroll.contentView();
         clip.setPostsBoundsChangedNotifications(true);
         with_delegate(|d| unsafe {
@@ -607,6 +598,30 @@ impl App {
                 Some(&clip),
             );
         });
+    }
+
+    fn build_window(&self) -> MainWindow {
+        let mtm = self.mtm;
+        let window = Self::window_chrome(mtm);
+        let content = window.contentView().unwrap_or_else(|| {
+            let view = NSView::new(mtm);
+            window.setContentView(Some(&view));
+            view
+        });
+        let bounds = content.bounds();
+        let backdrop = frame_box(mtm, bounds, 0.0, 0.0);
+        content.addSubview(&backdrop);
+        let sidebar = CanvasView::new(mtm, Surface::Sidebar);
+        sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR_WIDTH, bounds.size.height)));
+        sidebar.setAutoresizingMask(NSAutoresizingMaskOptions::ViewHeightSizable);
+        content.addSubview(&sidebar);
+
+        let (scroll, doc, page) = Self::page_panel(mtm, &content, bounds);
+        // Its edge over it: the ring, and the shade cast inside it, still as the page scrolls.
+        let edge = crate::ui::edge::PanelEdge::new(mtm);
+        content.addSubview(&edge);
+        let knob = ScrollKnob::attach(mtm, &scroll, &content);
+        Self::observe_page_scroll(&scroll);
 
         let w = MainWindow { window, sidebar, doc, page, tiles: std::cell::RefCell::new(Vec::new()), scroll, knob, backdrop, edge, overlay: overlay::Shown::None, leaving: None };
         w.paint_frame();

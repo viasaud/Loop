@@ -359,17 +359,12 @@ impl Parser {
             if !details.starts_with("Entering Sleep") {
                 return;
             }
-            let mut e = PowerEvent::new(date, PowerEventKind::Sleep, &quoted(details).unwrap_or_default());
-            e.charge = reading.percent;
-            e.on_battery = reading.on_battery;
-            self.events.push(e);
+            self.events.push(PowerEvent::new(date, PowerEventKind::Sleep, &quoted(details).unwrap_or_default()));
         } else {
             let reason = due_to(details).unwrap_or_else(|| details.to_string());
             // A dark wake that the person then turned into a full one is a wake by them.
             let full = kind == Transition::Wake || details.starts_with("DarkWake to FullWake");
             let mut e = PowerEvent::new(date, if full { PowerEventKind::Wake } else { PowerEventKind::DarkWake }, &reason);
-            e.charge = reading.percent;
-            e.on_battery = reading.on_battery;
             if (reason.contains("rtc") || reason.to_lowercase().contains("maintenance") || reason.contains("SleepService"))
                 && let Some(r) = &self.next_request
             {
@@ -378,6 +373,10 @@ impl Parser {
             }
             self.events.push(e);
             self.next_request = None;
+        }
+        if let Some(e) = self.events.last_mut() {
+            e.charge = reading.percent;
+            e.on_battery = reading.on_battery;
         }
     }
 
