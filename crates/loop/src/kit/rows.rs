@@ -157,9 +157,8 @@ pub struct Row<'a> {
     /// What the aside is, said on hover when it gives way to the name: "Process 812".
     pub aside_tip: Option<String>,
     pub badge: Option<&'a str>,
-    /// A line under the name, and its ink: secondary text, or a state's colour.
+    /// A line under the name, in secondary text.
     pub note: Option<String>,
-    pub note_ink: Color,
     pub chevron: Chevron,
     pub cells: Vec<Trail<'a>>,
     pub cell_typo: Typo,
@@ -186,7 +185,6 @@ impl<'a> Row<'a> {
             aside_tip: None,
             badge: None,
             note: None,
-            note_ink: palette::GRAY_9,
             chevron: Chevron::None,
             cells: Vec::new(),
             cell_typo: Typo::LABEL_14,
@@ -432,7 +430,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
     let badge_w = r.badge.map_or(0.0, |label| 8.0 + badge_width(ui, label));
     // The badge stays on the name's line; the name is cut to leave it room.
     let name_room = (room - aside_w - badge_w).max(24.0);
-    let note = r.note.clone().map(|words| (words, r.note_ink));
+    let note = r.note.clone().map(|words| (words, palette::GRAY_9));
     let style = fitted(ui, r.name_style, r.name, name_room);
     if let Some(menu) = r.menu.clone() {
         ui.menu(menu);
@@ -628,9 +626,8 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64
     let card = Rect::new(x, y, w, height);
     popover_surface(ui, card);
     ui.hit(id(&format!("{key}.card")), card, Some(crate::ui::ctx::action(|_| {})));
-    let mut cy = y + pad;
-    for (terms, words) in rows {
-        let mut bx = x + pad;
+    for (i, (terms, words)) in rows.iter().enumerate() {
+        let (cy, mut bx) = (y + pad + fl(i) * (row_h + 6.0), x + pad);
         for term in *terms {
             let bw = button_width(ui, None, term);
             button(ui, &format!("{key}.{term}"), Rect::new(bx, cy, bw, row_h), None, term, Some(pick(term)));
@@ -638,9 +635,7 @@ pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64
         }
         let room = x + w - pad - bx - 8.0;
         write(ui, fitted(ui, text::META.ink(palette::GRAY_9), words, room), words, Rect::new(bx + 8.0, cy, room, row_h), Align::Right);
-        cy += row_h + 6.0;
     }
-    let _ = cy;
 }
 
 /// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.

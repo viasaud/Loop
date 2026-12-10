@@ -5,7 +5,7 @@
 mod chip;
 pub mod fake;
 
-use crate::kit::{CARD_PAD, GUTTER, aside, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
+use crate::kit::{CARD_PAD, GUTTER, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
 use crate::app::App;
 use crate::ui::ctx::Ui;
 use crate::ui::geom::Rect;
@@ -91,10 +91,9 @@ const FOUR_ACROSS: f64 = 480.0;
 /// across as there are (up to four).
 fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[SheetCell], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
     let cols = if w > FOUR_ACROSS { 4 } else { 2 };
-    let right = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, tag, right, mid);
     // The name gives way to the tag, with at least 12 points between them.
     let room = w - CARD_PAD * 2.0 - write_width(ui, text::MUTED, tag) - 12.0;
-    let head = Card::plain(name).fitted(ui, room).control(&right);
+    let head = Card::plain(name).fitted(ui, room).tag(tag, None);
     card(ui, &head, x, y, w, min_h, |ui, x, y, w| sheet(ui, cells, cols, x, y, w))
 }
 
@@ -217,10 +216,9 @@ fn chip_card(ui: &mut Ui, s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<
         return 0.0;
     }
     let tag = chip_tag(s);
-    let right = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &tag, right, mid);
     // Titled by the chip's name, or not at all.
     let head = match s.chip.as_deref() {
-        Some(name) => Card::plain(name).control(&right),
+        Some(name) => Card::plain(name).tag(&tag, None),
         None => Card::headless(),
     };
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| chip::draw(ui, &facts, x, y, w))

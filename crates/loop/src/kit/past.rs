@@ -3,7 +3,7 @@
 //! pointer.
 
 use crate::ui::num::{fl, whole};
-use super::{aside, capitalized, other_unit, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
+use super::{capitalized, other_unit, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
 use loop_core::models::AppGroup;
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
@@ -124,8 +124,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
         (None, Some(usage)) if !range.is_live() => card_range_apps(app, metric, range, usage),
         _ => card_live_apps(app, ui, key, metric, range, x, y, w),
     };
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, crate::ui::theme::text::MUTED, &aside_words, right, mid);
-    let head = Card::new("square.grid.2x2", "Apps").control(&control);
+    let head = Card::new("square.grid.2x2", "Apps").tag(&aside_words, None);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         // The card always has the height of a full list, so a quit app, a first measurement or an
         // empty range moves nothing below it.

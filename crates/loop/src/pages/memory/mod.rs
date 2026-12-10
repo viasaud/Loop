@@ -18,7 +18,7 @@ use crate::store::AppMetric;
 use crate::kit::time_label;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::palette::{self, PARTS};
-use crate::ui::theme::{pressure_color, text, Color};
+use crate::ui::theme::{pressure_color, Color};
 use loop_core::format as fmt;
 use loop_core::history::MetricKey;
 use loop_core::models::{MemorySnapshot, VmEvents, VmPages};
@@ -139,8 +139,7 @@ fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, x: f64, y: f64, w
     let (kinds, parts) = composition_kinds(m);
     let parts = if bare { Vec::new() } else { parts };
     let total = if bare { String::new() } else { fmt::capacity(m.total) };
-    let control = |ui: &mut Ui, right: f64, mid: f64| crate::kit::aside(ui, text::MUTED, &total, right, mid);
-    let head = Card::plain("Breakdown").control(&control);
+    let head = Card::plain("Breakdown").tag(&total, None);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         let strip: Vec<(f64, Color)> = parts.iter().map(|(f, c)| (f * 100.0, *c)).collect();
         stack(ui, x, y + 16.0, w, TICK_H, &strip);

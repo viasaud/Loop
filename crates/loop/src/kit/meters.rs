@@ -94,7 +94,7 @@ pub fn spread(ui: &mut Ui, key: &str, s: &Spread, click: Option<Action>, track: 
         let near = |i: usize| (fl(i) - at).abs();
         standing.iter().enumerate().filter(|(_, t)| t.0 > 0).map(|(i, _)| i).min_by(|&a, &b| near(a).total_cmp(&near(b))).filter(|&i| near(i) <= 3.0)
     });
-    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, t)| t.0 == 0).map(|(i, _)| ticks.rect(i, bottom, 4.0)), 1.0, track);
+    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, t)| t.0 == 0).map(|(i, _)| ticks.rect(i, bottom, 4.0)), track);
     for (i, &(count, top)) in standing.iter().enumerate().filter(|(_, t)| t.0 > 0) {
         let tall = if needle == Some(i) { SPREAD_H } else { (6.0 + 2.0 * fl(count)).min(SPREAD_H - 4.0) };
         let color = (s.scale.ink)(top);

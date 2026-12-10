@@ -208,8 +208,7 @@ fn seconds(s: f64) -> String {
 fn memory_card(ui: &mut Ui, g: &GpuSnapshot, mac_total: u64, x: f64, y: f64, w: f64) -> f64 {
     let cells = memory_cells(g, mac_total);
     let total = if mac_total > 0 { fmt::capacity(mac_total) } else { String::new() };
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &total, right, mid);
-    let head = Card::plain("Memory").control(&control);
+    let head = Card::plain("Memory").tag(&total, None);
     sheet_card(ui, &head, &cells, CELL_MIN, 0.0, x, y, w)
 }
 

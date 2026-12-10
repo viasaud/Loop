@@ -6,9 +6,9 @@
 use super::{points_text, ChargePart, Holder};
 use crate::kit::CELL_MIN;
 use crate::app::App;
-use crate::kit::{aside, card, foot_ends, note, past, rich, row, sheet, stack, tick_strip, Card, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK, sheet_card};
+use crate::kit::{card, foot_ends, note, past, rich, row, sheet, stack, tick_strip, Card, Figure, Lead, Row, SheetCell, CARD_ROW, TICK_H, TRACK, sheet_card};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::theme::{palette, text, Color};
+use crate::ui::theme::{palette, Color};
 use loop_core::format as fmt;
 
 /// What the stretch on battery says.
@@ -23,8 +23,7 @@ pub struct Unplugged {
 /// The stretch: its time and what it used at the head's right, one strip of where the charge went,
 /// a row for each part.
 pub fn since_unplugged(ui: &mut Ui, v: &Unplugged, x: f64, y: f64, w: f64) -> f64 {
-    let control = |ui: &mut Ui, right: f64, mid: f64| aside(ui, text::MUTED, &v.summary, right, mid);
-    let head = Card::plain("Since unplugged").control(&control);
+    let head = Card::plain("Since unplugged").tag(&v.summary, None);
     card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
         if let Some(pending) = v.pending {
             return note(ui, pending, x, y, w);

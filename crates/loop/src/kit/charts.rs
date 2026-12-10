@@ -246,8 +246,8 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
     let ticks = Ticks { n: TICKS, left: x };
     let tick = |i: usize| ticks.rect(i, cy + TICK_H / 2.0, TICK_H);
     let _whole = note_whole(Rect::new(x, cy - TICK_H / 2.0, METER_W, TICK_H), "meter");
-    ui.p.fill_rounds((0..lit).map(tick), 1.0, color.alpha(alpha));
-    ui.p.fill_rounds((lit..TICKS).map(tick), 1.0, TRACK.alpha(alpha));
+    ui.p.fill_rounds((0..lit).map(tick), color.alpha(alpha));
+    ui.p.fill_rounds((lit..TICKS).map(tick), TRACK.alpha(alpha));
 }
 
 /// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
@@ -269,10 +269,10 @@ pub fn stack_faded(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color
     for &(share, color) in parts.iter().filter(|p| p.0 > 0.0) {
         sum += share;
         let end = index((sum / 100.0 * fl(ticks.n)).round()).max(at + 1).min(ticks.n);
-        ui.p.fill_rounds((at..end).map(tick), 1.0, color.alpha(alpha));
+        ui.p.fill_rounds((at..end).map(tick), color.alpha(alpha));
         at = end;
     }
-    ui.p.fill_rounds((at..ticks.n).map(tick), 1.0, TRACK.alpha(alpha));
+    ui.p.fill_rounds((at..ticks.n).map(tick), TRACK.alpha(alpha));
 }
 
 /// A day, or any stretch, as one row of Loop's ticks, `h` tall: each tick a slice of `slots`
@@ -283,8 +283,8 @@ pub fn tick_strip(ui: &Ui, slots: &[bool], ink: Color, x: f64, y: f64, w: f64, h
     let ticks = Ticks::across(x, w);
     let lit = |i: usize| slots.get(index((fl(i) + 0.5) / fl(ticks.n) * fl(slots.len()))).copied().unwrap_or(false);
     let tick = |i: usize| ticks.rect(i, y + h, h);
-    ui.p.fill_rounds((0..ticks.n).filter(|&i| lit(i)).map(tick), 1.0, ink);
-    ui.p.fill_rounds((0..ticks.n).filter(|&i| !lit(i)).map(tick), 1.0, TRACK);
+    ui.p.fill_rounds((0..ticks.n).filter(|&i| lit(i)).map(tick), ink);
+    ui.p.fill_rounds((0..ticks.n).filter(|&i| !lit(i)).map(tick), TRACK);
     (ticks.left, ticks.span())
 }
 
@@ -400,7 +400,7 @@ pub fn mirror_chart(ui: &mut Ui, key: &str, up: &[TickColumn], down: &[TickColum
         if upward { Rect::new(cx, mid - to, 2.0, to - from) } else { Rect::new(cx, mid + split + from, 2.0, to - from) }
     };
     for upward in [true, false].into_iter().take(halves) {
-        ui.p.fill_rounds((0..ticks.n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), 1.0, CHART_TRACK);
+        ui.p.fill_rounds((0..ticks.n).filter(|&i| read(i) && Some(i) != pointed).map(|i| tick(i, 0.0, half, upward)), CHART_TRACK);
         if let Some(i) = pointed {
             ui.p.fill_round(tick(i, 0.0, half, upward), 1.0, palette::GRAY_6);
         }
@@ -536,7 +536,7 @@ pub fn tick_ruler(ui: &mut Ui, key: &str, marks: &[RulerMark], top: &str, ends: 
         (0..ticks.n).filter(|&t| standing.get(t).is_some_and(Option::is_some)).min_by(|&a, &b| near(a).total_cmp(&near(b))).and_then(|t| standing.get(t)?.as_ref().map(|s| s.mark))
     });
     let tick = |t: usize, tall: f64| ticks.rect(t, ty + th, tall);
-    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, s)| s.is_none()).map(|(t, _)| tick(t, TICK_H)), 1.0, TRACK);
+    ui.p.fill_rounds(standing.iter().enumerate().filter(|(_, s)| s.is_none()).map(|(t, _)| tick(t, TICK_H)), TRACK);
     for (t, s) in standing.iter().enumerate() {
         let Some(s) = s else { continue };
         let ink = marks.get(s.mark).map_or(TRACK, |m| m.2);

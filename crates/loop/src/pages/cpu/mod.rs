@@ -3,13 +3,12 @@
 //! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
 //! read only while this page is open.
 
-use crate::kit::{empty_cell, CARD_ROW, GUTTER, aside, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
+use crate::kit::{empty_cell, GUTTER, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
-use crate::ui::ctx::{id, Ui};
-use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, text, HEALTHY_HUE};
+use crate::ui::ctx::Ui;
+use crate::ui::theme::{palette, HEALTHY_HUE};
 use loop_core::format as fmt;
 use loop_core::history::MetricKey;
 use loop_core::models::{ClusterClock, CoreKind, CoreLoad, CoreResidency};
@@ -129,16 +128,10 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
     let cores: Vec<&CoreLoad> = members.iter().map(|m| m.1).collect();
     let mhz = cluster_mhz(&cores, top, of_kind);
     let clock = cluster_clock(mhz, &cores);
-    let control = |ui: &mut Ui, right: f64, mid: f64| {
-        aside(ui, text::MUTED, &clock, right, mid);
-        if let (Some(_), Some(t)) = (mhz, top) {
-            let cw = crate::ui::widgets::write_width(ui, text::MUTED, &clock);
-            ui.hit(id(&format!("cpu.cluster.{cluster}")), Rect::new(right - cw, mid - CARD_ROW / 2.0, cw, CARD_ROW), None);
-            // The clock is already in the head: the tip says what it is and how high it can go.
-            ui.tip(&format!("Average speed while running. Top speed: {}", fmt::clock(t.max_mhz)));
-        }
-    };
-    let head = Card::plain(name).control(&control);
+    // The clock is already in the head: the tip says what it is and how high it can go.
+    let key = format!("cpu.cluster.{cluster}");
+    let tip = top.filter(|_| mhz.is_some()).map(|t| format!("Average speed while running. Top speed: {}", fmt::clock(t.max_mhz)));
+    let head = Card::plain(name).tag(&clock, tip.as_deref().map(|t| (key.as_str(), t)));
     let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| if bare { empty_cell(format!("CPU {cpu}")) } else { core_cell(*cpu, core) }).collect();
     sheet_card(ui, &head, &cells, CORE_CELL_MIN, 0.0, x, y, w)
 }
