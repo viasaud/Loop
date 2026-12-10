@@ -120,32 +120,6 @@ impl RateUnit {
         }
         scaled(value, base, &self.units())
     }
-
-    /// Two rates and their total, all three in the unit the total calls for. The total is the
-    /// sum rounded, as `text` would write it, so it never reads above a peak of the same moment;
-    /// the parts are rounded to add up to it, the step left over going to the part nearest the
-    /// next.
-    fn parts(self, first: f64, second: f64) -> (String, String, String) {
-        let (factor, base) = self.factor_base();
-        let units = self.units();
-        let clean = |v: f64| if v.is_finite() { v.max(0.0) * factor } else { 0.0 };
-        let (a, b) = (clean(first), clean(second));
-        let (i, divisor) = unit_step(a + b, base, units.len());
-        let scale = 10f64.powi(DECIMALS[i] as i32);
-        // In steps of the last digit shown.
-        let (sa, sb) = (a / divisor * scale, b / divisor * scale);
-        let total = (sa + sb).round();
-        let (mut ra, mut rb) = (sa.floor(), sb.floor());
-        let left = total - ra - rb;
-        if left >= 1.0 {
-            if sa.fract() >= sb.fract() { ra += 1.0 } else { rb += 1.0 }
-        }
-        if left >= 2.0 {
-            if sa.fract() >= sb.fract() { rb += 1.0 } else { ra += 1.0 }
-        }
-        let text = |v: f64| format!("{} {}", fixed(v / scale, DECIMALS[i]), units[i]);
-        (text(total), text(ra), text(rb))
-    }
 }
 
 /// Transfer rate in bytes per second.
@@ -157,8 +131,28 @@ pub fn rate_reading(bytes_per_second: f64) -> Reading {
     RateUnit::Bytes.reading(bytes_per_second)
 }
 
+/// Two rates and their total, all three in the unit the total calls for. The total is the sum
+/// rounded, as `rate` would write it, so it never reads above a peak of the same moment; the
+/// parts are rounded to add up to it, the step left over going to the part nearest the next.
 pub fn rate_parts(first: f64, second: f64) -> (String, String, String) {
-    RateUnit::Bytes.parts(first, second)
+    let units = RateUnit::Bytes.units();
+    let clean = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let (a, b) = (clean(first), clean(second));
+    let (i, divisor) = unit_step(a + b, 1024.0, units.len());
+    let scale = 10f64.powi(DECIMALS[i] as i32);
+    // In steps of the last digit shown.
+    let (sa, sb) = (a / divisor * scale, b / divisor * scale);
+    let total = (sa + sb).round();
+    let (mut ra, mut rb) = (sa.floor(), sb.floor());
+    let left = total - ra - rb;
+    if left >= 1.0 {
+        if sa.fract() >= sb.fract() { ra += 1.0 } else { rb += 1.0 }
+    }
+    if left >= 2.0 {
+        if sa.fract() >= sb.fract() { rb += 1.0 } else { ra += 1.0 }
+    }
+    let text = |v: f64| format!("{} {}", fixed(v / scale, DECIMALS[i]), units[i]);
+    (text(total), text(ra), text(rb))
 }
 
 static NETWORK_BITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -183,11 +177,6 @@ pub fn net_rate(bytes_per_second: f64) -> String {
 
 pub fn net_rate_reading(bytes_per_second: f64) -> Reading {
     network_unit().reading(bytes_per_second)
-}
-
-/// `rate_parts` for the network, in the unit chosen for it.
-pub fn net_rate_parts(first: f64, second: f64) -> (String, String, String) {
-    network_unit().parts(first, second)
 }
 
 /// The unit a figure is shown in and what to divide it by: it steps up a unit before a figure
@@ -258,20 +247,8 @@ pub fn cpu(percent_of_core: f64) -> String {
 /// When something happened, the same way everywhere: the clock time to the second today, and
 /// the full date before it (2026-11-29 20:31:05). Never "yesterday" or a weekday.
 pub fn when(date: Date, now: Date) -> String {
-    stamp(date, now, "%H:%M:%S")
-}
-
-/// The same, to the minute, for times that are only known to the minute.
-pub fn when_minute(date: Date, now: Date) -> String {
-    stamp(date, now, "%H:%M")
-}
-
-fn stamp(date: Date, now: Date, clock: &str) -> String {
-    if crate::time::same_day(date, now) {
-        crate::time::format(date, clock)
-    } else {
-        crate::time::format(date, &format!("%Y-%m-%d {clock}"))
-    }
+    let pattern = if crate::time::same_day(date, now) { "%H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
+    crate::time::format(date, pattern)
 }
 
 pub fn duration(seconds: f64) -> String {
@@ -462,29 +439,17 @@ pub fn flow_idle(a: f64, b: f64) -> bool {
     a + b < IDLE_BELOW
 }
 
-type Rate = fn(f64) -> String;
-
-type Parts = fn(f64, f64) -> (String, String, String);
-
 /// The headline: the combined rate. Under a kilobyte a second it reads "<1 KB/s", never a word.
 pub fn flow_total(a: f64, b: f64) -> String {
-    total_in(a, b, rate, rate_parts)
+    if flow_idle(a, b) { rate(a + b) } else { rate_parts(a, b).0 }
 }
 
 /// Both directions, in the total's unit.
 pub fn flow_parts(a: f64, b: f64) -> (String, String) {
-    parts_in(a, b, rate, rate_parts)
-}
-
-fn total_in(a: f64, b: f64, one: Rate, parts: Parts) -> String {
-    if flow_idle(a, b) { one(a + b) } else { parts(a, b).0 }
-}
-
-fn parts_in(a: f64, b: f64, one: Rate, parts: Parts) -> (String, String) {
     if flow_idle(a, b) {
-        return (one(a), one(b));
+        return (rate(a), rate(b));
     }
-    let (_, x, y) = parts(a, b);
+    let (_, x, y) = rate_parts(a, b);
     (x, y)
 }
 

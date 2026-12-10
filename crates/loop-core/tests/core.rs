@@ -46,9 +46,7 @@ fn totals_add_up_and_network_rates_can_be_written_in_bits() {
     assert_eq!(parts(182.16 * MB, 57.44 * MB)[0], fmt::rate(239.6 * MB));
     assert_eq!(parts(1.26 * MB, 300.0 * 1024.0), ["1.6 MB/s", "1.3 MB/s", "0.3 MB/s"]);
     fmt::set_network_bits(true);
-    let (total, down, up) = fmt::net_rate_parts(100_000.0, 25_000.0); table(&[ (fmt::net_rate(0.0), "0 Kbps"), (fmt::net_rate(100.0), "<1 Kbps"), (fmt::net_rate(125_000.0), "1.0 Mbps"), (fmt::net_rate(12_500_000.0), "100.0 Mbps"), (fmt::rate(125_000.0), "122 KB/s"), (total, "1.0 Mbps"),
-        (down, "0.8 Mbps"),
-        (up, "0.2 Mbps"),
+    table(&[ (fmt::net_rate(0.0), "0 Kbps"), (fmt::net_rate(100.0), "<1 Kbps"), (fmt::net_rate(125_000.0), "1.0 Mbps"), (fmt::net_rate(12_500_000.0), "100.0 Mbps"), (fmt::rate(125_000.0), "122 KB/s"),
     ]);
     fmt::set_network_bits(false);
     assert_eq!(fmt::net_rate(125_000.0), "122 KB/s");
@@ -69,7 +67,6 @@ fn percent_cpu_time_temperature_and_counts_read_naturally() {
     let now = time::make(time::Civil { year: 2026, month: 12, day: 1, hour: 15, minute: 0, second: 0 });
     assert_eq!(fmt::when(time::make(time::Civil { year: 2026, month: 12, day: 1, hour: 9, minute: 5, second: 7 }), now), "09:05:07");
     assert_eq!(fmt::when(time::make(time::Civil { year: 2026, month: 11, day: 30, hour: 23, minute: 10, second: 5 }), now), "2026-11-30 23:10:05");
-    assert_eq!(fmt::when_minute(time::make(time::Civil { year: 2026, month: 11, day: 2, hour: 8, minute: 0, second: 0 }), now), "2026-11-02 08:00");
 }
 
 #[test]
