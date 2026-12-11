@@ -1,0 +1,15 @@
+[package]
+name = "palm-core"
+version.workspace = true
+rust-version.workspace = true
+edition = "2024"
+
+[dependencies]
+libc = "0.2.191"
+memmap2 = "0.9.12"
+objc2-foundation = "0.3.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

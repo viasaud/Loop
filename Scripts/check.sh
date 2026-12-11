@@ -1,10 +1,10 @@
 #!/bin/bash
-# The definition of done for a change to Loop: every check below passes. Usage: Scripts/check.sh
+# The definition of done for a change to Palm: every check below passes. Usage: Scripts/check.sh
 #
 # Build and behaviour: Clippy with warnings as errors on every target, and the tests.
-# Loop's own rules, which the compiler can't see:
-#   - Loop never opens Terminal;
-#   - Loop makes no network connections;
+# Palm's own rules, which the compiler can't see:
+#   - Palm never opens Terminal;
+#   - Palm makes no network connections;
 #   - no administrator prompt, sfltool, or Terminal outside a line that says why;
 #   - UI text never ends in an ellipsis; colours come from ui::theme;
 #   - every repository path named in a comment, script or the README exists;
@@ -43,9 +43,9 @@ fi
 # The Rust sources, without lines that are only a comment.
 sources() { grep -rn --include='*.rs' "$@" crates | grep -vE '^[^:]+:[0-9]+:\s*//'; }
 
-step "Loop never opens Terminal"
+step "Palm never opens Terminal"
 hits="$(sources -E 'Terminal\.app|com\.apple\.Terminal|\.command"|open -a Terminal')"
-[ -z "$hits" ] || { echo "$hits"; fail "Loop runs every action in its own window"; }
+[ -z "$hits" ] || { echo "$hits"; fail "Palm runs every action in its own window"; }
 
 step "no network connections"
 # The tests are left out: their fixtures quote macOS's own logs, which name such things.
@@ -59,9 +59,9 @@ hits="$(sources --exclude-dir=tests -E '"sfltool|sfltool"' )"
 [ -z "$hits" ] || { echo "$hits"; fail "background items come from the background-task store (Full Disk Access), never sfltool, which asks for a password"; }
 
 step "UI text"
-hits="$(grep -rn --include='*.rs' -E '(…|\.\.\.)(\\n)?"' crates/loop/src | grep -vE '^[^:]+:[0-9]+:\s*//|assert|trim_end_matches|// ellipsis:')"
+hits="$(grep -rn --include='*.rs' -E '(…|\.\.\.)(\\n)?"' crates/palm/src | grep -vE '^[^:]+:[0-9]+:\s*//|assert|trim_end_matches|// ellipsis:')"
 [ -z "$hits" ] || { echo "$hits"; fail "UI text never ends in an ellipsis (buttons, menus, tooltips, loading text)"; }
-hits="$(grep -rn --include='*.rs' -E 'Color::rgba?\(|Color \{ *r:' crates/loop/src | grep -v '^crates/loop/src/ui/')"
+hits="$(grep -rn --include='*.rs' -E 'Color::rgba?\(|Color \{ *r:' crates/palm/src | grep -v '^crates/palm/src/ui/')"
 [ -z "$hits" ] || { echo "$hits"; fail "colours come from ui::theme (role, subject, kind), never a literal in a page"; }
 
 step "known API traps"
@@ -82,7 +82,7 @@ done < <(grep -rnoE --include='*.rs' --include='*.sh' --include='*.md' --include
 
 step "one version"
 toml="$(awk -F'"' '/^\[workspace.package\]/ { w = 1 } w && /^version *=/ { print $2; exit }' Cargo.toml)"
-lock="$(awk -F'"' '/^name = "loop-app"$/ { getline; print $2; exit }' Cargo.lock)"
+lock="$(awk -F'"' '/^name = "palm-app"$/ { getline; print $2; exit }' Cargo.lock)"
 if [ -z "$toml" ] || [ -z "$lock" ]; then
   fail "could not read the version from Cargo.toml or Cargo.lock"
 elif [ "$toml" != "$lock" ]; then
@@ -98,7 +98,7 @@ if git rev-parse -q --verify HEAD >/dev/null && ! git diff --quiet HEAD -- crate
 fi
 
 step "pages are laid out from the kit"
-app=crates/loop/src
+app=crates/palm/src
 pages=$(cd "$app/pages" && ls -d */ | tr -d /)
 for page in $pages; do
   dir="$app/pages/$page"

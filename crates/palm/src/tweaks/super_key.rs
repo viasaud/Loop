@@ -1,0 +1,444 @@
+//! Turns one key (Caps Lock or a right-hand modifier) into a super key that holds several
+//! modifiers while it is down and, tapped alone, can do one thing.
+//!
+//! The source key is remapped to F18 at the HID level (`keymap`); the event tap then sees F18
+//! (virtual key 79), swallows it, and adds the chosen modifiers to everything pressed or
+//! clicked while it is held. A crash can't leave the remap behind for good: the applied key is
+//! recorded in the defaults, and the next launch takes it away unless the tweak still wants it.
+
+use crate::sys::{kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFArrayGetCount, CFArrayGetValueAtIndex, CFDictionaryCreate, CFEqual, CGEventCreate, CGEventCreateKeyboardEvent, CGEventGetFlags, CGEventGetIntegerValueField, CGEventSetFlags, CGEventSetIntegerValueField, CGEventSetType};
+use crate::sys::CFRelease;
+use super::keymap;
+use super::settings::{SuperModifiers, SuperSource, SuperTap, Tweak, Tweaks};
+use super::tap::{
+    bit, post, wants, AUTOREPEAT, COMMAND, CONTROL, FLAGS_CHANGED, KEYCODE, KEY_DOWN, KEY_UP, LEFT_MOUSE_DOWN, LEFT_MOUSE_DRAGGED, LEFT_MOUSE_UP, OTHER_MOUSE_DOWN, OTHER_MOUSE_DRAGGED, OTHER_MOUSE_UP,
+    RIGHT_MOUSE_DOWN, RIGHT_MOUSE_DRAGGED, RIGHT_MOUSE_UP, SCROLL_WHEEL, OPTION, SHIFT, USER_DATA,
+};
+use crate::settings::{get_string, set_string};
+use std::ffi::{c_char, c_void};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+
+pub const MASK: u64 = bit(KEY_DOWN)
+    | bit(KEY_UP)
+    | bit(FLAGS_CHANGED)
+    | bit(LEFT_MOUSE_DOWN)
+    | bit(RIGHT_MOUSE_DOWN)
+    | bit(OTHER_MOUSE_DOWN)
+    | bit(LEFT_MOUSE_UP)
+    | bit(RIGHT_MOUSE_UP)
+    | bit(OTHER_MOUSE_UP)
+    | bit(LEFT_MOUSE_DRAGGED)
+    | bit(RIGHT_MOUSE_DRAGGED)
+    | bit(OTHER_MOUSE_DRAGGED)
+    | bit(SCROLL_WHEEL);
+
+/// The virtual key code F18 has, which the source key becomes.
+const F18_KEYCODE: i64 = 79;
+/// A press shorter than this, with nothing else pressed, is a tap.
+const TAP_MS: u64 = 500;
+/// Stamped on every event Palm posts here, so the tap lets it through untouched.
+const MARK: i64 = 42;
+const APPLIED_KEY: &str = "tweakSuperKeyApplied";
+
+fn modifier_flags(m: SuperModifiers) -> u64 {
+    match m {
+        SuperModifiers::Hyper => CONTROL | OPTION | SHIFT | COMMAND,
+        SuperModifiers::Meh => CONTROL | OPTION | SHIFT,
+        SuperModifiers::ControlOptionCommand => CONTROL | OPTION | COMMAND,
+    }
+}
+
+/// The HID usage of each source key.
+fn usage(s: SuperSource) -> u64 {
+    match s {
+        SuperSource::CapsLock => 0x7_0000_0039,
+        SuperSource::RightControl => 0x7_0000_00E4,
+        SuperSource::RightShift => 0x7_0000_00E5,
+        SuperSource::RightOption => 0x7_0000_00E6,
+        SuperSource::RightCommand => 0x7_0000_00E7,
+    }
+}
+
+/// What the tap does with one event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Pass,
+    Swallow,
+    /// Pass it with the super key's modifiers added.
+    AddModifiers,
+    /// The super key went down: swallow it and show the modifiers as held.
+    SuperDown,
+    /// The super key came up: swallow it and show the modifiers as released; `tap` if it was
+    /// a tap on its own.
+    SuperUp { tap: bool },
+}
+
+/// Whether the super key is held, and whether anything was pressed or clicked meanwhile.
+struct Machine {
+    held: AtomicBool,
+    used: AtomicBool,
+    down_ms: AtomicU64,
+}
+
+impl Machine {
+    const fn new() -> Machine {
+        Machine { held: AtomicBool::new(false), used: AtomicBool::new(false), down_ms: AtomicU64::new(0) }
+    }
+
+    fn key_down(&self, keycode: i64, autorepeat: bool, now_ms: u64) -> Verdict {
+        if keycode == F18_KEYCODE {
+            if !autorepeat {
+                self.held.store(true, Ordering::Relaxed);
+                self.used.store(false, Ordering::Relaxed);
+                self.down_ms.store(now_ms, Ordering::Relaxed);
+                return Verdict::SuperDown;
+            }
+            return Verdict::Swallow;
+        }
+        self.other()
+    }
+
+    fn key_up(&self, keycode: i64, now_ms: u64) -> Verdict {
+        if keycode != F18_KEYCODE {
+            return self.other();
+        }
+        if !self.held.swap(false, Ordering::Relaxed) {
+            return Verdict::Swallow;
+        }
+        let quick = now_ms.saturating_sub(self.down_ms.load(Ordering::Relaxed)) < TAP_MS;
+        Verdict::SuperUp { tap: quick && !self.used.load(Ordering::Relaxed) }
+    }
+
+    /// A key, or a mouse button, other than the super key went down or up.
+    fn other(&self) -> Verdict {
+        if self.held.load(Ordering::Relaxed) {
+            self.used.store(true, Ordering::Relaxed);
+            Verdict::AddModifiers
+        } else {
+            Verdict::Pass
+        }
+    }
+
+    /// A modifier changed, or a click, drag or scroll went on: shown with ours while held, but it doesn't count as using the key.
+    fn flags_changed(&self) -> Verdict {
+        if self.held.load(Ordering::Relaxed) { Verdict::AddModifiers } else { Verdict::Pass }
+    }
+
+    fn reset(&self) {
+        self.held.store(false, Ordering::Relaxed);
+    }
+}
+
+static MACHINE: Machine = Machine::new();
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static FLAGS: AtomicU64 = AtomicU64::new(0);
+static TAP: Mutex<SuperTap> = Mutex::new(SuperTap::Nothing);
+
+pub fn on_event(kind: u32, event: *mut c_void) -> bool {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return true;
+    }
+    if !wants(MASK, kind) {
+        return true;
+    }
+    // SAFETY: `event` is the live event the tap was handed; these only read it.
+    let (marked, keycode, repeat) = unsafe { (CGEventGetIntegerValueField(event, USER_DATA) == MARK, CGEventGetIntegerValueField(event, KEYCODE), CGEventGetIntegerValueField(event, AUTOREPEAT) != 0) };
+    if marked {
+        return true;
+    }
+    let verdict = match kind {
+        KEY_DOWN => MACHINE.key_down(keycode, repeat, now_ms()),
+        KEY_UP => MACHINE.key_up(keycode, now_ms()),
+        // The rest of a click, a drag or a scroll carries the modifiers too, but only the press
+        // counts as using the key.
+        FLAGS_CHANGED | LEFT_MOUSE_UP | RIGHT_MOUSE_UP | OTHER_MOUSE_UP | LEFT_MOUSE_DRAGGED | RIGHT_MOUSE_DRAGGED | OTHER_MOUSE_DRAGGED | SCROLL_WHEEL => {
+            MACHINE.flags_changed()
+        }
+        _ => MACHINE.other(),
+    };
+    let flags = FLAGS.load(Ordering::Relaxed);
+    match verdict {
+        Verdict::Pass => true,
+        Verdict::Swallow => false,
+        Verdict::AddModifiers => {
+            // SAFETY: as above; the flags are read and written on the same live event.
+            unsafe { CGEventSetFlags(event, CGEventGetFlags(event) | flags) };
+            true
+        }
+        Verdict::SuperDown => {
+            post_flags(flags);
+            false
+        }
+        Verdict::SuperUp { tap } => {
+            post_flags(0);
+            let action = *crate::sys::locked(&TAP);
+            if tap && action != SuperTap::Nothing {
+                dispatch2::DispatchQueue::main().exec_async(move || perform(action));
+            }
+            false
+        }
+    }
+}
+
+/// An earlier handler swallowed the event, so `on_event` never sees it: if it is the super key
+/// coming up, let go anyway, without a tap, or the key would stay held.
+pub fn swallowed(kind: u32, event: *mut c_void) {
+    // SAFETY: `event` is the live event the tap was handed; this only reads it.
+    if kind == KEY_UP && ACTIVE.load(Ordering::Relaxed) && unsafe { CGEventGetIntegerValueField(event, KEYCODE) } == F18_KEYCODE {
+        interrupted();
+    }
+}
+
+/// The tap was off for a moment and may have missed the super key coming up: let it go, so
+/// keys aren't left with modifiers they shouldn't have.
+pub fn interrupted() {
+    if MACHINE.held.swap(false, Ordering::Relaxed) {
+        post_flags(0);
+    }
+}
+
+/// Milliseconds on a clock that doesn't go back.
+fn now_ms() -> u64 {
+    // SAFETY: takes a clock id and returns a number.
+    unsafe { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1_000_000 }
+}
+
+const CLOCK_UPTIME_RAW: u32 = 8;
+/// A left Control key's code, which the posted modifier-change events claim to come from.
+const LEFT_CONTROL_KEYCODE: i64 = 59;
+const ESCAPE_KEYCODE: u16 = 53;
+
+unsafe extern "C" {
+    fn clock_gettime_nsec_np(clock: u32) -> u64;
+}
+
+/// Posts a modifier-change event carrying `flags`, so apps that read the modifier state see it.
+fn post_flags(flags: u64) {
+    // SAFETY: the event is made, retyped as a modifier change, and handed to `post`.
+    let event = unsafe {
+        let e = CGEventCreate(std::ptr::null());
+        if !e.is_null() {
+            CGEventSetType(e, FLAGS_CHANGED);
+            CGEventSetIntegerValueField(e, KEYCODE, LEFT_CONTROL_KEYCODE);
+        }
+        e
+    };
+    post(event, flags, MARK);
+}
+
+/// Does the tap action. Main thread.
+fn perform(action: SuperTap) {
+    match action {
+        SuperTap::Nothing => {}
+        SuperTap::Escape => {
+            for down in [true, false] {
+                // SAFETY: a null source is allowed; the event goes to `post`.
+                post(unsafe { CGEventCreateKeyboardEvent(std::ptr::null_mut(), ESCAPE_KEYCODE, down) }, 0, MARK);
+            }
+        }
+        SuperTap::CapsLock => toggle_caps_lock(),
+        SuperTap::InputSource => next_input_source(),
+    }
+}
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+    fn IOServiceOpen(service: u32, owner: u32, kind: u32, connect: *mut u32) -> i32;
+    fn IOServiceClose(connect: u32) -> i32;
+    fn IOObjectRelease(object: u32) -> i32;
+    fn IOHIDGetModifierLockState(connect: u32, selector: i32, state: *mut bool) -> i32;
+    fn IOHIDSetModifierLockState(connect: u32, selector: i32, state: bool) -> i32;
+}
+
+unsafe extern "C" {
+    static mach_task_self_: u32;
+}
+
+/// Turns capitals on or off, as the Caps Lock key would have.
+fn toggle_caps_lock() {
+    // SAFETY: the matching dictionary is consumed by the lookup; the service and the connection
+    // are each released once; the state is read into a live bool.
+    unsafe {
+        let service = IOServiceGetMatchingService(0, IOServiceMatching(c"IOHIDSystem".as_ptr()));
+        if service == 0 {
+            return;
+        }
+        let mut connect = 0;
+        // kIOHIDParamConnectType.
+        if IOServiceOpen(service, mach_task_self_, 1, &raw mut connect) == 0 {
+            let mut on = false;
+            // kIOHIDCapsLockState.
+            if IOHIDGetModifierLockState(connect, 1, &raw mut on) == 0 {
+                IOHIDSetModifierLockState(connect, 1, !on);
+            }
+            IOServiceClose(connect);
+        }
+        IOObjectRelease(service);
+    }
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    static kTISPropertyInputSourceIsSelectCapable: *const c_void;
+    static kTISPropertyInputSourceCategory: *const c_void;
+    static kTISCategoryKeyboardInputSource: *const c_void;
+    static kTISPropertyInputSourceID: *const c_void;
+    fn TISCreateInputSourceList(filter: *const c_void, include_all: bool) -> *const c_void;
+    fn TISCopyCurrentKeyboardInputSource() -> *const c_void;
+    fn TISGetInputSourceProperty(source: *const c_void, key: *const c_void) -> *const c_void;
+    fn TISSelectInputSource(source: *const c_void) -> i32;
+}
+
+/// Switches to the next keyboard input source the user can select, wrapping round.
+fn next_input_source() {
+    // SAFETY: the filter, the list and the current source are Create/Copy results released
+    // once each; the list's elements are only used while it is alive; the ID strings are
+    // borrowed from their sources and only compared.
+    unsafe {
+        let keys = [kTISPropertyInputSourceIsSelectCapable, kTISPropertyInputSourceCategory];
+        let values = [kCFBooleanTrue, kTISCategoryKeyboardInputSource];
+        let filter = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), 2, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks);
+        let list = TISCreateInputSourceList(filter, false);
+        let current = TISCopyCurrentKeyboardInputSource();
+        if !list.is_null() && !current.is_null() {
+            let count = CFArrayGetCount(list);
+            let id = TISGetInputSourceProperty(current, kTISPropertyInputSourceID);
+            let at = (0..count).find(|&i| CFEqual(TISGetInputSourceProperty(CFArrayGetValueAtIndex(list, i), kTISPropertyInputSourceID), id));
+            if count > 1 {
+                let next = at.map_or(0, |i| (i + 1) % count);
+                TISSelectInputSource(CFArrayGetValueAtIndex(list, next));
+            }
+        }
+        for object in [filter, list, current] {
+            if !object.is_null() {
+                CFRelease(object);
+            }
+        }
+    }
+}
+
+/// The key whose F18 mapping is installed, as far as this run knows: what the defaults record
+/// until the first `set`.
+static APPLIED: LazyLock<Mutex<Option<SuperSource>>> = LazyLock::new(|| Mutex::new(get_string(APPLIED_KEY).and_then(|v| SuperSource::parse(&v))));
+
+fn record(source: Option<SuperSource>) {
+    set_string(APPLIED_KEY, source.map_or("", SuperSource::raw));
+}
+
+/// Brings the remap in line with what is wanted: nothing is installed unless the tweak is active,
+/// and a different key replaces the old one. The record is written before a mapping is made and
+/// cleared after one is removed, so a crash in between leaves a record the next launch acts on.
+pub fn set(t: &Tweaks, trusted: bool) {
+    FLAGS.store(modifier_flags(t.super_modifiers), Ordering::Relaxed);
+    *crate::sys::locked(&TAP) = t.super_tap;
+    let wanted = (t.has(Tweak::SuperKey) && trusted).then_some(t.super_source);
+    let mut applied = crate::sys::locked(&APPLIED);
+    if *applied != wanted {
+        // A mapping that can't be removed stays recorded and applied.
+        if let Some(old) = *applied
+            && keymap::remove(usage(old))
+        {
+            record(None);
+            *applied = None;
+        }
+        if applied.is_none()
+            && let Some(new) = wanted
+        {
+            record(Some(new));
+            if keymap::apply(usage(new)) {
+                *applied = Some(new);
+            } else {
+                record(None);
+            }
+        }
+    }
+    // Events are acted on only while the remap is really in place.
+    ACTIVE.store(applied.is_some(), Ordering::Relaxed);
+    if applied.is_none() {
+        MACHINE.reset();
+    }
+}
+
+/// Stops acting on keys whether or not the remap could be removed, as Palm quits.
+pub fn deactivate() {
+    ACTIVE.store(false, Ordering::Relaxed);
+    MACHINE.reset();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const F18: i64 = F18_KEYCODE;
+
+    #[test]
+    fn tapping_alone_is_a_tap() {
+        let m = Machine::new();
+        assert_eq!(m.key_down(F18, false, 1000), Verdict::SuperDown);
+        assert_eq!(m.key_up(F18, 1200), Verdict::SuperUp { tap: true });
+    }
+
+    #[test]
+    fn holding_too_long_is_not_a_tap() {
+        let m = Machine::new();
+        m.key_down(F18, false, 1000);
+        assert_eq!(m.key_up(F18, 1500), Verdict::SuperUp { tap: false });
+    }
+
+    #[test]
+    fn pressing_another_key_while_held_uses_the_super_key() {
+        let m = Machine::new();
+        m.key_down(F18, false, 0);
+        assert_eq!(m.key_down(0, false, 10), Verdict::AddModifiers);
+        assert_eq!(m.key_up(0, 20), Verdict::AddModifiers);
+        assert_eq!(m.key_up(F18, 30), Verdict::SuperUp { tap: false });
+    }
+
+    #[test]
+    fn a_click_while_held_uses_it_too() {
+        let m = Machine::new();
+        m.key_down(F18, false, 0);
+        assert_eq!(m.other(), Verdict::AddModifiers);
+        assert_eq!(m.key_up(F18, 30), Verdict::SuperUp { tap: false });
+    }
+
+    #[test]
+    fn autorepeat_is_swallowed_and_does_not_restart_the_press() {
+        let m = Machine::new();
+        m.key_down(F18, false, 0);
+        assert_eq!(m.key_down(F18, true, 400), Verdict::Swallow);
+        assert_eq!(m.key_up(F18, 450), Verdict::SuperUp { tap: true });
+    }
+
+    #[test]
+    fn keys_pass_untouched_when_not_held() {
+        let m = Machine::new();
+        assert_eq!(m.key_down(0, false, 0), Verdict::Pass);
+        assert_eq!(m.key_up(0, 1), Verdict::Pass);
+        assert_eq!(m.flags_changed(), Verdict::Pass);
+    }
+
+    #[test]
+    fn a_stray_release_is_swallowed_without_a_tap() {
+        let m = Machine::new();
+        assert_eq!(m.key_up(F18, 5), Verdict::Swallow);
+    }
+
+    #[test]
+    fn a_modifier_change_while_held_gets_ours_but_is_not_use() {
+        let m = Machine::new();
+        m.key_down(F18, false, 0);
+        assert_eq!(m.flags_changed(), Verdict::AddModifiers);
+        assert_eq!(m.key_up(F18, 10), Verdict::SuperUp { tap: true });
+    }
+
+    #[test]
+    fn the_flags_match_the_choice() {
+        assert_eq!(modifier_flags(SuperModifiers::Meh) & COMMAND, 0);
+        assert_eq!(modifier_flags(SuperModifiers::ControlOptionCommand) & SHIFT, 0);
+        assert_eq!(modifier_flags(SuperModifiers::Hyper), CONTROL | OPTION | SHIFT | COMMAND);
+    }
+}

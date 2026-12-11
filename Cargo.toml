@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/loop-core", "crates/loop"]
+members = ["crates/palm-core", "crates/palm"]
 
-# Loop's one version number: bump it here.
+# Palm's one version number: bump it here.
 [workspace.package]
-version = "1.27.4"
+version = "1.28.0"
 rust-version = "1.88"
 
 [profile.release]

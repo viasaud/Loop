@@ -1,0 +1,716 @@
+//! Rows: a card row with a mark, a name and its value, lines with columns under sortable heads,
+//! rows that open in place, a strip of facts, and the quiet lines and dotted lines lists are made
+//! of.
+
+use super::{app_icon, bold, fits, fitted, figure_cell, hairline, popover_surface, rich, spread, spread_span, MeterFigure, Spread, CARD_PAD, CARD_ROW, CARD_TINT_OUT, COLUMNS, COLUMN_GAP, COLUMN_W, GUTTER, METER_GAP, METER_W, TICK_H, TINT_INSET, TINT_RADIUS, TRACK, VALUE_W, percent_text};
+use crate::ui::num::fl;
+use crate::ui::widgets::{toggle_at_right, TOGGLE_W, row_button, write_width, write, badge_width, badge, button_width, button, state_mark, allow_link, chevron};
+use crate::ui::motion;
+use crate::store::AppMetric;
+use crate::ui::ctx::{action, Ui, id, Action, lit};
+use crate::ui::geom::{Rect, Point};
+use crate::ui::paint::{Align, Truncate, centred_baseline};
+use crate::ui::theme::{palette, icon, role, size, text, Color, Typo};
+
+/// What leads a table row, before its name.
+#[derive(Clone, Copy, Debug)]
+pub enum Lead<'a> {
+    /// An app's icon, from its bundle; a quiet glyph when it has none.
+    App(Option<&'a str>),
+    /// A symbol for what the row is, in an ink.
+    Symbol(&'a str, Color),
+    /// Nothing, the name set in from the row's edge: a row that depends on the one above.
+    Indent,
+    /// Nothing: the name starts at the row's edge. A breakdown's rows, and readings of a
+    /// condition, need no mark before their names; each row's meter, lit in its part's colour or
+    /// its state's, is already its key.
+    Bare,
+    /// A dot in a colour: the state of something running (live, idle, open to others).
+    Dot(Color),
+    /// An app's icon after a small square in a colour.
+    Share(Option<&'a str>, Color),
+    /// A tick in a colour alone, for a part of a whole drawn in that colour.
+    Swatch(Color),
+}
+
+impl Lead<'_> {
+    /// The box an icon or symbol is centred in at a row's leading edge: an app icon's 20 points,
+    /// so a table mixing icons and symbols keeps one edge for its names.
+    pub const BOX: f64 = 20.0;
+
+    /// A state dot's width.
+    pub const DOT: f64 = 6.0;
+
+    /// How far in from the row's edge its name starts: past the box, or at the edge when nothing
+    /// leads it, in line with the table's heading.
+    pub fn name_inset(&self) -> f64 {
+        match self {
+            Lead::Bare => 0.0,
+            Lead::Indent => size::UNIT * 4.0,
+            Lead::Dot(_) => Self::DOT + 12.0,
+            Lead::Share(..) => 12.0 + Self::BOX + 10.0,
+            Lead::Swatch(_) => 12.0,
+            Lead::App(_) | Lead::Symbol(..) => Self::BOX + 10.0,
+        }
+    }
+
+    /// Draws the lead in its box at the row's edge, centred on `mid`.
+    pub fn draw(&self, ui: &Ui, x: f64, mid: f64) {
+        let centre = Point::new(x + Self::BOX / 2.0, mid);
+        match *self {
+            Lead::App(bundle) => app_icon(ui, bundle, x, mid, Self::BOX),
+            Lead::Symbol(s, ink) => ui.p.symbol(s, icon::SIZE, ink, centre),
+            Lead::Bare | Lead::Indent => {}
+            Lead::Dot(ink) => ui.p.fill_round(Rect::new(x, mid - Self::DOT / 2.0, Self::DOT, Self::DOT), Self::DOT / 2.0, ink),
+            Lead::Share(bundle, color) => {
+                ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color);
+                app_icon(ui, bundle, x + 12.0, mid, Self::BOX);
+            }
+            Lead::Swatch(color) => ui.p.fill_round(Rect::new(x, mid - TICK_H / 2.0, 2.0, TICK_H), 1.0, color),
+        }
+    }
+}
+
+/// What stands at a row's trailing edge, left to right, each in its own width.
+pub enum Trail<'a> {
+    /// A figure column: its tick meter, then the figure.
+    Figure(MeterFigure),
+    /// Words or a figure on their own, right-aligned in a column this wide.
+    Text(String, Color, f64),
+    /// Words in two inks, right-aligned in a column this wide: quiet words, then the part that
+    /// matters set strong in its colour (an address's host, then its port).
+    Split(String, String, Color, f64),
+    /// A value as wide as its words (at most 60% of the row), in `style`.
+    Value(String, text::Style),
+    /// A switch, with what flipping it does (none when it can't be flipped now).
+    Switch(String, bool, Option<Action>),
+    /// Readings on one scale as a ruler of ticks, filling what the row leaves.
+    Spread(Spread<'a>),
+}
+
+impl Trail<'_> {
+    fn width(&self, ui: &Ui, row_w: f64) -> f64 {
+        match self {
+            Trail::Figure(_) => COLUMN_W,
+            Trail::Text(_, _, w) | Trail::Split(_, _, _, w) => *w,
+            Trail::Switch(..) => TOGGLE_W,
+            Trail::Value(words, style) => write_width(ui, *style, words).min(row_w * 0.6),
+            Trail::Spread(_) => spread_span(row_w).1,
+        }
+    }
+}
+
+/// The room trails take, `COLUMN_GAP` between each.
+fn trail_width(ui: &Ui, trail: &[Trail], w: f64) -> f64 {
+    trail.iter().map(|t| t.width(ui, w)).sum::<f64>() + COLUMN_GAP * fl(trail.len().saturating_sub(1))
+}
+
+/// Where `n` figure columns begin, ending at the right edge of `x + w`.
+pub fn figures_x(x: f64, w: f64, n: usize) -> f64 {
+    x + w - (fl(n) * COLUMN_W + fl(n.saturating_sub(1)) * COLUMN_GAP)
+}
+
+/// Whether a row draws the hairline over it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    Above,
+    None,
+}
+
+impl From<bool> for Rule {
+    fn from(over: bool) -> Rule {
+        if over { Rule::Above } else { Rule::None }
+    }
+}
+
+/// Whether a row keeps its tint: the row chosen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Hover,
+    Chosen,
+}
+
+impl From<bool> for Tint {
+    fn from(chosen: bool) -> Tint {
+        if chosen { Tint::Chosen } else { Tint::Hover }
+    }
+}
+
+/// The chevron after a row's name, for a row that opens in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Chevron {
+    None,
+    Shut,
+    Open,
+}
+
+/// One row of a list in a card, the one shape every list takes: what leads it, its name and
+/// quieter words after it, a badge, a second line under the name, and what trails it.
+pub struct Row<'a> {
+    pub key: String,
+    pub lead: Lead<'a>,
+    pub name: &'a str,
+    pub name_style: text::Style,
+    /// Quiet words on the name's line, after it: a number, a kind. Left out when the name would
+    /// be cut beside them, and said on hover.
+    pub aside: Option<String>,
+    /// What the aside is, said on hover when it gives way to the name: "Process 812".
+    pub aside_tip: Option<String>,
+    pub badge: Option<&'a str>,
+    /// A line under the name, in secondary text.
+    pub note: Option<String>,
+    pub chevron: Chevron,
+    pub cells: Vec<Trail<'a>>,
+    pub cell_typo: Typo,
+    /// Room kept clear at the right edge, past the cells, for a control the caller draws over
+    /// the row afterwards (a switch): the row still tints and takes clicks across it.
+    pub trail: f64,
+    pub h: f64,
+    pub rule: Rule,
+    pub tint: Tint,
+    pub click: Option<Action>,
+    pub menu: Option<Action>,
+    /// What the row says on hover, after whatever was cut short.
+    pub tip: Option<String>,
+}
+
+impl<'a> Row<'a> {
+    pub fn new(key: impl Into<String>, lead: Lead<'a>, name: &'a str) -> Row<'a> {
+        Row {
+            key: key.into(),
+            lead,
+            name,
+            name_style: text::BODY,
+            aside: None,
+            aside_tip: None,
+            badge: None,
+            note: None,
+            chevron: Chevron::None,
+            cells: Vec::new(),
+            cell_typo: Typo::LABEL_14,
+            trail: 0.0,
+            h: CARD_ROW,
+            rule: Rule::Above,
+            tint: Tint::Hover,
+            click: None,
+            menu: None,
+            tip: None,
+        }
+    }
+
+    /// A row of a name and one value after it, quiet.
+    pub fn valued(key: impl Into<String>, lead: Lead<'a>, name: &'a str, value: impl Into<String>) -> Row<'a> {
+        Row { cells: vec![Trail::Value(value.into(), text::MUTED)], ..Row::new(key, lead, name) }
+    }
+}
+
+/// The least room a list's figure columns leave an app's name.
+const NAME_ROOM: f64 = 110.0;
+
+/// value comes from or what it means (nothing, when empty).
+pub struct Fact {
+    pub name: String,
+    pub value: String,
+    pub tip: String,
+    /// A shorter value, shown where the whole one doesn't fit (its tip then says the whole).
+    pub short: Option<String>,
+}
+
+impl Fact {
+    pub fn new(name: impl Into<String>, value: impl Into<String>, tip: impl Into<String>) -> Fact {
+        Fact { name: name.into(), value: value.into(), tip: tip.into(), short: None }
+    }
+    pub fn short(mut self, short: impl Into<String>) -> Fact {
+        self.short = Some(short.into());
+        self
+    }
+}
+
+/// What something running costs, as two cells: its share of the whole processor, then its memory.
+pub fn usage_cells(cpu_share: f64, memory: u64, ink: Color) -> Vec<Trail<'static>> {
+    vec![Trail::Text(percent_text(cpu_share * 100.0), ink, USAGE_CPU_W), Trail::Text(palm_core::format::bytes(memory), ink, USAGE_MEMORY_W)]
+}
+
+const USAGE_CPU_W: f64 = 56.0;
+
+/// The width of `usage_cells`' memory figure, the last of them.
+pub const USAGE_MEMORY_W: f64 = 80.0;
+
+/// The width of `usage_cells`, side by side.
+pub const USAGE_W: f64 = USAGE_CPU_W + USAGE_MEMORY_W;
+
+/// A menu entry that shows `path` in Finder.
+pub fn reveal_entry(label: &str, path: &str) -> (String, Option<Action>) {
+    let path = path.to_string();
+    (label.into(), Some(action(move |_| crate::app::reveal_in_finder(&path))))
+}
+/// A row with only quiet words in it, under a hairline.
+pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    write(ui, text::MUTED, words, Rect::new(x, y, w, CARD_ROW), Align::Left);
+    CARD_ROW
+}
+
+/// `rows` in two columns of `CARD_ROW` rows, down the left column and then the right, with
+/// hairlines between the rows and a line between the columns, at x, y across w. Returns the height.
+pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
+    let per_column = rows.len().div_ceil(2);
+    let cw = w / 2.0 - 14.0;
+    for r in 1..per_column {
+        hairline(ui, x, y + fl(r) * CARD_ROW, w);
+    }
+    for (i, mut r) in rows.into_iter().enumerate() {
+        let (col, at) = (i / per_column, i % per_column);
+        r.rule = Rule::None;
+        row(ui, r, x + fl(col) * (w / 2.0 + 14.0), y + fl(at) * CARD_ROW, cw);
+    }
+    if per_column > 0 {
+        ui.p.vline(x + w / 2.0, y, fl(per_column) * CARD_ROW, palette::GRAY_4);
+    }
+    fl(per_column) * CARD_ROW
+}
+
+/// Facts as card rows in two columns under a hairline, each its name in quiet words and its value
+/// in white, saying more on hover; a value too long for its row gives way to its short form,
+/// and the tip then ends with the whole value.
+/// Nothing, for no facts. Returns the height.
+pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+    if facts.is_empty() {
+        return 0.0;
+    }
+    let room = w / 2.0 - 14.0 - 16.0;
+    let rows = facts
+        .iter()
+        .map(|f| {
+            let short = f.short.as_ref().filter(|s| !fits(ui, text::BODY, &f.value, room - write_width(ui, text::MUTED, &f.name)) && !s.is_empty());
+            let tip = match short {
+                Some(_) if f.tip.is_empty() => f.value.clone(),
+                Some(_) => format!("{}: {}", f.tip, f.value),
+                None => f.tip.clone(),
+            };
+            let mut r = Row::new(format!("{key}.{}", f.name), Lead::Bare, &f.name);
+            r.name_style = text::MUTED;
+            r.cells = vec![Trail::Value(short.unwrap_or(&f.value).clone(), text::BODY)];
+            r.tip = Some(tip);
+            r
+        })
+        .collect();
+    hairline(ui, x, y, w);
+    row_columns(ui, rows, x, y, w)
+}
+
+/// A column's name at a card head's right, ending where its column ends; with `click`, it sorts
+/// the list by that column, `sorted` when it does now.
+pub struct Head<'a> {
+    pub name: &'a str,
+    pub right: f64,
+    pub sorted: bool,
+    pub click: Action,
+    pub tip: Option<String>,
+}
+
+/// Column names in a card's head, centred on the head's middle `mid`: `label-13` in secondary
+/// text, primary while the list is sorted by it or under the pointer. A name ends at its `right`
+/// and the arrow for the direction goes before it, so the name stays put whichever way the list
+/// is sorted.
+pub fn column_heads(ui: &mut Ui, key: &str, heads: Vec<Head>, mid: f64) {
+    let (typo, y) = (Typo::LABEL_13, mid - 10.0);
+    for (i, h) in heads.into_iter().enumerate() {
+        let tw = ui.p.text_width(h.name, typo);
+        let x = h.right - tw;
+        // A click to sort lets the rows glide to their new places.
+        let click = h.click;
+        let click = action(move |app: &mut crate::app::App| {
+            app.views.tweens.arm_slide();
+            click(app);
+        });
+        let (hover, _) = ui.hit(id(&format!("{key}.{i}")), Rect::new(x - 16.0, y, tw + 16.0, 20.0), Some(click));
+        let ink = if h.sorted { palette::GRAY_10 } else { palette::GRAY_9.mix(palette::GRAY_10, lit(hover)) };
+        ui.p.text_in(h.name, typo, ink, Rect::new(x, y, tw, 20.0), Align::Right, Truncate::Tail);
+        if h.sorted {
+            ui.p.symbol("arrow.down", icon::SMALL, ink, Point::new(x - 10.0, y + 10.0));
+        }
+        if let Some(t) = &h.tip {
+            ui.tip(t);
+        }
+    }
+}
+/// The figure columns a list of apps shows in a card `w` wide inside: all of them, less those
+/// that would crowd the names, from the right, never the one the list is sorted by.
+pub fn fitting_columns(sorted: Option<AppMetric>, w: f64) -> Vec<AppMetric> {
+    let mut cols = COLUMNS.to_vec();
+    let room = |n: usize| figures_x(0.0, w, n) - COLUMN_GAP - Lead::App(None).name_inset();
+    while cols.len() > 1 && room(cols.len()) < NAME_ROOM {
+        let Some(i) = cols.iter().rposition(|c| Some(*c) != sorted) else { break };
+        cols.remove(i);
+    }
+    cols
+}
+
+/// The right edge of each of `n` figure columns' numbers, where its head ends, in a card's inner x and width.
+pub fn column_rights(x: f64, w: f64, n: usize) -> Vec<f64> {
+    let cols_x = figures_x(x, w, n);
+    (0..n).map(|i| cols_x + fl(i) * (COLUMN_W + COLUMN_GAP) + VALUE_W).collect()
+}
+
+/// Words set where figure columns set their figures, one column each: under a list's figures, in
+/// a row that has no meters (a member of a row above, say).
+pub fn under_figures(words: Vec<(String, Color)>) -> Vec<Trail<'static>> {
+    use {METER_GAP, METER_W, VALUE_W};
+    let mut cells = Vec::new();
+    for (i, (w, ink)) in words.into_iter().enumerate() {
+        if i > 0 {
+            // The rest of the column before: its meter, less the gap cells already keep.
+            cells.push(Trail::Text(String::new(), ink, METER_GAP + METER_W - COLUMN_GAP));
+        }
+        cells.push(Trail::Text(w, ink, VALUE_W));
+    }
+    if !cells.is_empty() {
+        cells.push(Trail::Text(String::new(), palette::GRAY_8, METER_GAP + METER_W - COLUMN_GAP));
+    }
+    cells
+}
+/// Draws a row's trailing cells from `cells_x`, in a row at `y` across `w`.
+fn draw_trail(ui: &mut Ui, r: &Row, hover: bool, cells_x: f64, y: f64, w: f64) {
+    let mid = y + r.h / 2.0;
+    // On a row's hover tint, a spread's track a step lighter, so it stays in sight.
+    let track = if hover && r.click.is_some() { palette::GRAY_5 } else { TRACK };
+    let mut cx = cells_x;
+    for t in &r.cells {
+        let cw = t.width(ui, w);
+        let cell = Rect::new(cx, y, cw, r.h);
+        match t {
+            Trail::Figure(f) => figure_cell(ui, f, cx, mid, r.cell_typo),
+            Trail::Text(text, _, _) if text.is_empty() => {}
+            Trail::Text(text, ink, _) => {
+                ui.p.text_in(text, r.cell_typo, *ink, cell, Align::Right, Truncate::Tail);
+            }
+            Trail::Split(quiet, strong, ink, _) => {
+                let sw = ui.p.text_in(strong, r.cell_typo.strong(), *ink, cell, Align::Right, Truncate::Tail);
+                ui.p.text_in(quiet, r.cell_typo, palette::GRAY_9, Rect::new(cx, y, (cw - sw).max(0.0), r.h), Align::Right, Truncate::Middle);
+            }
+            Trail::Value(words, style) => {
+                write(ui, fitted(ui, *style, words, cw), words, cell, Align::Right);
+            }
+            Trail::Switch(key, on, click) => {
+                toggle_at_right(ui, key, cx + cw, mid, *on, click.clone());
+            }
+            Trail::Spread(s) => spread(ui, &r.key, s, r.click.clone(), track, cx, mid, cw),
+        }
+        cx += cw + COLUMN_GAP;
+    }
+}
+
+/// Draws `r` at x, y across w (the card's inner edge and width). Returns its height.
+#[allow(clippy::needless_pass_by_value, reason = "a row is made for one draw, and callers build it in the call")]
+pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
+    if r.rule == Rule::Above {
+        hairline(ui, x, y, w);
+    }
+    let area = Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, r.h - TINT_INSET * 2.0);
+    if !ui.visible(area) {
+        return r.h;
+    }
+    let hover = row_button(ui, &r.key, area, TINT_RADIUS, r.click.clone());
+    if r.tint == Tint::Chosen && !ui.dry() {
+        ui.p.fill_round(area, TINT_RADIUS, palette::GRAY_3);
+    }
+    let mid = y + r.h / 2.0;
+    r.lead.draw(ui, x, mid);
+    let name_x = x + r.lead.name_inset();
+    let right = x + w - r.trail;
+    let cells_x = right - trail_width(ui, &r.cells, w);
+    let room = if r.cells.is_empty() { right - name_x } else { cells_x - COLUMN_GAP - name_x };
+    let chevron_w = if r.chevron == Chevron::None { 0.0 } else { 18.0 };
+    let room = room - chevron_w;
+    let whole = |within: f64| fits(ui, r.name_style, r.name, within);
+    // A name that would be cut beside its quiet words keeps the room: they are said on hover.
+    let aside = r.aside.as_ref().filter(|words| whole(room - 8.0 - write_width(ui, text::META, words)));
+    let aside_w = aside.map_or(0.0, |words| 8.0 + write_width(ui, text::META, words));
+    let badge_w = r.badge.map_or(0.0, |label| 8.0 + badge_width(ui, label));
+    // The badge stays on the name's line; the name is cut to leave it room.
+    let name_room = (room - aside_w - badge_w).max(24.0);
+    let note = r.note.clone().map(|words| (words, palette::GRAY_9));
+    let style = fitted(ui, r.name_style, r.name, name_room);
+    if let Some(menu) = r.menu.clone() {
+        ui.menu(menu);
+    }
+    let lh = style.typo.line;
+    let note_h = text::META.typo.line;
+    let top = if note.is_some() { mid - f64::midpoint(lh, note_h) } else { mid - lh / 2.0 };
+    let line_r = Rect::new(name_x, top, name_room, lh);
+    let nw = ui.p.text_in(r.name, style.typo, style.ink, line_r, Align::Left, Truncate::Middle);
+    // What was cut short where it is drawn is said in full on hover, then the row's own tip.
+    let cut = ui.p.text_width(r.name, style.typo) > name_room + 1.0;
+    let note_cut = note.as_ref().is_some_and(|(words, _)| !fits(ui, text::META, words, room));
+    let mut tip: Vec<&str> = Vec::new();
+    if cut {
+        tip.push(r.name);
+    }
+    if let Some(a) = r.aside.as_deref().filter(|_| aside.is_none()) {
+        tip.push(r.aside_tip.as_deref().unwrap_or(a));
+    }
+    if note_cut {
+        tip.push(r.note.as_deref().unwrap_or_default());
+    }
+    if let Some(t) = r.tip.as_deref().filter(|tip| !tip.is_empty()) {
+        tip.push(t);
+    }
+    if !tip.is_empty() {
+        ui.tip(&tip.join("\n"));
+    }
+    let mut ax = name_x + nw + 8.0;
+    if let Some(words) = aside {
+        let aw = write_width(ui, text::META, words);
+        ui.p.text_at_baseline(words, text::META.typo, text::META.ink, Rect::new(ax, top, aw + 1.0, lh), centred_baseline(line_r, style.typo), Align::Left, Truncate::Tail);
+        ax += aw + 8.0;
+    }
+    if let Some(label) = r.badge {
+        badge(ui, label, ax, top + (lh - size::TINY) / 2.0);
+    }
+    if r.chevron != Chevron::None {
+        chevron(ui, r.chevron == Chevron::Open, ax + 4.0, mid, palette::GRAY_8.mix(palette::GRAY_10, lit(hover)));
+    }
+    if let Some((words, ink)) = &note {
+        write(ui, fitted(ui, text::META.ink(*ink), words, room), words, Rect::new(name_x, top + lh, room, note_h), Align::Left);
+    }
+    draw_trail(ui, &r, hover, cells_x, y, w);
+    r.h
+}
+
+/// Something that opens in place: `draw` draws it shut (given false) or open (given true) and
+/// returns its height. As it opens or closes it grows from the one height to the other, showing
+/// only as much as it has grown, within `x` and `w` from `y`. Returns the height now, and how
+/// far open it is (0 to 1).
+pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: impl Fn(&mut Ui, bool) -> f64) -> (f64, f64) {
+    let opened = ui.glide(motion::key(id(key), "open"), if open { 1.0 } else { 0.0 }, if open { motion::OPEN } else { motion::CLOSE });
+    let tween = motion::key(id(key), "open");
+    if opened == 0.0 {
+        if !ui.state.unfold_heights.is_empty() {
+            ui.state.unfold_heights.remove(&tween);
+        }
+        return (draw(ui, false), 0.0);
+    }
+    // Fully open it is as tall as it is open: both heights are only needed on the way, and are
+    // measured once as it begins.
+    let h = if opened < 1.0 {
+        ui.state.tweens.mark_reflow();
+        let (full, closed) = if let Some(&both) = ui.state.unfold_heights.get(&tween) {
+            both
+        } else {
+            let both = (ui.measure(|ui| draw(ui, true)), ui.measure(|ui| draw(ui, false)));
+            ui.state.unfold_heights.insert(tween, both);
+            both
+        };
+        closed + (full - closed) * opened
+    } else {
+        ui.state.unfold_heights.remove(&tween);
+        ui.measure(|ui| draw(ui, true))
+    };
+    if !ui.dry() {
+        let part = opened < 1.0;
+        if part {
+            // The shut part stays opaque; what is below it fades in over the second half.
+            let closed = ui.state.unfold_heights.get(&tween).map_or(0.0, |both| both.1);
+            ui.p.save();
+            ui.p.clip(Rect::new(x, y, w, closed.min(h)));
+            draw(ui, true);
+            ui.p.restore();
+            ui.p.save();
+            ui.p.clip(Rect::new(x, y + closed, w, (h - closed).max(0.0)));
+            ui.p.begin_fade(((opened - 0.4) / 0.6).clamp(0.0, 1.0));
+            draw(ui, true);
+            ui.p.end_fade();
+            ui.p.restore();
+        } else {
+            draw(ui, true);
+        }
+    }
+    (h, opened)
+}
+
+/// A row of a list in a card, as `line` makes it, opening in place to what `detail` draws under
+/// it. Returns its height.
+pub fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, make: impl Fn() -> Row<'a>, detail: impl Fn(&mut Ui, f64, f64, f64) -> f64, x: f64, y: f64, w: f64) -> f64 {
+    // Glides to its place when a column click re-sorts the list; else it is there.
+    let y = ui.slide(motion::key(id(key), "slide"), y, motion::OPEN);
+    let (h, _) = unfold(ui, key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
+        let mut hy = y + row(ui, make(), x, y, w);
+        if full {
+            hy += detail(ui, x, hy, w);
+        }
+        hy - y
+    });
+    h
+}
+
+/// A fact's row in `fact_grid`.
+const FACT_ROW: f64 = 20.0;
+/// The least width of a column of facts.
+const FACT_W: f64 = 120.0;
+
+/// Facts in two columns, read across, or one when `w` is too narrow for two: each its name, and
+/// its value where the column's values line up. Centred in `h` from `y`, or as tall as they
+/// need. Returns the height.
+pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64, h: f64) -> f64 {
+    let per_row = if w >= FACT_W * 2.0 + GUTTER { 2 } else { 1 };
+    let rows = items.len().div_ceil(per_row);
+    let need = fl(rows) * FACT_ROW;
+    let full = h.max(need + 24.0);
+    let top = y + ((full - need) / 2.0).round();
+    // Kept near each other in a wide space, to be read as one group.
+    let cw = ((w - GUTTER * fl(per_row - 1)) / fl(per_row)).min(FACT_W * 1.75);
+    let value_at: Vec<f64> = (0..per_row).map(|col| items.iter().skip(col).step_by(per_row).map(|f| write_width(ui, text::META, &f.name)).fold(0.0, f64::max) + 8.0).collect();
+    for (i, f) in items.iter().enumerate() {
+        let (cx, cy) = (x + fl(i % per_row) * (cw + GUTTER), top + fl(i / per_row) * FACT_ROW);
+        let vx = value_at.get(i % per_row).copied().unwrap_or(8.0);
+        write(ui, text::META, &f.name, Rect::new(cx, cy, vx, FACT_ROW), Align::Left);
+        let value = bold(palette::GRAY_10);
+        let vw = write(ui, fitted(ui, value, &f.value, cw - vx), &f.value, Rect::new(cx + vx, cy, cw - vx, FACT_ROW), Align::Left);
+        if !f.tip.is_empty() {
+            ui.hit(id(&format!("{key}.{}", f.name)), Rect::new(cx, cy, (vx + vw).min(cw), FACT_ROW), None);
+            ui.tip(&f.tip);
+        }
+    }
+    full
+}
+
+/// Facts side by side in one row `CARD_ROW` tall, edge to edge across a card, each its name and
+/// its value after it, a hairline over the row, and what it means on hover. Returns the height.
+pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+    if items.is_empty() {
+        return 0.0;
+    }
+    hairline(ui, x, y, w);
+    let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
+    let cw = full / fl(items.len());
+    for (at, fact) in items.iter().enumerate() {
+        let cx = left + fl(at) * cw;
+        if at > 0 {
+            ui.p.vline(cx, y, CARD_ROW, palette::GRAY_4);
+        }
+        let room = cw - CARD_PAD * 2.0;
+        // A value that won't fit even at the narrowest width gives way to its short form, and
+        // its tip then says the whole.
+        let name = format!("{} ", fact.name);
+        let narrowest = |value: &str| {
+            let (mut quiet, mut strong) = (text::META, bold(palette::GRAY_10));
+            quiet.typo.width = crate::ui::theme::Width::Condensed;
+            strong.typo.width = crate::ui::theme::Width::Condensed;
+            write_width(ui, quiet, &name) + write_width(ui, strong, value)
+        };
+        let short = fact.short.as_ref().filter(|_| narrowest(&fact.value) > room);
+        let pieces = [(name.clone(), false), (short.unwrap_or(&fact.value).clone(), true)];
+        rich(ui, &pieces, cx + CARD_PAD, y, CARD_ROW, room, false);
+        let tip = match short {
+            Some(_) if fact.tip.is_empty() => fact.value.clone(),
+            Some(_) => format!("{}\n{}", fact.value, fact.tip),
+            None => fact.tip.clone(),
+        };
+        if !tip.is_empty() {
+            ui.hit(id(&format!("{key}.{}", fact.name)), Rect::new(cx, y, cw, CARD_ROW), None);
+            ui.tip(&tip);
+        }
+    }
+    CARD_ROW
+}
+
+/// A popover of examples that can be clicked, each row's examples then what they do, and a line
+/// under them. A click outside it calls `close`. At x, y, `w` wide; `page` is the page's x and
+/// width, which the outside spans.
+pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
+    let row_h = size::SMALL;
+    let pad = CARD_PAD;
+    let height = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad;
+    ui.hit(id(&format!("{key}.outside")), Rect::new(page.0 - 30.0, -10000.0, page.1 + 60.0, 30000.0), Some(close));
+    let card = Rect::new(x, y, w, height);
+    popover_surface(ui, card);
+    ui.hit(id(&format!("{key}.card")), card, Some(crate::ui::ctx::action(|_| {})));
+    for (i, (terms, words)) in rows.iter().enumerate() {
+        let (cy, mut bx) = (y + pad + fl(i) * (row_h + 6.0), x + pad);
+        for term in *terms {
+            let bw = button_width(ui, None, term);
+            button(ui, &format!("{key}.{term}"), Rect::new(bx, cy, bw, row_h), None, term, Some(pick(term)));
+            bx += bw + 6.0;
+        }
+        let room = x + w - pad - bx - 8.0;
+        write(ui, fitted(ui, text::META.ink(palette::GRAY_9), words, room), words, Rect::new(bx + 8.0, cy, room, row_h), Align::Right);
+    }
+}
+
+/// A small line of an opened row, as tall as a `detail_line`: Geist's tiny height.
+pub const DETAIL_LINE: f64 = size::TINY;
+
+/// How something went, on a line under its row: its state's icon and a few words, with more on
+/// hover when `tip` says more, and a link after them when it has one. Returns `DETAIL_LINE`.
+pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
+    state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
+    let tx = icon::SMALL + 6.0;
+    let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
+    if !tip.is_empty() && tip != text {
+        ui.hit(id(key), Rect::new(x, y, tx + tw, DETAIL_LINE), None);
+        ui.tip(tip);
+    }
+    if let Some((label, click)) = link {
+        allow_link(ui, &format!("{key}.link"), label, x + tx + tw + size::GAP_HALF, y + DETAIL_LINE / 2.0, None, click);
+    }
+    DETAIL_LINE
+}
+
+/// A row of a card saying what macOS keeps from Palm until it is allowed: a warning mark and the
+/// words on the left, and at the right the link to the one switch in System Settings that allows
+/// it, saying how on hover. Draws no hairline: put one over it when it follows a row. Returns
+/// `CARD_ROW`.
+pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, click: Action, x: f64, y: f64, w: f64) -> f64 {
+    let mid = y + CARD_ROW / 2.0;
+    state_mark(ui, Point::new(x + icon::SMALL / 2.0, mid), role::WARNING, icon::SMALL);
+    let tx = x + icon::SMALL + size::UNIT * 2.0;
+    let link_typo = Typo::LABEL_14.strong();
+    let lw = ui.p.text_width(link, link_typo);
+    let room = (x + w - lw - size::GAP_HALF - tx).max(0.0);
+    write(ui, fitted(ui, text::MUTED, words, room), words, Rect::new(tx, y, room, CARD_ROW), Align::Left);
+    allow_link(ui, key, link, x + w - lw, mid, Some(tip), click);
+    CARD_ROW
+}
+
+/// One button of an `action_row`: its icon, its label (the icon alone when it has none), what it
+/// says on hover, and what it does.
+pub struct RowAction<'a> {
+    pub key: String,
+    pub symbol: Option<&'a str>,
+    pub label: Option<&'a str>,
+    pub tip: Option<String>,
+    pub click: Option<Action>,
+}
+
+/// The foot of a row opened in place: quiet words at the left (where it runs from, say), cut in
+/// the middle when the buttons leave too little room and said in full on hover, and its buttons
+/// at the right, left to right as given. A hairline over it. Returns its height, `CARD_ROW`.
+pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x: f64, y: f64, w: f64) -> f64 {
+    hairline(ui, x, y, w);
+    let sh = size::TINY;
+    let top = y + (CARD_ROW - sh) / 2.0;
+    let mut right = x + w;
+    for act in actions.iter().rev() {
+        let bw = match (act.symbol, act.label) {
+            (None, None) => continue,
+            (_, None) => sh,
+            (symbol, Some(label)) => button_width(ui, symbol, label),
+        };
+        button(ui, &act.key, Rect::new(right - bw, top, bw, sh), act.symbol, act.label.unwrap_or(""), act.click.clone());
+        if let Some(tip) = &act.tip {
+            ui.tip(tip);
+        }
+        right -= bw + 6.0;
+    }
+    let room = right - 10.0 - x;
+    if !words.is_empty() && room > 24.0 {
+        let at = Rect::new(x, y, room, CARD_ROW);
+        ui.p.text_in(words, text::MUTED.typo, text::MUTED.ink, at, Align::Left, Truncate::Middle);
+        if ui.p.text_width(words, text::MUTED.typo) > room + 1.0 {
+            ui.hit(id(&format!("{key}.words")), at, None);
+            ui.tip(words);
+        }
+    }
+    CARD_ROW
+}

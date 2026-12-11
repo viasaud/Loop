@@ -1,19 +1,19 @@
-# Calls Loop routes through one place of its own, so each is easy to find and check. Clippy fails
+# Calls Palm routes through one place of its own, so each is easy to find and check. Clippy fails
 # the gate on any of these; a line that truly needs one carries `#[allow(...)]` with its reason.
 
 disallowed-methods = [
-  { path = "std::process::Command::new", reason = "run programs through loop_core::sys::run_tool (a deadline, stdin and stderr shut off); a program that must be driven or waited on by a person gets an #[allow] saying why" },
-  { path = "libc::open", reason = "every descriptor Loop keeps is opened with O_CLOEXEC, or each child process (ps) inherits it and any flock on it; #[allow] once the flags carry O_CLOEXEC" },
-  { path = "libc::openat", reason = "every descriptor Loop keeps is opened with O_CLOEXEC; #[allow] once the flags carry it" },
+  { path = "std::process::Command::new", reason = "run programs through palm_core::sys::run_tool (a deadline, stdin and stderr shut off); a program that must be driven or waited on by a person gets an #[allow] saying why" },
+  { path = "libc::open", reason = "every descriptor Palm keeps is opened with O_CLOEXEC, or each child process (ps) inherits it and any flock on it; #[allow] once the flags carry O_CLOEXEC" },
+  { path = "libc::openat", reason = "every descriptor Palm keeps is opened with O_CLOEXEC; #[allow] once the flags carry it" },
   { path = "libc::pipe", reason = "a pipe's ends are inherited by every child unless spawned with POSIX_SPAWN_CLOEXEC_DEFAULT or marked FD_CLOEXEC; #[allow] saying which" },
-  { path = "libc::socket", reason = "Loop makes no network connections; a local socket needs #[allow] with its reason and SOCK_CLOEXEC-equivalent handling" },
-  { path = "std::thread::spawn", reason = "name the thread with loop_core::sys::spawn (or app::job), so it shows by name in sample, Instruments and crash reports" },
+  { path = "libc::socket", reason = "Palm makes no network connections; a local socket needs #[allow] with its reason and SOCK_CLOEXEC-equivalent handling" },
+  { path = "std::thread::spawn", reason = "name the thread with palm_core::sys::spawn (or app::job), so it shows by name in sample, Instruments and crash reports" },
 ]
 
 disallowed-types = [
-  { path = "std::net::TcpStream", reason = "Loop makes no network connections" },
-  { path = "std::net::TcpListener", reason = "Loop makes no network connections" },
-  { path = "std::net::UdpSocket", reason = "Loop makes no network connections" },
+  { path = "std::net::TcpStream", reason = "Palm makes no network connections" },
+  { path = "std::net::TcpListener", reason = "Palm makes no network connections" },
+  { path = "std::net::UdpSocket", reason = "Palm makes no network connections" },
 ]
 
 # Tests assert by unwrapping and indexing; a failed one should panic.

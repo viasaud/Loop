@@ -8,7 +8,7 @@ set -uo pipefail
 out=$(cd "$(dirname "$1")" 2>/dev/null && pwd)/$(basename "$1"); pages=$2
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
-lock="${TMPDIR:-/tmp}/loop-guides.lock"
+lock="${TMPDIR:-/tmp}/palm-guides.lock"
 until mkdir "$lock" 2>/dev/null; do sleep 1; done
 trap 'rmdir "$lock"' EXIT
 log="$(mktemp)"
@@ -19,7 +19,7 @@ if ! cargo build -q 2>"$log"; then
 fi
 mkdir -p "$out"
 first=${pages%%,*}
-target/debug/loop --hidden --snapshot "$out" --guides --only "$pages" --tab "$first" --wait 8 >/dev/null 2>&1 &
+target/debug/palm --hidden --snapshot "$out" --guides --only "$pages" --tab "$first" --wait 8 >/dev/null 2>&1 &
 pid=$!
 wait $pid
 for p in ${pages//,/ } sidebar; do

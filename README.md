@@ -2,7 +2,7 @@
   <img src="Docs/icon.png" width="96" alt="">
 </p>
 
-<h1 align="center">Loop</h1>
+<h1 align="center">Palm</h1>
 
 <p align="center">See what your Mac is doing, and why.</p>
 
@@ -26,7 +26,7 @@ Requires Apple silicon and macOS 26. Build with [rustup](https://rustup.rs) and 
 
 ```sh
 Scripts/build.sh
-ditto --norsrc --noextattr --noacl build/Loop.app /Applications/Loop.app
+ditto --norsrc --noextattr --noacl build/Palm.app /Applications/Palm.app
 ```
 
 <br>

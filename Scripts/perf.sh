@@ -1,12 +1,12 @@
 #!/bin/bash
-# What Loop costs while it runs: processor time and memory, with only the menu bar item on show
+# What Palm costs while it runs: processor time and memory, with only the menu bar item on show
 # and with the window open on a few pages. Usage:
 #
-#   Scripts/perf.sh [path/to/loop ...]     (default: a fresh release build)
+#   Scripts/perf.sh [path/to/palm ...]     (default: a fresh release build)
 #
 # Each binary is run by itself, one state at a time: started, given WARM seconds to settle, then
 # measured over SECONDS_EACH. The notch states hold its panel open, or open and close it at each
-# reading (on a Mac with a notch). A binary run from outside a bundle reads Loop's history but never
+# reading (on a Mac with a notch). A binary run from outside a bundle reads Palm's history but never
 # writes it, so an installed copy's records are left alone; it does add a second menu bar item
 # while it runs. Pass several binaries (an older build first) to compare them side by side.
 #
@@ -26,8 +26,8 @@ if [ -n "${ONLY:-}" ]; then
 fi
 
 if [ "$#" -eq 0 ]; then
-  cargo build --release -p loop-app --bin loop >&2
-  set -- target/release/loop
+  cargo build --release -p palm-app --bin palm >&2
+  set -- target/release/palm
 fi
 
 # Processor time a process has used, in seconds, from `ps` (M:SS.ss or H:MM:SS.ss).

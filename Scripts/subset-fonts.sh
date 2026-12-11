@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuilds Resources/Fonts from OpenMono's full WOFF2 release: keeps the characters Loop draws
+# Rebuilds Resources/Fonts from OpenMono's full WOFF2 release: keeps the characters Palm draws
 # (ASCII, Latin-1 and Latin Extended-A for app names, Greek, Cyrillic, punctuation, arrows,
 # keyboard symbols, box and shape glyphs) and the OpenType features it sets (calt, cv01, cv02)
 # plus the ones glyph shaping needs; whatever else turns up is drawn in the system font.

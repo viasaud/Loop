@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: Scripts/snapshot.sh <out-folder> [loop flags: --only cpu,apps --tab cpu --wait 10 --guides]
+# Usage: Scripts/snapshot.sh <out-folder> [palm flags: --only cpu,apps --tab cpu --wait 10 --guides]
 # Rebuilds the debug app first (check.sh never does, so a snapshot could show older code), then
 # saves the pages to PNG with the window hidden. One launch at a time across every caller, the same
 # lock as guides.sh, so several agents never load the Mac at once. Open a page at launch with
@@ -8,14 +8,14 @@ set -uo pipefail
 out=$(mkdir -p "$1" && cd "$1" && pwd); shift
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
-lock="${TMPDIR:-/tmp}/loop-guides.lock"
+lock="${TMPDIR:-/tmp}/palm-guides.lock"
 until mkdir "$lock" 2>/dev/null; do sleep 1; done
 trap 'rmdir "$lock"' EXIT
 log="$(mktemp)"
-if ! cargo build -q -p loop-app 2>"$log"; then
+if ! cargo build -q -p palm-app 2>"$log"; then
   echo "BUILD FAILED:"; grep -E "^error" -A8 "$log" | head -40; exit 1
 fi
-target/debug/loop --hidden --snapshot "$out" "$@" >/dev/null 2>&1 &
+target/debug/palm --hidden --snapshot "$out" "$@" >/dev/null 2>&1 &
 pid=$!
 wait $pid
 ls "$out"
