@@ -86,6 +86,12 @@ pub mod palette {
     pub const BLUE: Color = Color::rgba(0.6197, 0.6989, 0.9770, 1.0); // #99b3ff
     pub const CORAL: Color = Color::rgba(0.9489, 0.6556, 0.5679, 1.0); // #ffa38c
     pub const MINT: Color = Color::rgba(0.6941, 0.9900, 0.8983, 1.0); // #99ffe4
+    /// The state accents on the notch, where the pastels wash out over the glass: same hues, more
+    /// saturated and darker, so they hold over a bright desktop and a dark one. `VIVID_RED` is also
+    /// the calendar's today, so the notch has one red.
+    pub const VIVID_MINT: Color = Color::rgba(0.4148, 0.8657, 0.6733, 1.0); // #1fe0a8
+    pub const VIVID_YELLOW: Color = Color::rgba(0.9717, 0.8302, 0.3640, 1.0); // #ffd23f
+    pub const VIVID_RED: Color = Color::rgba(0.9268, 0.4054, 0.3846, 1.0); // #ff5c5c
 
     /// The colours of a breakdown's parts, in order, the same in every breakdown: what makes up a
     /// whole is told apart by these, which no state uses. Only free space stays gray.
@@ -162,6 +168,16 @@ pub mod kind {
 }
 
 /// A state's mark: its dot or badge.
+/// A state accent's vivid form for the notch's glass (`palette::VIVID_*`); any other colour as is.
+pub fn vivid(c: Color) -> Color {
+    match c {
+        c if c == palette::MINT => palette::VIVID_MINT,
+        c if c == palette::YELLOW => palette::VIVID_YELLOW,
+        c if c == palette::RED => palette::VIVID_RED,
+        c => c,
+    }
+}
+
 pub fn severity_color(s: Severity) -> Color {
     match s {
         Severity::Good => role::HEALTHY,

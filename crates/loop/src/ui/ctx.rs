@@ -128,6 +128,16 @@ impl<'a> Ui<'a> {
         self.state.tweens.ease(key, to, if self.still { 0.0 } else { seconds })
     }
 
+    /// A colour under `key` on its way to `to`, over `seconds`, each component faded as `fade`
+    /// fades one; it changes no place, so it eases under Reduce Motion too.
+    pub fn fade_color(&mut self, key: u64, to: super::theme::Color, seconds: f64) -> super::theme::Color {
+        let mut c = [0.0; 4];
+        for (i, v) in to.components().into_iter().enumerate() {
+            c[i] = self.fade(super::motion::key(key, ["r", "g", "b", "a"][i]), v, seconds);
+        }
+        super::theme::Color::rgba(c[0], c[1], c[2], c[3])
+    }
+
     /// A place or size under `key` on its way to `to`, over `seconds`: at once under Reduce
     /// Motion.
     pub fn glide(&mut self, key: u64, to: f64, seconds: f64) -> f64 {

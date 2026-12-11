@@ -6,7 +6,7 @@ use super::geom::{Point, Rect};
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSEvent, NSGraphicsContext, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2_app_kit::{NSEvent, NSEventPhase, NSGraphicsContext, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect};
 use std::cell::{Cell, RefCell};
 
@@ -143,6 +143,18 @@ define_class!(
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             self.mouse(MouseKind::Drag, event);
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            if self.ivars().surface.get() == Surface::Notch {
+                let began = event.phase().contains(NSEventPhase::Began);
+                let dy = if event.hasPreciseScrollingDeltas() { event.scrollingDeltaY() } else { event.scrollingDeltaY().signum() * crate::app::NOTCH_SCROLL_STEP };
+                crate::app::notch_scroll(dy, began);
+            } else {
+                // SAFETY: the same event, handed on up the responder chain as before.
+                unsafe { msg_send![super(self), scrollWheel: event] }
+            }
         }
 
         #[unsafe(method(mouseMoved:))]

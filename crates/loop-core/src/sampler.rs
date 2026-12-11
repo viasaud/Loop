@@ -50,6 +50,9 @@ pub struct SamplerOptions {
     pub memory_detail: bool,
     /// Read the battery's pack, cells and charger, which only the Battery page shows.
     pub battery_detail: bool,
+    /// Read the battery afresh, not from what it said a moment ago: for a reading taken because
+    /// the power source just changed.
+    pub fresh_battery: bool,
     /// Read every link's counters, the Wi-Fi radio, the routing table and the DHCP lease,
     /// which only the Network page shows.
     pub network_detail: bool,
@@ -70,6 +73,7 @@ impl Default for SamplerOptions {
             drive_health: None,
             memory_detail: false,
             battery_detail: false,
+            fresh_battery: false,
             network_detail: false,
         }
     }
@@ -148,6 +152,9 @@ impl Sampler {
             s.cpu.power = chip.cpu_power;
             s.gpu.states = chip.gpu;
             s.gpu.power = chip.gpu_power;
+        }
+        if options.fresh_battery {
+            self.battery.stale();
         }
         s.battery = self.battery.sample(now, options.battery_detail);
         // The pack's and the drive's own readings stand for their groups, so every page shows one

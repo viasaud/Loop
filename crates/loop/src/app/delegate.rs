@@ -392,6 +392,7 @@ fn launched() {
             app.show_window();
         }
         crate::notify::setup();
+        super::power_source::watch();
         crate::perf::mark("menu bar item and window set up");
         snapshot::start(app, &args);
     });

@@ -36,9 +36,15 @@ pub fn split_reading(reading: &str) -> (String, String) {
     (reading[..at].trim().to_string(), reading[at..].trim().to_string())
 }
 
+/// The room between a figure and its unit: none before `%` and `°` (45%, 38°C), as `joined`
+/// writes them, else a thin space (2.91 GB).
+pub fn unit_gap(unit: &str) -> f64 {
+    if unit.is_empty() || unit.starts_with(['%', '°']) { 0.0 } else { 3.0 }
+}
+
 /// How wide `figure` draws.
 pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
-    let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { 3.0 + write_width(ui, text::META, u) }).collect();
+    let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { unit_gap(u) + write_width(ui, text::META, u) }).collect();
     parts.iter().sum::<f64>() + 6.0 * fl(figure.len().saturating_sub(1))
 }
 
@@ -56,7 +62,7 @@ pub fn draw_figure(ui: &Ui, figure: &Figure, ink: Color, x: f64, y: f64, scale: 
         }
         cx += write(ui, number, n, Rect::new(cx, y, 200.0, 28.0), Align::Left);
         if !u.is_empty() {
-            cx += 3.0 + write(ui, unit, u, Rect::new(cx + 3.0, y + lift, 240.0, 16.0), Align::Left);
+            cx += unit_gap(u) + write(ui, unit, u, Rect::new(cx + unit_gap(u), y + lift, 240.0, 16.0), Align::Left);
         }
     }
 }
@@ -102,7 +108,7 @@ pub fn share_text(fraction: f64) -> String {
 
 /// The same, as a figure and its unit.
 pub fn share_reading(fraction: f64) -> fmt::Reading {
-    fmt::percent_reading(fraction * 100.0, 2)
+    fmt::percent_reading(fraction * 100.0, 1)
 }
 
 /// The stretch a figure covers, in words: "since 07:46:31" while the range reaches back before

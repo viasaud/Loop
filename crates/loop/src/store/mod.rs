@@ -13,11 +13,13 @@
 mod alerts;
 mod choices;
 mod discharge;
+pub mod peek;
 mod sampling;
 mod series;
 mod traffic;
 
 pub use alerts::{InsightEvent, Status};
+pub use peek::{Peek, PeekTarget};
 pub use choices::{page_symbol, page_title, AppMetric, AppReading, ChartRange};
 pub use traffic::AppTraffic;
 
@@ -85,6 +87,8 @@ pub struct Store {
     carried_over: HashSet<String>,
     /// The charge has been below the charge alert's limit since it last went off.
     charge_armed: bool,
+    /// What the notch should open for next, if it can: set by a new alert or the charger, taken by the notch.
+    pub peek: Option<Peek>,
     first_reading: Option<Date>,
     process_trail: RingBuffer<f64>,
     app_trails: HashMap<String, RingBuffer<AppReading>>,
@@ -147,6 +151,7 @@ impl Store {
             events_dirty: false,
             carried_over: HashSet::new(),
             charge_armed: false,
+            peek: None,
             first_reading: None,
             process_trail: RingBuffer::new(120),
             app_trails: HashMap::new(),
@@ -224,6 +229,7 @@ impl Store {
         self.process_trail.push(self.snapshot.processes.processes.len() as f64);
         self.extend_app_trails();
         self.check_charge(date);
+        self.check_plug(date);
         self.track(&insights, date);
         self.insights = insights;
         // Lent out for the call rather than copied: a snapshot holds every process.

@@ -259,7 +259,7 @@ mod tests {
         let s = GpuStates { speeds: vec![(338.0, 0.12), (1620.0, 0.08)], ..states() };
         let (on, tip) = clock_words(Some(&s));
         assert_eq!(on, "851 MHz");
-        assert!(tip.unwrap().contains("20.00% of the last 1.25 s. Its top speed is 1.62 GHz"));
+        assert!(tip.unwrap().contains("20.0% of the last 1.25 s. Its top speed is 1.62 GHz"));
         let off = GpuStates { on: 0.0, speeds: Vec::new(), ..s };
         assert_eq!(clock_words(Some(&off)).0, "Off");
         assert_eq!(clock_words(None), (String::new(), None));
@@ -272,7 +272,7 @@ mod tests {
         // 0.15 of 0.2 on is 75%: the ruler's top is the whole of the time on.
         assert_eq!(top, "100%");
         assert_eq!(marks.iter().map(|m| ((m.0 * 1e6).round(), (m.1 * 1e6).round())).collect::<Vec<_>>(), [((338.0 / 1620.0 * 1e6_f64).round(), 750_000.0), (1e6, 250_000.0)]);
-        assert_eq!(speed_words(&states(), 0), "75.00% at 338 MHz");
+        assert_eq!(speed_words(&states(), 0), "75.0% at 338 MHz");
         // Most of the time at the slowest, a little at the top: the ruler's top steps down to fit.
         let s = GpuStates { speeds: vec![(338.0, 0.02), (900.0, 0.09), (1620.0, 0.09)], ..states() };
         assert_eq!(speed_marks(Some(&s)).1, "50%");
@@ -295,8 +295,8 @@ mod tests {
     fn a_limit_is_its_share_of_the_sample_or_a_dash() {
         let s = states();
         let (heat, power) = (limit(Some(&s), "heat", |s| s.thermal_limit), limit(Some(&s), "a power limit", |s| s.power_limit));
-        assert_eq!(heat.0, "0.00%");
-        assert_eq!(power, ("1.25%".into(), Some("How long a power limit held the GPU's clock down over the last 1.25 s".into())));
+        assert_eq!(heat.0, "0.0%");
+        assert_eq!(power, ("1.2%".into(), Some("How long a power limit held the GPU's clock down over the last 1.25 s".into())));
         assert_eq!(limit(None, "heat", |s| s.thermal_limit), ("—".into(), None));
         let unknown = GpuStates { thermal_limit: None, ..s };
         assert_eq!(limit(Some(&unknown), "heat", |s| s.thermal_limit).0, "—");
@@ -306,8 +306,8 @@ mod tests {
     fn the_load_figures_say_busy_power_and_heat_now() {
         let cells = load_cells(&reading(), false, None);
         assert_eq!(labels(&cells), ["Busy", "Power", "Temperature"]);
-        assert_eq!(figures(&cells), ["25.00%", "0.12W", "49°C"]);
-        assert_eq!(cells[0].tip.as_deref(), Some("75.00% idle"));
+        assert_eq!(figures(&cells), ["25.0%", "0.12W", "49°C"]);
+        assert_eq!(cells[0].tip.as_deref(), Some("75.0% idle"));
         assert!(cells[1].tip.as_deref().unwrap().ends_with("over the last 1.25 s"));
         assert_eq!(figures(&load_cells(&reading(), true, None))[2], "121°F");
     }
@@ -325,7 +325,7 @@ mod tests {
     fn before_the_pages_second_reading_power_and_heat_are_dashes() {
         let r = Reading { gpu: GpuSnapshot::default(), hottest: None };
         let cells = load_cells(&r, false, None);
-        assert_eq!(figures(&cells), ["0.00%", "—", "—"]);
+        assert_eq!(figures(&cells), ["0.0%", "—", "—"]);
         assert!(cells[1].tip.as_deref().unwrap().ends_with("since the previous reading"));
     }
 
@@ -334,7 +334,7 @@ mod tests {
         let at = Moment { when: "14:02".into(), busy: Some(0.5) };
         let cells = load_cells(&reading(), false, Some(&at));
         assert_eq!(labels(&cells)[0], "14:02");
-        assert_eq!(figures(&cells), ["50.00%", "—", "—"]);
+        assert_eq!(figures(&cells), ["50.0%", "—", "—"]);
         assert!(cells[1].tip.is_none() && cells[2].tip.is_none());
         // A moment the history kept nothing of is a dash too.
         let gap = Moment { when: "14:03".into(), busy: None };
@@ -346,9 +346,9 @@ mod tests {
         let r = reading();
         let cells = memory_cells(&r.gpu, 16 << 30);
         assert_eq!(labels(&cells), ["In use", "Allocated"]);
-        assert_eq!(figures(&cells), ["1.00GB", "0B"]);
+        assert_eq!(figures(&cells), ["1.0GB", "0B"]);
         assert_eq!(cells[0].meter.as_ref().unwrap()[0].0, 6.25);
-        assert!(cells[0].tip.as_deref().unwrap().starts_with("6.25% of RAM. "));
+        assert!(cells[0].tip.as_deref().unwrap().starts_with("6.2% of RAM. "));
         // Before the Mac's memory is read, no share to give.
         assert!(memory_cells(&r.gpu, 0).iter().all(|c| c.tip.is_none()));
     }

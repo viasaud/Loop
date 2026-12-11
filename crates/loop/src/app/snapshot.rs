@@ -10,7 +10,7 @@
 
 use super::delegate::arg;
 use super::{dispatch_after, post, with, App};
-use crate::store::ChartRange;
+use crate::store::{ChartRange, Peek, PeekTarget};
 use crate::ui::canvas::{CanvasView, Surface};
 use crate::ui::geom::Point;
 use objc2::rc::Retained;
@@ -156,12 +156,21 @@ impl App {
             }
             // The notch's panel, open, on a made-up notch.
             if let Some(view) = with(super::notch::snapshot_view).flatten() {
-                view.displayIfNeeded();
-                if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
-                    view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-                    write_png(&rep, &window_path.replace("window.png", "notch.png"));
+                save_view(&view, &window_path.replace("window.png", "notch.png"));
+            }
+            // The same panel as the list of apps to quit.
+            if let Some(view) = with(super::notch::snapshot_quit_view).flatten() {
+                save_view(&view, &window_path.replace("window.png", "notch-quit.png"));
+            }
+            with(super::notch::snapshot_done);
+            save_notch_cases(&window_path);
+            // The same panel as each peek there can be, one picture each.
+            for (name, peek) in peek_samples() {
+                if let Some(view) = with(|app| super::notch::snapshot_peek_view(app, peek)).flatten() {
+                    save_view(&view, &window_path.replace("window.png", &format!("notch-peek-{name}.png")));
                 }
             }
+            with(super::notch::snapshot_done);
             // The whole window too, sidebar and all, on the last page saved, scrolled if asked.
             if let Some(y) = SCROLL.with(Cell::get) {
                 TILED.with(|t| t.set(true));
@@ -207,6 +216,72 @@ impl App {
         self.last_page = Some(p);
         self.layout();
     }
+}
+
+/// Every peek the notch can show, by name: each alert at the severities it has, worded by
+/// `store::peek` as the real ones are, from made-up readings, and the charger's three wordings.
+fn peek_samples() -> Vec<(&'static str, Peek)> {
+    use crate::store::peek::{self, Gist};
+    use loop_core::insights::Severity::{self, Critical, Good, Serious, Warning};
+    const GB: u64 = 1_000_000_000;
+    const SAFARI: Option<&str> = Some("/Applications/Safari.app");
+    let now = loop_core::sys::now();
+    let alert = |name: &'static str, symbol: &str, gist: Gist, severity: Severity| (name, Peek::new(symbol, gist, severity, PeekTarget::Alert(name.into(), None), now));
+    let charger = |name: &'static str, (symbol, gist): (&str, Gist)| (name, Peek::new(symbol, gist, Good, PeekTarget::Power, now));
+    vec![
+        alert("memory-high", "memorychip", peek::memory_pressure(0.84, Warning), Warning),
+        alert("memory-critical", "memorychip.fill", peek::memory_pressure(0.96, Critical), Critical),
+        alert("cpu-warning", "cpu", peek::app_cpu("Safari", SAFARI, 0.14), Warning),
+        alert("cpu-serious", "cpu", peek::app_cpu("Safari", SAFARI, 0.58), Serious),
+        alert("growth", "chart.line.uptrend.xyaxis", peek::app_growth("Safari", SAFARI, 1_288_490_189), Warning),
+        alert("saturated", "gauge.with.dots.needle.100percent", peek::cpu_saturated(0.94), Warning),
+        alert("hot", "thermometer.high", peek::hot(97.0, false), Warning),
+        alert("thermal-serious", "thermometer.high", peek::hot(104.0, false), Serious),
+        alert("thermal-critical", "thermometer.high", peek::hot(112.0, false), Critical),
+        alert("disk-warning", "internaldrive", peek::disk_low(48 * GB, 533 * GB), Warning),
+        alert("disk-serious", "internaldrive", peek::disk_low(12 * GB, 400 * GB), Serious),
+        charger("charger-time", peek::charger(45, true, Some(70))),
+        charger("charger-charging", peek::charger(45, true, None)),
+        charger("charger-plugged", peek::charger(100, false, None)),
+    ]
+}
+
+/// The notch as the calendar of this month and the twelve after (their titles and Hijri month
+/// starts differ), and fed the worst data it can be: extreme readings, many long-named apps, none,
+/// and the peeks with the longest words. Saved beside `window_path`.
+fn save_notch_cases(window_path: &str) {
+    use super::notch::Worst;
+    let save = |name: &str, view: Option<Retained<CanvasView>>| {
+        if let Some(view) = view {
+            save_view(&view, &window_path.replace("window.png", &format!("{name}.png")));
+        }
+    };
+    for offset in 0..=12 {
+        let name = if offset == 0 { "notch-calendar".to_owned() } else { format!("notch-calendar-{offset}") };
+        save(&name, with(|app| super::notch::snapshot_calendar_view(app, offset)).flatten());
+    }
+    with(super::notch::snapshot_done);
+    for (name, case) in [("notch-worst", Worst::Readings), ("notch-worst-low", Worst::ReadingsLow), ("notch-quit-worst", Worst::Quit), ("notch-quit-empty", Worst::QuitEmpty)] {
+        save(name, with(|app| super::notch::snapshot_worst_view(app, case)).flatten());
+        with(super::notch::snapshot_done);
+    }
+    for (name, peek) in worst_peek_samples() {
+        save(&format!("notch-peek-worst-{name}"), with(|app| super::notch::snapshot_peek_view(app, peek)).flatten());
+    }
+    with(super::notch::snapshot_done);
+}
+
+/// The peeks with the longest words and figures there can be.
+fn worst_peek_samples() -> Vec<(&'static str, Peek)> {
+    use crate::store::peek;
+    use loop_core::insights::Severity::{Serious, Warning};
+    let now = loop_core::sys::now();
+    let code = Some("/Applications/Safari.app");
+    let name = "Microsoft Visual Studio Code - Insiders";
+    vec![
+        ("cpu", Peek::new("cpu", peek::app_cpu(name, code, 0.999), Serious, PeekTarget::Alert("cpu".into(), None), now)),
+        ("growth", Peek::new("chart.line.uptrend.xyaxis", peek::app_growth(name, code, 13_250_000_000), Warning, PeekTarget::Alert("growth".into(), None), now)),
+    ]
 }
 
 /// A menu with a divider, a disabled item and the keyboard on one item, and a tooltip.
@@ -255,6 +330,15 @@ fn save_window(view: &NSView, window_path: &str) {
             view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
             write_png(&rep, &window_path.replace("window.png", &format!("{name}.png")));
         }
+    }
+}
+
+/// A view drawn as it is, saved as a PNG.
+fn save_view(view: &NSView, path: &str) {
+    view.displayIfNeeded();
+    if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
+        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
+        write_png(&rep, path);
     }
 }
 

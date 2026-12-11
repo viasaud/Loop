@@ -3,7 +3,7 @@
 use crate::sys::Date;
 
 /// Decimals shown in each unit, smallest first; the last holds for any unit past the table.
-const DECIMALS: [usize; 5] = [0, 0, 1, 2, 2];
+const DECIMALS: [usize; 5] = [0, 0, 1, 1, 1];
 
 /// A figure and its unit, apart, for a page that sets them in two styles. Never split back out of
 /// text: each reading below is built in these two pieces and `joined` writes them as one.
@@ -28,8 +28,7 @@ fn fixed(value: f64, decimals: usize) -> String {
     format!("{value:.decimals$}")
 }
 
-/// Memory-style sizes (binary, 1024-based), with Activity Monitor's precision: whole kilobytes,
-/// one decimal for megabytes, two for gigabytes. Each unit always shows the same number of
+/// Memory-style sizes (binary, 1024-based): whole kilobytes, one decimal from megabytes up. Each unit always shows the same number of
 /// decimals, so a live figure never changes width or jumps between formats.
 pub fn bytes(value: u64) -> String {
     bytes_f(value as f64)
@@ -397,9 +396,9 @@ pub fn abbreviate_home(path: &str) -> String {
     }
 }
 
-/// A share of the Mac, always with two decimals.
+/// A share of the Mac, always with one decimal.
 pub fn percent_text(share: f64) -> String {
-    joined(&percent_reading(share, 2))
+    joined(&percent_reading(share, 1))
 }
 
 /// A share in percent (100 is all of it) to `decimals`; not known, or below nothing, is nothing.
@@ -409,7 +408,7 @@ pub fn percent_reading(share: f64, decimals: usize) -> Reading {
 
 /// Too small to show, or not known.
 pub fn is_idle(share: f64) -> bool {
-    share.is_nan() || share < 0.005
+    share.is_nan() || share < 0.05
 }
 
 /// Bytes to the byte.

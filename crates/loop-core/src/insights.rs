@@ -46,6 +46,9 @@ pub struct Insight {
     pub since: Date,
     #[serde(rename = "appID", default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
+    /// How many bytes the app's memory grew by, for a memory growth alert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grew: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,7 +252,7 @@ impl InsightEngine {
             }
             let title = format!("{}: memory grew {} or more in {}", app.name, fmt::capacity(t.growth_bytes), fmt::duration(t.growth_window));
             let detail = format!("Its memory grew {} in {}, from {} at {} to {}.", fmt::bytes(growth), fmt::duration(now - since), fmt::bytes(from), clock(since), fmt::bytes(app.memory));
-            found.ongoing(alert(format!("growth.{}", app.id), Severity::Warning, "chart.line.uptrend.xyaxis", title, detail).about(Some(app)));
+            found.ongoing(alert(format!("growth.{}", app.id), Severity::Warning, "chart.line.uptrend.xyaxis", title, detail).about(Some(app)).grew(growth));
         }
         self.growth.retain_stepped(&apps.iter().map(|a| a.id.as_str()).collect());
     }
@@ -333,13 +336,18 @@ impl Found {
 
 /// An alert about no app in particular, not yet dated: see `Found`.
 fn alert(id: impl Into<String>, severity: Severity, symbol: &str, title: String, detail: String) -> Insight {
-    Insight { id: id.into(), severity, title, detail, symbol: symbol.into(), since: 0.0, app_id: None }
+    Insight { id: id.into(), severity, title, detail, symbol: symbol.into(), since: 0.0, app_id: None, grew: None }
 }
 
 impl Insight {
     /// The same alert, about this app.
     fn about(self, app: Option<&AppGroup>) -> Insight {
         Insight { app_id: app.map(|a| a.id.clone()), ..self }
+    }
+
+    /// The same alert, saying how much the app's memory grew.
+    fn grew(self, bytes: u64) -> Insight {
+        Insight { grew: Some(bytes), ..self }
     }
 }
 

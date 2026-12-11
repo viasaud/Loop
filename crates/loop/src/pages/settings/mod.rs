@@ -178,6 +178,7 @@ fn notch(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 .collect();
             r.add(|ui, x, y, w| action_keys(ui, &keys, keys.len(), x, y, w));
             r.switch("Alerts", None, "set.notch.alert", field!(s, notch_alert), false);
+            r.switch("Open on its own", None, "set.notch.peek", field!(s, notch_peek), false);
         }
     })
 }

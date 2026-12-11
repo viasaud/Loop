@@ -49,6 +49,11 @@ impl Path {
         let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
         Path(NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r.ns(), radius, radius))
     }
+    /// Adds a rounded rectangle to the path: with `even_odd`, a hole in what it is inside.
+    pub fn add_round(&self, r: Rect, radius: f64) {
+        let radius = radius.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+        self.0.appendBezierPathWithRoundedRect_xRadius_yRadius(r.ns(), radius, radius);
+    }
     pub fn oval(r: Rect) -> Path {
         Path(NSBezierPath::bezierPathWithOvalInRect(r.ns()))
     }

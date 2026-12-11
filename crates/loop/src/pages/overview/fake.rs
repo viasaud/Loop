@@ -26,7 +26,7 @@ pub fn case(now: f64) -> Option<Case> {
 }
 
 fn insight(id: &str, severity: Severity, symbol: &str, title: &str, detail: &str, since: f64) -> Insight {
-    Insight { id: id.into(), severity, title: title.into(), detail: detail.into(), symbol: symbol.into(), since, app_id: None }
+    Insight { id: id.into(), severity, title: title.into(), detail: detail.into(), symbol: symbol.into(), since, app_id: None, grew: None }
 }
 
 fn event(i: &Insight, status: Status) -> InsightEvent {

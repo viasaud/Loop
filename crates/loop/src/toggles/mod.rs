@@ -15,7 +15,8 @@ pub mod mic;
 mod notifications;
 pub mod settings;
 
-use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+use objc2::rc::Retained;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
 pub use settings::ToggleSettings;
 
@@ -230,14 +231,30 @@ fn job_once<T: Send + 'static>(
 }
 
 
+/// The apps a person can be asked to quit: the regular ones, except Loop and Finder. Main thread.
+pub fn quittable_apps() -> Vec<Retained<NSRunningApplication>> {
+    let me = std::process::id() as i32;
+    NSWorkspace::sharedWorkspace()
+        .runningApplications()
+        .iter()
+        .filter(|app| {
+            let finder = app.bundleIdentifier().is_some_and(|b| b.to_string() == finder::BUNDLE);
+            app.activationPolicy() == NSApplicationActivationPolicy::Regular && app.processIdentifier() != me && !finder
+        })
+        .collect()
+}
+
 /// Asks each regular app to quit, at once. An app with unsaved changes asks the person
 /// first, as it does for ⌘Q; none is forced. Main thread.
 fn quit_all() {
-    crate::app::run_free(|| {
-        let me = std::process::id() as i32;
-        for app in NSWorkspace::sharedWorkspace().runningApplications() {
-            let finder = app.bundleIdentifier().is_some_and(|b| b.to_string() == finder::BUNDLE);
-            if app.activationPolicy() == NSApplicationActivationPolicy::Regular && app.processIdentifier() != me && !finder {
+    crate::app::run_free(|| quittable_apps().iter().for_each(|app| { app.terminate(); }));
+}
+
+/// Asks just these apps (of those `quittable_apps` lists) to quit, in the same way. Main thread.
+pub fn quit_apps(pids: Vec<i32>) {
+    crate::app::run_free(move || {
+        for app in quittable_apps() {
+            if pids.contains(&app.processIdentifier()) {
                 app.terminate();
             }
         }

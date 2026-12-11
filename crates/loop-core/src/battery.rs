@@ -40,6 +40,11 @@ impl BatterySampler {
     /// The battery, read again every 5 seconds: the gauge itself updates less often than that.
     /// With `detail` (the Battery page open) the pack and its cells are read too, at
     /// once when the page has just opened.
+    /// Lets the next `sample` read the battery again, whatever it read a moment ago.
+    pub fn stale(&mut self) {
+        self.refreshed = f64::NEG_INFINITY;
+    }
+
     pub fn sample(&mut self, now: Date, detail: bool) -> BatterySnapshot {
         if !crate::time::due(now, self.refreshed, 5.0) && detail == self.cached_detail {
             return self.cached.clone();

@@ -5,7 +5,8 @@
 #   Scripts/perf.sh [path/to/loop ...]     (default: a fresh release build)
 #
 # Each binary is run by itself, one state at a time: started, given WARM seconds to settle, then
-# measured over SECONDS_EACH. A binary run from outside a bundle reads Loop's history but never
+# measured over SECONDS_EACH. The notch states hold its panel open, or open and close it at each
+# reading (on a Mac with a notch). A binary run from outside a bundle reads Loop's history but never
 # writes it, so an installed copy's records are left alone; it does add a second menu bar item
 # while it runs. Pass several binaries (an older build first) to compare them side by side.
 #
@@ -16,7 +17,13 @@ cd "$(dirname "$0")/.."
 
 WARM="${WARM:-10}"
 SECONDS_EACH="${SECONDS_EACH:-30}"
-STATES=("menu bar:--hidden" "overview:--tab overview" "apps:--tab apps" "cpu:--tab cpu" "gpu:--tab gpu")
+STATES=("menu bar:--hidden" "overview:--tab overview" "apps:--tab apps" "cpu:--tab cpu" "gpu:--tab gpu" "notch open:--hidden --notch open" "notch cycle:--hidden --notch cycle")
+# ONLY=notch measures just the states whose label holds that word.
+if [ -n "${ONLY:-}" ]; then
+  kept=()
+  for s in "${STATES[@]}"; do [[ "${s%%:*}" == *"$ONLY"* ]] && kept+=("$s"); done
+  STATES=("${kept[@]}")
+fi
 
 if [ "$#" -eq 0 ]; then
   cargo build --release -p loop-app --bin loop >&2

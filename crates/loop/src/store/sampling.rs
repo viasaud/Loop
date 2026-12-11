@@ -25,6 +25,8 @@ pub struct SamplerConfig {
     pub mode: SamplerMode,
     /// Bumped when the pace or the mode changes, so a waiting thread works out its deadline again.
     pub generation: u64,
+    /// A reading is wanted now, with the battery read afresh.
+    pub now: bool,
 }
 
 /// Whether the sampling thread takes readings.
@@ -51,6 +53,7 @@ impl Shared {
                 interval,
                 mode: SamplerMode::Sampling,
                 generation: 0,
+                now: false,
             }),
             wake: Condvar::new(),
         }
@@ -71,8 +74,9 @@ impl Shared {
                 SamplerMode::Stopping => return None,
                 SamplerMode::Paused => Duration::from_secs(3600),
                 SamplerMode::Sampling => {
-                    if now >= deadline {
-                        return Some((cfg.options.clone(), cfg.thresholds.clone()));
+                    if now >= deadline || cfg.now {
+                        let options = SamplerOptions { fresh_battery: std::mem::take(&mut cfg.now), ..cfg.options.clone() };
+                        return Some((options, cfg.thresholds.clone()));
                     }
                     // A new pace takes effect from now, not from the last reading.
                     if cfg.generation != started {
@@ -161,6 +165,7 @@ impl Store {
             drive_health: page.drive_health.then_some(30.0),
             memory_detail: page.memory_detail,
             battery_detail: page.battery_detail,
+            fresh_battery: false,
             network_detail: page.network_detail,
         }
     }
@@ -184,6 +189,13 @@ impl Store {
             drop(cfg);
             self.shared.wake.notify_all();
         }
+    }
+
+    /// Asks for a reading now, the battery read afresh, for when the power source changed. The
+    /// pace after it is the same.
+    pub fn sample_now(&self) {
+        crate::sys::locked(&self.shared.config).now = true;
+        self.shared.wake.notify_all();
     }
 
     /// Tells the sampling thread to return at its next look.

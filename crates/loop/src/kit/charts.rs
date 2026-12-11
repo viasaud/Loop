@@ -258,6 +258,12 @@ pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
 
 /// As `stack`, at `alpha`: for a meter fading in with what holds it.
 pub fn stack_faded(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], alpha: f64) {
+    stack_on(ui, x, y, w, h, parts, TRACK, alpha);
+}
+
+/// As `stack_faded`, with the unlit ticks in `track`: for a meter on a ground the line gray isn't made for.
+#[expect(clippy::too_many_arguments, reason = "a meter's place, parts, track and fade")]
+pub fn stack_on(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], track: Color, alpha: f64) {
     // Loop's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a
     // bar of height h would sit. Each part lights its share of them, at least one if it has any.
     let ticks = Ticks::across(x, w);
@@ -272,7 +278,7 @@ pub fn stack_faded(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color
         ui.p.fill_rounds((at..end).map(tick), color.alpha(alpha));
         at = end;
     }
-    ui.p.fill_rounds((at..ticks.n).map(tick), TRACK.alpha(alpha));
+    ui.p.fill_rounds((at..ticks.n).map(tick), track.alpha(alpha));
 }
 
 /// A day, or any stretch, as one row of Loop's ticks, `h` tall: each tick a slice of `slots`

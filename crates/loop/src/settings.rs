@@ -192,6 +192,8 @@ pub struct Settings {
     pub notch_readings: Vec<NotchReading>,
     /// Whether the notch summary shows the most serious alert.
     pub notch_alert: bool,
+    /// Whether the notch opens by itself for a moment when an alert comes or the charger is plugged in.
+    pub notch_peek: bool,
     pub history_days: i64,
     /// An app's CPU, as a percent of the whole Mac, that raises an alert once held.
     pub cpu_alert_percent: f64,
@@ -230,6 +232,7 @@ impl Settings {
             notch_summary: get("notchSummary", true),
             notch_readings: Vec::<String>::read("notchReadings").map(|v| v.iter().filter_map(|s| NotchReading::parse(s)).collect()).unwrap_or_else(|| NotchReading::ALL.to_vec()),
             notch_alert: get("notchAlert", true),
+            notch_peek: get("notchPeek", true),
             history_days: get("historyDays", 30),
             cpu_alert_percent: get("appCpuAlertShare", 10.0),
             hot_alert_celsius: get("hotAlertCelsius", 95.0),
@@ -257,6 +260,7 @@ impl Settings {
         self.notch_summary.write("notchSummary");
         self.notch_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("notchReadings");
         self.notch_alert.write("notchAlert");
+        self.notch_peek.write("notchPeek");
         self.history_days.write("historyDays");
         self.cpu_alert_percent.write("appCpuAlertShare");
         self.hot_alert_celsius.write("hotAlertCelsius");
@@ -338,6 +342,7 @@ mod tests {
             notch_summary: false,
             notch_readings: vec![NotchReading::Gpu, NotchReading::Storage],
             notch_alert: false,
+            notch_peek: false,
             history_days: 90,
             cpu_alert_percent: 33.0,
             hot_alert_celsius: 88.0,

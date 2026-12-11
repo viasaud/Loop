@@ -198,18 +198,25 @@ impl Store {
                 symbol: "battery.100percent".into(),
                 since: date,
                 app_id: None,
+                grew: None,
             });
         }
     }
 
-    /// One notification per alert. An alert that clears and comes straight back stays quiet for
-    /// half an hour.
+    /// One announcement per alert: a peek of the notch, and a notification when those are on. An
+    /// alert that clears and comes straight back stays quiet for half an hour.
     fn notify(&mut self, insight: &Insight, date: Date) {
         let muted = crate::settings::alert_kind(&insight.id).is_some_and(|k| self.settings.is_muted(k));
-        if !self.settings.notifications || muted || insight.severity < Severity::Warning || self.notified.contains_key(&insight.id) || !bundled() {
+        if muted || insight.severity < Severity::Warning || self.notified.contains_key(&insight.id) {
             return;
         }
         self.notified.insert(insight.id.clone(), date);
+        if self.settings.notch_peek {
+            self.peek = Some(self.peek_for(insight, date));
+        }
+        if !self.settings.notifications || !bundled() {
+            return;
+        }
         let saved: BTreeMap<String, f64> = self.notified.iter().map(|(k, v)| (k.clone(), *v)).collect();
         if let Ok(json) = serde_json::to_vec(&saved) {
             crate::settings::set_data("notifiedAlertsJSON", Some(&json));
@@ -294,6 +301,7 @@ mod tests {
             symbol: "thermometer.high".into(),
             since: 800_000_000.0,
             app_id: None,
+            grew: None,
         };
         SavedEvent { id: "A1".into(), date: 800_000_000.0, insight, resolved, ended_by_quit }
     }

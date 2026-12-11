@@ -26,7 +26,7 @@ fn table(rows: &[(String, &str)]) {
 fn sizes_keep_one_precision_per_unit_and_never_four_digits() {
     table(&[
         (fmt::bytes(0), "0 B"), (fmt::bytes(999), "999 B"), (fmt::bytes(1024), "1 KB"), (fmt::bytes(250 << 20), "250.0 MB"),
-        (fmt::bytes(1536 << 20), "1.50 GB"), (fmt::bytes(24 * GB), "24.00 GB"), (fmt::bytes(1010 << 20), "0.99 GB"), (fmt::bytes_f(999.96 * MB), "0.98 GB"),
+        (fmt::bytes(1536 << 20), "1.5 GB"), (fmt::bytes(24 * GB), "24.0 GB"), (fmt::bytes(1010 << 20), "1.0 GB"), (fmt::bytes_f(999.96 * MB), "1.0 GB"),
         (fmt::bytes_f(999.94 * MB), "999.9 MB"), (fmt::bytes_f(f64::NAN), "0 B"), (fmt::capacity(24 * GB), "24 GB"), (fmt::capacity(1536 << 20), "1.5 GB"),
         (fmt::storage(995_000_000_000), "995 GB"), (fmt::storage(1_500_000), "2 MB"), (fmt::storage(999_600_000), "1 GB"), (fmt::storage(999_400_000), "999 MB"), (fmt::storage(2_000_000_000_000), "2.00 TB"),
         (fmt::rate(-50.0), "0 KB/s"), (fmt::rate(500.0), "<1 KB/s"), (fmt::rate(2048.0), "2 KB/s"), (fmt::rate(3.44 * MB), "3.4 MB/s"),

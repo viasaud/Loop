@@ -375,7 +375,7 @@ mod tests {
         m.swap_used = 1 << 30;
         let cells = use_cells(&m, &Reading::now(&m));
         assert_eq!(cells.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Used", "Available", "Swap"]);
-        assert_eq!(figures(&cells), [fmt::bytes(m.used()).replace(' ', ""), "82%".into(), "1.00GB".into()]);
+        assert_eq!(figures(&cells), [fmt::bytes(m.used()).replace(' ', ""), "82%".into(), "1.0GB".into()]);
         // The pressure colours what is available, and its tip names it.
         assert_eq!(cells[1].ink, pressure_color(MemoryPressure::Warning));
         assert!(cells[1].tip.as_deref().unwrap().ends_with("Memory pressure is warning"));
@@ -387,8 +387,8 @@ mod tests {
         let at = Reading { when: Some("14:02".into()), used: Some(0.5), available: Some(0.82), swap: None };
         let cells = use_cells(&m, &at);
         assert_eq!(cells[0].label, "14:02");
-        assert_eq!(figures(&cells), ["12.00GB", "82%", "—"]);
-        assert_eq!(cells[0].tip.as_deref(), Some("50.00% of RAM"));
+        assert_eq!(figures(&cells), ["12.0GB", "82%", "—"]);
+        assert_eq!(cells[0].tip.as_deref(), Some("50.0% of RAM"));
         // Tips speak for now only: the swap the history didn't keep has none.
         assert!(cells[1].tip.is_none() && cells[2].tip.is_none());
     }
@@ -446,7 +446,7 @@ mod tests {
         let names: Vec<&str> = rows.iter().map(|k| k.name.as_str()).collect();
         assert_eq!(names, ["Active app data", "Inactive app data", "Active files", "Inactive files"]);
         let amounts: Vec<&str> = rows.iter().map(|k| k.amount.as_str()).collect();
-        assert_eq!(amounts, ["1.00 GB", "512.0 MB", "256.0 MB", "128.0 MB"]);
+        assert_eq!(amounts, ["1.0 GB", "512.0 MB", "256.0 MB", "128.0 MB"]);
         assert_eq!(rows[0].figure.text, percent_text(100.0 / 24.0));
         assert!(rows[1].tip.starts_with("App data not used recently, first in line to be compressed: ") && rows[1].tip.ends_with(&pages(&m, 32_768)));
         // Read-ahead pages are counted, but not listed: no one acts on them.
@@ -494,7 +494,7 @@ mod tests {
         m.detail = Some(MemoryDetail { swap_peak: Some(1_015_152_640) });
         let f = swap(&m);
         assert_eq!(names(&f), ["In use", "Allocated", "App memory in swap", "Peak since startup", "Swapping in", "Swapping out"]);
-        assert_eq!([value(&f, "In use"), value(&f, "Allocated")], [fmt::bytes(1_006_764_032).as_str(), "2.00 GB"]);
+        assert_eq!([value(&f, "In use"), value(&f, "Allocated")], [fmt::bytes(1_006_764_032).as_str(), "2.0 GB"]);
         assert_eq!(value(&f, "App memory in swap"), fmt::bytes(123_197 * PAGE));
         assert!(tip(&f, "App memory in swap").contains(&format!("compressed to {} on disk (60,824 pages)", fmt::bytes(60_824 * PAGE))));
         assert_eq!(value(&f, "Peak since startup"), fmt::bytes(1_015_152_640));

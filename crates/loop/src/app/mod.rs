@@ -10,6 +10,7 @@
 //! - `overlay`: the menus and tooltips Loop draws over the window.
 //! - `snapshot`: saving pages as pictures, for development.
 
+mod calendar;
 mod delegate;
 mod dialogs;
 mod dispatch;
@@ -17,6 +18,7 @@ mod menus;
 mod native;
 mod notch;
 mod overlay;
+mod power_source;
 pub mod sidebar;
 mod snapshot;
 mod tiles;
@@ -751,6 +753,14 @@ fn top_hit(hits: &[Hit], p: Point) -> Option<&Hit> {
         .or_else(|| hits.iter().rev().find(|h| h.rect.contains(p)))
 }
 
+
+/// How far a wheel's notch counts as scrolling over the notch's panel: a whole step.
+pub const NOTCH_SCROLL_STEP: f64 = notch::SCROLL_STEP;
+
+/// A scroll over the notch's panel.
+pub fn notch_scroll(dy: f64, began: bool) {
+    with(|app| notch::scroll(app, dy, began));
+}
 
 /// What the pointer did, or where it now is as the page scrolls under it.
 pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {

@@ -84,8 +84,11 @@ pub fn bundle(path: &str, points: f64) -> Option<Retained<NSImage>> {
         let has = info.is_some_and(|i| i.contains_key("CFBundleIconFile") || i.contains_key("CFBundleIconName") || i.contains_key("CFBundleIcons"));
         // The workspace's icon, which is what Finder shows (an asset catalog's, a custom one), kept
         // as one bitmap at the size it is drawn rather than every size it holds, up to 1024 pixels.
+        // Asked of the bundle itself, not a link to it (Safari's /Applications entry is one),
+        // which Finder would badge with an alias arrow.
         has.then(|| {
-            let full = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path));
+            let real = std::fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned());
+            let full = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&real));
             small(&full, points).unwrap_or(full)
         })
     })

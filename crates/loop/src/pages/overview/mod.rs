@@ -253,7 +253,7 @@ mod tests {
     use crate::store::Status;
 
     fn event(id: &str, date: f64, status: Status) -> InsightEvent {
-        let insight = Insight { id: id.into(), severity: Severity::Warning, title: format!("{id} title"), detail: String::new(), symbol: String::new(), since: date, app_id: None };
+        let insight = Insight { id: id.into(), severity: Severity::Warning, title: format!("{id} title"), detail: String::new(), symbol: String::new(), since: date, app_id: None, grew: None };
         InsightEvent { id: format!("{id}@{date}"), date, insight, status }
     }
 
