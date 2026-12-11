@@ -174,7 +174,6 @@ pub fn read_ticks() -> Option<Vec<Ticks>> {
     Some(ticks)
 }
 
-/// What the ticks between two readings say.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TickShares {
     /// Each core's shares of its own ticks in user code (nice included) and in the kernel.

@@ -52,7 +52,6 @@ pub mod sysctl {
         }
     }
 
-    /// Reads a fixed-size value.
     pub fn value<T: Copy>(name: &str, initial: T) -> Option<T> {
         read(name, initial).map(|(value, _)| value)
     }
@@ -611,7 +610,6 @@ pub(crate) fn user_name(uid: u32) -> String {
     uid.to_string()
 }
 
-/// Number of logical processors.
 pub fn processor_count() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
@@ -620,7 +618,6 @@ pub fn physical_memory() -> u64 {
     sysctl::int("hw.memsize").unwrap_or(0) as u64
 }
 
-/// The person Palm runs as.
 pub fn user_id() -> u32 {
     unsafe { libc::getuid() }
 }

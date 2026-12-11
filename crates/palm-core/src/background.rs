@@ -69,14 +69,12 @@ pub struct BackgroundItem {
     pub developer: Option<String>,
     #[serde(rename = "teamID", default)]
     pub team_id: Option<String>,
-    /// An app's bundle, or a launch item's property list.
     #[serde(default)]
     pub url: Option<String>,
     #[serde(default)]
     pub executable_path: Option<String>,
     #[serde(rename = "bundleID", default)]
     pub bundle_id: Option<String>,
-    /// The app it came with.
     #[serde(default)]
     pub parent_name: Option<String>,
     #[serde(default)]
@@ -135,7 +133,6 @@ impl BackgroundItem {
         Some(proc_kit::bundle_path(&format!("{path}/")).unwrap_or(path))
     }
 
-    /// True when it is made by Apple.
     pub fn is_apple(&self) -> bool {
         self.team_id.is_none()
             && (self.bundle_id.as_deref().is_some_and(|b| b.starts_with("com.apple."))
@@ -595,7 +592,6 @@ impl ItemState {
     }
 }
 
-/// One item in macOS's store.
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     pub uid: i64,
@@ -607,7 +603,6 @@ pub struct Record {
     pub team_id: Option<String>,
     pub executable_path: Option<String>,
     pub bundle_id: Option<String>,
-    /// The identifier of the app it came with.
     pub parent: Option<String>,
     pub url: Option<String>,
     pub last_use: Option<Date>,

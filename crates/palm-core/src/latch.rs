@@ -17,7 +17,6 @@
 use crate::sys::Date;
 use std::collections::{HashMap, HashSet};
 
-/// Where a reading sits against an alert's two limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Level {
     Over,
@@ -25,7 +24,6 @@ pub(crate) enum Level {
     Under,
 }
 
-/// How an alert is raised and let go.
 #[derive(Clone, Copy, Debug)]
 pub struct Rule {
     /// Seconds from the first reading over before it is raised; 0 raises it at once.
@@ -36,7 +34,6 @@ pub struct Rule {
     pub band: BandRule,
 }
 
-/// What a reading in the band does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BandRule {
     /// Keeps counting towards `raise_after`: a load swinging around its limit is one busy stretch.

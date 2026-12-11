@@ -34,7 +34,6 @@ const NATIVE: u32 = 0x0200_0000;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Panel {
-    /// Pixels the panel has.
     pub native: (usize, usize),
     /// The fastest refresh any of its modes offers, in hertz; 0 when none says.
     pub max_hz: f64,

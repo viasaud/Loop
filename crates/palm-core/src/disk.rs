@@ -26,7 +26,6 @@ pub struct Tally {
 struct Tracked {
     device: BlockDevice,
     last: IoCounters,
-    /// When `last` was read.
     read_at: Date,
 }
 
@@ -216,7 +215,6 @@ pub fn add_purgeable(volumes: &mut [(String, VolumeInfo)], purgeable: &[(String,
     }
 }
 
-/// A driver's "Statistics" as counts.
 pub fn counters(stats: &Value) -> IoCounters {
     let n = |key: &str| stats.get(key).and_then(Value::as_u64).unwrap_or(0);
     IoCounters {

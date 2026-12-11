@@ -64,7 +64,6 @@ pub fn weekday(date: Date) -> i32 {
     tm(date).tm_wday + 1
 }
 
-/// A calendar date and time of day, as written on a clock.
 #[derive(Clone, Copy, Debug)]
 pub struct Civil {
     pub year: i32,
@@ -75,7 +74,6 @@ pub struct Civil {
     pub second: i32,
 }
 
-/// A date from local components.
 pub fn make(civil: Civil) -> Date {
     let mut t = components(civil);
     t.tm_isdst = -1;
@@ -106,7 +104,6 @@ pub mod swift_date {
         Ok(f64::deserialize(d)? + CF_EPOCH_OFFSET)
     }
 
-    /// The same, for an optional date.
     pub mod option {
         use super::{CF_EPOCH_OFFSET, Deserialize, Deserializer, Serializer};
         pub fn serialize<S: Serializer>(date: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {

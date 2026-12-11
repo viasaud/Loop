@@ -257,7 +257,6 @@ impl InsightEngine {
         self.growth.retain_stepped(&apps.iter().map(|a| a.id.as_str()).collect());
     }
 
-    /// The whole Mac's CPU near full for a while.
     fn cpu_load(&mut self, snapshot: &Snapshot, found: &mut Found) {
         let total = snapshot.cpu.total();
         let Some(start) = self.load.step(&LOAD, level(total, 0.9, 0.75), found.now) else { return };
@@ -293,7 +292,6 @@ impl InsightEngine {
         found.ongoing(alert("thermal", severity, "thermometer.high", title, detail).about(top));
     }
 
-    /// The startup disk nearly full.
     fn low_disk(&mut self, snapshot: &Snapshot, found: &mut Found) {
         let Some(boot) = snapshot.disk.boot().filter(|b| b.total > 0) else { return };
         let limit = self.thresholds.low_disk_fraction;
@@ -340,7 +338,6 @@ fn alert(id: impl Into<String>, severity: Severity, symbol: &str, title: String,
 }
 
 impl Insight {
-    /// The same alert, about this app.
     fn about(self, app: Option<&AppGroup>) -> Insight {
         Insight { app_id: app.map(|a| a.id.clone()), ..self }
     }
@@ -351,7 +348,6 @@ impl Insight {
     }
 }
 
-/// The app using the most CPU.
 fn busiest(snapshot: &Snapshot) -> Option<&AppGroup> {
     snapshot.processes.apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu))
 }
