@@ -1,4 +1,4 @@
-//! Builds Loop's icon files from the layered icon document, Resources/AppIcon.icon (the link,
+//! Builds Loop's icon files from the layered icon document, Resources/AppIcon.icon (the asterisk,
 //! checked in as source; edit it in Icon Composer).
 //!
 //! It compiles the document with Xcode's `actool` into Resources/Assets.car, the icon macOS 26

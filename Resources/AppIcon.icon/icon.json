@@ -1,6 +1,6 @@
 {
   "fill": {
-    "solid": "srgb:0.60000,1.00000,0.89412,1.00000"
+    "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
   },
   "groups": [
     {
@@ -22,12 +22,12 @@
       "name": "Mark",
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.15
+        "opacity": 0.5
       },
-      "specular": false,
+      "specular": true,
       "translucency": {
-        "enabled": false,
-        "value": 0
+        "enabled": true,
+        "value": 0.5
       }
     }
   ],

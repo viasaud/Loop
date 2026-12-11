@@ -1,11 +1,11 @@
-//! Loop's mark, the link: a rounded ring cut on a slant, its right half dropped, read from the app
+//! Loop's mark, the asterisk: seven arms with slightly rounded ends (none pointing down), read from the app
 //! icon's own drawing (Resources/AppIcon.icon) so the menu bar item and the icon stay one shape.
 //! The drawing is on a 1024-point grid, y downwards as in SVG, straight segments only (its curves
 //! already flattened), absolute coordinates, filled even-odd.
 
 const DRAWING: &str = include_str!("../../../Resources/AppIcon.icon/Assets/mark.svg");
 
-/// The middle of the grid, which the link is centred on.
+/// The middle of the grid, which the asterisk is centred on.
 pub const CENTRE: f64 = 512.0;
 
 /// Each closed outline of the drawing, as (x, y) corners on the grid.
@@ -14,12 +14,12 @@ pub fn outlines() -> Vec<Vec<(f64, f64)>> {
     d.split('M').filter(|s| !s.is_empty()).map(points).collect()
 }
 
-/// How far the link reaches sideways from the centre, its widest corner.
+/// How far the asterisk reaches sideways from the centre, its widest corner.
 pub fn half_width(outlines: &[Vec<(f64, f64)>]) -> f64 {
     outlines.iter().flatten().map(|&(x, _)| (x - CENTRE).abs()).fold(0.0, f64::max)
 }
 
-/// The link as a path `width` points across, centred on `centre`; `y_up` for a context whose y
+/// The asterisk as a path `width` points across, centred on `centre`; `y_up` for a context whose y
 /// grows upwards (the menu bar's), else y grows downwards as on Loop's canvases.
 pub fn path(centre: crate::ui::geom::Point, width: f64, y_up: bool) -> crate::ui::paint::Path {
     let outlines = outlines();
@@ -48,11 +48,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_link_is_read_from_the_icon() {
+    fn the_asterisk_is_read_from_the_icon() {
         let outlines = outlines();
-        // Two closed outlines, the ring's two halves meeting along the cut.
-        assert_eq!(outlines.len(), 2, "{} outlines", outlines.len());
-        assert!(outlines.iter().all(|o| o.len() >= 3));
+        // One closed outline: seven arms, each with two rounded end corners, meeting the next in one.
+        assert_eq!(outlines.len(), 1, "{} outlines", outlines.len());
+        assert!(outlines[0].len() > 21, "{} corners", outlines[0].len());
         let w = half_width(&outlines);
         assert!((250.0..=450.0).contains(&w), "half width {w}");
     }
