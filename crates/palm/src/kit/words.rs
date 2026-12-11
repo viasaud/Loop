@@ -8,7 +8,6 @@ use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color, Width};
 pub use palm_core::format::{big, count, exact_bytes, flow_idle, flow_parts, flow_total, is_idle, per_second, percent_text};
 
-/// The text with its first letter a capital.
 pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -28,7 +27,6 @@ pub fn counted(n: u64, one: &str) -> String {
     format!("{} {one}{}", count(n), if n == 1 { "" } else { "s" })
 }
 
-/// The text with its first letter lower case.
 pub fn decapitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default()

@@ -4,6 +4,7 @@
 use crate::app::{App, SearchField};
 use crate::store::{ChartRange, Store};
 use crate::ui::ctx::Ui;
+use crate::ui::geom::Slot;
 use palm_core::link::PageId;
 use palm_core::ioreport::ChipPart;
 
@@ -31,38 +32,23 @@ impl Group {
 
 /// What a page needs read while it is on show, beyond what every page gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools, reason = "one switch per optional read, each set by the page on show")]
-pub struct Reads {
+pub enum Read {
     /// Developer tools' processes (language servers, build daemons and the like).
-    pub developer: bool,
+    Developer,
     /// Each app's traffic, which is measured only while such a page is open (and a little after).
-    pub app_traffic: bool,
+    AppTraffic,
     /// Clock speeds and residency of one part of the chip.
-    pub chip: Option<ChipPart>,
+    Chip(ChipPart),
     /// Every sensor, not only the chip's (the USB-C ports among them).
-    pub all_sensors: bool,
+    AllSensors,
     /// Temperatures at the full pace, the SMC's own every few seconds.
-    pub temperatures: bool,
+    Temperatures,
     /// The SSD's temperature and lifetime counts.
-    pub drive_health: bool,
-    pub memory_detail: bool,
+    DriveHealth,
+    MemoryDetail,
     /// The battery pack's own detail, its temperature among it.
-    pub battery_detail: bool,
-    pub network_detail: bool,
-}
-
-impl Reads {
-    pub const NONE: Reads = Reads {
-        developer: false,
-        app_traffic: false,
-        chip: None,
-        all_sensors: false,
-        temperatures: false,
-        drive_health: false,
-        memory_detail: false,
-        battery_detail: false,
-        network_detail: false,
-    };
+    BatteryDetail,
+    NetworkDetail,
 }
 
 /// A native search field a page places, by name: its placeholder, and which field it is to the
@@ -80,7 +66,7 @@ pub struct Page {
     /// Listed in the View menu with a number key.
     pub in_menu: bool,
     /// Draws the page at x, y across w, under the page margin; returns its height.
-    pub render: fn(&mut App, &mut Ui, f64, f64, f64) -> f64,
+    pub render: fn(&mut App, &mut Ui, Slot) -> f64,
     /// What it reads again each time the window moves to it.
     pub opened: fn(&mut App),
     /// A key pressed while the page has the keyboard: up and down walk the pages unless the page
@@ -88,23 +74,20 @@ pub struct Page {
     pub key: fn(&mut App, u16) -> bool,
     /// False while this Mac has nothing to show on it.
     pub available: fn(&Store) -> bool,
-    /// Its live figure in the sidebar, or nothing.
     pub figure: fn(&Store) -> String,
-    pub reads: Reads,
+    pub reads: &'static [Read],
     /// Whether an alert (by its id) is explained on this page.
     pub explains: fn(&str) -> bool,
     /// The range its chart starts at until one is chosen.
     pub first_range: ChartRange,
-    /// The live ranges its chart offers.
     pub live_ranges: fn(&Store) -> &'static [ChartRange],
-    /// The native search fields it places.
     pub fields: &'static [Field],
 }
 
 impl Page {
     /// A page with nothing beyond its name, symbol, group and drawing: shown on every Mac, in the
     /// View menu, reading nothing of its own. A page's folder overrides the rest it needs.
-    pub const fn new(id: PageId, title: &'static str, symbol: &'static str, group: Group, render: fn(&mut App, &mut Ui, f64, f64, f64) -> f64) -> Page {
+    pub const fn new(id: PageId, title: &'static str, symbol: &'static str, group: Group, render: fn(&mut App, &mut Ui, Slot) -> f64) -> Page {
         Page {
             id,
             title,
@@ -116,7 +99,7 @@ impl Page {
             key: crate::app::sidebar::key,
             available: |_| true,
             figure: |_| String::new(),
-            reads: Reads::NONE,
+            reads: &[],
             explains: |_| false,
             first_range: ChartRange::Minute,
             live_ranges: |_| &ChartRange::LIVE,

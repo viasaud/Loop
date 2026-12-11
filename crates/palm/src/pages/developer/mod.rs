@@ -15,45 +15,47 @@
 
 pub mod fake;
 
-use crate::kit::{self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Fact, Lead, MeterFigure, Row, Trail, RowAction, SheetCell, GUTTER};
+use crate::ui::geom::Slot;
+use crate::kit::{Col, self, card, figures_x, flip, percent_text, share_text, sheet, even_columns, Card, Fact, Lead, MeterFigure, Row, Trail, RowAction, SheetCell};
 use crate::control::{ask_to_end, menu, Target};
 use crate::app::App;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::theme::{palette, role, HEALTHY_HUE};
 use palm_core::format as fmt;
 use palm_core::models::{AgentSession, DeveloperSnapshot, ListeningPort, Pid, Snapshot};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use palm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
-    reads: Reads { developer: true, ..Reads::NONE },
+    reads: &[Read::Developer],
     ..Page::new(PageId::Developer, "Code", "terminal", Group::Tools, render)
 };
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     fake::apply(app);
     let app = &*app;
     let s = &app.store.snapshot;
-    let mut cy = y + kit::page_title(ui, PAGE.title, x, y, w) + GUTTER;
+    let mut col = Col::new(at);
+    col.add(kit::page_title(ui, PAGE.title, col.at()));
     let faked = fake::developer(s.date);
     let Some(d) = faked.as_ref().unwrap_or(&s.developer).as_ref() else {
-        return cy + kit::nothing(ui, "developer.wait", "Looking for agents and servers", None, x, cy, w) - y;
+        return col.end(kit::nothing(ui, "developer.wait", "Looking for agents and servers", None, col.at()));
     };
     let (mine, system) = (servers(&d.ports, false), servers(&d.ports, true));
     if d.agents.is_empty() && mine.is_empty() {
-        cy += kit::nothing(ui, "developer.none", "No coding agents or servers are running", None, x, cy, w) + GUTTER;
+        col.add(kit::nothing(ui, "developer.none", "No coding agents or servers are running", None, col.at()));
     }
     if !d.agents.is_empty() {
-        cy += agents_card(app, ui, d, x, cy, w) + GUTTER;
+        col.add(agents_card(app, ui, d, col.at()));
     }
     if !mine.is_empty() {
-        cy += servers_card(app, ui, &mine, x, cy, w) + GUTTER;
+        col.add(servers_card(app, ui, &mine, col.at()));
     }
     if !system.is_empty() {
-        cy += macos_card(app, ui, &system, x, cy, w) + GUTTER;
+        col.add(macos_card(app, ui, &system, col.at()));
     }
-    cy - GUTTER - y
+    col.height()
 }
 
 /// Whether a row (by its key) is open.
@@ -73,12 +75,10 @@ fn process_menu(s: &Snapshot, pid: Pid) -> Option<Action> {
     Some(action(move |_| menu(Target::Process(p.clone()), true)))
 }
 
-/// Opens the process in Apps.
 fn show_in_apps(key: String, pid: Pid) -> RowAction<'static> {
     RowAction { key, symbol: Some("square.stack.3d.up"), label: None, tip: Some("Show in Apps".into()), click: Some(action(move |app: &mut App| app.store.reveal_process(pid))) }
 }
 
-/// Shows a folder in Finder.
 fn show_folder(key: String, folder: &str) -> RowAction<'static> {
     let folder = folder.to_string();
     RowAction { key, symbol: Some("folder"), label: None, tip: Some("Show in Finder".into()), click: Some(action(move |_| crate::app::reveal_in_finder(&folder))) }
@@ -95,16 +95,16 @@ fn figure_columns(w: f64) -> usize {
 // MARK: Agents
 
 /// The agents' card: how many and what they cost together, then a row each.
-fn agents_card(app: &App, ui: &mut Ui, d: &DeveloperSnapshot, x: f64, y: f64, w: f64) -> f64 {
+fn agents_card(app: &App, ui: &mut Ui, d: &DeveloperSnapshot, at: Slot) -> f64 {
     let s = &app.store.snapshot;
     let count = d.agents.len().to_string();
     let head = Card::plain("Agents").count(&count);
     let summary = (d.agents.len() > 1).then(|| agent_cells(&d.agents, kit::cpu_capacity(s), s.memory.total));
     let places: Vec<String> = d.agents.iter().map(place).collect();
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &head, at, 0.0, |ui, at @ Slot { w, .. }| {
+        let mut col = Col::tight(at);
         if let Some(cells) = &summary {
-            cy += sheet(ui, cells, even_columns(cells.len(), w, 120.0), x, cy, w);
+            col.add(sheet(ui, cells, even_columns(cells.len(), w, 120.0), col.at()));
         }
         for (i, (a, place)) in d.agents.iter().zip(&places).enumerate() {
             let key = format!("developer.agent.{}", a.pid);
@@ -114,9 +114,9 @@ fn agents_card(app: &App, ui: &mut Ui, d: &DeveloperSnapshot, x: f64, y: f64, w:
                 l.rule = (i > 0 || summary.is_some()).into();
                 l
             };
-            cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| agent_detail(s, ui, a, place, x, y, w), x, cy, w);
+            col.add(kit::opening_row(ui, &key, open, line, |ui, at| agent_detail(s, ui, a, place, at), col.at()));
         }
-        cy - y
+        col.height()
     })
 }
 
@@ -175,9 +175,10 @@ fn agent_facts(a: &AgentSession, now: f64) -> Vec<Fact> {
 }
 
 /// What an opened agent adds: its facts, then its folder, and ways to it, to Apps, and to end it.
-fn agent_detail(s: &Snapshot, ui: &mut Ui, a: &AgentSession, place: &str, x: f64, y: f64, w: f64) -> f64 {
+fn agent_detail(s: &Snapshot, ui: &mut Ui, a: &AgentSession, place: &str, at: Slot) -> f64 {
     let pid = a.pid;
-    let mut cy = y + kit::facts(ui, &format!("developer.agent.fact.{pid}"), &agent_facts(a, s.date), x, y, w);
+    let mut col = Col::tight(at);
+    col.add(kit::facts(ui, &format!("developer.agent.fact.{pid}"), &agent_facts(a, s.date), at));
     let mut buttons = Vec::new();
     if !a.cwd.is_empty() {
         buttons.push(show_folder(format!("developer.agent.folder.{pid}"), &a.cwd));
@@ -194,8 +195,7 @@ fn agent_detail(s: &Snapshot, ui: &mut Ui, a: &AgentSession, place: &str, x: f64
         ask_to_end(format!("End this {agent} session?"), message, "End Session", pid, Some(start));
     });
     buttons.push(RowAction { key: format!("developer.agent.end.{pid}"), symbol: None, label: Some("End Session"), tip: None, click: Some(end) });
-    cy += kit::action_row(ui, &format!("developer.agent.do.{pid}"), &fmt::abbreviate_home(&a.cwd), &buttons, x, cy, w);
-    cy - y
+    col.end(kit::action_row(ui, &format!("developer.agent.do.{pid}"), &fmt::abbreviate_home(&a.cwd), &buttons, col.at()))
 }
 
 // MARK: Servers
@@ -235,7 +235,6 @@ fn reach_dot(v: &Server) -> Lead<'static> {
     Lead::Dot(if v.exposed { role::WARNING } else { palette::GRAY_6 })
 }
 
-/// The width of a server's address.
 const ADDRESS_W: f64 = 190.0;
 
 /// The ports macOS listens on (`system`), or the rest, as one server per process and port, in
@@ -276,12 +275,12 @@ const OPEN_BADGE: &str = "Open to the network";
 const OPEN_TIP: &str = "Other devices can connect unless a firewall blocks them";
 
 /// The servers' card: a row for each process and port.
-fn servers_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -> f64 {
+fn servers_card(app: &App, ui: &mut Ui, list: &[Server], at: Slot) -> f64 {
     let s = &app.store.snapshot;
     let count = list.len().to_string();
     let head = Card::plain("Servers").count(&count);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &head, at, 0.0, |ui, at| {
+        let mut col = Col::tight(at);
         for (i, v) in list.iter().enumerate() {
             let key = v.key();
             let open = is_open(app, &key);
@@ -290,9 +289,9 @@ fn servers_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64)
                 l.rule = (i > 0).into();
                 l
             };
-            cy += kit::opening_row(ui, &key, open, line, |ui, x, y, w| server_detail(s, ui, v, x, y, w), x, cy, w);
+            col.add(kit::opening_row(ui, &key, open, line, |ui, at| server_detail(s, ui, v, at), col.at()));
         }
-        cy - y
+        col.height()
     })
 }
 
@@ -325,11 +324,12 @@ fn server_facts(v: &Server, started: Option<f64>, now: f64) -> Vec<Fact> {
 
 /// What an opened server adds: its facts, then its folder, and ways to it, to Apps, to the
 /// browser and to stop it.
-fn server_detail(s: &Snapshot, ui: &mut Ui, v: &Server, x: f64, y: f64, w: f64) -> f64 {
+fn server_detail(s: &Snapshot, ui: &mut Ui, v: &Server, at: Slot) -> f64 {
     let p = v.port;
     let (pid, port, key) = (p.pid, p.port, v.key());
     let started = s.processes.process(pid).map(|x| x.start_time);
-    let mut cy = y + kit::facts(ui, &format!("{key}.fact"), &server_facts(v, started, s.date), x, y, w);
+    let mut col = Col::tight(at);
+    col.add(kit::facts(ui, &format!("{key}.fact"), &server_facts(v, started, s.date), at));
     let mut buttons = Vec::new();
     if let Some(cwd) = &p.cwd {
         buttons.push(show_folder(format!("{key}.folder"), cwd));
@@ -351,8 +351,7 @@ fn server_detail(s: &Snapshot, ui: &mut Ui, v: &Server, x: f64, y: f64, w: f64) 
     });
     buttons.push(RowAction { key: format!("{key}.stop"), symbol: None, label: Some("Stop"), tip: None, click: Some(stop) });
     let words = p.cwd.as_deref().map(fmt::abbreviate_home).or_else(|| p.app_name.clone()).unwrap_or_default();
-    cy += kit::action_row(ui, &format!("{key}.do"), &words, &buttons, x, cy, w);
-    cy - y
+    col.end(kit::action_row(ui, &format!("{key}.do"), &words, &buttons, col.at()))
 }
 
 // MARK: macOS
@@ -371,12 +370,12 @@ fn macos_name(p: &ListeningPort) -> (&str, &str) {
 
 /// macOS's own listeners, folded until opened: each a row that opens it in Apps, AirPlay
 /// Receiver's the setting that turns it off.
-fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -> f64 {
+fn macos_card(app: &App, ui: &mut Ui, list: &[Server], at: Slot) -> f64 {
     let open = is_open(app, MACOS_OPEN);
     let count = list.len().to_string();
     let head = Card::plain("macOS").count(&count).fold(MACOS_OPEN, open, Some(toggle(MACOS_OPEN)));
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &head, at, 0.0, |ui, at| {
+        let mut col = Col::tight(at);
         for (i, v) in list.iter().enumerate() {
             let (name, process) = macos_name(v.port);
             let airplay = name == "AirPlay Receiver";
@@ -392,9 +391,9 @@ fn macos_card(app: &App, ui: &mut Ui, list: &[Server], x: f64, y: f64, w: f64) -
                 action(move |app: &mut App| app.store.reveal_process(pid))
             });
             l.tip = Some(if airplay { "Turn it off in AirDrop & Handoff settings".into() } else { format!("Part of macOS, PID {pid}") });
-            cy += kit::row(ui, l, x, cy, w);
+            col.add(kit::row(ui, l, col.at()));
         }
-        cy - y
+        col.height()
     })
 }
 

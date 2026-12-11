@@ -7,11 +7,11 @@ mod model;
 
 pub use model::{AppSection, AppsModel, Selection};
 
-use crate::kit::{self, figure, flip, is_idle, percent_text, Trail, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
+use crate::kit::{Col, self, figure, flip, is_idle, percent_text, Trail, Lead, COLUMNS, COLUMN_GAP, column_title, hairline, CARD_PAD, CARD_ROW, GUTTER, card, Card, plural, page_header};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::paint::Align;
 use crate::ui::theme::{metrics, palette, role, size, text, Typo};
 use crate::ui::widgets::{button, button_width, disclosure, show_more, write};
@@ -20,13 +20,13 @@ use std::collections::{HashMap, HashSet};
 use palm_core::format as fmt;
 use palm_core::models::{AppGroup, Pid, ProcessSample, ProcessSnapshot, Snapshot};
 use palm_core::query::{ProcessQuery, QuerySubject, Scope};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use palm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     key,
-    reads: Reads { developer: true, app_traffic: true, ..Reads::NONE },
+    reads: &[Read::Developer, Read::AppTraffic],
     fields: &[("apps.search", "Search", crate::app::SearchField::AppsSearch)],
     ..Page::new(PageId::Apps, "Apps", "square.stack.3d.up", Group::Monitor, render)
 };
@@ -262,7 +262,7 @@ fn hold_order(app: &mut App, ui: &Ui, list_top: f64, x: f64, w: f64) {
     }
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at @ Slot { x, y, w }: Slot) -> f64 {
     settle_requests(app, ui);
     fake::apply(app);
     // The rows start under the title and the first card's head. The heads are not part of the
@@ -278,7 +278,8 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let st = &app.store;
 
     let unread = l.unrecognised.clone();
-    let mut cy = y + page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
+    let mut col = Col::new(at);
+    col.add(page_header(ui, PAGE.title, at, |ui, right, ty| {
         let fw = kit::FILTER_W;
         super::request_field(ui, "apps.search", Rect::new(right - fw, ty, fw, size::SMALL));
         if !unread.is_empty() {
@@ -286,21 +287,20 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             let room = (right - fw - 12.0 - x - 120.0).max(0.0);
             write(ui, kit::fitted(ui, text::META.ink(role::WARNING), &words, room), &words, Rect::new(right - fw - 12.0 - room, ty, room, size::SMALL), Align::Right);
         }
-    });
-    cy += GUTTER;
+    }));
 
     let open_y = std::cell::Cell::new(None);
     if l.sections.is_empty() {
-        cy += if l.filtering {
+        col.add(if l.filtering {
             let words = format!("No apps match “{}”", st.apps.search);
-            kit::nothing(ui, "apps.clear", &words, Some(("Clear Search", action(|app: &mut App| set_search(app, String::new())))), x, cy, w)
+            kit::nothing(ui, "apps.clear", &words, Some(("Clear Search", action(|app: &mut App| set_search(app, String::new())))), col.at())
         } else {
-            kit::nothing(ui, "apps.wait", "Measuring", None, x, cy, w)
-        } + GUTTER;
+            kit::nothing(ui, "apps.wait", "Measuring", None, col.at())
+        });
     }
     let by_pid: HashMap<Pid, &ProcessSample> = st.snapshot.processes.processes.iter().map(|p| (p.pid, p)).collect();
     for (kind, apps, open) in &l.sections {
-        cy += section_card(app, ui, &l, &by_pid, *kind, apps, *open, &open_y, x, cy, w) + GUTTER;
+        col.add(section_card(app, ui, &l, &by_pid, *kind, apps, *open, &open_y, col.at()));
     }
     if st.apps.show_filter_help {
         filter_help(ui, x + w - 440.0, y + 40.0, x, w);
@@ -314,7 +314,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             }
         });
     }
-    cy - GUTTER - y
+    col.height()
 }
 
 /// The column names over a section's figures: a click sorts by that column, and on the column
@@ -339,7 +339,7 @@ fn heads(app: &App, cols: &[AppMetric], x: f64, w: f64) -> Vec<kit::Head<'static
 
 /// A section of the list in its card: its name and count over its column names, and its rows,
 /// the open one opened in place. Folds while the search is empty.
-fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &ProcessSample>, kind: AppSection, apps: &[&AppGroup], open: bool, open_y: &std::cell::Cell<Option<(f64, f64)>>, x: f64, y: f64, w: f64) -> f64 {
+fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &ProcessSample>, kind: AppSection, apps: &[&AppGroup], open: bool, open_y: &std::cell::Cell<Option<(f64, f64)>>, at @ Slot { x, w, .. }: Slot) -> f64 {
     let count = apps.len().to_string();
     let fold = (!l.filtering).then(|| action(move |app: &mut App| flip(&mut app.store.apps.collapsed, kind)));
     let title = section_title(kind);
@@ -354,24 +354,24 @@ fn section_card(app: &App, ui: &mut Ui, l: &Listing, by_pid: &HashMap<Pid, &Proc
     };
     let head = Card::plain(title).count(&count).fold(&key, open, fold).control(&control);
     let open_id = open_app(app);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &head, at, 0.0, |ui, at @ Slot { x, w, .. }| {
+        let mut col = Col::tight(at);
         for (i, a) in apps.iter().enumerate() {
             let is_open = open_id.as_deref() == Some(a.id.as_str());
             // A shut row off the painted part of the page is only stepped over.
-            if !is_open && !ui.visible(Rect::new(x - CARD_PAD, cy, w + CARD_PAD * 2.0, CARD_ROW)) {
-                cy += CARD_ROW;
+            if !is_open && !ui.visible(Rect::new(x - CARD_PAD, col.at().y, w + CARD_PAD * 2.0, CARD_ROW)) {
+                col.add(CARD_ROW);
                 continue;
             }
             let matches: Vec<&ProcessSample> = l.partial.get(&a.id).map(|p| p.iter().filter_map(|x| by_pid.get(x).copied()).collect()).unwrap_or_default();
-            let top = cy;
-            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..app_line(app, a, cols, &matches) }, |ui, x, y, w| detail(app, ui, a, cols, by_pid, x, y, w), x, top, w);
+            let top = col.at().y;
+            let h = kit::opening_row(ui, &format!("apps.row.{}", a.id), is_open, || kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..app_line(app, a, cols, &matches) }, |ui, at| detail(app, ui, a, cols, by_pid, at), Slot::new(x, top, w));
             if is_open {
                 open_y.set(Some((top, h)));
             }
-            cy += h;
+            col.add(h);
         }
-        cy - y
+        col.height()
     })
 }
 
@@ -410,14 +410,14 @@ fn matches_note(matches: &[(&str, Pid)]) -> Option<String> {
 /// What an open row adds: under its name, the app's other figures; under each of its figures,
 /// how that figure has moved; then its actions, and its processes on request. All that is the
 /// app's sits in from its icon, where its name does.
-fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &HashMap<Pid, &ProcessSample>, x: f64, y: f64, w: f64) -> f64 {
+fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &HashMap<Pid, &ProcessSample>, at @ Slot { x, w, .. }: Slot) -> f64 {
     let st = &app.store;
     let s = &st.snapshot;
     let trail = st.trail(&a.id);
     let (nx, nw) = indented(x, w);
     let cols_x = kit::figures_x(x, w, cols.len());
-    let mut cy = y;
-    hairline(ui, x, cy, w);
+    let mut col = Col::tight(at);
+    hairline(ui, col.at());
     let items: Vec<kit::Trend> = cols
         .iter()
         .map(|&m| {
@@ -429,14 +429,14 @@ fn detail(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &Has
             kit::Trend { label: column_title(m).into(), values, hue: crate::ui::theme::HEALTHY_HUE.main, full, min_span }
         })
         .collect();
-    let band = kit::fact_grid(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), nx, cy, cols_x - COLUMN_GAP - nx, kit::TRENDS_H);
-    kit::trends(ui, &format!("apps.trend.{}", a.id), &items, cols_x, cy, band);
-    cy += band;
-    cy += actions(app, ui, a, x, cy, w);
+    let band = kit::fact_grid(ui, &format!("apps.fact.{}", a.id), &facts(a, s.date), Slot::new(nx, col.at().y, cols_x - COLUMN_GAP - nx), kit::TRENDS_H);
+    kit::trends(ui, &format!("apps.trend.{}", a.id), &items, cols_x, col.at().y, band);
+    col.add(band);
+    col.add(actions(app, ui, a, col.at()));
     if a.process_count() > 1 && st.apps.expanded.contains(&a.id) {
-        cy += process_list(app, ui, a, cols, by_pid, nx, cy, nw);
+        col.add(process_list(app, ui, a, cols, by_pid, Slot::new(nx, col.at().y, nw)));
     }
-    cy - y
+    col.height()
 }
 
 /// Where what belongs to a row starts and how wide it runs: in from the row's icon, to its edge.
@@ -460,8 +460,8 @@ fn facts(a: &AppGroup, now: f64) -> Vec<crate::kit::Fact> {
 
 /// The row of an open app's actions: its processes (a list that opens, or the one's number) on
 /// the left; Quit, then the menu of everything else, on the right.
-fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
+fn actions(app: &App, ui: &mut Ui, a: &AppGroup, at @ Slot { x, y, w }: Slot) -> f64 {
+    hairline(ui, at);
     let (nx, _) = indented(x, w);
     let sh = size::TINY;
     let top = y + (CARD_ROW - sh) / 2.0;
@@ -475,7 +475,7 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
         l.name_style = text::MUTED;
         l.aside = Some(a.leader_pid.to_string());
         l.rule = kit::Rule::None;
-        kit::row(ui, l, nx, y, w * 0.5);
+        kit::row(ui, l, Slot::new(nx, y, w * 0.5));
     }
     let more = Rect::new(x + w - sh, top, sh, sh);
     let ma = a.clone();
@@ -499,11 +499,10 @@ fn actions(app: &App, ui: &mut Ui, a: &AppGroup, x: f64, y: f64, w: f64) -> f64 
 
 /// The processes shown before "Show all".
 const FEW: usize = 8;
-/// A process's row, in an opened app.
 const PROC_ROW: f64 = 32.0;
 
 /// An app's processes, their figures under the list's own CPU, GPU and Memory columns.
-fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &HashMap<Pid, &ProcessSample>, x: f64, y: f64, w: f64) -> f64 {
+fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid: &HashMap<Pid, &ProcessSample>, at @ Slot { x, w, .. }: Slot) -> f64 {
     let m = metric(app);
     let rank = |p: &ProcessSample| match m {
         AppMetric::Memory => (p.memory / (100 * 1024)) as f64,
@@ -513,30 +512,30 @@ fn process_list(app: &App, ui: &mut Ui, a: &AppGroup, cols: &[AppMetric], by_pid
     let mut members: Vec<&ProcessSample> = a.pids.iter().filter_map(|p| by_pid.get(p).copied()).collect();
     members.sort_by(|l, r| rank(r).total_cmp(&rank(l)).then(l.pid.cmp(&r.pid)));
     let show_all = app.page_state.apps.show_all.contains(&a.id);
-    let mut cy = y;
+    let mut col = Col::tight(at);
     for p in members.iter().take(FEW) {
-        cy += kit::row(ui, process_line(app, a, p, m, cols), x, cy, w);
+        col.add(kit::row(ui, process_line(app, a, p, m, cols), col.at()));
     }
     // The rest grow open under the first few, and close again, as an app's details do.
     let rest = members.get(FEW..).unwrap_or_default();
     if !rest.is_empty() {
-        let (h, _) = kit::unfold(ui, &format!("apps.procs.rest.{}", a.id), show_all, x, cy, w, |ui, open| {
-            let mut ry = cy;
+        let (h, _) = kit::unfold(ui, &format!("apps.procs.rest.{}", a.id), show_all, col.at(), |ui, open| {
+            let mut ry = col.at().y;
             if open {
                 for p in rest {
-                    ry += kit::row(ui, process_line(app, a, p, m, cols), x, ry, w);
+                    ry += kit::row(ui, process_line(app, a, p, m, cols), Slot::new(x, ry, w));
                 }
             }
-            ry - cy
+            ry - col.at().y
         });
-        cy += h;
+        col.add(h);
     }
     if members.len() > FEW {
         let aid = a.id.clone();
-        cy += 4.0;
-        cy += show_more(ui, &format!("apps.procs.all.{}", a.id), members.len(), show_all, x, cy, action(move |app: &mut App| flip(&mut app.page_state.apps.show_all, aid.clone())));
+        col.add(4.0);
+        col.add(show_more(ui, &format!("apps.procs.all.{}", a.id), members.len(), show_all, x, col.at().y, action(move |app: &mut App| flip(&mut app.page_state.apps.show_all, aid.clone()))));
     }
-    cy + 8.0 - y
+    col.height() + 8.0
 }
 
 /// A process's row under its app: its name, number and any badge, and its figures under the
@@ -605,7 +604,7 @@ fn filter_help(ui: &mut Ui, x: f64, y: f64, page_x: f64, page_w: f64) {
         let term = t.to_string();
         action(move |app: &mut App| add_term(app, &term))
     };
-    kit::examples(ui, "apps.help", &rows, x, y, 440.0, (page_x, page_w), pick, action(|app: &mut App| app.store.apps.show_filter_help = false));
+    kit::examples(ui, "apps.help", &rows, Slot::new(x, y, 440.0), (page_x, page_w), pick, action(|app: &mut App| app.store.apps.show_filter_help = false));
 }
 
 /// Puts `text` in the search, and in its field.

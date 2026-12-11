@@ -5,6 +5,7 @@
 //! but not joined), `offline` (no route, Wi-Fi off, no readings) or `loading` (on Wi-Fi before
 //! the page's own readings, and before any history).
 
+
 use palm_core::link::PageId;
 use palm_core::models::{LinkCounters, LinkRates, NetworkDetail, NetworkInterface, NetworkSnapshot, Route, WifiInfo};
 use palm_core::sys::Date;

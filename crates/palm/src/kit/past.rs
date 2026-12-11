@@ -2,8 +2,10 @@
 //! chart named under it, and the apps that used the most over the range or in the minute under the
 //! pointer.
 
+use crate::ui::geom::Slot;
 use crate::ui::num::{fl, whole};
 use super::{capitalized, other_unit, Card, card, note, Row, Lead, row_columns, CARD_ROW, pick_top, figure, empty_text, cpu_capacity, percent_text};
+use palm_core::link::PageId;
 use palm_core::models::AppGroup;
 use crate::app::App;
 use crate::store::{ChartRange, AppMetric};
@@ -15,13 +17,13 @@ use palm_core::apphistory::AppUsage;
 
 /// Quiet names under a long line for the moments a calendar or a clock would name, and "now"
 /// at its end. Returns the height.
-pub fn axis(ui: &mut Ui, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
-    axis_named(ui, "", window, end, x, y, w)
+pub fn axis(ui: &mut Ui, window: f64, end: f64, at: Slot) -> f64 {
+    axis_named(ui, "", window, end, at)
 }
 
 /// `axis`, with `name` at its left first, in the same quiet words: the name of what hangs under
 /// the middle of a `mirror_chart` above it. The clock's names keep clear of it.
-pub fn axis_named(ui: &mut Ui, name: &str, window: f64, end: f64, x: f64, y: f64, w: f64) -> f64 {
+pub fn axis_named(ui: &mut Ui, name: &str, window: f64, end: f64, Slot { x, y, w }: Slot) -> f64 {
     let h = 26.0;
     if ui.dry() {
         return h;
@@ -102,7 +104,6 @@ fn usage_of(metric: AppMetric) -> Option<(fn(&AppUsage) -> f64, fn(&AppUsage) ->
 /// How many apps an apps card lists, in two columns.
 const CARD_APPS: usize = 6;
 
-/// One app as an apps card lists it.
 struct Listed {
     id: String,
     bundle: Option<String>,
@@ -115,22 +116,30 @@ struct Listed {
 /// A card of the apps that used the most of `metric`: now, over the range, or in the minute at
 /// `moment` (pointed at on the page's chart), the head saying which. Live and in a minute, each
 /// figure is the app's share of the Mac; over a range, what the saved minutes add up. A row opens
-/// the app on the Apps page. `key` names the card's rows. Returns the height.
-pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, moment: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
+/// the app on the Apps page. Returns the height.
+pub fn apps_card(app: &App, ui: &mut Ui, metric: AppMetric, moment: Option<f64>, at: Slot) -> f64 {
     let st = &app.store;
+    let page = match metric {
+        AppMetric::Cpu => PageId::Cpu,
+        AppMetric::Gpu => PageId::Gpu,
+        AppMetric::Memory => PageId::Memory,
+        AppMetric::Disk => PageId::Disk,
+        AppMetric::Network => PageId::Network,
+    };
+    let (key, range) = (page.raw(), st.chart_range(page));
     let (listed, aside_words, empty) = match (moment, usage_of(metric)) {
         // The saved minutes keep no app's graphics or traffic: those cards stay on the apps now.
         (Some(m), _) if !matches!(metric, AppMetric::Gpu | AppMetric::Network) => card_minute_apps(app, metric, range, m),
         (None, Some(usage)) if !range.is_live() => card_range_apps(app, metric, range, usage),
-        _ => card_live_apps(app, ui, key, metric, range, x, y, w),
+        _ => card_live_apps(app, ui, key, metric, range, at),
     };
     let head = Card::new("square.grid.2x2", "Apps").tag(&aside_words, None);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, at| {
         // The card always has the height of a full list, so a quit app, a first measurement or an
         // empty range moves nothing below it.
         let full = fl(CARD_APPS.div_ceil(2)) * CARD_ROW;
         if listed.is_empty() {
-            return note(ui, &empty, x, y, w).max(full);
+            return note(ui, &empty, at).max(full);
         }
         let rows = listed
             .iter()
@@ -141,12 +150,12 @@ pub fn apps_card(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: Ch
                 row
             })
             .collect();
-        row_columns(ui, rows, x, y, w).max(full)
+        row_columns(ui, rows, at).max(full)
     })
 }
 
 /// The apps now, by their share of the Mac, in an order held while the pointer is over them.
-fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, x: f64, y: f64, w: f64) -> (Vec<Listed>, String, String) {
+fn card_live_apps(app: &App, ui: &mut Ui, key: &str, metric: AppMetric, range: ChartRange, Slot { x, y, w }: Slot) -> (Vec<Listed>, String, String) {
     let s = &app.store.snapshot;
     let area = crate::ui::geom::Rect::new(x, y, w, CARD_ROW * fl(1 + CARD_APPS.div_ceil(2)));
     let shown = pick_top(app, ui, &format!("{key}.apps"), metric, CARD_APPS, area);

@@ -1,6 +1,7 @@
 //! The peek's drawing: icon and figure in the ears, words and meter on the pane, a beat each.
 
 use super::{Align, App, Content, Curve, Geo, Instant, Layout, Painter, Peek, Peeking, Point, Rect, Typo, Ui, action, ear_figure, ears, id, lit, motion, palette, severity_color, stack_on, text, travel, vivid, write, ALERT_H, ALERT_MAX_W, BAR_H, CAP_AIR, CONTENT_TRAVEL, METER_FILL, MOSTLY_OPEN, PANE_INSET, PANE_PAD, PANE_TRACK, RESIZE};
+use crate::ui::geom::Slot;
 use crate::store::PeekTarget;
 use palm_core::link::PageId;
 
@@ -110,6 +111,6 @@ pub(super) fn draw_peek(ui: &mut Ui, lay: &Layout, shown: &Peeking, m: &PeekMoti
     }
     if shown.peek.share.is_some() {
         let y = top + ALERT_H + PEEK_GAP + rise(m.meter);
-        stack_on(ui, left, y, right - left, BAR_H, &[(m.fill * 100.0, vivid(severity_color(shown.peek.severity)))], PANE_TRACK, m.meter);
+        stack_on(ui, Slot::new(left, y, right - left), BAR_H, &[(m.fill * 100.0, vivid(severity_color(shown.peek.severity)))], PANE_TRACK, m.meter);
     }
 }

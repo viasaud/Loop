@@ -1,6 +1,7 @@
 //! What the pages let a person choose: chart ranges and the metric apps are ranked by.
 
 use palm_core::link::PageId as Page;
+use crate::pages::page::Read;
 use palm_core::models::AppGroup;
 
 /// A page's name, in the sidebar, the View menu and its own head (`pages::Page`).
@@ -16,7 +17,7 @@ pub fn page_symbol(p: Page) -> &'static str {
 /// The pages that show per-app traffic, which is measured only while one is open (and a little
 /// after).
 pub(super) fn shows_app_traffic(p: Page) -> bool {
-    crate::pages::page(p).reads.app_traffic
+    crate::pages::page(p).reads.contains(&Read::AppTraffic)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

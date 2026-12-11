@@ -5,10 +5,10 @@
 mod chip;
 pub mod fake;
 
-use crate::kit::{CARD_PAD, GUTTER, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
+use crate::kit::{Col, CARD_PAD, card, pair, sheet, Card, SheetCell, Figure, Half, page_title};
 use crate::app::App;
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::paint::Align;
 use crate::ui::theme::text;
 use crate::ui::widgets::{write, write_width};
@@ -47,7 +47,7 @@ pub fn refresh(app: &mut App) {
     app.page_state.specs.displays = displays(app);
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     if app.page_state.specs.mac.is_none() {
         refresh(app);
     }
@@ -61,27 +61,25 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let Some(specs) = specs else { return 0.0 };
     let s = &st.snapshot;
 
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    cy += mac_card(ui, specs, disk, x, cy, w) + GUTTER;
-    let chip_h = chip_card(ui, specs, memory, s.gpu.states.as_ref().and_then(|g| g.max_mhz), x, cy, w);
-    if chip_h > 0.0 {
-        cy += chip_h + GUTTER;
-    }
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    col.add(mac_card(ui, specs, disk, col.at()));
+    col.add(chip_card(ui, specs, memory, s.gpu.states.as_ref().and_then(|g| g.max_mhz), col.at()));
 
     // The storage and the screens, two to a row; an odd one out takes the whole row.
     let storage = storage_cells(disk);
     let model = drive_model(disk);
     let mut halves: Vec<Half> = Vec::new();
     if !storage.is_empty() {
-        halves.push(Box::new(|ui, x, y, w, h| readings_card(ui, "Storage", &model, &storage, x, y, w, h)));
+        halves.push(Box::new(|ui, at, h| readings_card(ui, "Storage", &model, &storage, at, h)));
     }
     for sc in screens {
-        halves.push(Box::new(move |ui, x, y, w, h| readings_card(ui, &sc.name, &sc.tag, &sc.facts, x, y, w, h)));
+        halves.push(Box::new(move |ui, at, h| readings_card(ui, &sc.name, &sc.tag, &sc.facts, at, h)));
     }
     for row in halves.chunks(2) {
-        cy += pair(ui, row, x, cy, w) + GUTTER;
+        col.add(pair(ui, row, col.at()));
     }
-    cy - GUTTER - y
+    col.height()
 }
 
 /// The narrowest a card of readings runs four cells across.
@@ -89,12 +87,12 @@ const FOUR_ACROSS: f64 = 480.0;
 
 /// A card of readings under a head of `name` and `tag`: in a half, two across; alone, as many
 /// across as there are (up to four).
-fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[SheetCell], x: f64, y: f64, w: f64, min_h: f64) -> f64 {
+fn readings_card(ui: &mut Ui, name: &str, tag: &str, cells: &[SheetCell], at @ Slot { w, .. }: Slot, min_h: f64) -> f64 {
     let cols = if w > FOUR_ACROSS { 4 } else { 2 };
     // The name gives way to the tag, with at least 12 points between them.
     let room = w - CARD_PAD * 2.0 - write_width(ui, text::MUTED, tag) - 12.0;
     let head = Card::plain(name).fitted(ui, room).tag(tag, None);
-    card(ui, &head, x, y, w, min_h, |ui, x, y, w| sheet(ui, cells, cols, x, y, w))
+    card(ui, &head, at, min_h, |ui, at| sheet(ui, cells, cols, at))
 }
 
 fn count_figure(n: impl std::fmt::Display) -> Figure {
@@ -107,7 +105,7 @@ fn mac_title(s: &MacSpecs) -> String {
 }
 
 /// The model's name, then macOS, the model's identifier, the storage and the battery's design capacity side by side.
-fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64) -> f64 {
+fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, at: Slot) -> f64 {
     let name = mac_title(s);
     let mut cells = Vec::new();
     if let Some(v) = &s.os_version {
@@ -126,13 +124,13 @@ fn mac_card(ui: &mut Ui, s: &MacSpecs, d: &DiskSnapshot, x: f64, y: f64, w: f64)
     big_name.typo.size = 32.0;
     big_name.typo.line = 38.0;
     let head_h = 66.0;
-    card(ui, &Card::headless(), x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &Card::headless(), at, 0.0, |ui, at @ Slot { x, y, w }| {
         write(ui, big_name, &name, Rect::new(x, y + 14.0, w, 38.0), Align::Left);
         if cells.is_empty() {
             return head_h - 16.0;
         }
-        crate::kit::hairline(ui, x, y + head_h, w);
-        head_h + sheet(ui, &cells, cells.len(), x, y + head_h, w)
+        crate::kit::hairline(ui, at.down(head_h));
+        head_h + sheet(ui, &cells, cells.len(), at.down(head_h))
     })
 }
 
@@ -210,7 +208,7 @@ fn chip_tag(s: &MacSpecs) -> String {
 
 /// The chip: its name and cores in the head, then the chip drawn with the memory beside it.
 /// Nothing, for a Mac that tells of neither its cores nor its GPU.
-fn chip_card(ui: &mut Ui, s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<f64>, x: f64, y: f64, w: f64) -> f64 {
+fn chip_card(ui: &mut Ui, s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<f64>, at: Slot) -> f64 {
     let facts = chip_facts(s, m, gpu_max_mhz);
     if facts.clusters.is_empty() && facts.gpu_cores.is_none_or(|n| n <= 0) {
         return 0.0;
@@ -221,7 +219,7 @@ fn chip_card(ui: &mut Ui, s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<
         Some(name) => Card::plain(name).tag(&tag, None),
         None => Card::headless(),
     };
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| chip::draw(ui, &facts, x, y, w))
+    card(ui, &head, at, 0.0, |ui, at| chip::draw(ui, &facts, at))
 }
 
 fn chip_facts(s: &MacSpecs, m: &MemorySnapshot, gpu_max_mhz: Option<f64>) -> chip::Chip {

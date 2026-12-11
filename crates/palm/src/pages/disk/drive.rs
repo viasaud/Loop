@@ -1,8 +1,9 @@
 //! The drives: what is moving through each when there is more than one, and the startup drive's
 //! own health log as a sheet of gauges, with any trouble it reports under it.
 
+use crate::ui::geom::Slot;
 use super::latency;
-use crate::kit::{card, even_columns, count, flow_parts, flow_total, hairline, per_second, sheet, status_note, words, Card, Fact, SheetCell, CELL_MIN, sheet_card};
+use crate::kit::{Col, card, even_columns, count, flow_parts, flow_total, hairline, per_second, sheet, status_note, words, Card, Fact, SheetCell, CELL_MIN, sheet_card};
 use crate::kit::load_color;
 use crate::ui::ctx::Ui;
 use crate::ui::theme::{role, Color};
@@ -23,9 +24,9 @@ pub(super) fn drives(d: &DiskSnapshot) -> Vec<Fact> {
 }
 
 /// A card of the drives, each a cell of what is moving through it now.
-pub(super) fn drives_card(ui: &mut Ui, drives: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+pub(super) fn drives_card(ui: &mut Ui, drives: &[Fact], at: Slot) -> f64 {
     let cells: Vec<SheetCell> = drives.iter().map(|f| cell(f, None, None)).collect();
-    sheet_card(ui, &Card::plain("Drives"), &cells, CELL_MIN * 1.25, 0.0, x, y, w)
+    sheet_card(ui, &Card::plain("Drives"), &cells, CELL_MIN * 1.25, 0.0, at)
 }
 
 pub(super) fn device(dev: &BlockDevice) -> Fact {
@@ -66,9 +67,8 @@ pub(super) struct Gauge {
 
 /// The startup drive's card: its model in the head, its health log's critical warning on a line
 /// of its own when it has one, its gauges, then a row of the trouble it reports, only when there
-/// is some. No card without a health log or trouble to show. Returns the height, the gutter
-/// after it included.
-pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: f64, x: f64, y: f64, w: f64) -> f64 {
+/// is some. No card without a health log or trouble to show.
+pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: f64, at @ Slot { w, .. }: Slot) -> f64 {
     let gauges = d.health.as_ref().map(|h| life(h, fahrenheit)).unwrap_or_default();
     let trouble = trouble(d, now);
     if gauges.is_empty() && trouble.is_empty() {
@@ -78,25 +78,24 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
     let title = d.drive.as_ref().map_or("Drive", |dr| dr.model.as_str());
     let life_cells: Vec<SheetCell> = gauges.iter().map(|g| cell(&g.fact, g.meter, None)).collect();
     let trouble_cells: Vec<SheetCell> = trouble.iter().map(|(f, ink)| cell(f, None, Some(*ink))).collect();
-    let h = card(ui, &Card::plain(title).fitted(ui, w - crate::kit::CARD_PAD * 2.0), x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &Card::plain(title).fitted(ui, w - crate::kit::CARD_PAD * 2.0), at, 0.0, |ui, at @ Slot { w, .. }| {
+        let mut col = Col::tight(at);
         if let Some(warning) = &warning {
-            cy += 12.0;
-            cy += status_note(ui, "disk.warning", role::ERROR, warning, "The critical warning in the drive's health log", None, x, cy, w);
-            cy += 12.0;
+            col.add(12.0);
+            col.add(status_note(ui, "disk.warning", role::ERROR, warning, "The critical warning in the drive's health log", None, col.at()));
+            col.add(12.0);
         }
         for cells in [&life_cells, &trouble_cells] {
             if cells.is_empty() {
                 continue;
             }
-            if cy > y {
-                hairline(ui, x, cy, w);
+            if col.height() > 0.0 {
+                hairline(ui, col.at());
             }
-            cy += sheet(ui, cells, even_columns(cells.len(), w, CELL_MIN), x, cy, w);
+            col.add(sheet(ui, cells, even_columns(cells.len(), w, CELL_MIN), col.at()));
         }
-        cy - y
-    });
-    h + crate::kit::GUTTER
+        col.height()
+    })
 }
 
 /// A fact as a cell of a sheet: its figure split from its unit, its tip, a meter and an ink.

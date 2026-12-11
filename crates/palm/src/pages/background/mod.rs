@@ -17,10 +17,10 @@ pub use changes::{with_turned_off, Change};
 pub use model::{BackgroundModel, Section};
 
 use crate::app::App;
-use crate::kit::{self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, usage_cells, Card, Trail, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, GUTTER, USAGE_MEMORY_W, USAGE_W};
+use crate::kit::{Col, self, and_list, aside, card, cpu_capacity, even_columns, flip, percent_text, plural, reveal_entry, sheet, usage_cells, Card, Trail, Fact, Lead, SheetCell, CARD_PAD, CARD_ROW, COLUMN_GAP, USAGE_MEMORY_W, USAGE_W};
 use crate::store::ChartRange;
 use crate::ui::ctx::{action, Action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::{palette, role, size, text};
 use crate::ui::widgets::{button, toggle_at_right, write_width, TOGGLE_W};
 use changes::{confirm_remove, confirm_trash_app, open_full_disk_access, open_settings, set_on, Removal, Switch};
@@ -65,7 +65,7 @@ fn view(app: &App) -> View {
     View { items, complete: st.background.complete, busy: st.background.busy.clone(), running }
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     if !fake::apply(app) {
         app.store.background.refresh(false);
     }
@@ -79,42 +79,44 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let app = &*app;
     let st = &app.store;
 
-    let mut cy = y + kit::page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
+    let mut col = Col::new(at);
+    col.add(kit::page_header(ui, PAGE.title, at, |ui, right, ty| {
         let r = Rect::new(right - size::SMALL, ty, size::SMALL, size::SMALL);
         button(ui, "bg.settings", r, Some("gearshape"), "", Some(action(|_| open_settings())));
         ui.tip("Open Login Items & Extensions");
-    }) + GUTTER;
+    }));
 
     if v.items.is_none() {
-        return cy + kit::nothing(ui, "bg.wait", "Reading login and background items", None, x, cy, w) - y;
+        col.add(kit::nothing(ui, "bg.wait", "Reading login and background items", None, col.at()));
+        return col.height();
     }
     if entries.is_empty() {
-        cy += kit::nothing(ui, "bg.none", "No login or background items", None, x, cy, w) + GUTTER;
+        col.add(kit::nothing(ui, "bg.none", "No login or background items", None, col.at()));
         if !v.complete {
-            cy += card(ui, &Card::headless(), x, cy, w, 0.0, access_row) + GUTTER;
+            col.add(card(ui, &Card::headless(), col.at(), 0.0, access_row));
         }
-        return cy - GUTTER - y;
+        return col.height();
     }
 
     let cap = cpu_capacity(&st.snapshot);
-    cy += card(ui, &Card::headless(), x, cy, w, 0.0, |ui, x, y, w| {
+    col.add(card(ui, &Card::headless(), col.at(), 0.0, |ui, at @ Slot { w, .. }| {
         let cells = readings(&entries, cap);
-        let mut h = sheet(ui, &cells, even_columns(cells.len(), w + CARD_PAD * 2.0, 120.0), x, y, w);
+        let mut h = sheet(ui, &cells, even_columns(cells.len(), w + CARD_PAD * 2.0, 120.0), at);
         if !v.complete {
-            kit::hairline(ui, x, y + h, w);
-            h += access_row(ui, x, y + h, w);
+            kit::hairline(ui, at.down(h));
+            h += access_row(ui, at.down(h));
         }
         h
-    }) + GUTTER;
+    }));
 
     let now = st.snapshot.date;
     for section in [Section::Login, Section::Background] {
         let list: Vec<&Entry> = entries.iter().filter(|e| e.section() == section).collect();
         if !list.is_empty() {
-            cy += section_card(app, ui, section, &list, cap, now, x, cy, w) + GUTTER;
+            col.add(section_card(app, ui, section, &list, cap, now, col.at()));
         }
     }
-    cy - GUTTER - y
+    col.height()
 }
 
 // MARK: Readings
@@ -158,17 +160,16 @@ fn unverified_words(doubtful: &[&Entry]) -> String {
 }
 
 /// The line that asks for Full Disk Access, without which macOS keeps its list from Palm.
-fn access_row(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn access_row(ui: &mut Ui, at: Slot) -> f64 {
     let tip = "Open Privacy & Security › Full Disk Access and turn Palm on. If it's already on, remove Palm with the − button and add it again: the switch belongs to an older copy of Palm.";
-    kit::allow_row(ui, "bg.access", "Showing the last complete list", "Allow Full Disk Access", tip, action(|_| open_full_disk_access()), x, y, w)
+    kit::allow_row(ui, "bg.access", "Showing the last complete list", "Allow Full Disk Access", tip, action(|_| open_full_disk_access()), at)
 }
 
 // MARK: Cards
 
 /// A card of items: its name and count, the CPU and Memory heads over the figures of those that
 /// run, and a row each, the open one opened in place. Folds to its head.
-#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
-fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: f64, now: f64, x: f64, y: f64, w: f64) -> f64 {
+fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: f64, now: f64, at: Slot) -> f64 {
     let st = &app.store.background;
     let open = !st.collapsed.contains(&section);
     let count = list.len().to_string();
@@ -184,27 +185,28 @@ fn section_card(app: &App, ui: &mut Ui, section: Section, list: &[&Entry], cap: 
     };
     let head = Card::plain(section.title()).count(&count).fold(&key, open, fold).control(&heads);
     let open_id = st.open.as_deref();
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
-        let mut cy = y;
+    card(ui, &head, at, 0.0, |ui, at| {
+        let mut col = Col::tight(at);
         for (i, e) in list.iter().enumerate() {
             let is_open = open_id == Some(e.item.id.as_str());
+            let at = col.at();
+            let wide = at.inset(-CARD_PAD);
             // A shut row off the painted part of the page is only stepped over.
-            if !is_open && !ui.visible(Rect::new(x - CARD_PAD, cy, w + CARD_PAD * 2.0, ROW)) {
-                cy += ROW;
+            if !is_open && !ui.visible(Rect::new(wide.x, at.y, wide.w, ROW)) {
+                col.add(ROW);
                 continue;
             }
-            let top = cy;
-            let (h, _) = kit::unfold(ui, &format!("bg.row.{}", e.item.id), is_open, x - CARD_PAD, top, w + CARD_PAD * 2.0, |ui, full| {
-                let mut hy = top + kit::row(ui, kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..entry_line(e, cap) }, x, top, w);
-                switch(ui, e, x + w, top + ROW / 2.0);
+            let (h, _) = kit::unfold(ui, &format!("bg.row.{}", e.item.id), is_open, wide, |ui, full| {
+                let mut h = kit::row(ui, kit::Row { tint: is_open.into(), rule: (i > 0).into(), ..entry_line(e, cap) }, at);
+                switch(ui, e, at.x + at.w, at.y + ROW / 2.0);
                 if full {
-                    hy += detail(ui, e, now, x, hy, w);
+                    h += detail(ui, e, now, at.down(h));
                 }
-                hy - top
+                h
             });
-            cy += h;
+            col.add(h);
         }
-        cy - y
+        col.height()
     })
 }
 
@@ -244,14 +246,14 @@ fn switch(ui: &mut Ui, e: &Entry, right: f64, mid: f64) {
 
 /// What an open row adds: its kind, when it last ran or what it used this week, its processes;
 /// its label, and where it lives; then its actions. Each line is a strip of facts.
-fn detail(ui: &mut Ui, e: &Entry, now: f64, x: f64, y: f64, w: f64) -> f64 {
+fn detail(ui: &mut Ui, e: &Entry, now: f64, at: Slot) -> f64 {
     let key = format!("bg.detail.{}", e.item.id);
-    let mut cy = y;
-    cy += kit::facts(ui, &format!("{key}.fact"), &facts(e, now), x, cy, w);
+    let mut col = Col::tight(at);
+    col.add(kit::facts(ui, &format!("{key}.fact"), &facts(e, now), col.at()));
     let label = e.item.label.as_deref().filter(|l| *l != e.title).map(|l| (l.to_string(), String::new()));
     let path = |name: &str, p: Option<&str>| {
         let whole = fmt::abbreviate_home(p?);
-        let room = w - write_width(ui, text::META, &format!("{name} "));
+        let room = at.w - write_width(ui, text::META, &format!("{name} "));
         let shown = kit::fitted_path(ui, kit::bold(palette::GRAY_10), &whole, room);
         let tip = if shown == whole { String::new() } else { whole };
         Some((shown, tip))
@@ -259,11 +261,11 @@ fn detail(ui: &mut Ui, e: &Entry, now: f64, x: f64, y: f64, w: f64) -> f64 {
     let places = [("Label", label), ("Location", path("Location", e.location())), ("Program", path("Program", e.program()))];
     for (name, place) in places {
         if let Some((value, tip)) = place {
-            cy += kit::facts(ui, &format!("{key}.{name}"), &[Fact::new(name, value, tip)], x, cy, w);
+            col.add(kit::facts(ui, &format!("{key}.{name}"), &[Fact::new(name, value, tip)], col.at()));
         }
     }
-    cy += actions(ui, e, x, cy, w);
-    cy - y
+    col.add(actions(ui, e, col.at()));
+    col.height()
 }
 
 /// An open row's facts: who made it, what kind of item it is, then what it used this week or when
@@ -286,7 +288,7 @@ fn facts(e: &Entry, now: f64) -> Vec<Fact> {
 
 /// The row of an open item's actions, at its right: Show in Finder, Show in Apps while it runs,
 /// Remove where it can be removed (a lock on it when macOS will ask for a password), then the menu of the rest.
-fn actions(ui: &mut Ui, e: &Entry, x: f64, y: f64, w: f64) -> f64 {
+fn actions(ui: &mut Ui, e: &Entry, at: Slot) -> f64 {
     let key = format!("bg.act.{}", e.item.id);
     let act = |name: &str, symbol, label, tip, click| kit::RowAction { key: format!("{key}.{name}"), symbol, label, tip, click: Some(click) };
     // A button is disabled while the item is being changed.
@@ -308,7 +310,7 @@ fn actions(ui: &mut Ui, e: &Entry, x: f64, y: f64, w: f64) -> f64 {
         buttons.push(idle(act("remove", admin.then_some("lock.fill"), Some("Remove"), tip, remove_action(&e.item, &e.title, removal))));
     }
     buttons.push(act("more", Some("ellipsis"), None, None, row_menu(e)));
-    kit::action_row(ui, &key, "", &buttons, x, y, w)
+    kit::action_row(ui, &key, "", &buttons, at)
 }
 
 /// Flips an item that is `on` now, as its switch and its menu do.

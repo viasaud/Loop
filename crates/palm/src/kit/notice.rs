@@ -3,7 +3,7 @@
 
 use super::TINT_RADIUS;
 use crate::ui::ctx::{Action, Ui};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::paint::{Align, Truncate};
 use crate::ui::theme::{icon, metrics, palette, size, text, Color, Typo};
 use crate::ui::widgets::{row_button, write, write_width};
@@ -31,7 +31,7 @@ const SLOT_PAD: f64 = 8.0;
 /// `page_header` with the notice slot on the trailing edge: the title takes what is left of the
 /// row beside the slot, and `notice` right-aligned in it, its words cut to fit. Returns the
 /// header's height, which a notice never changes.
-pub fn titled_header(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64, notice: Option<&Notice>) -> f64 {
+pub fn titled_header(ui: &mut Ui, title: &str, Slot { x, y, w }: Slot, notice: Option<&Notice>) -> f64 {
     let slot = slot_width(w);
     ui.p.text_in(title, Typo::HEADING_24, palette::GRAY_10, Rect::new(x, y, (w - slot - SLOT_GAP).max(0.0), size::SMALL), Align::Left, Truncate::Tail);
     if let Some(n) = notice {

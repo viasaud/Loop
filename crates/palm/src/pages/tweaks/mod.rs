@@ -6,14 +6,14 @@
 
 pub mod fake;
 
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hold_and_key, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
+use crate::kit::{Col, action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hold_and_key, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
 use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, WindowTrigger, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::{action, Action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::{palette, role, size};
 use crate::ui::widgets::segments_at_right;
 use std::collections::HashMap;
@@ -31,7 +31,6 @@ macro_rules! tweak {
     };
 }
 
-/// How many columns the quick actions' keys stand in.
 const QUICK_COLS: usize = 3;
 /// The round key in the header that edits Palm's menu.
 const KEY: f64 = 32.0;
@@ -48,7 +47,7 @@ pub struct TweaksState {
     ran: HashMap<Toggle, Instant>,
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let missing = app.store.settings.tweaks.needs_accessibility() && !tweaks::trusted();
     // The permission was just given in System Settings: the tweaks that waited for it start.
     if std::mem::replace(&mut app.page_state.tweaks.missing, missing) && !missing {
@@ -56,35 +55,36 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     let app = &*app;
     let order = app.store.settings.toggles.grouped();
-    let mut cy = y + header(ui, app, x, y, w);
+    let mut col = Col::tight(at);
+    col.add(header(ui, app, at));
     if missing {
-        cy += size::GAP_HALF;
-        cy += permission_note(ui, x, cy, w);
+        col.add(size::GAP_HALF);
+        col.add(permission_note(ui, col.at()));
     }
-    cy += GUTTER;
-    cy += quick_actions(app, ui, &order, x, cy, w);
-    let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 7] = [dock, mouse, keyboard, windows, clipboard, sound, finder];
+    col.add(GUTTER);
+    col.add(quick_actions(app, ui, &order, col.at()));
+    let sections: [fn(&Settings, &mut Ui, Slot) -> f64; 7] = [dock, mouse, keyboard, windows, clipboard, sound, finder];
     let made_up = fake::settings(&app.store.settings);
     for section in sections {
-        cy += GUTTER;
-        cy += section(made_up.as_ref().unwrap_or(&app.store.settings), ui, x, cy, w);
+        col.add(GUTTER);
+        col.add(section(made_up.as_ref().unwrap_or(&app.store.settings), ui, col.at()));
     }
-    cy - y
+    col.height()
 }
 
 /// The line that says the tweaks that are on can't work yet, and the way to allow them.
-fn permission_note(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn permission_note(ui: &mut Ui, at: Slot) -> f64 {
     let words = "Palm needs Accessibility access for these tweaks";
     let tip = "macOS lets an app control the keyboard and mouse only after you allow it in Privacy & Security";
-    status_note(ui, "tweaks.permission", role::WARNING, words, tip, Some(("Open Accessibility settings", action(|_| tweaks::open_accessibility_settings()))), x, y, w)
+    status_note(ui, "tweaks.permission", role::WARNING, words, tip, Some(("Open Accessibility settings", action(|_| tweaks::open_accessibility_settings()))), at)
 }
 
 // MARK: Header
 
 /// The page's name and, at the right, the key that edits Palm's menu. Returns the height.
-fn header(ui: &mut Ui, app: &App, x: f64, y: f64, w: f64) -> f64 {
+fn header(ui: &mut Ui, app: &App, at: Slot) -> f64 {
     let editing = app.page_state.tweaks.editing;
-    page_header(ui, PAGE.title, x, y, w, |ui, right, ty| {
+    page_header(ui, PAGE.title, at, |ui, right, ty| {
         let r = Rect::new(right - KEY, ty + (size::SMALL - KEY) / 2.0, KEY, KEY);
         let flip = action(|app: &mut App| app.page_state.tweaks.editing = !app.page_state.tweaks.editing);
         let (symbol, ink) = if editing { ("checkmark", role::ACCENT) } else { ("slider.horizontal.3", palette::GRAY_10) };
@@ -94,10 +94,10 @@ fn header(ui: &mut Ui, app: &App, x: f64, y: f64, w: f64) -> f64 {
 
 // MARK: Quick actions
 
-fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f64) -> f64 {
+fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], at @ Slot { x, y, w }: Slot) -> f64 {
     let settings = &app.store.settings.toggles;
     if app.page_state.tweaks.editing {
-        return menu_list(ui, order, |t| settings.shows_in_menu(t), x, y, w);
+        return menu_list(ui, order, |t| settings.shows_in_menu(t), at);
     }
     let (actions, switches): (Vec<Toggle>, Vec<Toggle>) = order.iter().partition(|t| !t.is_switch());
     let (ix, iw) = (x + CARD_PAD, w - CARD_PAD * 2.0);
@@ -112,13 +112,13 @@ fn quick_actions(app: &App, ui: &mut Ui, order: &[Toggle], x: f64, y: f64, w: f6
     let switch_rows = switches.len().div_ceil(2);
     let h = CARD_ROW + keys_h + switch_rows as f64 * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, h), true);
-    card_head(ui, "bolt", "Quick actions", x, y, w);
-    action_keys(ui, &keys, QUICK_COLS, ix, y + CARD_ROW, iw);
+    card_head(ui, "bolt", "Quick actions", at);
+    action_keys(ui, &keys, QUICK_COLS, Slot::new(ix, y + CARD_ROW, iw));
     let items: Vec<Switch> = switches
         .iter()
         .map(|&t| Switch { key: format!("tweaks.quick.{}", t.raw()), symbol: t.symbol(), name: t.title(), tip: t.description(), on: t.state(&app.store.toggles_seen).unwrap_or(false), click: run_action(t) })
         .collect();
-    cells(ui, &items, ix, y + CARD_ROW + keys_h, iw);
+    cells(ui, &items, Slot::new(ix, y + CARD_ROW + keys_h, iw));
     h
 }
 
@@ -139,7 +139,7 @@ fn run_action(t: Toggle) -> Action {
 /// The quick actions as Palm's menu, in a card: a tick for each the menu shows, in the menu's
 /// order, which a row dragged to another place changes. A click on a row, without dragging, ticks
 /// it. Returns the card's height.
-fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx: f64, cy: f64, cw: f64) -> f64 {
+fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, at: Slot) -> f64 {
     let rows = order
         .iter()
         .map(|&t| {
@@ -152,20 +152,20 @@ fn menu_list(ui: &mut Ui, order: &[Toggle], in_menu: impl Fn(Toggle) -> bool, cx
         let (moved, target) = (order[from], order[onto]);
         change(move |s| s.toggles.place(moved, target, after))
     };
-    reorder_list(ui, &list, &place, cx, cy, cw)
+    reorder_list(ui, &list, &place, at)
 }
 
 // MARK: Settings
 
-fn dock(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "dock.rectangle", "Dock", x, y, w, |r| {
+fn dock(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "dock.rectangle", "Dock", at, |r| {
         let tip = Some("Click the front app's Dock icon to minimize its windows, and again to bring them back");
         r.switch("Minimize on Dock click", tip, "tweaks.dock", tweak!(s, DockMinimize), false);
     })
 }
 
-fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "cursorarrow", "Mouse and trackpad", x, y, w, |r| {
+fn mouse(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "cursorarrow", "Mouse and trackpad", at, |r| {
         let tip = Some("Windows come to the front as the pointer moves over them");
         r.switch("Focus follows mouse", tip, "tweaks.focus", tweak!(s, FocusFollowsMouse), false);
         if s.tweaks.has(Tweak::FocusFollowsMouse) {
@@ -179,8 +179,8 @@ fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "keyboard", "Keyboard", x, y, w, |r| {
+fn keyboard(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "keyboard", "Keyboard", at, |r| {
         let tip = Some("One key acts as several modifiers at once, for shortcuts no app uses");
         r.switch("Super key", tip, "tweaks.super", tweak!(s, SuperKey), false);
         if s.tweaks.has(Tweak::SuperKey) {
@@ -192,8 +192,8 @@ fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-fn windows(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "macwindow", "Windows", x, y, w, |r| {
+fn windows(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "macwindow", "Windows", at, |r| {
         let (menu, keys) = (s.tweaks.has(Tweak::WindowMenu), s.tweaks.has(Tweak::WindowKeys));
         if menu || keys {
             r.choice("Hold", None, "tweaks.trigger", &WindowTrigger::ALL.map(WindowTrigger::label), &WindowTrigger::ALL, field!(s, tweaks.window_trigger), 0, true);
@@ -216,8 +216,8 @@ fn windows(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "clipboard", "Clipboard", x, y, w, |r| {
+fn clipboard(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "clipboard", "Clipboard", at, |r| {
         let tip = Some("Pastes without fonts, colors or links");
         r.switch("Paste as plain text with ⇧⌥⌘V", tip, "tweaks.plain", tweak!(s, PastePlain), false);
         let tip = Some("Strips tags like utm_source from links you copy");
@@ -225,19 +225,19 @@ fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     })
 }
 
-fn sound(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "speaker.wave.3", "Sound", x, y, w, |r| {
+fn sound(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "speaker.wave.3", "Sound", at, |r| {
         let tip = Some("If the volume is above the maximum when the Mac wakes or unlocks, Palm turns it down");
         r.switch("Limit volume after waking and unlocking", tip, "tweaks.volume", tweak!(s, VolumeLimit), false);
         if s.tweaks.has(Tweak::VolumeLimit) {
             let f = Fader { key: "tweaks.volumemax", symbol: "speaker.wave.3", name: "Maximum volume", value: s.tweaks.volume_max, min: VOLUME_MIN, step: VOLUME_STEP };
-            r.add(|ui, x, y, w| fader(ui, &f, |v| change(move |s: &mut Settings| s.tweaks.volume_max = v), x, y, w));
+            r.add(|ui, at| fader(ui, &f, |v| change(move |s: &mut Settings| s.tweaks.volume_max = v), at));
         }
     })
 }
 
-fn finder(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "folder", "Finder", x, y, w, |r| {
+fn finder(s: &Settings, ui: &mut Ui, at: Slot) -> f64 {
+    section(ui, "folder", "Finder", at, |r| {
         let tip = Some("Delete moves files to the Trash; in a text field, like a rename, it still deletes text");
         r.switch("Move to Trash with ⌫ instead of ⌘⌫", tip, "tweaks.finderdelete", tweak!(s, FinderDeleteTrashes), false);
         let tip = Some("Rename with ⇧Return or F2 instead");

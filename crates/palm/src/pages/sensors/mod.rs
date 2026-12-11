@@ -3,9 +3,10 @@
 //! per group with its readings as ticks on one ruler, opening to list them), then the fans as cells
 //! beside the lid's angle and the light around the Mac.
 
+use crate::ui::geom::Slot;
 use crate::app::App;
-use crate::kit::{empty_cell, Chevron, Foot, Lead, Load, LoadChart, Plot, Pointed, Row, Scale, Spread, Trail, VALUE_W, load_card, page_title, pair, sheet, sheet_card, spread_scale, spread_span, buckets, card, even_columns, fact_grid, flip, note, opening_row, Card, Fact, Figure, Half, SheetCell, Stat, TickColumn, CARD_PAD, CARD_ROW, CELL_MIN, GUTTER};
-use crate::pages::page::{Group, Page, Reads};
+use crate::kit::{Col, empty_cell, Chevron, Foot, Lead, Load, LoadChart, Plot, Pointed, Row, Scale, Spread, Trail, VALUE_W, load_card, page_title, pair, sheet, sheet_card, spread_scale, spread_span, buckets, card, even_columns, fact_grid, flip, note, opening_row, Card, Fact, Figure, Half, SheetCell, Stat, TickColumn, CARD_PAD, CARD_ROW, CELL_MIN};
+use crate::pages::page::{Group, Page, Read};
 use crate::store::ChartRange;
 use crate::kit::{heat_color, load_color, temperature_bounds, time_label};
 use crate::ui::ctx::{action, Ui};
@@ -22,44 +23,43 @@ pub mod fake;
 pub const PAGE: Page = Page {
     figure: |st| st.snapshot.sensors.hottest().map(|h| palm_core::format::temperature(h.celsius, st.settings.fahrenheit)).unwrap_or_default(),
     // The SSD's and the battery pack's temperatures are shown here too.
-    reads: Reads { temperatures: true, all_sensors: true, drive_health: true, battery_detail: true, ..Reads::NONE },
+    reads: &[Read::Temperatures, Read::AllSensors, Read::DriveHealth, Read::BatteryDetail],
     explains: |alert| alert == "thermal",
     first_range: ChartRange::Fifteen,
     ..Page::new(PageId::Sensors, "Sensors", "thermometer.medium", Group::Hardware, render)
 };
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let st = &app.store;
     let made_up = fake::sensors(&st.snapshot.sensors);
     let s = made_up.as_ref().unwrap_or(&st.snapshot.sensors);
     let f = st.settings.fahrenheit;
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    cy += temperature_card(app, ui, s, x, cy, w);
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    col.add(temperature_card(app, ui, s, col.at()));
     // Which sensors and fans this Mac has isn't known before the first reading: their cards come
     // in below, moving nothing.
     if !st.has_data {
-        return cy - y;
+        return col.height();
     }
-    cy += GUTTER;
-    cy += groups_card(ui, s, f, &app.page_state.sensors_open, x, cy, w);
+    col.add(groups_card(ui, s, f, &app.page_state.sensors_open, col.at()));
     let mut halves: Vec<Half> = Vec::new();
     if !s.fans.is_empty() {
-        halves.push(Box::new(|ui: &mut Ui, x, y, w, h| fans_card(ui, s, x, y, w, h)));
+        halves.push(Box::new(|ui: &mut Ui, at, h| fans_card(ui, s, at, h)));
     }
     let around = surroundings(s);
     if !around.is_empty() {
         let one_column = !s.fans.is_empty();
-        halves.push(Box::new(move |ui: &mut Ui, x, y, w, h| {
+        halves.push(Box::new(move |ui: &mut Ui, at @ Slot { w, .. }, h| {
             let cols = if one_column { 1 } else { even_columns(around.len(), w - CARD_PAD * 2.0, CELL_MIN) };
-            card(ui, &Card::plain("Lid and light"), x, y, w, h, |ui, x, y, w| sheet(ui, &around, cols, x, y, w))
+            card(ui, &Card::plain("Lid and light"), at, h, |ui, at| sheet(ui, &around, cols, at))
         }));
     }
     if !halves.is_empty() {
-        cy += GUTTER;
-        cy += pair(ui, &halves, x, cy, w);
+        col.add(pair(ui, &halves, col.at()));
     }
-    cy - y
+    col.height()
 }
 
 // MARK: Temperature
@@ -71,14 +71,14 @@ fn heat_fraction(celsius: f64) -> f64 {
 
 /// The heat card: its figures, the chart of the hottest reading and the foot. Returns its
 /// height.
-fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64) -> f64 {
+fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, at: Slot) -> f64 {
     let st = &app.store;
     let f = st.settings.fahrenheit;
     let range = st.chart_range(PageId::Sensors);
     let [peak, average] = if fake::no_history() { [Stat::new("—".into(), ""), Stat::new("—".into(), "")] } else { Stat::peak_average(st, MetricKey::Temperature, range, |c| fmt::temperature_tenths(c, f)) };
     let average_tip = format!("The hottest sensor {}, weighted by time", crate::kit::span(st, range, "over"));
     let ends = [("sensors.average", "Average", average.value.as_str(), Some(average_tip.as_str())), ("sensors.peak", "Peak", peak.value.as_str(), peak.tip.as_deref())];
-    let load = Load { key: "sensors", symbol: PAGE.symbol, name: "Heat", page: PageId::Sensors, range, events: &[], foot: Foot::Ends(ends) };
+    let load = Load { symbol: PAGE.symbol, name: "Heat", page: PageId::Sensors, range, events: &[], foot: Foot::Ends(ends) };
     let hottest = s.hottest().map(|h| h.celsius);
     let chart = |n: usize, start: f64, end: f64| {
         let points = if fake::no_history() { Vec::new() } else { st.series_steps(MetricKey::Temperature, range, n * 4) };
@@ -93,7 +93,7 @@ fn temperature_card(app: &App, ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, 
         None if !st.has_data => ["Hottest", "Thermal pressure"].map(empty_cell).into(),
         None => temperature_cells(s, f, hottest, None),
     };
-    load_card(app, ui, &load, chart, cells, x, y, w).0
+    load_card(app, ui, &load, chart, cells, at).0
 }
 
 /// The heat card's figures: the chip's hottest reading (or, pointed at, the chart's moment
@@ -170,34 +170,34 @@ fn sensor_groups(s: &SensorSnapshot) -> Vec<(SensorGroup, Vec<&TemperatureReadin
 /// Every group of sensors as a row: its name, how many sensors it has, all of them on one ruler
 /// of heat, and its temperature; a row opens to list its sensors, hottest first. The scale's
 /// names are in the foot.
-fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, opened: &HashSet<SensorGroup>, x: f64, y: f64, w: f64) -> f64 {
+fn groups_card(ui: &mut Ui, s: &SensorSnapshot, f: bool, opened: &HashSet<SensorGroup>, at: Slot) -> f64 {
     let groups = sensor_groups(s);
     let count = s.temperatures.len().to_string();
     // The ruler runs from room temperature to past the hottest reading, as the chart does.
     let scale = temperature_bounds(f, Some(s.temperatures.iter().map(|t| t.celsius).fold(90.0, f64::max)));
     let marks = scale_marks(scale, f);
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+    let foot = |ui: &mut Ui, Slot { x, y, w }: Slot| {
         let (lead, span) = spread_span(w);
-        spread_scale(ui, &marks, x + lead, y + (CARD_ROW - 16.0) / 2.0, span);
+        spread_scale(ui, &marks, Slot::new(x + lead, y + (CARD_ROW - 16.0) / 2.0, span));
     };
     let mut head = Card::plain("Temperatures");
     if !groups.is_empty() {
         head = head.count(&count).foot(&foot);
     }
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, at| {
         if groups.is_empty() {
-            return note(ui, "No temperature readings", x, y, w);
+            return note(ui, "No temperature readings", at);
         }
-        let mut cy = y;
+        let mut col = Col::tight(at);
         for (i, (group, readings)) in groups.iter().enumerate() {
             let g = *group;
             let open = fake::all_open() || opened.contains(&g);
             let tip = |from: f64, to: f64| tick_tip(readings, from, to, f);
             let make = || Row { chevron: if open { Chevron::Open } else { Chevron::Shut }, rule: (i > 0).into(), ..group_row(g, readings, f, Scale { range: scale, ink: &heat_color, tip: &tip }) };
-            let detail = |ui: &mut Ui, x, y, w| fact_grid(ui, &format!("sensors.lines.{}", g.label()), &sensor_lines(readings, f), x, y, w, 0.0);
-            cy += opening_row(ui, &format!("sensors.group.{}", g.label()), open, make, detail, x, cy, w);
+            let detail = |ui: &mut Ui, at| fact_grid(ui, &format!("sensors.lines.{}", g.label()), &sensor_lines(readings, f), at, 0.0);
+            col.add(opening_row(ui, &format!("sensors.group.{}", g.label()), open, make, detail, col.at()));
         }
-        cy - y
+        col.height()
     })
 }
 
@@ -299,10 +299,9 @@ fn rpm(v: f64) -> String {
     format!("{} rpm", fmt::count(fmt::whole(v)))
 }
 
-/// The fans, each a cell.
-fn fans_card(ui: &mut Ui, s: &SensorSnapshot, x: f64, y: f64, w: f64, min_h: f64) -> f64 {
+fn fans_card(ui: &mut Ui, s: &SensorSnapshot, at: Slot, min_h: f64) -> f64 {
     let cells: Vec<SheetCell> = s.fans.iter().map(fan_cell).collect();
-    sheet_card(ui, &Card::plain(if s.fans.len() == 1 { "Fan" } else { "Fans" }), &cells, CELL_MIN, min_h, x, y, w)
+    sheet_card(ui, &Card::plain(if s.fans.len() == 1 { "Fan" } else { "Fans" }), &cells, CELL_MIN, min_h, at)
 }
 
 /// A fan's cell: its speed, or Off, with a meter of its share of its top speed, mint until it is

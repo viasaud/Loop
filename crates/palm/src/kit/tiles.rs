@@ -4,7 +4,7 @@
 use crate::ui::num::fl;
 use crate::kit::{hairline, GUTTER};
 use crate::ui::ctx::{id, Action, Ui, lit};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, role, size, text, Color, Width};
 use crate::ui::widgets::{raised, sunken, write, write_width};
@@ -74,11 +74,11 @@ const ACTION_PAD: f64 = 12.0;
 /// Action keys in `cols` even columns across w, `GUTTER` apart, under a hairline, from x, y. Every name is set in the one
 /// style: body text, in the narrower widths of the face if the longest needs them to fit, so no
 /// name is cut and none is set apart. Returns the grid's height, none without keys.
-pub fn action_keys(ui: &mut Ui, items: &[ActionKey], cols: usize, x: f64, y: f64, w: f64) -> f64 {
+pub fn action_keys(ui: &mut Ui, items: &[ActionKey], cols: usize, at @ Slot { x, y, w }: Slot) -> f64 {
     if items.is_empty() {
         return 0.0;
     }
-    hairline(ui, x, y, w);
+    hairline(ui, at);
     let key_w = (w - GUTTER * fl(cols - 1)) / fl(cols);
     let room = key_w - ACTION_INSET * 2.0 - icon::SIZE - size::UNIT * 2.0;
     let fits = |style| items.iter().all(|key| write_width(ui, style, key.name) <= room);

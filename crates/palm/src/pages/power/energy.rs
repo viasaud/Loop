@@ -6,7 +6,7 @@
 use crate::kit::{card, row_columns, stack, Card, Lead, Row, flip, CARD_ROW, plural};
 use crate::app::App;
 use crate::ui::ctx::{action, id, Action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::paint::Align;
 use crate::ui::theme::{palette, text, Color};
 use crate::ui::widgets::{row_button, segments_at_right, write, write_width};
@@ -36,9 +36,9 @@ pub struct Line {
 
 /// A share bar of the apps in their colours: the top six each their own, the rest of those listed
 /// in gray 5, and what isn't listed the bar's own gray 4. At x, y across w.
-fn share_bar(ui: &Ui, lines: &[Line], x: f64, y: f64, w: f64) {
+fn share_bar(ui: &Ui, lines: &[Line], at: Slot) {
     let parts: Vec<(f64, Color)> = lines.iter().enumerate().map(|(i, l)| (l.share * 100.0, swatch(i))).collect();
-    stack(ui, x, y, w, 6.0, &parts);
+    stack(ui, at, 6.0, &parts);
 }
 
 /// The colour of the app at `rank` in the list.
@@ -49,8 +49,7 @@ fn swatch(rank: usize) -> Color {
 /// Room over the rows for the share bar.
 const BAR_ROOM: f64 = 28.0;
 
-/// The Apps card. Returns its height.
-pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64, w: f64) -> f64 {
+pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, at @ Slot { x, y, .. }: Slot) -> f64 {
     let week = app.store.energy_week();
     let flags = &app.page_state.flags;
     let showing_since = since.is_some() && flags.contains(SINCE_FLAG);
@@ -83,9 +82,9 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
         (None, true) if !showing_since && week_lines(&week, false).1.is_some() => Some(("Show fewer".to_string(), String::new())),
         _ => None,
     };
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+    let foot = |ui: &mut Ui, at @ Slot { x, y, w }: Slot| {
         let Some((left, tip)) = &footer else { return };
-        let area = crate::kit::tint_rect(x, y, w);
+        let area = crate::kit::tint_rect(at);
         row_button(ui, "energy.more", area, crate::kit::TINT_RADIUS, Some(toggle()));
         if !tip.is_empty() {
             ui.tip(tip);
@@ -96,12 +95,11 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
     if footer.is_some() {
         head = head.foot(&foot);
     }
-    let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    let h = card(ui, &head, at, 0.0, |ui, at| {
         if measuring {
-            return crate::kit::note(ui, "Measuring", x, y, w);
+            return crate::kit::note(ui, "Measuring", at);
         }
-        share_bar(ui, &lines, x, y + 16.0, w);
-        let rows_y = y + BAR_ROOM + 6.0;
+        share_bar(ui, &lines, at.down(16.0));
         let rows = lines
             .iter()
             .enumerate()
@@ -112,7 +110,7 @@ pub fn apps_card(app: &App, ui: &mut Ui, since: Option<&[Line]>, x: f64, y: f64,
                 line
             })
             .collect();
-        rows_y + row_columns(ui, rows, x, rows_y, w) - y
+        BAR_ROOM + 6.0 + row_columns(ui, rows, at.down(BAR_ROOM + 6.0))
     });
     // What the week covers, on hover over the card's name.
     if let Some(tip) = tip {

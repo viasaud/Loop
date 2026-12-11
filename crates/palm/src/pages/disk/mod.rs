@@ -21,9 +21,10 @@
 mod drive;
 pub mod fake;
 
-use crate::kit::{empty_cell, breakdown, exact_bytes, buckets, card, even_columns, held_peak, load_card, nothing, hairline, page_title, past, sheet, split_reading, stack, sum_series, tick_count, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, Space, TickColumn, CELL_MIN, GUTTER, TICK_H, TRACK, sheet_card};
+use crate::ui::geom::Slot;
+use crate::kit::{Col, empty_cell, breakdown, exact_bytes, buckets, card, even_columns, held_peak, load_card, nothing, hairline, page_title, past, sheet, split_reading, stack, sum_series, tick_count, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, Space, TickColumn, CELL_MIN, TICK_H, TRACK, sheet_card};
 use crate::app::App;
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use crate::store::AppMetric;
 use crate::kit::{nice_ceiling, time_label};
 use crate::ui::ctx::Ui;
@@ -42,33 +43,34 @@ use palm_core::models::{DiskSnapshot, IoRates, StartupLayout, VolumeInfo};
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     figure: |st| st.snapshot.disk.boot().map(|b| format!("{} free", palm_core::format::storage(b.available))).unwrap_or_default(),
-    reads: Reads { drive_health: true, ..Reads::NONE },
+    reads: &[Read::DriveHealth],
     explains: |alert| alert == "disk.low",
     ..Page::new(PageId::Disk, "Disk", "internaldrive", Group::Hardware, render)
 };
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let st = &app.store;
     let made_up = fake::disk();
     let d = made_up.as_ref().unwrap_or(&st.snapshot.disk);
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    let (activity_h, moment) = activity_card(app, ui, d, x, cy, w);
-    cy += activity_h + GUTTER;
-    cy += storage_card(ui, d, st.has_data, x, cy, w) + GUTTER;
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    let (activity_h, moment) = activity_card(app, ui, d, col.at());
+    col.add(activity_h);
+    col.add(storage_card(ui, d, st.has_data, col.at()));
     // The drive's health log is read on entry, so its card is there from the first frame; what
     // only a reading knows (the other volumes, the drives) comes below.
-    cy += drive::health_card(ui, d, st.settings.fahrenheit, st.snapshot.date, x, cy, w);
-    cy += past::apps_card(app, ui, "disk", AppMetric::Disk, st.chart_range(PageId::Disk), moment, x, cy, w);
+    col.add(drive::health_card(ui, d, st.settings.fahrenheit, st.snapshot.date, col.at()));
+    col.add(past::apps_card(app, ui, AppMetric::Disk, moment, col.at()));
     let others = other_volumes(d);
     if !others.is_empty() {
-        cy += GUTTER + volumes_card(ui, &others, x, cy + GUTTER, w);
+        col.add(volumes_card(ui, &others, col.at()));
     }
     let drives = drive::drives(d);
     if !drives.is_empty() {
-        cy += GUTTER + drive::drives_card(ui, &drives, x, cy + GUTTER, w);
+        col.add(drive::drives_card(ui, &drives, col.at()));
     }
-    cy - y
+    col.height()
 }
 
 // MARK: Activity
@@ -84,7 +86,7 @@ fn chart_top(busiest: f64) -> f64 {
 
 /// The activity card: its figures, the chart and the foot. Returns its height and the moment
 /// pointed at on the chart.
-fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, at @ Slot { w, .. }: Slot) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Disk);
     let (window, end) = (range.seconds(), st.snapshot.date);
@@ -104,7 +106,7 @@ fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f6
     let moved = if st.has_data { fmt::bytes(s.bytes_read.saturating_add(s.bytes_written)) } else { "\u{2014}".to_string() };
     let moved_tip = format!("{} read and {} written since Palm opened at {}", fmt::bytes(s.bytes_read), fmt::bytes(s.bytes_written), fmt::when(st.started, end));
     let ends = [("disk.moved", "Since Palm opened", moved.as_str(), Some(moved_tip.as_str())), ("disk.peak", "Peak", peak_value.as_str(), Some(peak_tip.as_str()))];
-    let load = Load { key: "disk", symbol: "internaldrive", name: "Activity", page: PageId::Disk, range, events: &[], foot: Foot::Ends(ends) };
+    let load = Load { symbol: "internaldrive", name: "Activity", page: PageId::Disk, range, events: &[], foot: Foot::Ends(ends) };
     let top_of = |c: &LoadChart| chart_top(c.values.iter().flatten().flatten().copied().fold(0.0, f64::max));
     let chart = |n: usize, start: f64, end: f64| {
         let (reads, writes) = (buckets(&read_points, start, end, n), buckets(&write_points, start, end, n));
@@ -119,7 +121,7 @@ fn activity_card(app: &App, ui: &mut Ui, d: &DiskSnapshot, x: f64, y: f64, w: f6
         Some((p, when)) => activity_cells(&Moment { when: Some(when), read: c.values[0][p.column].unwrap_or(0.0), write: c.values[1][p.column].unwrap_or(0.0), rates: None, live: false }, top_of(c)),
         None => activity_cells(&Moment { when: None, read: d.read_rate, write: d.write_rate, rates: d.rates, live: true }, top_of(c)),
     };
-    load_card(app, ui, &load, chart, cells, x, y, w)
+    load_card(app, ui, &load, chart, cells, at)
 }
 
 /// What the activity card's figures show: now, or a moment the history kept.
@@ -183,46 +185,46 @@ const KIND_CELL_MIN: f64 = 112.0;
 
 /// The startup disk's space: its kinds in one strip, in proportion, then each kind's size beside
 /// its colour, in two columns, the disk's size in the head. The kinds add up to the disk.
-fn storage_card(ui: &mut Ui, d: &DiskSnapshot, has_data: bool, x: f64, y: f64, w: f64) -> f64 {
+fn storage_card(ui: &mut Ui, d: &DiskSnapshot, has_data: bool, at @ Slot { w, .. }: Slot) -> f64 {
     let Some(boot) = d.boot() else {
         if !has_data {
-            return bare_storage_card(ui, x, y, w);
+            return bare_storage_card(ui, at);
         }
-        return nothing(ui, "disk.none", "No volumes mounted", None, x, y, w);
+        return nothing(ui, "disk.none", "No volumes mounted", None, at);
     };
     let (kinds, parts) = breakdown(space_kinds(boot, d.startup.as_ref()), boot.total.max(1) as f64, fmt::storage);
     let total = fmt::storage(boot.total);
     let room = w - crate::kit::CARD_PAD * 2.0 - crate::ui::widgets::write_width(ui, text::MUTED, &total) - 16.0;
     let head = Card::plain(&boot.name).fitted(ui, room).tag(&total, None);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    let cells: Vec<SheetCell> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let mut c = SheetCell::new(&k.name, vec![split_reading(&k.amount)]);
+            c.swatch = Some(parts.get(i).map_or(TRACK, |p| p.1));
+            c.tip = Some(format!("{} of the disk. {}", k.figure.text, k.tip));
+            c
+        })
+        .collect();
+    kinds_card(ui, &head, at, &parts, &cells)
+}
+
+/// A card of a strip of `parts` in proportion, then a cell for each kind under a hairline.
+fn kinds_card(ui: &mut Ui, head: &Card, at: Slot, parts: &[(f64, Color)], cells: &[SheetCell]) -> f64 {
+    card(ui, head, at, 0.0, |ui, at| {
         let strip: Vec<(f64, Color)> = parts.iter().map(|(f, c)| (f * 100.0, *c)).collect();
-        stack(ui, x, y + 16.0, w, TICK_H, &strip);
-        let sheet_y = y + 16.0 + TICK_H + 16.0;
-        hairline(ui, x, sheet_y, w);
-        let cells: Vec<SheetCell> = kinds
-            .iter()
-            .enumerate()
-            .map(|(i, k)| {
-                let mut c = SheetCell::new(&k.name, vec![split_reading(&k.amount)]);
-                c.swatch = Some(parts.get(i).map_or(TRACK, |p| p.1));
-                c.tip = Some(format!("{} of the disk. {}", k.figure.text, k.tip));
-                c
-            })
-            .collect();
-        sheet_y + sheet(ui, &cells, even_columns(cells.len(), w, KIND_CELL_MIN), x, sheet_y, w) - y
+        stack(ui, at.down(16.0), TICK_H, &strip);
+        let below = at.down(16.0 + TICK_H + 16.0);
+        hairline(ui, below);
+        16.0 + TICK_H + 16.0 + sheet(ui, cells, even_columns(cells.len(), at.w, KIND_CELL_MIN), below)
     })
 }
 
 /// The storage card before the first reading: the strip unlit and the kinds every disk has, each
 /// at its place with no figure.
-fn bare_storage_card(ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    card(ui, &Card::plain("Startup disk"), x, y, w, 0.0, |ui, x, y, w| {
-        stack(ui, x, y + 16.0, w, TICK_H, &[]);
-        let sheet_y = y + 16.0 + TICK_H + 16.0;
-        hairline(ui, x, sheet_y, w);
-        let cells: Vec<SheetCell> = [("Apps & data", PARTS[0]), ("macOS", PARTS[1]), ("Swap", PARTS[2]), ("Free", TRACK)].map(|(name, ink)| SheetCell::new(name, Vec::new()).swatch(ink)).into();
-        sheet_y + sheet(ui, &cells, even_columns(cells.len(), w, KIND_CELL_MIN), x, sheet_y, w) - y
-    })
+fn bare_storage_card(ui: &mut Ui, at: Slot) -> f64 {
+    let cells: Vec<SheetCell> = [("Apps & data", PARTS[0]), ("macOS", PARTS[1]), ("Swap", PARTS[2]), ("Free", TRACK)].map(|(name, ink)| SheetCell::new(name, Vec::new()).swatch(ink)).into();
+    kinds_card(ui, &Card::plain("Startup disk"), at, &[], &cells)
 }
 
 /// The startup disk's space by kind, in bytes, adding up to the whole disk. Without the APFS
@@ -267,9 +269,9 @@ fn other_volumes(d: &DiskSnapshot) -> Vec<&VolumeInfo> {
 }
 
 /// A card of the other volumes, each a cell of its free space over a meter of how full it is.
-fn volumes_card(ui: &mut Ui, volumes: &[&VolumeInfo], x: f64, y: f64, w: f64) -> f64 {
+fn volumes_card(ui: &mut Ui, volumes: &[&VolumeInfo], at: Slot) -> f64 {
     let cells: Vec<SheetCell> = volumes.iter().map(|v| volume_cell(v)).collect();
-    sheet_card(ui, &Card::plain("Volumes"), &cells, CELL_MIN * 1.25, 0.0, x, y, w)
+    sheet_card(ui, &Card::plain("Volumes"), &cells, CELL_MIN * 1.25, 0.0, at)
 }
 
 /// A volume besides the startup disk as a cell: its free space, and how full it is as a meter

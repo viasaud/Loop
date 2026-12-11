@@ -42,7 +42,6 @@ pub fn unit_gap(unit: &str) -> f64 {
     if unit.is_empty() || unit.starts_with(['%', '°']) { 0.0 } else { 3.0 }
 }
 
-/// How wide `figure` draws.
 pub fn figure_width(ui: &Ui, figure: &Figure) -> f64 {
     let parts: Vec<f64> = figure.iter().map(|(n, u)| write_width(ui, text::FIGURE, n) + if u.is_empty() { 0.0 } else { unit_gap(u) + write_width(ui, text::META, u) }).collect();
     parts.iter().sum::<f64>() + 6.0 * fl(figure.len().saturating_sub(1))

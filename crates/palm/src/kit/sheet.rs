@@ -5,7 +5,7 @@ use crate::ui::num::{fl, index};
 use super::{card, split_reading, Card, Fact, Lead, percent_text, MeterFigure, fitted, CARD_ROW, Figure, CARD_PAD, TINT_INSET, TINT_RADIUS, TICK_H, figure_width, draw_figure, stack};
 use crate::ui::widgets::{write, row_button};
 use crate::ui::ctx::{Ui, id, Action};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::paint::Align;
 use crate::ui::theme::{kind, palette, text, Color};
 
@@ -36,7 +36,6 @@ impl SheetCell {
         SheetCell { label: label.into(), figure, ink: palette::GRAY_10, meter: None, tip: None, swatch: None, click: None }
     }
 
-    /// What it says on hover.
     pub fn tip(mut self, tip: impl Into<String>) -> SheetCell {
         self.tip = Some(tip.into());
         self
@@ -48,7 +47,6 @@ impl SheetCell {
         self
     }
 
-    /// The figure's ink.
     pub fn ink(mut self, ink: Color) -> SheetCell {
         self.ink = ink;
         self
@@ -70,7 +68,6 @@ impl SheetCell {
 /// The narrowest a figure's cell gets before a sheet takes another row.
 pub const CELL_MIN: f64 = 128.0;
 
-/// A cell's height.
 pub const CELL_H: f64 = 72.0;
 
 /// A cell's height in a sheet where a cell has a meter under its figure.
@@ -80,7 +77,7 @@ const CELL_PAD: f64 = CARD_PAD;
 
 /// `cells` in rows of `cols` between hairlines, edge to edge across a card whose inner x and
 /// width are given, from y. Returns the height.
-pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f64) -> f64 {
+pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, Slot { x, y, w }: Slot) -> f64 {
     let cols = cols.clamp(1, cells.len().max(1));
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
     let cw = full / fl(cols);
@@ -112,7 +109,7 @@ pub fn sheet(ui: &mut Ui, cells: &[SheetCell], cols: usize, x: f64, y: f64, w: f
         let scale = (fit / figure_width(ui, &widest(&c.figure))).clamp(0.5, 1.0);
         draw_figure(ui, &c.figure, c.ink, cx + CELL_PAD, cy + 30.0, scale);
         if let Some(parts) = &c.meter {
-            stack(ui, cx + CELL_PAD, cy + 62.0, room, TICK_H, parts);
+            stack(ui, Slot::new(cx + CELL_PAD, cy + 62.0, room), TICK_H, parts);
         }
         if let Some(tip) = &c.tip {
             if c.click.is_none() {
@@ -140,8 +137,8 @@ fn widest(figure: &Figure) -> Figure {
 
 /// A card of `cells` under `head`, in even columns none narrower than `min_w`, at least `min_h`
 /// tall. Returns the height.
-pub fn sheet_card(ui: &mut Ui, head: &Card, cells: &[SheetCell], min_w: f64, min_h: f64, x: f64, y: f64, w: f64) -> f64 {
-    card(ui, head, x, y, w, min_h, |ui, x, y, w| sheet(ui, cells, even_columns(cells.len(), w, min_w), x, y, w))
+pub fn sheet_card(ui: &mut Ui, head: &Card, cells: &[SheetCell], min_w: f64, min_h: f64, at: Slot) -> f64 {
+    card(ui, head, at, min_h, |ui, at @ Slot { w, .. }| sheet(ui, cells, even_columns(cells.len(), w, min_w), at))
 }
 
 impl From<&Fact> for SheetCell {

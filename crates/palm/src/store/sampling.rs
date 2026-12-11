@@ -7,6 +7,7 @@
 
 use super::choices::shows_app_traffic;
 use super::Store;
+use crate::pages::page::Read;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use palm_core::appenergy::AppEnergyStore;
@@ -135,16 +136,17 @@ impl Store {
         use crate::settings::MenuBarReading;
         let visible = self.window_visible;
         // What the page on show reads beyond what every page gets; nothing with the window shut.
-        let page = if visible { crate::pages::page(self.page).reads } else { crate::pages::page::Reads::NONE };
+        let reads = if visible { crate::pages::page(self.page).reads } else { &[] };
+        let has = |r| reads.contains(&r);
         SamplerOptions {
-            developer: page.developer,
+            developer: has(Read::Developer),
             per_app_network: visible && self.app_traffic.wanted(shows_app_traffic(self.page), sys::now()),
             // With only the menu bar item on show, the list of every process is read every 15 seconds.
             process_interval: if visible { 0.0 } else { 15.0 },
             restricted_interval: if visible { 3.5 } else { 10.0 },
             // Each temperature is a round trip to a sensor, dozens of them a reading, and
             // temperatures move slowly: only their own page reads them at the full pace.
-            sensor_interval: if page.temperatures {
+            sensor_interval: if has(Read::Temperatures) {
                 1.5
             } else if self.settings.menu_bar_readings.contains(&MenuBarReading::Temperature) {
                 3.0
@@ -156,17 +158,17 @@ impl Store {
             },
             // The SMC's own temperatures cost a fifth of a millisecond each; their page gets
             // them every few seconds, everything else twice a minute.
-            smc_interval: if page.temperatures { 3.0 } else { 30.0 },
-            chip: page.chip,
-            sensors: if page.all_sensors { SensorScope::All } else { SensorScope::Chip },
+            smc_interval: if has(Read::Temperatures) { 3.0 } else { 30.0 },
+            chip: reads.iter().find_map(|r| if let Read::Chip(c) = r { Some(*c) } else { None }),
+            sensors: if has(Read::AllSensors) { SensorScope::All } else { SensorScope::Chip },
             // The sidebar shows free space whenever the window is open; with it closed only
             // the low-disk alert reads it, and what can be purged is asked every five minutes.
             purgeable_interval: if visible { 20.0 } else { 300.0 },
-            drive_health: page.drive_health.then_some(30.0),
-            memory_detail: page.memory_detail,
-            battery_detail: page.battery_detail,
+            drive_health: has(Read::DriveHealth).then_some(30.0),
+            memory_detail: has(Read::MemoryDetail),
+            battery_detail: has(Read::BatteryDetail),
             fresh_battery: false,
-            network_detail: page.network_detail,
+            network_detail: has(Read::NetworkDetail),
         }
     }
 

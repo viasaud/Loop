@@ -12,7 +12,8 @@
 //! Every figure is the kernel's own count (`host_statistics64`, `sysctl`), in bytes from whole
 //! pages; each figure's tip gives its exact count.
 
-use crate::kit::{empty_cell, breakdown, buckets, card, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Foot, Plot, Pointed, CELL_MIN, Row, SheetCell, Space, GUTTER, TICK_H, TRACK, sheet_card};
+use crate::ui::geom::Slot;
+use crate::kit::{Col, empty_cell, breakdown, buckets, card, exact_bytes, foot_ends, load_card, nearest, page_title, pair, past, row_columns, sheet, share_text, split_reading, stack, words, Card, Fact, Half, Kind, Load, LoadChart, Lead, Foot, Plot, Pointed, CELL_MIN, Row, SheetCell, Space, TICK_H, TRACK, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -22,7 +23,7 @@ use crate::ui::theme::{pressure_color, Color};
 use palm_core::format as fmt;
 use palm_core::history::MetricKey;
 use palm_core::models::{MemorySnapshot, VmEvents, VmPages};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use palm_core::link::PageId;
 
 pub mod fake;
@@ -30,44 +31,45 @@ pub mod fake;
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     figure: |st| palm_core::format::percent(st.snapshot.memory.used_fraction()),
-    reads: Reads { memory_detail: true, ..Reads::NONE },
+    reads: &[Read::MemoryDetail],
     explains: |alert| alert.starts_with("growth.") || alert.starts_with("memory"),
     ..Page::new(PageId::Memory, "Memory", "memorychip", Group::Hardware, render)
 };
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let st = &app.store;
     let made_up = fake::memory();
     let m = made_up.as_ref().unwrap_or(&st.snapshot.memory);
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    let (use_h, moment) = use_card(app, ui, m, x, cy, w);
-    cy += use_h + GUTTER;
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    let (use_h, moment) = use_card(app, ui, m, col.at());
+    col.add(use_h);
     // Before the first reading the cards below are there at their full size, every figure a dash:
     // laid out from the newest macOS's shape (a compressor holding something, for its rows).
     let bare = m.total == 0;
     let blank = MemorySnapshot { pages: VmPages { revision: 6, compressor: 1, ..Default::default() }, ..Default::default() };
     let m = if bare { &blank } else { m };
-    cy += breakdown_card(ui, m, bare, x, cy, w) + GUTTER;
-    cy += lists_card(ui, m, bare, x, cy, w) + GUTTER;
+    col.add(breakdown_card(ui, m, bare, col.at()));
+    col.add(lists_card(ui, m, bare, col.at()));
     let halves: [Half; 2] = [
-        Box::new(|ui: &mut Ui, x, y, w, h| facts_card(ui, "Compressor", compressor(m), bare, x, y, w, h)),
-        Box::new(|ui: &mut Ui, x, y, w, h| facts_card(ui, "Swap", swap(m), bare, x, y, w, h)),
+        Box::new(|ui: &mut Ui, at, h| facts_card(ui, "Compressor", compressor(m), bare, at, h)),
+        Box::new(|ui: &mut Ui, at, h| facts_card(ui, "Swap", swap(m), bare, at, h)),
     ];
-    cy += pair(ui, &halves, x, cy, w) + GUTTER;
-    cy += past::apps_card(app, ui, "memory", AppMetric::Memory, st.chart_range(PageId::Memory), moment, x, cy, w);
-    cy - y
+    col.add(pair(ui, &halves, col.at()));
+    col.add(past::apps_card(app, ui, AppMetric::Memory, moment, col.at()));
+    col.height()
 }
 
 // MARK: Usage
 
 /// The usage card: its figures, a chart of the share used against the whole of memory, and the
 /// foot. Returns its height and the moment pointed at on the chart.
-fn use_card(app: &App, ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+fn use_card(app: &App, ui: &mut Ui, m: &MemorySnapshot, at: Slot) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Memory);
     let ink = pressure_color(m.pressure);
-    let load = Load { key: "memory", symbol: "memorychip", name: "Usage", page: PageId::Memory, range, events: &[], foot: Foot::Share(MetricKey::Memory) };
+    let load = Load { symbol: "memorychip", name: "Usage", page: PageId::Memory, range, events: &[], foot: Foot::Share(MetricKey::Memory) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::Memory, range, n * 4);
         let used = buckets(&readings, start, end, n);
@@ -88,7 +90,7 @@ fn use_card(app: &App, ui: &mut Ui, m: &MemorySnapshot, x: f64, y: f64, w: f64) 
         };
         use_cells(m, &shown)
     };
-    load_card(app, ui, &load, chart, cells, x, y, w)
+    load_card(app, ui, &load, chart, cells, at)
 }
 
 /// What the use card's figures show: now, or a moment the history kept.
@@ -135,14 +137,14 @@ fn use_cells(m: &MemorySnapshot, r: &Reading) -> Vec<SheetCell> {
 
 /// The breakdown: the six kinds in one strip, in proportion, then each kind's size beside its
 /// colour, in two columns. The kinds add up to the memory installed.
-fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, x: f64, y: f64, w: f64) -> f64 {
+fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, at: Slot) -> f64 {
     let (kinds, parts) = composition_kinds(m);
     let parts = if bare { Vec::new() } else { parts };
     let total = if bare { String::new() } else { fmt::capacity(m.total) };
     let head = Card::plain("Breakdown").tag(&total, None);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, at @ Slot { x, y, w }| {
         let strip: Vec<(f64, Color)> = parts.iter().map(|(f, c)| (f * 100.0, *c)).collect();
-        stack(ui, x, y + 16.0, w, TICK_H, &strip);
+        stack(ui, at.down(16.0), TICK_H, &strip);
         let rows_y = y + 16.0 + TICK_H + 10.0;
         let rows = kinds
             .iter()
@@ -154,7 +156,7 @@ fn breakdown_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, x: f64, y: f64, w
                 row
             })
             .collect();
-        rows_y + row_columns(ui, rows, x, rows_y, w) - y
+        rows_y + row_columns(ui, rows, Slot::new(x, rows_y, w)) - y
     })
 }
 
@@ -178,12 +180,10 @@ fn composition_kinds(m: &MemorySnapshot) -> (Vec<Kind>, Vec<(f64, Color)>) {
 
 /// The lists of pages the kernel can reclaim, each its size and its share of RAM in its kind's
 /// colour, and in the foot how fast pages are read in from files and written back to them.
-fn lists_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, x: f64, y: f64, w: f64) -> f64 {
+fn lists_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, at: Slot) -> f64 {
     let read = blanked(page_rate(m, "Read from files", |e| e.pageins, |e| e.pageins, "read"), bare);
     let written = blanked(page_rate(m, "Written to files", |e| e.pageouts, |e| e.pageouts, "written"), bare);
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("memory.read", &read.name, &read.value, tip_of(&read)), ("memory.written", &written.name, &written.value, tip_of(&written))], x, y, w);
-    };
+    let foot = |ui: &mut Ui, at: Slot| foot_ends(ui, [("memory.read", &read.name, &read.value, tip_of(&read)), ("memory.written", &written.name, &written.value, tip_of(&written))], at);
     let head = Card::plain("Active and inactive").foot(&foot);
     let cells: Vec<SheetCell> = lists(m)
         .into_iter()
@@ -194,13 +194,13 @@ fn lists_card(ui: &mut Ui, m: &MemorySnapshot, bare: bool, x: f64, y: f64, w: f6
             SheetCell::new(k.name, vec![split_reading(&k.amount)]).meter(k.figure.fraction * 100.0, k.figure.color).tip(format!("{} of RAM. {}", k.figure.text, k.tip))
         })
         .collect();
-    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, x, y, w)
+    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, at)
 }
 
 /// A card of figures under its name, in two columns, at least `min_h` tall to match its pair.
-fn facts_card(ui: &mut Ui, name: &str, facts: Vec<Fact>, bare: bool, x: f64, y: f64, w: f64, min_h: f64) -> f64 {
+fn facts_card(ui: &mut Ui, name: &str, facts: Vec<Fact>, bare: bool, at: Slot, min_h: f64) -> f64 {
     let cells: Vec<SheetCell> = facts.into_iter().map(|f| SheetCell::from(&blanked(f, bare))).collect();
-    card(ui, &Card::plain(name), x, y, w, min_h, |ui, x, y, w| sheet(ui, &cells, 2, x, y, w))
+    card(ui, &Card::plain(name), at, min_h, |ui, at| sheet(ui, &cells, 2, at))
 }
 
 /// A fact's tip, when it has one.

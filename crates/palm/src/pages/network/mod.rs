@@ -18,7 +18,8 @@
 
 pub mod fake;
 
-use crate::kit::{empty_cell, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CELL_MIN, GUTTER, sheet_card};
+use crate::ui::geom::Slot;
+use crate::kit::{Col, empty_cell, buckets, card, count, even_columns, load_card, other_unit, past, exact_bytes, fact_columns, held_peak, page_title, per_second, rate_top, sheet, shown_steps, sum_series, words, Card, Fact, Foot, Load, LoadChart, Plot, Pointed, SheetCell, CELL_MIN, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::time_label;
@@ -28,50 +29,48 @@ use palm_core::format as fmt;
 use palm_core::history::{MetricKey, TimedValue};
 use palm_core::models::{LinkCounters, NetworkInterface, NetworkSnapshot, WifiInfo};
 use palm_core::sys::Date;
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use palm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     figure: |st| fmt::net_rate(st.snapshot.network.down_rate + st.snapshot.network.up_rate),
-    reads: Reads { app_traffic: true, network_detail: true, ..Reads::NONE },
+    reads: &[Read::AppTraffic, Read::NetworkDetail],
     ..Page::new(PageId::Network, "Network", "arrow.up.arrow.down", Group::Hardware, render)
 };
 
 /// Download's colour, in the figures and the chart alike.
 const DOWN: Color = palette::SKY;
-/// Upload's colour.
 const UP: Color = palette::VIOLET;
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let now = app.store.snapshot.date;
     let faked = fake::network(now);
     let n = faked.as_ref().unwrap_or(&app.store.snapshot.network);
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    cy += traffic_card(app, ui, n, x, cy, w) + GUTTER;
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    col.add(traffic_card(app, ui, n, col.at()));
     let trouble = trouble(n);
     if !trouble.is_empty() {
-        cy += trouble_card(ui, &trouble, x, cy, w) + GUTTER;
+        col.add(trouble_card(ui, &trouble, col.at()));
     }
-    cy += past::apps_card(app, ui, "network", AppMetric::Network, app.store.chart_range(PageId::Network), None, x, cy, w) + GUTTER;
+    col.add(past::apps_card(app, ui, AppMetric::Network, None, col.at()));
     // What the connection is (Wi-Fi, a cable, none) isn't known before the first reading: its
     // cards come in below everything that is, moving nothing.
     if !app.store.has_data {
-        return cy - y - GUTTER;
+        return col.height();
     }
-    cy += connection_card(ui, n, now, x, cy, w);
+    col.add(connection_card(ui, n, now, col.at()));
     if let Some(wifi) = n.wifi().filter(|w| !on_radio(n, w)) {
-        cy += GUTTER;
-        cy += radio_card(ui, wifi, now, x, cy, w);
+        col.add(radio_card(ui, wifi, now, col.at()));
     }
     let links = interface_cells(n);
     if links.len() > 1 {
-        cy += GUTTER;
         let head = Card::new("point.3.connected.trianglepath.dotted", "Interfaces");
-        cy += sheet_card(ui, &head, &links, LINK_CELL_MIN, 0.0, x, cy, w);
+        col.add(sheet_card(ui, &head, &links, LINK_CELL_MIN, 0.0, col.at()));
     }
-    cy - y
+    col.height()
 }
 
 // MARK: Traffic
@@ -80,7 +79,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 const CHART_FLOOR: f64 = 16.0 * 1024.0;
 
 /// The traffic card: its figures, the chart and the foot. Returns its height.
-fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: f64) -> f64 {
+fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, at: Slot) -> f64 {
     let st = &app.store;
     let range = st.chart_range(PageId::Network);
     let (window, end) = (range.seconds(), st.snapshot.date);
@@ -94,7 +93,7 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
     let average_value = average.map_or("—".into(), fmt::net_rate);
     let average_tip = format!("Download and upload combined {}, weighted by time", crate::kit::span(st, range, "over"));
     let ends = [("network.average", "Average", average_value.as_str(), Some(average_tip.as_str())), ("network.peak", "Peak", peak_value.as_str(), Some(peak_tip.as_str()))];
-    let load = Load { key: "network", symbol: "arrow.up.arrow.down", name: "Traffic", page: PageId::Network, range, events: &[], foot: Foot::Ends(ends) };
+    let load = Load { symbol: "arrow.up.arrow.down", name: "Traffic", page: PageId::Network, range, events: &[], foot: Foot::Ends(ends) };
     let top_of = |values: &[Vec<Option<f64>>]| {
         let (factor, base) = if fmt::network_bits() { (8.0, 1000.0) } else { (1.0, 1024.0) };
         rate_top(values.iter().flatten().flatten().copied().fold(0.0, f64::max), CHART_FLOOR, factor, base)
@@ -126,7 +125,7 @@ fn traffic_card(app: &App, ui: &mut Ui, n: &NetworkSnapshot, x: f64, y: f64, w: 
         };
         traffic_cells(n, &shown, top_of(&c.values))
     };
-    load_card(app, ui, &load, chart, cells, x, y, w).0
+    load_card(app, ui, &load, chart, cells, at).0
 }
 
 /// The rates the traffic card's figures show: now, or at a moment pointed at on the chart.
@@ -167,8 +166,8 @@ fn total_cell(n: &NetworkSnapshot, label: &str, total: u64, session: u64, link: 
 // MARK: Errors
 
 /// Errors and drops a second, while there are any: a cell each, red for errors and yellow for drops.
-fn trouble_card(ui: &mut Ui, cells: &[SheetCell], x: f64, y: f64, w: f64) -> f64 {
-    card(ui, &Card::new("exclamationmark.triangle", "Errors"), x, y, w, 0.0, |ui, x, y, w| sheet(ui, cells, cells.len(), x, y, w))
+fn trouble_card(ui: &mut Ui, cells: &[SheetCell], at: Slot) -> f64 {
+    card(ui, &Card::new("exclamationmark.triangle", "Errors"), at, 0.0, |ui, at| sheet(ui, cells, cells.len(), at))
 }
 
 // MARK: Connection
@@ -194,10 +193,10 @@ fn link_symbol(kind: &str) -> &'static str {
 /// The connection: the interface macOS sends traffic through by its name, its BSD name at the
 /// right with what it is on hover; when it is the Wi-Fi radio, the radio's readings; then the
 /// addresses and the route. Offline, its head alone says so.
-fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, x: f64, y: f64, w: f64) -> f64 {
+fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, at: Slot) -> f64 {
     let Some(name) = &n.primary_interface else {
         let head = Card::new("wifi.slash", "Not connected");
-        return card(ui, &head, x, y, w, 0.0, |_, _, _, _| 0.0);
+        return card(ui, &head, at, 0.0, |_, _| 0.0);
     };
     let primary = n.primary();
     let kind = primary.map_or_else(|| n.primary_kind.clone().unwrap_or_else(|| name.clone()), |p| p.label.clone());
@@ -209,29 +208,29 @@ fn connection_card(ui: &mut Ui, n: &NetworkSnapshot, now: Date, x: f64, y: f64, 
     if let Some(r) = radio {
         facts.extend(radio_facts(r, now));
     }
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, at @ Slot { w, .. }| {
         let mut h = 0.0;
         if let Some(r) = radio {
             let cells = radio_cells(r);
-            h += sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), x, y, w);
+            h += sheet(ui, &cells, even_columns(cells.len(), w, CELL_MIN), at);
         }
-        h + fact_columns(ui, "network.connection", &facts, x, y + h, w)
+        h + fact_columns(ui, "network.connection", &facts, at.down(h))
     })
 }
 
 /// The Wi-Fi radio when it isn't the connection: off, on but not joined, or joined while traffic
 /// goes another way, with its readings then.
-fn radio_card(ui: &mut Ui, w: &WifiInfo, now: Date, x: f64, y: f64, width: f64) -> f64 {
+fn radio_card(ui: &mut Ui, w: &WifiInfo, now: Date, at: Slot) -> f64 {
     let state = if !w.power_on { "Off" } else if !w.associated() { "Not connected" } else { "" };
     let head = Card::new(if w.power_on { "wifi" } else { "wifi.slash" }, "Wi-Fi").tag(state, None);
     let joined = w.power_on && w.associated();
-    card(ui, &head, x, y, width, 0.0, |ui, x, y, cw| {
+    card(ui, &head, at, 0.0, |ui, at| {
         if !joined {
             return 0.0;
         }
         let cells = radio_cells(w);
-        let h = sheet(ui, &cells, even_columns(cells.len(), cw, CELL_MIN), x, y, cw);
-        h + fact_columns(ui, "network.radio", &radio_facts(w, now), x, y + h, cw)
+        let h = sheet(ui, &cells, even_columns(cells.len(), at.w, CELL_MIN), at);
+        h + fact_columns(ui, "network.radio", &radio_facts(w, now), at.down(h))
     })
 }
 

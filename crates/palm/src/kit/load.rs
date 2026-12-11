@@ -8,8 +8,8 @@ use super::{mirror_chart, note, TickColumn, SheetCell, Stat, share_text, range_t
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Rect;
-use std::cell::Cell as Slot;
+use crate::ui::geom::{Rect, Slot};
+use std::cell::Cell;
 use palm_core::history::{MetricKey, TimedValue};
 use palm_core::link::PageId;
 
@@ -17,9 +17,8 @@ use palm_core::link::PageId;
 pub const CHART_H: f64 = 96.0;
 pub const MIRROR_H: f64 = 112.0;
 
-/// What a history card is: its key, head and page, and what its foot says.
+/// What a history card is: its head and page, and what its foot says.
 pub struct Load<'a> {
-    pub key: &'a str,
     pub symbol: &'a str,
     pub name: &'a str,
     pub page: PageId,
@@ -64,7 +63,7 @@ pub struct Pointed {
 /// A history card at x, y across w. `chart` makes the chart given how many columns fit, the
 /// range's start and its end; `cells` makes the figures, now or at the column pointed at. Returns
 /// the card's height and the moment pointed at on the chart.
-pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64, f64) -> LoadChart, cells: impl Fn(&LoadChart, Option<Pointed>) -> Vec<SheetCell>, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64, f64) -> LoadChart, cells: impl Fn(&LoadChart, Option<Pointed>) -> Vec<SheetCell>, at: Slot) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = load.range;
     let ranges = st.page_ranges(load.page);
@@ -76,21 +75,21 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         range_tabs(ui, load.page, &ranges, right, mid - 16.0, range);
     };
-    let (average_key, peak_key) = (format!("{}.average", load.key), format!("{}.peak", load.key));
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+    let (average_key, peak_key) = (format!("{}.average", load.page.raw()), format!("{}.peak", load.page.raw()));
+    let foot = |ui: &mut Ui, at: Slot| {
         let ends = match (&load.foot, &share) {
             (Foot::Ends(ends), _) => *ends,
             (Foot::Share(_), Some([peak, average])) => [(average_key.as_str(), "Average", average.value.as_str(), average.tip.as_deref()), (peak_key.as_str(), "Peak", peak.value.as_str(), peak.tip.as_deref())],
             (Foot::Share(_), None) => return,
         };
-        foot_ends(ui, ends, x, y, w);
+        foot_ends(ui, ends, at);
     };
     let mut head = Card::new(load.symbol, load.name).badge().foot(&foot);
     if ranges.len() > 1 {
         head = head.control(&control);
     }
-    let moment = Slot::new(None);
-    let h = card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    let moment = Cell::new(None);
+    let h = card(ui, &head, at, 0.0, |ui, at @ Slot { x, y, w }| {
         let n = tick_count(w);
         let start = end - window;
         let made = chart(n, start, end);
@@ -98,13 +97,13 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
         // and they can show the moment it is pointed at.
         let now = cells(&made, None);
         let cols = even_columns(now.len(), w, CELL_MIN);
-        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, x, y, w)) + 16.0;
-        let key = format!("{}.chart", load.key);
+        let chart_y = y + ui.measure(|ui| sheet(ui, &now, cols, at)) + 16.0;
+        let key = format!("{}.chart", load.page.raw());
         let (column, below) = match &made.plot {
             Plot::Ticks { columns, top } => {
                 let area = Rect::new(x, chart_y, w, CHART_H);
                 let column = tick_chart(ui, &key, columns, top, area);
-                let lane = event_lane(ui, &format!("{}.events", load.key), load.events, (start, end), area);
+                let lane = event_lane(ui, &format!("{}.events", load.page.raw()), load.events, (start, end), area);
                 (column, CHART_H + lane)
             }
             Plot::Mirror { up, down, words, .. } => {
@@ -113,8 +112,8 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
                 (column, MIRROR_H)
             }
             Plot::Note(words) => {
-                sheet(ui, &now, cols, x, y, w);
-                note(ui, words, x, chart_y, w);
+                sheet(ui, &now, cols, at);
+                note(ui, words, Slot::new(x, chart_y, w));
                 // The height of a drawn chart, its event lane and its axis row, so a reading
                 // arriving doesn't resize the card.
                 return chart_y + CHART_H + EVENT_LANE_H + 26.0 - y;
@@ -125,10 +124,10 @@ pub fn load_card(app: &App, ui: &mut Ui, load: &Load, chart: impl Fn(usize, f64,
             moment.set(pointed.and_then(|p| p.date));
         }
         match &made.plot {
-            Plot::Mirror { lower, .. } => past::axis_named(ui, lower, window, end, x, chart_y + below, w),
-            Plot::Ticks { .. } | Plot::Note(_) => past::axis(ui, window, end, x, chart_y + below, w),
+            Plot::Mirror { lower, .. } => past::axis_named(ui, lower, window, end, Slot::new(x, chart_y + below, w)),
+            Plot::Ticks { .. } | Plot::Note(_) => past::axis(ui, window, end, Slot::new(x, chart_y + below, w)),
         };
-        sheet(ui, &cells(&made, pointed), cols, x, y, w);
+        sheet(ui, &cells(&made, pointed), cols, at);
         chart_y + below + 26.0 - y
     });
     (h, moment.get())

@@ -62,3 +62,25 @@ impl Rect {
         p.x >= self.x && p.x < self.max_x() && p.y >= self.y && p.y < self.max_y()
     }
 }
+
+/// Where a block is placed: its left, top and width. Its height is the block's to say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slot {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+}
+
+impl Slot {
+    pub const fn new(x: f64, y: f64, w: f64) -> Slot {
+        Slot { x, y, w }
+    }
+    /// The same column, `dy` lower.
+    pub fn down(self, dy: f64) -> Slot {
+        Slot { y: self.y + dy, ..self }
+    }
+    /// The same top, `dx` in from each side.
+    pub fn inset(self, dx: f64) -> Slot {
+        Slot { x: self.x + dx, w: self.w - dx * 2.0, ..self }
+    }
+}

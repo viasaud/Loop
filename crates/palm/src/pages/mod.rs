@@ -21,7 +21,7 @@ pub mod tweaks;
 use crate::app::App;
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::Ui;
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::{palette, metrics};
 use page::Page;
 use palm_core::link::PageId;
@@ -45,7 +45,6 @@ pub const ALL: [&Page; 14] = [
     &settings::PAGE,
 ];
 
-/// The page `id` names.
 pub fn page(id: PageId) -> &'static Page {
     ALL.iter().copied().find(|p| p.id == id).unwrap_or(ALL[0])
 }
@@ -76,7 +75,7 @@ pub fn render_page(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
     let w = bounds.w - m * 2.0;
     let x = m;
     let y = 26.0;
-    let h = (page(app.store.page).render)(app, ui, x, y, w);
+    let h = (page(app.store.page).render)(app, ui, Slot::new(x, y, w));
     y + h + m
 }
 

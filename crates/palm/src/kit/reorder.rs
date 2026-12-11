@@ -4,7 +4,7 @@
 use crate::ui::num::{fl, index};
 use crate::kit::{card_frame, card_head, hairline, tint_rect, CARD_PAD, CARD_ROW, CARD_TINT_OUT, TINT_RADIUS};
 use crate::ui::ctx::{id, Action, Ui, lit};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::motion;
 use crate::ui::paint::Align;
 use crate::ui::theme::{icon, palette, size, text};
@@ -31,7 +31,6 @@ pub struct Reorder<'a> {
     pub rows: Vec<ReorderRow<'a>>,
 }
 
-/// The width of a row's grip.
 const GRIP: f64 = 8.0;
 
 /// The list as a card, rows in order, which a row dragged to another place changes: `place` gives
@@ -42,18 +41,18 @@ const GRIP: f64 = 8.0;
 /// second's click (`app::pointer`); each click was made while the drag was drawn, so it knows
 /// which row was taken. While dragging, the row taken follows the pointer, lifted, and the rest
 /// slide to open its place.
-pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bool) -> Action, x: f64, y: f64, w: f64) -> f64 {
+pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bool) -> Action, at @ Slot { x, y, w }: Slot) -> f64 {
     let rows = &list.rows;
     let count = rows.len();
     let (left, width, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + CARD_ROW);
     let height = CARD_ROW + fl(count) * CARD_ROW;
     card_frame(ui, Rect::new(x, y, w, height), true);
-    card_head(ui, list.symbol, list.title, x, y, w);
+    card_head(ui, list.symbol, list.title, at);
     if count == 0 {
         return CARD_ROW;
     }
     for at in 0..count {
-        hairline(ui, left, top + fl(at) * CARD_ROW, width);
+        hairline(ui, Slot::new(left, top + fl(at) * CARD_ROW, width));
     }
     let drag_id = id(&format!("{}.drag", list.key));
     let taken = taken_row(ui, drag_id, top, count);
@@ -91,17 +90,17 @@ pub fn reorder_list(ui: &mut Ui, list: &Reorder, place: &dyn Fn(usize, usize, bo
         let hovered = taken.is_none() && ui.mouse.is_some_and(|m| m.y >= slot_y && m.y < slot_y + CARD_ROW && m.x >= left - CARD_TINT_OUT && m.x <= left + width + CARD_TINT_OUT);
         let light = lit(hovered);
         if light > 0.0 {
-            ui.p.fill_round(tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4.alpha(light));
+            ui.p.fill_round(tint_rect(Slot::new(left, row_y, width)), TINT_RADIUS, palette::GRAY_4.alpha(light));
         }
-        reorder_row(ui, list.key, row, taken.is_none(), left, row_y, width);
+        reorder_row(ui, list.key, row, taken.is_none(), Slot::new(left, row_y, width));
     }
     // The row taken, over the rest, kept within the list.
     if let (Some((_, grab)), Some(m), Some(row)) = (taken, ui.mouse, taken.and_then(|(at, _)| rows.get(at))) {
         let row_y = banded(m.y - grab, top, top + fl(count - 1) * CARD_ROW);
         // Placed at once when it is let go, rather than gliding back from where it was.
         let _ = ui.glide(id(&format!("{}.y.{}", list.key, row.key)), row_y, 0.0);
-        raised(ui, tint_rect(left, row_y, width), TINT_RADIUS, palette::GRAY_4);
-        reorder_row(ui, list.key, row, false, left, row_y, width);
+        raised(ui, tint_rect(Slot::new(left, row_y, width)), TINT_RADIUS, palette::GRAY_4);
+        reorder_row(ui, list.key, row, false, Slot::new(left, row_y, width));
     }
     height
 }
@@ -137,7 +136,7 @@ fn taken_row(ui: &mut Ui, drag_id: u64, top: f64, count: usize) -> Option<(usize
 
 /// One row at y: its tick, its icon, its name, and the grip it is dragged by. The tick takes its
 /// own click only where the row isn't being carried.
-fn reorder_row(ui: &mut Ui, list: &str, row: &ReorderRow, live: bool, x: f64, y: f64, w: f64) {
+fn reorder_row(ui: &mut Ui, list: &str, row: &ReorderRow, live: bool, Slot { x, y, w }: Slot) {
     let mid = y + CARD_ROW / 2.0;
     let before = ui.hits.len();
     checkbox(ui, &format!("{list}.tick.{}", row.key), x, mid - size::TINY / 2.0, "", row.ticked, Some(row.tick.clone()));

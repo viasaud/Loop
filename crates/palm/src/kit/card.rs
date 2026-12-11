@@ -4,14 +4,48 @@
 use super::{fitted, rich};
 use crate::ui::widgets::{ring, write, write_width, chevron, button_width, button};
 use crate::ui::ctx::{Ui, id, Action, lit};
-use crate::ui::geom::{Rect, Point};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::paint::{Align, Path, Truncate};
 use crate::ui::theme::{palette, depth, icon, material, metrics, size, text, Typo};
 
-/// Between one card and the next.
 pub const GUTTER: f64 = 8.0;
 
-/// A card's corners.
+/// Blocks stacked down a slot, `gap` apart: `at` is where the next goes, `add` takes its height.
+pub struct Col {
+    next: Slot,
+    top: f64,
+    gap: f64,
+}
+
+impl Col {
+    /// Cards a gutter apart.
+    pub fn new(at: Slot) -> Col {
+        Col { next: at, top: at.y, gap: GUTTER }
+    }
+    /// Blocks with nothing between them.
+    pub fn tight(at: Slot) -> Col {
+        Col { gap: 0.0, ..Col::new(at) }
+    }
+    pub fn at(&self) -> Slot {
+        self.next
+    }
+    /// A block of no height is not there: it leaves no gap.
+    pub fn add(&mut self, h: f64) {
+        if h > 0.0 {
+            self.next = self.next.down(h + self.gap);
+        }
+    }
+    /// The height of everything added, then `h` more, without the gap after.
+    pub fn end(&mut self, h: f64) -> f64 {
+        self.add(h);
+        self.height()
+    }
+    /// The height of everything added, without the gap after the last.
+    pub fn height(&self) -> f64 {
+        self.next.y - self.gap - self.top
+    }
+}
+
 pub const RADIUS: f64 = 14.0;
 
 /// A settings row, and a card's header, inside a card.
@@ -64,7 +98,7 @@ pub fn popover_surface(ui: &Ui, r: Rect) {
 }
 
 /// A card's header row from the card's x and y: its icon and its name.
-pub fn card_head(ui: &Ui, symbol: &str, name: &str, x: f64, y: f64, w: f64) {
+pub fn card_head(ui: &Ui, symbol: &str, name: &str, Slot { x, y, w }: Slot) {
     let mid = y + CARD_ROW / 2.0;
     ui.p.symbol(symbol, icon::SIZE, palette::GRAY_9, Point::new(x + CARD_PAD + icon::SIZE / 2.0, mid));
     let nx = x + CARD_PAD + icon::SIZE + size::GAP_HALF - 2.0;
@@ -72,12 +106,12 @@ pub fn card_head(ui: &Ui, symbol: &str, name: &str, x: f64, y: f64, w: f64) {
 }
 
 /// A hairline across a card at y, from the card's inner edge x and width.
-pub fn hairline(ui: &Ui, x: f64, y: f64, w: f64) {
+pub fn hairline(ui: &Ui, Slot { x, y, w }: Slot) {
     ui.p.hline(x - CARD_PAD, y, w + CARD_PAD * 2.0, palette::GRAY_4);
 }
 
 /// A row's hover tint inside a card, for a row of the given inner x, y and width.
-pub fn tint_rect(x: f64, y: f64, w: f64) -> Rect {
+pub fn tint_rect(Slot { x, y, w }: Slot) -> Rect {
     Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, CARD_ROW - TINT_INSET * 2.0)
 }
 
@@ -125,7 +159,7 @@ pub struct Card<'a> {
     control: Option<&'a dyn Fn(&mut Ui, f64, f64)>,
     /// Quiet words at the head's right, and with them what a hit area over them says on hover.
     tag: Option<(&'a str, Option<(&'a str, &'a str)>)>,
-    foot: Option<&'a dyn Fn(&mut Ui, f64, f64, f64)>,
+    foot: Option<&'a dyn Fn(&mut Ui, Slot)>,
 }
 
 impl<'a> Card<'a> {
@@ -184,7 +218,7 @@ impl<'a> Card<'a> {
         self
     }
     /// A foot, drawn given the inner x, y and width of its row.
-    pub fn foot(mut self, foot: &'a dyn Fn(&mut Ui, f64, f64, f64)) -> Card<'a> {
+    pub fn foot(mut self, foot: &'a dyn Fn(&mut Ui, Slot)) -> Card<'a> {
         self.foot = Some(foot);
         self
     }
@@ -192,13 +226,14 @@ impl<'a> Card<'a> {
 
 /// A card at x, y across w, at least `min_h` tall: its head, a hairline under it, then what `body`
 /// draws from the inner x, y and width (it returns its height), then the foot. Returns the height.
-pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: impl Fn(&mut Ui, f64, f64, f64) -> f64) -> f64 {
+pub fn card(ui: &mut Ui, spec: &Card, at @ Slot { x, y, w }: Slot, min_h: f64, body: impl Fn(&mut Ui, Slot) -> f64) -> f64 {
     let headed = !matches!(spec.head, Head::None);
     let head_h = if headed { CARD_ROW } else { 0.0 };
     let (ix, iw, top) = (x + CARD_PAD, w - CARD_PAD * 2.0, y + head_h);
+    let inner = Slot::new(ix, top, iw);
     let shut = matches!(spec.head, Head::Plain { fold: Some(Fold { open: false, .. }), .. });
     let foot_h = if spec.foot.is_some() && !shut { CARD_ROW } else { 0.0 };
-    let body_h = if shut { 0.0 } else { ui.measure(|ui| body(ui, ix, top, iw)) };
+    let body_h = if shut { 0.0 } else { ui.measure(|ui| body(ui, inner)) };
     let h = (head_h + body_h + foot_h).max(min_h);
     if ui.dry() && !spec.name.is_empty() {
         use std::hash::{Hash, Hasher};
@@ -210,7 +245,7 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
     let mid = y + CARD_ROW / 2.0;
     match &spec.head {
         Head::None => {}
-        Head::Icon(symbol) => card_head(ui, symbol, spec.name, x, y, w),
+        Head::Icon(symbol) => card_head(ui, symbol, spec.name, at),
         Head::Badge(symbol) => {
             // The icon sits in a 26 point ring.
             let centre = Point::new(ix + 13.0, mid);
@@ -258,13 +293,14 @@ pub fn card(ui: &mut Ui, spec: &Card, x: f64, y: f64, w: f64, min_h: f64, body: 
     }
     // A head with nothing under it is the whole card: no line under it at the card's edge.
     if headed && body_h + foot_h > 0.0 {
-        hairline(ui, ix, top, iw);
+        hairline(ui, inner);
     }
-    body(ui, ix, top, iw);
+    body(ui, inner);
     if let Some(foot) = spec.foot {
         let foot_y = y + h - CARD_ROW;
-        hairline(ui, ix, foot_y, iw);
-        foot(ui, ix, foot_y, iw);
+        let foot_at = Slot::new(ix, foot_y, iw);
+        hairline(ui, foot_at);
+        foot(ui, foot_at);
     }
     h
 }
@@ -274,7 +310,7 @@ pub type FootEnd<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
 
 /// A foot's row of two readings, one at each end: each its name in quiet words and its figure
 /// in white, saying more on hover. At the row's inner x, y and width.
-pub fn foot_ends(ui: &mut Ui, ends: [FootEnd; 2], x: f64, y: f64, w: f64) {
+pub fn foot_ends(ui: &mut Ui, ends: [FootEnd; 2], Slot { x, y, w }: Slot) {
     let half = w / 2.0;
     for (i, (key, name, value, tip)) in ends.into_iter().enumerate() {
         let right = i == 1;
@@ -288,53 +324,52 @@ pub fn foot_ends(ui: &mut Ui, ends: [FootEnd; 2], x: f64, y: f64, w: f64) {
 }
 
 /// A card that fills a pair's half: given x, y, the width and the least height.
-pub type Half<'a> = Box<dyn Fn(&mut Ui, f64, f64, f64, f64) -> f64 + 'a>;
+pub type Half<'a> = Box<dyn Fn(&mut Ui, Slot, f64) -> f64 + 'a>;
 
 /// One or two cards in a row, equally high; one alone takes the whole row. Returns the height.
-pub fn pair(ui: &mut Ui, halves: &[Half], x: f64, y: f64, w: f64) -> f64 {
+pub fn pair(ui: &mut Ui, halves: &[Half], at @ Slot { x, y, w }: Slot) -> f64 {
     match halves {
         [left, right] => {
             let half = (w - GUTTER) / 2.0;
-            let height = ui.measure(|ui| left(ui, x, y, half, 0.0)).max(ui.measure(|ui| right(ui, x + half + GUTTER, y, half, 0.0)));
-            left(ui, x, y, half, height);
-            right(ui, x + half + GUTTER, y, half, height);
+            let (l, r) = (Slot { w: half, ..at }, Slot::new(x + half + GUTTER, y, half));
+            let height = ui.measure(|ui| left(ui, l, 0.0)).max(ui.measure(|ui| right(ui, r, 0.0)));
+            left(ui, l, height);
+            right(ui, r, height);
             height
         }
-        [only] => only(ui, x, y, w, 0.0),
+        [only] => only(ui, at, 0.0),
         _ => 0.0,
     }
 }
 
 /// A card that says there is nothing to list: its words in the middle, and a button under them.
-pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
-    card(ui, &Card::headless(), x, y, w, 0.0, move |ui, left, top, width| {
-        let mut at = top + 28.0;
-        write(ui, fitted(ui, text::MUTED, words, width), words, Rect::new(left, at, width, 20.0), Align::Center);
-        at += 20.0;
+pub fn nothing(ui: &mut Ui, key: &str, words: &str, button_label: Option<(&str, Action)>, at: Slot) -> f64 {
+    card(ui, &Card::headless(), at, 0.0, move |ui, at @ Slot { x, w, .. }| {
+        let mut y = at.y + 28.0;
+        write(ui, fitted(ui, text::MUTED, words, w), words, Rect::new(x, y, w, 20.0), Align::Center);
+        y += 20.0;
         if let Some((label, click)) = &button_label {
-            at += 14.0;
+            y += 14.0;
             let button_w = button_width(ui, None, label);
-            button(ui, key, Rect::new(left + (width - button_w) / 2.0, at, button_w, size::SMALL), None, label, Some(click.clone()));
-            at += size::SMALL;
+            button(ui, key, Rect::new(x + (w - button_w) / 2.0, y, button_w, size::SMALL), None, label, Some(click.clone()));
+            y += size::SMALL;
         }
-        at + 28.0 - top
+        y + 28.0 - at.y
     })
 }
 
-/// The width of a page's search field in its header.
 pub const FILTER_W: f64 = 180.0;
 
 /// The title block at the top of every page: the page's name (`heading-24`), and its controls on
 /// the trailing edge, drawn by `trailing`, which gets the right edge and the row's y; a small
 /// control drawn there sits level with the title. Returns `HEADER_H`.
-pub fn page_header(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64, trailing: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
+pub fn page_header(ui: &mut Ui, title: &str, Slot { x, y, w }: Slot, trailing: impl FnOnce(&mut Ui, f64, f64)) -> f64 {
     // The title and the controls are pieces of one row, centred on its middle.
     ui.p.text_in(title, Typo::HEADING_24, palette::GRAY_10, Rect::new(x, y, w, size::SMALL), Align::Left, Truncate::Tail);
     trailing(ui, x + w, y);
     metrics::HEADER_H
 }
 
-/// `page_header` with nothing on the trailing edge.
-pub fn page_title(ui: &mut Ui, title: &str, x: f64, y: f64, w: f64) -> f64 {
-    page_header(ui, title, x, y, w, |_, _, _| {})
+pub fn page_title(ui: &mut Ui, title: &str, at: Slot) -> f64 {
+    page_header(ui, title, at, |_, _, _| {})
 }

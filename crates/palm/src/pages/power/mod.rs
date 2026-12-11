@@ -16,7 +16,8 @@ mod cards;
 mod energy;
 pub mod fake;
 
-use crate::kit::{self, buckets, rate_top, EventMark, TickColumn, Fact, GUTTER, SheetCell, Stat, capitalized, plural, Figure, titled_header, Notice};
+use crate::ui::geom::Slot;
+use crate::kit::{self, buckets, Col, rate_top, EventMark, TickColumn, Fact, SheetCell, Stat, capitalized, plural, Figure, titled_header, Notice};
 use crate::app::App;
 use crate::store::ChartRange;
 use crate::kit::{time_label, time_weighted};
@@ -29,7 +30,7 @@ use palm_core::format as fmt;
 use palm_core::history::MetricKey;
 use palm_core::models::{BatterySnapshot, PortReading};
 use palm_core::sleep::{self, BlockerKind, SleepBlocker, SleepSummary};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
 use palm_core::link::PageId;
 
 /// What the page reads for itself while it is on show.
@@ -49,7 +50,7 @@ pub const PAGE: Page = Page {
         if b.present { format!("{}%", b.percent) } else { b.system_power.map(palm_core::format::power).unwrap_or_default() }
     },
     // The USB-C ports are listed, which only a full reading takes.
-    reads: Reads { all_sensors: true, battery_detail: true, ..Reads::NONE },
+    reads: &[Read::AllSensors, Read::BatteryDetail],
     explains: |alert| alert.starts_with("battery"),
     // A battery's charge moves too slowly for the shortest ranges.
     live_ranges: |st| if st.snapshot.battery.present { &[ChartRange::Hour] } else { &ChartRange::LIVE },
@@ -179,8 +180,7 @@ fn power_cells(app: &App, b: &BatterySnapshot, range: ChartRange, totals: &Total
     vec![using, energy]
 }
 
-/// The Power page: the header, then the cards.
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     refresh_blockers(app);
     let app = &*app;
     let st = &app.store;
@@ -199,52 +199,51 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let ink = if l.contains("now") || l.contains("check") { role::ERROR } else { role::WARNING };
         Notice { key: "power.condition", symbol: None, words, ink, more: 0, click: None }
     });
-    let mut cy = y + titled_header(ui, PAGE.title, x, y, w, notice.as_ref());
-    cy += GUTTER;
+    let mut col = Col::new(at);
+    col.add(titled_header(ui, PAGE.title, at, notice.as_ref()));
 
     let range = if has_battery { charge_range(app) } else { st.chart_range(PageId::Power) };
     let session = st.discharge.clone().filter(|s| has_battery && is_shown(s, end));
-    cy += charge_card(app, ui, &b, range, session.as_ref(), x, cy, w) + GUTTER;
+    col.add(charge_card(app, ui, &b, range, session.as_ref(), col.at()));
 
     // Sleep, then the apps: cards every Mac has, drawn at full size before the first reading.
     // Until the power log is read the card stands empty, and a log with no events keeps it with
     // its figures for none, so it never comes or goes.
     let stretch = session.as_ref().map(|s| stretch_view(app, s));
     let slept = sleep_view(app);
-    cy += cards::sleep(ui, slept.as_ref(), slept.as_ref().map_or(end, |s| s.now), x, cy, w) + GUTTER;
-    cy += energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1[..]), x, cy, w) + GUTTER;
+    col.add(cards::sleep(ui, slept.as_ref(), slept.as_ref().map_or(end, |s| s.now), col.at()));
+    col.add(energy::apps_card(app, ui, stretch.as_ref().map(|s| &s.1[..]), col.at()));
 
     // The battery's figures and what keeps the Mac awake.
     if has_battery {
         let cells = if st.has_data { battery_view(&b, st.settings.fahrenheit) } else { ["Health", "Cycles"].map(kit::empty_cell).into() };
-        cy += cards::cells_card(ui, "Battery", &cells, None, x, cy, w) + GUTTER;
+        col.add(cards::cells_card(ui, "Battery", &cells, None, col.at()));
     }
     let held = app.page_state.power.blockers.get().map(|l| holders(l));
-    cy += cards::awake(app, ui, held.as_deref(), x, cy, w);
+    col.add(cards::awake(app, ui, held.as_deref(), col.at()));
 
     // Below what is there from the start, what only a reading knows: where the charge went (or
     // the power flowing now), and the USB-C ports.
     if let Some((u, _)) = &stretch {
-        cy += GUTTER + cards::since_unplugged(ui, u, x, cy + GUTTER, w);
+        col.add(cards::since_unplugged(ui, u, col.at()));
     } else {
         let flow: Vec<SheetCell> = power_facts(&b).iter().map(SheetCell::from).collect();
         if !flow.is_empty() {
-            cy += GUTTER + cards::cells_card(ui, "Power now", &flow, None, x, cy + GUTTER, w);
+            col.add(cards::cells_card(ui, "Power now", &flow, None, col.at()));
         }
     }
     let ports = &st.snapshot.sensors.ports;
     if ports.iter().any(PortReading::is_live) {
-        cy += GUTTER;
-        cy += cards::cells_card(ui, "USB-C", &port_cells(ports), port_foot(&b, ports).as_ref(), x, cy, w);
+        col.add(cards::cells_card(ui, "USB-C", &port_cells(ports), port_foot(&b, ports).as_ref(), col.at()));
     }
-    cy - y
+    col.height()
 }
 
 /// The charge (or the draw) over the range as the page's leading card: the cells in a sheet, a
 /// chart of ticks as every page draws its history with the stretch on battery in a lane under it,
 /// and the draw's average and peak in the foot. Pointed at, the chart's moment fills the first
 /// cell. Returns the card's height.
-fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, session: Option<&DischargeSession>, x: f64, y: f64, w: f64) -> f64 {
+fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, session: Option<&DischargeSession>, at: Slot) -> f64 {
     let st = &app.store;
     let has_battery = b.present;
     let [peak, average] = Stat::peak_average(st, MetricKey::Power, range, fmt::power);
@@ -262,7 +261,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, s
         })
         .into_iter()
         .collect();
-    let load = kit::Load { key: "power", symbol: "bolt", name: if has_battery { "Charge" } else { "Power" }, page: PageId::Power, range, events: &marks, foot: kit::Foot::Ends(ends) };
+    let load = kit::Load { symbol: "bolt", name: if has_battery { "Charge" } else { "Power" }, page: PageId::Power, range, events: &marks, foot: kit::Foot::Ends(ends) };
     let chart = |n: usize, start: f64, end: f64| {
         let key = if has_battery { MetricKey::Battery } else { MetricKey::Power };
         let points = st.series_steps(key, range, n * 4);
@@ -294,7 +293,7 @@ fn charge_card(app: &App, ui: &mut Ui, b: &BatterySnapshot, range: ChartRange, s
             Some(t) => power_cells(app, b, range, t, moment.as_ref()),
         }
     };
-    kit::load_card(app, ui, &load, chart, cells, x, y, w).0
+    kit::load_card(app, ui, &load, chart, cells, at).0
 }
 
 /// The stretch on battery as its card and the apps card show it.

@@ -4,7 +4,7 @@
 use super::{is_idle, tick_meter, Ticks, COLUMN_GAP, METER_GAP, VALUE_W};
 use crate::kit::load_color;
 use crate::ui::ctx::{id, Action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::guides::{mute, note_whole};
 use crate::ui::num::{fl, index};
 use crate::ui::paint::{line_height, Align, Truncate};
@@ -108,7 +108,7 @@ pub fn spread(ui: &mut Ui, key: &str, s: &Spread, click: Option<Action>, track: 
 
 /// Names along a spread's scale, under its baseline at `y`: each at its share of the way across
 /// (0 to 1), the first set from the left edge, the last ending at the right, the rest centred.
-pub fn spread_scale(ui: &Ui, marks: &[(f64, String)], x: f64, y: f64, w: f64) {
+pub fn spread_scale(ui: &Ui, marks: &[(f64, String)], Slot { x, y, w }: Slot) {
     let ticks = Ticks::across(x, w);
     let _mute = mute();
     for (i, (at, label)) in marks.iter().enumerate() {

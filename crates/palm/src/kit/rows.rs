@@ -8,7 +8,7 @@ use crate::ui::widgets::{toggle_at_right, TOGGLE_W, row_button, write_width, wri
 use crate::ui::motion;
 use crate::store::AppMetric;
 use crate::ui::ctx::{action, Ui, id, Action, lit};
-use crate::ui::geom::{Rect, Point};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::paint::{Align, Truncate, centred_baseline};
 use crate::ui::theme::{palette, icon, role, size, text, Color, Typo};
 
@@ -236,7 +236,6 @@ const USAGE_CPU_W: f64 = 56.0;
 /// The width of `usage_cells`' memory figure, the last of them.
 pub const USAGE_MEMORY_W: f64 = 80.0;
 
-/// The width of `usage_cells`, side by side.
 pub const USAGE_W: f64 = USAGE_CPU_W + USAGE_MEMORY_W;
 
 /// A menu entry that shows `path` in Finder.
@@ -245,24 +244,24 @@ pub fn reveal_entry(label: &str, path: &str) -> (String, Option<Action>) {
     (label.into(), Some(action(move |_| crate::app::reveal_in_finder(&path))))
 }
 /// A row with only quiet words in it, under a hairline.
-pub fn note(ui: &Ui, words: &str, x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
+pub fn note(ui: &Ui, words: &str, at @ Slot { x, y, w }: Slot) -> f64 {
+    hairline(ui, at);
     write(ui, text::MUTED, words, Rect::new(x, y, w, CARD_ROW), Align::Left);
     CARD_ROW
 }
 
 /// `rows` in two columns of `CARD_ROW` rows, down the left column and then the right, with
 /// hairlines between the rows and a line between the columns, at x, y across w. Returns the height.
-pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
+pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, at @ Slot { x, y, w }: Slot) -> f64 {
     let per_column = rows.len().div_ceil(2);
     let cw = w / 2.0 - 14.0;
     for r in 1..per_column {
-        hairline(ui, x, y + fl(r) * CARD_ROW, w);
+        hairline(ui, at.down(fl(r) * CARD_ROW));
     }
     for (i, mut r) in rows.into_iter().enumerate() {
-        let (col, at) = (i / per_column, i % per_column);
+        let (col, line) = (i / per_column, i % per_column);
         r.rule = Rule::None;
-        row(ui, r, x + fl(col) * (w / 2.0 + 14.0), y + fl(at) * CARD_ROW, cw);
+        row(ui, r, Slot::new(x + fl(col) * (w / 2.0 + 14.0), y + fl(line) * CARD_ROW, cw));
     }
     if per_column > 0 {
         ui.p.vline(x + w / 2.0, y, fl(per_column) * CARD_ROW, palette::GRAY_4);
@@ -274,7 +273,7 @@ pub fn row_columns(ui: &mut Ui, rows: Vec<Row>, x: f64, y: f64, w: f64) -> f64 {
 /// in white, saying more on hover; a value too long for its row gives way to its short form,
 /// and the tip then ends with the whole value.
 /// Nothing, for no facts. Returns the height.
-pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], at @ Slot { w, .. }: Slot) -> f64 {
     if facts.is_empty() {
         return 0.0;
     }
@@ -295,8 +294,8 @@ pub fn fact_columns(ui: &mut Ui, key: &str, facts: &[Fact], x: f64, y: f64, w: f
             r
         })
         .collect();
-    hairline(ui, x, y, w);
-    row_columns(ui, rows, x, y, w)
+    hairline(ui, at);
+    row_columns(ui, rows, at)
 }
 
 /// A column's name at a card head's right, ending where its column ends; with `click`, it sorts
@@ -403,9 +402,9 @@ fn draw_trail(ui: &mut Ui, r: &Row, hover: bool, cells_x: f64, y: f64, w: f64) {
 
 /// Draws `r` at x, y across w (the card's inner edge and width). Returns its height.
 #[allow(clippy::needless_pass_by_value, reason = "a row is made for one draw, and callers build it in the call")]
-pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
+pub fn row(ui: &mut Ui, r: Row, at @ Slot { x, y, w }: Slot) -> f64 {
     if r.rule == Rule::Above {
-        hairline(ui, x, y, w);
+        hairline(ui, at);
     }
     let area = Rect::new(x - CARD_TINT_OUT, y + TINT_INSET, w + CARD_TINT_OUT * 2.0, r.h - TINT_INSET * 2.0);
     if !ui.visible(area) {
@@ -482,7 +481,7 @@ pub fn row(ui: &mut Ui, r: Row, x: f64, y: f64, w: f64) -> f64 {
 /// returns its height. As it opens or closes it grows from the one height to the other, showing
 /// only as much as it has grown, within `x` and `w` from `y`. Returns the height now, and how
 /// far open it is (0 to 1).
-pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: impl Fn(&mut Ui, bool) -> f64) -> (f64, f64) {
+pub fn unfold(ui: &mut Ui, key: &str, open: bool, Slot { x, y, w }: Slot, draw: impl Fn(&mut Ui, bool) -> f64) -> (f64, f64) {
     let opened = ui.glide(motion::key(id(key), "open"), if open { 1.0 } else { 0.0 }, if open { motion::OPEN } else { motion::CLOSE });
     let tween = motion::key(id(key), "open");
     if opened == 0.0 {
@@ -531,28 +530,26 @@ pub fn unfold(ui: &mut Ui, key: &str, open: bool, x: f64, y: f64, w: f64, draw: 
 
 /// A row of a list in a card, as `line` makes it, opening in place to what `detail` draws under
 /// it. Returns its height.
-pub fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, make: impl Fn() -> Row<'a>, detail: impl Fn(&mut Ui, f64, f64, f64) -> f64, x: f64, y: f64, w: f64) -> f64 {
+pub fn opening_row<'a>(ui: &mut Ui, key: &str, open: bool, make: impl Fn() -> Row<'a>, detail: impl Fn(&mut Ui, Slot) -> f64, at: Slot) -> f64 {
     // Glides to its place when a column click re-sorts the list; else it is there.
-    let y = ui.slide(motion::key(id(key), "slide"), y, motion::OPEN);
-    let (h, _) = unfold(ui, key, open, x - CARD_PAD, y, w + CARD_PAD * 2.0, |ui, full| {
-        let mut hy = y + row(ui, make(), x, y, w);
+    let at = Slot { y: ui.slide(motion::key(id(key), "slide"), at.y, motion::OPEN), ..at };
+    unfold(ui, key, open, at.inset(-CARD_PAD), |ui, full| {
+        let mut h = row(ui, make(), at);
         if full {
-            hy += detail(ui, x, hy, w);
+            h += detail(ui, at.down(h));
         }
-        hy - y
-    });
-    h
+        h
+    })
+    .0
 }
 
-/// A fact's row in `fact_grid`.
 const FACT_ROW: f64 = 20.0;
-/// The least width of a column of facts.
 const FACT_W: f64 = 120.0;
 
 /// Facts in two columns, read across, or one when `w` is too narrow for two: each its name, and
 /// its value where the column's values line up. Centred in `h` from `y`, or as tall as they
 /// need. Returns the height.
-pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64, h: f64) -> f64 {
+pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], Slot { x, y, w }: Slot, h: f64) -> f64 {
     let per_row = if w >= FACT_W * 2.0 + GUTTER { 2 } else { 1 };
     let rows = items.len().div_ceil(per_row);
     let need = fl(rows) * FACT_ROW;
@@ -577,11 +574,11 @@ pub fn fact_grid(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64,
 
 /// Facts side by side in one row `CARD_ROW` tall, edge to edge across a card, each its name and
 /// its value after it, a hairline over the row, and what it means on hover. Returns the height.
-pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> f64 {
+pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], at @ Slot { x, y, w }: Slot) -> f64 {
     if items.is_empty() {
         return 0.0;
     }
-    hairline(ui, x, y, w);
+    hairline(ui, at);
     let (left, full) = (x - CARD_PAD, w + CARD_PAD * 2.0);
     let cw = full / fl(items.len());
     for (at, fact) in items.iter().enumerate() {
@@ -618,7 +615,7 @@ pub fn facts(ui: &mut Ui, key: &str, items: &[Fact], x: f64, y: f64, w: f64) -> 
 /// A popover of examples that can be clicked, each row's examples then what they do, and a line
 /// under them. A click outside it calls `close`. At x, y, `w` wide; `page` is the page's x and
 /// width, which the outside spans.
-pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], x: f64, y: f64, w: f64, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
+pub fn examples(ui: &mut Ui, key: &str, rows: &[(&[&str], &str)], Slot { x, y, w }: Slot, page: (f64, f64), pick: impl Fn(&str) -> Action, close: Action) {
     let row_h = size::SMALL;
     let pad = CARD_PAD;
     let height = pad + fl(rows.len()) * (row_h + 6.0) - 6.0 + pad;
@@ -643,7 +640,7 @@ pub const DETAIL_LINE: f64 = size::TINY;
 
 /// How something went, on a line under its row: its state's icon and a few words, with more on
 /// hover when `tip` says more, and a link after them when it has one. Returns `DETAIL_LINE`.
-pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, link: Option<(&str, Action)>, x: f64, y: f64, w: f64) -> f64 {
+pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, link: Option<(&str, Action)>, Slot { x, y, w }: Slot) -> f64 {
     state_mark(ui, Point::new(x + icon::SMALL / 2.0, y + DETAIL_LINE / 2.0), color, icon::SMALL);
     let tx = icon::SMALL + 6.0;
     let tw = ui.p.text_in(text, Typo::LABEL_13, palette::GRAY_9, Rect::new(x + tx, y, w - tx, DETAIL_LINE), Align::Left, Truncate::Tail);
@@ -661,7 +658,7 @@ pub fn status_note(ui: &mut Ui, key: &str, color: Color, text: &str, tip: &str, 
 /// words on the left, and at the right the link to the one switch in System Settings that allows
 /// it, saying how on hover. Draws no hairline: put one over it when it follows a row. Returns
 /// `CARD_ROW`.
-pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, click: Action, x: f64, y: f64, w: f64) -> f64 {
+pub fn allow_row(ui: &mut Ui, key: &str, words: &str, link: &str, tip: &str, click: Action, Slot { x, y, w }: Slot) -> f64 {
     let mid = y + CARD_ROW / 2.0;
     state_mark(ui, Point::new(x + icon::SMALL / 2.0, mid), role::WARNING, icon::SMALL);
     let tx = x + icon::SMALL + size::UNIT * 2.0;
@@ -686,8 +683,8 @@ pub struct RowAction<'a> {
 /// The foot of a row opened in place: quiet words at the left (where it runs from, say), cut in
 /// the middle when the buttons leave too little room and said in full on hover, and its buttons
 /// at the right, left to right as given. A hairline over it. Returns its height, `CARD_ROW`.
-pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], x: f64, y: f64, w: f64) -> f64 {
-    hairline(ui, x, y, w);
+pub fn action_row(ui: &mut Ui, key: &str, words: &str, actions: &[RowAction], at @ Slot { x, y, w }: Slot) -> f64 {
+    hairline(ui, at);
     let sh = size::TINY;
     let top = y + (CARD_ROW - sh) / 2.0;
     let mut right = x + w;

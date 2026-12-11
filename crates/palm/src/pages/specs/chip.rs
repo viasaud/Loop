@@ -4,7 +4,7 @@
 
 use crate::kit::{fitted};
 use crate::ui::ctx::Ui;
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::paint::{Align, Path};
 use crate::ui::theme::{palette, text, Color};
 use crate::ui::widgets::{write};
@@ -17,7 +17,6 @@ const G6: Color = palette::GRAY_6;
 const G7: Color = palette::GRAY_7;
 const G8: Color = palette::GRAY_8;
 const G9: Color = palette::GRAY_9;
-/// The die's face.
 const DIE: Color = palette::GRAY_0.mix(Color::BLACK, 0.3);
 
 /// A cluster of cores of one kind sharing an L2 cache.
@@ -294,7 +293,7 @@ impl Plan {
 }
 
 /// Draws the chip across `w` at x, y. Returns its height.
-pub fn draw(ui: &Ui, chip: &Chip, x: f64, y: f64, w: f64) -> f64 {
+pub fn draw(ui: &Ui, chip: &Chip, Slot { x, y, w }: Slot) -> f64 {
     let k = w / W;
     let ox = x;
 

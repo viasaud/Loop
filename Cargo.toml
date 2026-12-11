@@ -4,7 +4,7 @@ members = ["crates/palm-core", "crates/palm"]
 
 # Palm's one version number: bump it here.
 [workspace.package]
-version = "1.31.0"
+version = "1.32.0"
 rust-version = "1.88"
 
 [profile.release]

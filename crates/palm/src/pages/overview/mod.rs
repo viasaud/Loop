@@ -9,12 +9,12 @@
 pub mod fake;
 
 use crate::app::App;
-use crate::kit::{card, column_title, empty_text, titled_header, Notice, event_lane, figure, foot_ends, row, note, pick_top, range_tabs, share_text, share_top, tick_chart, tick_count, buckets, capitalized, active_alerts, empty_readings, lead_readings, column_heads, past, Card, EventMark, Head, Lead, LeadReading, Row, Shown, Trail, SheetCell, Stat, TickColumn, CARD_ROW, GUTTER, CHART_H, sheet_card};
+use crate::kit::{Col, card, column_title, empty_text, titled_header, Notice, event_lane, figure, foot_ends, row, note, pick_top, range_tabs, share_text, share_top, tick_chart, tick_count, buckets, capitalized, active_alerts, empty_readings, lead_readings, column_heads, past, Card, EventMark, Head, Lead, LeadReading, Row, Shown, Trail, SheetCell, Stat, TickColumn, CARD_ROW, CHART_H, sheet_card};
 use crate::pages::page::{Group, Page};
 use crate::store::{AppMetric, ChartRange, InsightEvent};
 use crate::kit::{load_color, time_label};
 use crate::ui::ctx::{action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::{palette, severity_color, HEALTHY_HUE};
 use palm_core::format as fmt;
 use palm_core::history::MetricKey;
@@ -31,14 +31,15 @@ pub const PAGE: Page = Page {
     ..Page::new(PageId::Overview, "Overview", "square.grid.2x2", Group::Monitor, render)
 };
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     app.store.mac_name.get_or_insert_with(palm_core::specs::mac_name);
     let seen = Seen::new(app);
-    let mut cy = y + title(&seen, ui, x, y, w) + GUTTER;
-    cy += readings(&seen, ui, x, cy, w) + GUTTER;
-    cy += load_card(&seen, ui, x, cy, w) + GUTTER;
-    cy += apps_card(&seen, ui, x, cy, w);
-    cy - y
+    let mut col = Col::new(at);
+    col.add(title(&seen, ui, col.at()));
+    col.add(readings(&seen, ui, col.at()));
+    col.add(load_card(&seen, ui, col.at()));
+    col.add(apps_card(&seen, ui, col.at()));
+    col.height()
 }
 
 /// What the page is drawn from: the store's readings and alerts, or in a debug snapshot a
@@ -67,7 +68,7 @@ impl<'a> Seen<'a> {
 
 /// The Mac's name as the page's title; the page's name until it is read. On its right the most
 /// serious alert going on, with how many more there are; it opens what the alert is about.
-fn title(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn title(seen: &Seen, ui: &mut Ui, at: Slot) -> f64 {
     let active = active_alerts(&seen.insights);
     let first = active.first().map(|i| {
         let (iid, iapp) = (i.id.clone(), i.app_id.clone());
@@ -80,7 +81,7 @@ fn title(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             click: Some(action(move |app: &mut App| app.store.open_alert(&iid, iapp.as_deref()))),
         }
     });
-    titled_header(ui, seen.mac.unwrap_or(PAGE.title), x, y, w, first.as_ref())
+    titled_header(ui, seen.mac.unwrap_or(PAGE.title), at, first.as_ref())
 }
 
 // MARK: Readings
@@ -90,9 +91,9 @@ const READING_MIN: f64 = 120.0;
 
 /// The readings each hardware page leads with, a cell each, with a gauge of how high it runs in
 /// its state's colour. A cell opens its page.
-fn readings(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn readings(seen: &Seen, ui: &mut Ui, at: Slot) -> f64 {
     let cells = reading_cells(seen);
-    sheet_card(ui, &Card::headless(), &cells, READING_MIN, 0.0, x, y, w)
+    sheet_card(ui, &Card::headless(), &cells, READING_MIN, 0.0, at)
 }
 
 fn reading_cells(seen: &Seen) -> Vec<SheetCell> {
@@ -122,7 +123,7 @@ fn cell(r: LeadReading) -> SheetCell {
 /// The load over the range as ticks, each in its load's colour, the alerts of that time marked
 /// along it, and in the foot how many there were and the peak. Pointed at, the foot gives the
 /// moment instead.
-fn load_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn load_card(seen: &Seen, ui: &mut Ui, at @ Slot { w, .. }: Slot) -> f64 {
     let st = &seen.app.store;
     let range = st.chart_range(PageId::Overview);
     let ranges = st.page_ranges(PageId::Overview);
@@ -140,22 +141,22 @@ fn load_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         range_tabs(ui, PageId::Overview, &ranges, right, mid - 16.0, range);
     };
     let count = events.len().to_string();
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
+    let foot = |ui: &mut Ui, at: Slot| {
         let alerts = if events.is_empty() { ("overview.alerts", "No alerts", "", None) } else { ("overview.alerts", "Alerts", count.as_str(), None) };
         let moment = pointed.get().map(|i: usize| {
             let at = start + (i as f64 + 1.0) * window / n as f64;
             (time_label(at.min(end), window), values[i].map_or_else(String::new, share_text))
         });
         match &moment {
-            Some((when, value)) => foot_ends(ui, [("overview.moment", when, value, None), ("overview.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w),
-            None => foot_ends(ui, [alerts, ("overview.peak", "Peak", &peak.value, peak.tip.as_deref())], x, y, w),
+            Some((when, value)) => foot_ends(ui, [("overview.moment", when, value, None), ("overview.peak", "Peak", &peak.value, peak.tip.as_deref())], at),
+            None => foot_ends(ui, [alerts, ("overview.peak", "Peak", &peak.value, peak.tip.as_deref())], at),
         }
     };
     let mut head = Card::new("waveform.path.ecg", "Load").badge().foot(&foot);
     if ranges.len() > 1 {
         head = head.control(&control);
     }
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, Slot { x, y, w }| {
         let chart_y = y + 12.0;
         let at = tick_chart(ui, "overview.chart", &columns, &format!("{:.0}%", top * 100.0), Rect::new(x, chart_y, w, CHART_H));
         if !ui.dry() {
@@ -163,7 +164,7 @@ fn load_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         }
         let lanes = event_lane(ui, "overview.mark", &marks, (start, end), Rect::new(x, chart_y, w, CHART_H));
         let axis_y = chart_y + CHART_H + lanes;
-        axis_y + past::axis(ui, window, end, x, axis_y, w) - y
+        axis_y + past::axis(ui, window, end, Slot::new(x, axis_y, w)) - y
     })
 }
 
@@ -197,7 +198,6 @@ fn alert_when(e: &InsightEvent, now: f64) -> String {
 
 // MARK: Apps
 
-/// How many apps the card lists.
 const APP_ROWS: usize = 5;
 
 fn overview_metric() -> AppMetric {
@@ -206,7 +206,7 @@ fn overview_metric() -> AppMetric {
 
 /// The apps doing the most, their figures side by side, ranked by the column whose name was
 /// clicked. A row opens the app on the Apps page.
-fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn apps_card(seen: &Seen, ui: &mut Ui, at @ Slot { x, w, .. }: Slot) -> f64 {
     let app = seen.app;
     let metric = overview_metric();
     let s = &*seen.snapshot;
@@ -225,25 +225,25 @@ fn apps_card(seen: &Seen, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         column_heads(ui, "overview.sort", heads, mid);
     };
     let head = Card::new("square.grid.2x2", "Apps").control(&control);
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, at @ Slot { x, y, w }| {
         // Always the height of a full list, so a quit app or a quiet moment moves nothing below.
         let full = APP_ROWS as f64 * CARD_ROW;
         let area = Rect::new(x, y, w, full);
         let apps = if seen.bare { Vec::new() } else { pick_top(app, ui, "overview.apps", metric, APP_ROWS, area) };
         if apps.is_empty() {
             let words = if seen.bare { "Measuring".to_string() } else { empty_text(app, metric) };
-            return note(ui, &words, x, y, w).max(full);
+            return note(ui, &words, at).max(full);
         }
-        let mut cy = y;
+        let mut col = Col::tight(at);
         for (n, a) in apps.iter().enumerate() {
             let mut l = Row::new(format!("overview.app.{}", a.id), Lead::App(a.bundle_path.as_deref()), &a.name);
             l.cells = cols.iter().map(|c| Trail::Figure(figure(a, *c, s))).collect();
             l.rule = (n > 0).into();
             let aid = a.id.clone();
             l.click = Some(action(move |app: &mut App| app.store.reveal_app(&aid)));
-            cy += row(ui, l, x, cy, w);
+            col.add(row(ui, l, col.at()));
         }
-        (cy - y).max(full)
+        (col.height()).max(full)
     })
 }
 

@@ -1,6 +1,7 @@
 //! The readings' panel: a grid of lead readings, each with its meter, and the alert's line.
 
 use super::{Align, App, Color, Content, Geo, Layout, Painter, Point, Rect, Severity, Stage, Trail, Ui, active_alerts, figure_unit, icon, id, motion, palette, panel_width, severity_color, stack_on, text, unit_gap, vivid, write, write_width, ALERT_H, ALERT_MAX_W, BAR_H, CAP_AIR, ICON_GAP, METER_FILL, PANE_FIGURE, PANE_INSET, PANE_LABEL, PANE_PAD, PANE_TRACK, PANE_UNIT};
+use crate::ui::geom::Slot;
 use crate::kit::{lead_readings, Shown};
 
 /// Gaps: readings to the alert's line, between readings, between rows; at most `COLUMNS` to a row.
@@ -156,7 +157,7 @@ pub(super) fn draw_readings(ui: &mut Ui, items: &[Item], alert: &Trail<Line>, ro
         let (share, color) = item.gauge;
         let color = ui.fade_color(motion::key(item.key, "gauge"), color, ALERT_SHIFT);
         let grown = ui.glide(motion::key(item.key, "grow"), 1.0, METER_FILL + column as f64 * METER_STAGGER);
-        stack_on(ui, x, fy + FIGURE_H + BAR_GAP, item.w, BAR_H, &[(share * grown * 100.0, color)], PANE_TRACK, alpha);
+        stack_on(ui, Slot::new(x, fy + FIGURE_H + BAR_GAP, item.w), BAR_H, &[(share * grown * 100.0, color)], PANE_TRACK, alpha);
     }
     let ay = top + rows_h + if items.is_empty() { 0.0 } else { ALERT_GAP };
     let room = alert_room(items);

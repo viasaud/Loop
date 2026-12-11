@@ -4,7 +4,7 @@
 
 use super::fitted;
 use crate::ui::ctx::{id, Action, Ui};
-use crate::ui::geom::{Point, Rect};
+use crate::ui::geom::{Point, Rect, Slot};
 use crate::ui::guides::note_whole;
 use crate::ui::num::{fl, index};
 use crate::ui::paint::{Align, Path, Truncate};
@@ -251,15 +251,14 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
 }
 
 /// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
-/// 100 and a colour each). At x, y across w.
-pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
-    stack_on(ui, x, y, w, h, parts, TRACK, 1.0);
+/// 100 and a colour each).
+pub fn stack(ui: &Ui, at: Slot, h: f64, parts: &[(f64, Color)]) {
+    stack_on(ui, at, h, parts, TRACK, 1.0);
 }
 
 /// As `stack`, with the unlit ticks in `track` and the whole at `alpha`: for a meter on a ground
 /// the line gray isn't made for, or fading in with what holds it.
-#[expect(clippy::too_many_arguments, reason = "a meter's place, parts, track and fade")]
-pub fn stack_on(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], track: Color, alpha: f64) {
+pub fn stack_on(ui: &Ui, Slot { x, y, w }: Slot, h: f64, parts: &[(f64, Color)], track: Color, alpha: f64) {
     // Palm's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a
     // bar of height h would sit. Each part lights its share of them, at least one if it has any.
     let ticks = Ticks::across(x, w);
@@ -279,9 +278,9 @@ pub fn stack_on(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)],
 
 /// A day, or any stretch, as one row of Palm's ticks, `h` tall: each tick a slice of `slots`
 /// (resampled to the ticks that fit across w), lit in `ink` where its slot is set and the track
-/// where it isn't. At x, y; returns where the ticks start and how wide they run, for an axis
+/// where it isn't. Returns where the ticks start and how wide they run, for an axis
 /// under them.
-pub fn tick_strip(ui: &Ui, slots: &[bool], ink: Color, x: f64, y: f64, w: f64, h: f64) -> (f64, f64) {
+pub fn tick_strip(ui: &Ui, slots: &[bool], ink: Color, Slot { x, y, w }: Slot, h: f64) -> (f64, f64) {
     let ticks = Ticks::across(x, w);
     let lit = |i: usize| slots.get(index((fl(i) + 0.5) / fl(ticks.n) * fl(slots.len()))).copied().unwrap_or(false);
     let tick = |i: usize| ticks.rect(i, y + h, h);
@@ -304,22 +303,18 @@ pub struct Ticks {
 }
 
 impl Ticks {
-    /// `n` ticks centred across w from x.
     pub fn centred(n: usize, x: f64, w: f64) -> Ticks {
         Ticks { n, left: x + (w - (fl(n) * 4.0 - 2.0)) / 2.0 }
     }
 
-    /// As many ticks as fit across w from x.
     pub fn across(x: f64, w: f64) -> Ticks {
         Ticks::centred(tick_count(w), x, w)
     }
 
-    /// How wide they run.
     pub fn span(self) -> f64 {
         fl(self.n) * 4.0 - 2.0
     }
 
-    /// The tick `i`, `h` tall on a baseline at `bottom`.
     pub fn rect(self, i: usize, bottom: f64, h: f64) -> Rect {
         Rect::new(self.left + fl(i) * 4.0, bottom - h, 2.0, h)
     }
@@ -586,7 +581,6 @@ pub struct Trend {
     pub min_span: f64,
 }
 
-/// The height of a band of trends.
 pub const TRENDS_H: f64 = 84.0;
 
 /// Trends as step charts, each under the figure column it charts (the columns of a list that

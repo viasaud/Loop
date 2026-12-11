@@ -13,19 +13,20 @@
 //! it add up to. The clock, power and limits are IOReport's, read only while this page is open:
 //! until its second sample they show a dash, never a gap.
 
-use crate::kit::{empty_cell, card, load_card, page_title, past, share_reading, share_text, share_top, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Foot, Load, LoadChart, Plot, Pointed, RulerMark, SheetCell, CARD_ROW, GUTTER, RULER_ENDS, TICK_CHART_LABEL, CELL_MIN, sheet_card};
+use crate::kit::{Col, empty_cell, card, load_card, page_title, past, share_reading, share_text, share_top, split_reading, tick_ruler, aside, buckets, foot_ends, Card, Foot, Load, LoadChart, Plot, Pointed, RulerMark, SheetCell, CARD_ROW, RULER_ENDS, TICK_CHART_LABEL, CELL_MIN, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
 use crate::ui::ctx::{id, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::palette::PARTS;
 use crate::ui::theme::{text, HEALTHY_HUE};
-use std::cell::Cell as Slot;
+use std::cell::Cell;
 use palm_core::format as fmt;
 use palm_core::history::MetricKey;
 use palm_core::models::{GpuSnapshot, GpuStates, SensorGroup};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
+use palm_core::ioreport::ChipPart;
 use palm_core::link::PageId;
 
 pub mod fake;
@@ -34,7 +35,7 @@ pub mod fake;
 pub const PAGE: Page = Page {
     available: |st| st.snapshot.gpu.available,
     figure: |st| palm_core::format::percent(st.snapshot.gpu.utilization),
-    reads: Reads { chip: Some(palm_core::ioreport::ChipPart::Gpu), ..Reads::NONE },
+    reads: &[Read::Chip(ChipPart::Gpu)],
     ..Page::new(PageId::Gpu, "GPU", "cube", Group::Hardware, render)
 };
 
@@ -44,31 +45,32 @@ pub struct Reading {
     pub hottest: Option<f64>,
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let st = &app.store;
     let r = fake::gpu().unwrap_or_else(|| Reading {
         gpu: st.snapshot.gpu.clone(),
         hottest: st.snapshot.sensors.temperatures.iter().filter(|t| t.group == SensorGroup::Gpu).map(|t| t.celsius).reduce(f64::max),
     });
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    let (load_h, moment) = gpu_load_card(app, ui, &r, x, cy, w);
-    cy += load_h + GUTTER;
-    cy += clock_card(ui, r.gpu.states.as_ref(), x, cy, w) + GUTTER;
-    cy += memory_card(ui, &r.gpu, st.snapshot.memory.total, x, cy, w) + GUTTER;
-    cy += past::apps_card(app, ui, "gpu", AppMetric::Gpu, st.chart_range(PageId::Gpu), moment, x, cy, w);
-    cy - y
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    let (load_h, moment) = gpu_load_card(app, ui, &r, col.at());
+    col.add(load_h);
+    col.add(clock_card(ui, r.gpu.states.as_ref(), col.at()));
+    col.add(memory_card(ui, &r.gpu, st.snapshot.memory.total, col.at()));
+    col.add(past::apps_card(app, ui, AppMetric::Gpu, moment, col.at()));
+    col.height()
 }
 
 // MARK: Load
 
 /// The load card: the figures, a chart of how busy the GPU was, its top the first step over the
 /// highest column, and the foot. Returns its height and the moment pointed at on the chart.
-fn gpu_load_card(app: &App, ui: &mut Ui, r: &Reading, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+fn gpu_load_card(app: &App, ui: &mut Ui, r: &Reading, at: Slot) -> (f64, Option<f64>) {
     let st = &app.store;
     let range = st.chart_range(PageId::Gpu);
     let fahrenheit = st.settings.fahrenheit;
-    let load = Load { key: "gpu", symbol: "cube", name: "Load", page: PageId::Gpu, range, events: &[], foot: Foot::Share(MetricKey::Gpu) };
+    let load = Load { symbol: "cube", name: "Load", page: PageId::Gpu, range, events: &[], foot: Foot::Share(MetricKey::Gpu) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::Gpu, range, n * 4);
         let busy = buckets(&readings, start, end, n);
@@ -83,7 +85,7 @@ fn gpu_load_card(app: &App, ui: &mut Ui, r: &Reading, x: f64, y: f64, w: f64) ->
         let moment = at.and_then(|p| p.date.map(|d| Moment { when: time_label(d, range.seconds()), busy: c.values[0][p.column] }));
         load_cells(r, fahrenheit, moment.as_ref())
     };
-    load_card(app, ui, &load, chart, cells, x, y, w)
+    load_card(app, ui, &load, chart, cells, at)
 }
 
 /// A moment pointed at on the chart: when it was, and how busy the GPU was, where it was kept.
@@ -126,13 +128,11 @@ const RULER_H: f64 = TICK_CHART_LABEL + 48.0 + RULER_ENDS;
 /// The clock card: a ruler from nothing to the GPU's top speed with a tick grown at each speed it
 /// ran at, by its share of the time it was on; the average speed at the head's right, or the speed
 /// pointed at; and how long a limit held the clock down, in the foot.
-fn clock_card(ui: &mut Ui, states: Option<&GpuStates>, x: f64, y: f64, w: f64) -> f64 {
+fn clock_card(ui: &mut Ui, states: Option<&GpuStates>, at: Slot) -> f64 {
     let (marks, top, max) = speed_marks(states);
-    let pointed: Slot<Option<usize>> = Slot::new(None);
+    let pointed: Cell<Option<usize>> = Cell::new(None);
     let (heat, power) = (limit(states, "heat", |s| s.thermal_limit), limit(states, "a power limit", |s| s.power_limit));
-    let foot = |ui: &mut Ui, x: f64, y: f64, w: f64| {
-        foot_ends(ui, [("gpu.heat", "Limited by heat", &heat.0, heat.1.as_deref()), ("gpu.power", "Limited by power", &power.0, power.1.as_deref())], x, y, w);
-    };
+    let foot = |ui: &mut Ui, at: Slot| foot_ends(ui, [("gpu.heat", "Limited by heat", &heat.0, heat.1.as_deref()), ("gpu.power", "Limited by power", &power.0, power.1.as_deref())], at);
     // The card measures its body before it draws the head, so the head knows the speed pointed at.
     let control = |ui: &mut Ui, right: f64, mid: f64| {
         let (words, tip) = match (pointed.get(), states) {
@@ -148,7 +148,7 @@ fn clock_card(ui: &mut Ui, states: Option<&GpuStates>, x: f64, y: f64, w: f64) -
     };
     let head = Card::plain("Clock").control(&control).foot(&foot);
     let ends = (if max.is_some() { "0 MHz".to_string() } else { String::new() }, max.map(fmt::clock).unwrap_or_default());
-    card(ui, &head, x, y, w, 0.0, |ui, x, y, w| {
+    card(ui, &head, at, 0.0, |ui, Slot { x, y, w }| {
         pointed.set(tick_ruler(ui, "gpu.speeds", &marks, &top, (&ends.0, &ends.1), Rect::new(x, y + 16.0, w, RULER_H)));
         if states.is_some_and(|s| s.on > 0.0) {
             ui.tip("How long the GPU ran at each speed while it was on");
@@ -205,11 +205,11 @@ fn seconds(s: f64) -> String {
 
 /// The GPU's memory: what it is using and what macOS has set aside for it, each against the RAM
 /// it shares with the CPU, whose size the head gives.
-fn memory_card(ui: &mut Ui, g: &GpuSnapshot, mac_total: u64, x: f64, y: f64, w: f64) -> f64 {
+fn memory_card(ui: &mut Ui, g: &GpuSnapshot, mac_total: u64, at: Slot) -> f64 {
     let cells = memory_cells(g, mac_total);
     let total = if mac_total > 0 { fmt::capacity(mac_total) } else { String::new() };
     let head = Card::plain("Memory").tag(&total, None);
-    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, x, y, w)
+    sheet_card(ui, &head, &cells, CELL_MIN, 0.0, at)
 }
 
 fn memory_cells(g: &GpuSnapshot, mac_total: u64) -> Vec<SheetCell> {

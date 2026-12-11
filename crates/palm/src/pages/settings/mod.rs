@@ -2,11 +2,11 @@
 //! (`kit::forms`). General settings first; then the menu bar item, shown as it looks now on a strip
 //! of menu bar, with a key for each reading it can show; then when Palm raises alerts and which
 //! kinds it sends as notifications, a key for each; then how long readings are kept.
-use crate::kit::{action_keys, image_strip, ActionKey, KeyMark, change, field, page_title, section, strings, GUTTER, status_note};
+use crate::kit::{Col, action_keys, image_strip, ActionKey, KeyMark, change, field, page_title, section, strings, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::{MenuBarReading, NotchReading, Settings, AlertKind, BATTERY_INTERVAL};
 use crate::ui::ctx::{action, Action, Ui};
-use crate::ui::geom::Rect;
+use crate::ui::geom::{Rect, Slot};
 use crate::ui::theme::{role, size};
 use crate::ui::widgets::{allow_link_end, button, button_width, select_at_right, toggle_at_right};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -101,36 +101,37 @@ fn kind_symbol(kind: AlertKind) -> &'static str {
     }
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w);
+    let mut col = Col::tight(at);
+    col.add(page_title(ui, PAGE.title, at));
     if let Some(note) = &app.page_state.settings.login_note {
-        cy += size::GAP_HALF;
-        cy += status_note(ui, "set.login.note", role::ERROR, note, "Palm can open at login only from the Applications folder", None, x, cy, w);
+        col.add(size::GAP_HALF);
+        col.add(status_note(ui, "set.login.note", role::ERROR, note, "Palm can open at login only from the Applications folder", None, col.at()));
     }
-    cy += GUTTER;
-    let mut cards: Vec<fn(&App, &mut Ui, f64, f64, f64) -> f64> = vec![general, menu_bar];
+    col.add(GUTTER);
+    let mut cards: Vec<fn(&App, &mut Ui, Slot) -> f64> = vec![general, menu_bar];
     // Only a Mac with a camera notch has the notch summary to set.
     if crate::app::notch_present(app.mtm) {
         cards.push(notch);
     }
-    cards.extend([alerts as fn(&App, &mut Ui, f64, f64, f64) -> f64, history]);
+    cards.extend([alerts as fn(&App, &mut Ui, Slot) -> f64, history]);
     for (i, card) in cards.into_iter().enumerate() {
         if i > 0 {
-            cy += GUTTER;
+            col.add(GUTTER);
         }
-        cy += card(app, ui, x, cy, w);
+        col.add(card(app, ui, col.at()));
     }
-    cy - y
+    col.height()
 }
 
 /// What Palm does at login and launch, how often it reads, and in what unit.
-fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn general(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let s = app.store.settings.clone();
     let battery = battery_here(app);
     let approval = login_needs_approval(&app.page_state.settings);
     let enabled = approval || login_status(&app.page_state.settings) == SMAppServiceStatus::Enabled;
-    section(ui, "gearshape", "General", x, y, w, |r| {
+    section(ui, "gearshape", "General", at, |r| {
         let flip = action(move |app: &mut App| {
             app.page_state.settings.login_note = set_login(&app.page_state.settings, !enabled);
             if login_needs_approval(&app.page_state.settings) && !enabled {
@@ -162,9 +163,9 @@ fn general(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
 
 /// The summary that opens from the camera notch: whether it does, then, while it does, a key for
 /// each reading it can show and whether it shows the alert going on.
-fn notch(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn notch(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let s = app.store.settings.clone();
-    section(ui, "menubar.rectangle", "Notch", x, y, w, |r| {
+    section(ui, "menubar.rectangle", "Notch", at, |r| {
         r.switch("Open on hover", None, "set.notch", field!(s, notch_summary), false);
         if s.notch_summary {
             let keys: Vec<ActionKey> = NotchReading::ALL
@@ -176,7 +177,7 @@ fn notch(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                     ActionKey { key: format!("set.notch.{i}"), symbol, mark: KeyMark::On(s.notch_readings.contains(&m)), name, tip: (name != m.label()).then(|| m.label()), click: change(move |s| s.toggle_notch(m)) }
                 })
                 .collect();
-            r.add(|ui, x, y, w| action_keys(ui, &keys, keys.len(), x, y, w));
+            r.add(|ui, at| action_keys(ui, &keys, keys.len(), at));
             r.switch("Alerts", None, "set.notch.alert", field!(s, notch_alert), false);
             r.switch("Open on its own", None, "set.notch.peek", field!(s, notch_peek), false);
         }
@@ -199,11 +200,11 @@ fn notch_key(r: NotchReading) -> (&'static str, &'static str) {
 
 /// The menu bar item as it looks now, on a strip of dark menu bar, then a key for each reading it
 /// can show, in one line.
-fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn menu_bar(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let s = app.store.settings.clone();
     let offered: Vec<MenuBarReading> = MenuBarReading::ALL.iter().copied().filter(|r| available(app, *r)).collect();
-    section(ui, "display", "Menu bar", x, y, w, |r| {
-        r.add(|ui, x, y, w| preview(app, ui, x, y, w));
+    section(ui, "display", "Menu bar", at, |r| {
+        r.add(|ui, at| preview(app, ui, at));
         let keys: Vec<ActionKey> = offered
             .iter()
             .enumerate()
@@ -213,19 +214,19 @@ fn menu_bar(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
                 ActionKey { key: format!("set.show.{i}"), symbol, mark: KeyMark::On(s.menu_bar_readings.contains(&m)), name, tip: (name != m.label()).then(|| m.label()), click: change(move |s| s.toggle(m)) }
             })
             .collect();
-        r.add(|ui, x, y, w| action_keys(ui, &keys, keys.len(), x, y, w));
+        r.add(|ui, at| action_keys(ui, &keys, keys.len(), at));
     })
 }
 
 /// The menu bar item as a dark menu bar shows it, centred on a strip sunk into the card.
 /// Returns the height.
-fn preview(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn preview(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let img = crate::status::image(&crate::status::look(&app.store, crate::status::Bar { dark: true, awake: crate::toggles::awake::is_on() }));
-    image_strip(ui, &img, x, y, w)
+    image_strip(ui, &img, at)
 }
 
 /// When Palm raises an alert, then whether it sends a notification, and for which kinds.
-fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn alerts(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let s = app.store.settings.clone();
     let battery = battery_here(app);
     let denied = app.store.notifications_denied;
@@ -233,7 +234,7 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let temps = [85.0, 95.0, 105.0];
     let temp_labels: Vec<String> = temps.iter().map(|t| fmt::temperature(*t, s.fahrenheit)).collect();
     let temp_labels: Vec<&str> = temp_labels.iter().map(String::as_str).collect();
-    section(ui, "exclamationmark.triangle", "Alerts", x, y, w, |r| {
+    section(ui, "exclamationmark.triangle", "Alerts", at, |r| {
         let tip = Some("An app's share of the whole Mac's CPU, as on the Apps page");
         r.choice("App CPU above", tip, "set.cpualert", &["5%", "10%", "25%", "50%"], &[5.0, 10.0, 25.0, 50.0], field!(s, cpu_alert_percent), 1, false);
         let tip = Some("How long an app stays above it before you're alerted");
@@ -269,13 +270,13 @@ fn alerts(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             .collect();
         // Which kinds notify, shown only while notifications are sent.
         if notify_on {
-            r.add(|ui, x, y, w| action_keys(ui, &kinds, kinds.len(), x, y, w));
+            r.add(|ui, at| action_keys(ui, &kinds, kinds.len(), at));
         }
     })
 }
 
 /// How long minute readings are kept, how many there are, and the way to delete them.
-fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+fn history(app: &App, ui: &mut Ui, at: Slot) -> f64 {
     let days = app.store.settings.history_days;
     let records = app.store.minute_records();
     let oldest = records.first().map(|r| r.timestamp);
@@ -283,7 +284,7 @@ fn history(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     let dsel = KEEP_DAYS.iter().position(|d| *d == days).unwrap_or(1);
     // What clearing deletes, said on hover: how much is kept, as a span of time.
     let kept = oldest.map(|_| format!("{} of readings", fmt::duration(saved as f64 * 60.0)));
-    section(ui, "clock", "History", x, y, w, |r| {
+    section(ui, "clock", "History", at, |r| {
         r.row("set.history", "Keep readings for", None, false, None, |ui, right, mid| keep_for(ui, right, mid, days, dsel, oldest));
         r.row("set.clear", "Clear history", kept.as_deref(), false, None, |ui, right, mid| {
             let label = "Clear";

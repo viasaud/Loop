@@ -3,7 +3,8 @@
 //! from the kernel's tick counts; its clock and sleep from the chip's own counts (IOReport),
 //! read only while this page is open.
 
-use crate::kit::{empty_cell, GUTTER, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
+use crate::ui::geom::Slot;
+use crate::kit::{Col, empty_cell, buckets, page_title, past, share_reading, share_text, share_top, Card, Foot, Load, LoadChart, Plot, Pointed, SheetCell, TickColumn, sheet_card};
 use crate::app::App;
 use crate::store::AppMetric;
 use crate::kit::{load_color, time_label};
@@ -12,23 +13,23 @@ use crate::ui::theme::{palette, HEALTHY_HUE};
 use palm_core::format as fmt;
 use palm_core::history::MetricKey;
 use palm_core::models::{ClusterClock, CoreKind, CoreLoad, CoreResidency};
-use crate::pages::page::{Group, Page, Reads};
+use crate::pages::page::{Group, Page, Read};
+use palm_core::ioreport::ChipPart;
 use palm_core::link::PageId;
 
 /// The page, as the sidebar, the View menu, the store and the sampler see it.
 pub const PAGE: Page = Page {
     figure: |st| palm_core::format::percent(st.snapshot.cpu.total()),
-    reads: Reads { chip: Some(palm_core::ioreport::ChipPart::Cpu), ..Reads::NONE },
+    reads: &[Read::Chip(ChipPart::Cpu)],
     explains: |alert| alert.starts_with("cpu."),
     ..Page::new(PageId::Cpu, "CPU", "cpu", Group::Hardware, render)
 };
 
 /// User time's colour, in the figures and the chart alike.
 const USER: crate::ui::theme::Color = palette::SKY;
-/// System time's colour.
 const SYSTEM: crate::ui::theme::Color = palette::VIOLET;
 
-pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+pub fn render(app: &mut App, ui: &mut Ui, at: Slot) -> f64 {
     let app = &*app;
     let bare = !app.store.has_data;
     let cpu = &app.store.snapshot.cpu;
@@ -40,9 +41,10 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     } else {
         &cpu.cores
     };
-    let mut cy = y + page_title(ui, PAGE.title, x, y, w) + GUTTER;
-    let (load_h, moment) = load_card(app, ui, x, cy, w);
-    cy += load_h + GUTTER;
+    let mut col = Col::new(at);
+    col.add(page_title(ui, PAGE.title, col.at()));
+    let (load_h, moment) = load_card(app, ui, col.at());
+    col.add(load_h);
     let clusters = clusters_in_order(cores);
     for (gi, (cluster, kind)) in clusters.iter().enumerate() {
         let members: Vec<(usize, &CoreLoad)> = cores.iter().enumerate().filter(|(_, c)| c.cluster == *cluster).collect();
@@ -50,21 +52,21 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         let ordinal = clusters.iter().take(gi).filter(|k| k.1 == *kind).count();
         let top = cpu.clocks.iter().find(|c| c.kind == *kind);
         let name = cluster_name(*kind, ordinal, of_kind);
-        cy += cluster_card(ui, *cluster, &name, &members, top, of_kind, bare, x, cy, w) + GUTTER;
+        col.add(cluster_card(ui, *cluster, &name, &members, top, of_kind, bare, col.at()));
     }
-    cy += past::apps_card(app, ui, "cpu", AppMetric::Cpu, app.store.chart_range(PageId::Cpu), moment, x, cy, w);
-    cy - y
+    col.add(past::apps_card(app, ui, AppMetric::Cpu, moment, col.at()));
+    col.height()
 }
 
 // MARK: Load
 
 /// The load card: the figures, a chart of user and system time in each column, its top the first
 /// step over the highest, and the foot. Returns its height and the moment pointed at on the chart.
-fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64>) {
+fn load_card(app: &App, ui: &mut Ui, at: Slot) -> (f64, Option<f64>) {
     let st = &app.store;
     let cpu = &st.snapshot.cpu;
     let range = st.chart_range(PageId::Cpu);
-    let load = Load { key: "cpu", symbol: "cpu", name: "Load", page: PageId::Cpu, range, events: &[], foot: Foot::Share(MetricKey::Cpu) };
+    let load = Load { symbol: "cpu", name: "Load", page: PageId::Cpu, range, events: &[], foot: Foot::Share(MetricKey::Cpu) };
     let chart = |n: usize, start: f64, end: f64| {
         let readings = st.series_steps(MetricKey::CpuUser, range, n * 4);
         let user = buckets(&readings, start, end, n);
@@ -79,7 +81,7 @@ fn load_card(app: &App, ui: &mut Ui, x: f64, y: f64, w: f64) -> (f64, Option<f64
         None if !st.has_data => bare_load_cells(),
         None => load_cells(app, (cpu.user, cpu.system, None)),
     };
-    crate::kit::load_card(app, ui, &load, chart, cells, x, y, w)
+    crate::kit::load_card(app, ui, &load, chart, cells, at)
 }
 
 /// The load's cells before the first reading: each in its place, none with a figure.
@@ -123,8 +125,7 @@ const CORE_CELL_MIN: f64 = 96.0;
 ///
 /// A cluster's clock comes from the chip's own counts (`CoreResidency`), which lag behind a core
 /// that changes no state, so they are never used for how busy it was.
-#[allow(clippy::too_many_arguments, reason = "a card is placed by its left, top and width")]
-fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreLoad)], top: Option<&ClusterClock>, of_kind: usize, bare: bool, x: f64, y: f64, w: f64) -> f64 {
+fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreLoad)], top: Option<&ClusterClock>, of_kind: usize, bare: bool, at: Slot) -> f64 {
     let cores: Vec<&CoreLoad> = members.iter().map(|m| m.1).collect();
     let mhz = cluster_mhz(&cores, top, of_kind);
     let clock = cluster_clock(mhz, &cores);
@@ -133,7 +134,7 @@ fn cluster_card(ui: &mut Ui, cluster: u32, name: &str, members: &[(usize, &CoreL
     let tip = top.filter(|_| mhz.is_some()).map(|t| format!("Average speed while running. Top speed: {}", fmt::clock(t.max_mhz)));
     let head = Card::plain(name).tag(&clock, tip.as_deref().map(|t| (key.as_str(), t)));
     let cells: Vec<SheetCell> = members.iter().map(|(cpu, core)| if bare { empty_cell(format!("CPU {cpu}")) } else { core_cell(*cpu, core) }).collect();
-    sheet_card(ui, &head, &cells, CORE_CELL_MIN, 0.0, x, y, w)
+    sheet_card(ui, &head, &cells, CORE_CELL_MIN, 0.0, at)
 }
 
 /// The Mac's cores as the kernel lists them, none busy: the cards the page has before the first
