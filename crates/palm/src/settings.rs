@@ -328,7 +328,7 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::toggles::Toggle;
-    use crate::tweaks::{SuperModifiers, SuperSource, SuperTap, Tweak};
+    use crate::tweaks::{SuperModifiers, SuperSource, SuperTap, Tweak, WindowTrigger};
 
     /// Every preference written by `save` comes back from `load` unchanged.
     #[test]
@@ -365,6 +365,7 @@ mod tests {
                 super_source: SuperSource::RightOption,
                 super_modifiers: SuperModifiers::Meh,
                 super_tap: SuperTap::Escape,
+                window_trigger: WindowTrigger::RightControl,
                 volume_max: 35,
             },
             toggles: ToggleSettings { order: Toggle::ALL.into_iter().rev().collect(), in_menu: vec![Toggle::LockScreen, Toggle::DarkMode] },

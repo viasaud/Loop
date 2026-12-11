@@ -22,6 +22,7 @@ mod sys;
 mod toggles;
 mod tweaks;
 mod ui;
+mod windows;
 
 fn main() {
     perf::started();

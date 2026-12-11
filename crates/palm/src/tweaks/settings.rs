@@ -32,6 +32,16 @@ choices! {
     }
 }
 
+choices! {
+    /// The key held to open the window menu.
+    WindowTrigger {
+        Fn => ("fn", "Fn"),
+        RightOption => ("rightOption", "Right ⌥"),
+        RightCommand => ("rightCommand", "Right ⌘"),
+        RightControl => ("rightControl", "Right ⌃"),
+    }
+}
+
 /// How long the pointer rests on a window before focus follows, in milliseconds.
 pub const FOCUS_DELAYS: [i64; 5] = [0, 100, 250, 500, 1000];
 
@@ -56,10 +66,13 @@ pub enum Tweak {
     FinderDeleteTrashes,
     FinderReturnOpens,
     FinderColumnWidths,
+    WindowKeys,
+    /// Holding a key opens a radial menu of window positions at the pointer.
+    WindowMenu,
 }
 
 impl Tweak {
-    pub const ALL: [Tweak; 13] = [
+    pub const ALL: [Tweak; 15] = [
         Tweak::DockMinimize,
         Tweak::FocusFollowsMouse,
         Tweak::FocusWaitForStop,
@@ -73,6 +86,8 @@ impl Tweak {
         Tweak::FinderDeleteTrashes,
         Tweak::FinderReturnOpens,
         Tweak::FinderColumnWidths,
+        Tweak::WindowKeys,
+        Tweak::WindowMenu,
     ];
 
     /// The name it is kept under in the defaults.
@@ -91,6 +106,8 @@ impl Tweak {
             Tweak::FinderDeleteTrashes => "tweakFinderDelete",
             Tweak::FinderReturnOpens => "tweakFinderReturn",
             Tweak::FinderColumnWidths => "tweakFinderColumns",
+            Tweak::WindowKeys => "tweakWindowKeys",
+            Tweak::WindowMenu => "tweakWindowMenu",
         }
     }
 
@@ -103,7 +120,7 @@ impl Tweak {
     pub fn needs_accessibility(self) -> bool {
         matches!(
             self,
-            Tweak::DockMinimize | Tweak::FocusFollowsMouse | Tweak::MiddleClick | Tweak::SuperKey | Tweak::PastePlain | Tweak::FinderDeleteTrashes | Tweak::FinderReturnOpens
+            Tweak::DockMinimize | Tweak::FocusFollowsMouse | Tweak::MiddleClick | Tweak::SuperKey | Tweak::PastePlain | Tweak::FinderDeleteTrashes | Tweak::FinderReturnOpens | Tweak::WindowKeys | Tweak::WindowMenu
         )
     }
 }
@@ -130,6 +147,7 @@ pub struct Tweaks {
     pub super_source: SuperSource,
     pub super_modifiers: SuperModifiers,
     pub super_tap: SuperTap,
+    pub window_trigger: WindowTrigger,
     /// The loudest the output volume may be after waking or unlocking, in percent.
     pub volume_max: i64,
 }
@@ -142,6 +160,7 @@ impl Tweaks {
         super_source: SuperSource::CapsLock,
         super_modifiers: SuperModifiers::Hyper,
         super_tap: SuperTap::Nothing,
+        window_trigger: WindowTrigger::Fn,
         volume_max: 50,
     };
 
@@ -163,6 +182,7 @@ impl Tweaks {
             super_source: get("tweakSuperSource", d.super_source),
             super_modifiers: get("tweakSuperModifiers", d.super_modifiers),
             super_tap: get("tweakSuperTap", d.super_tap),
+            window_trigger: get("tweakWindowTrigger", d.window_trigger),
             volume_max: get("tweakVolumeMax", d.volume_max).clamp(VOLUME_MIN, 100) / VOLUME_STEP * VOLUME_STEP,
         }
     }
@@ -179,6 +199,7 @@ impl Tweaks {
         self.super_source.write("tweakSuperSource");
         self.super_modifiers.write("tweakSuperModifiers");
         self.super_tap.write("tweakSuperTap");
+        self.window_trigger.write("tweakWindowTrigger");
         self.volume_max.write("tweakVolumeMax");
     }
 

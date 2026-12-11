@@ -3,15 +3,18 @@
 //! a name on the left and its control on the right. The key turns the quick actions into the list
 //! that sets what Palm's menu shows and in what order. A line at the top asks for the Accessibility
 //! permission while a tweak that needs it is on and it is missing.
+
+pub mod fake;
+
 use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
-use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
+use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, WindowTrigger, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, role, size};
+use crate::ui::theme::{palette, role, size, text};
 use crate::ui::widgets::segments_at_right;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -60,10 +63,11 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     cy += GUTTER;
     cy += quick_actions(app, ui, &order, x, cy, w);
-    let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 7] = [dock, mouse, keyboard, clipboard, disk_images, sound, finder];
+    let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 8] = [dock, mouse, keyboard, windows, clipboard, disk_images, sound, finder];
+    let made_up = fake::settings(&app.store.settings);
     for section in sections {
         cy += GUTTER;
-        cy += section(&app.store.settings, ui, x, cy, w);
+        cy += section(made_up.as_ref().unwrap_or(&app.store.settings), ui, x, cy, w);
     }
     cy - y
 }
@@ -187,6 +191,54 @@ fn keyboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             r.choice("Tapped alone", tip, "tweaks.tap", &SuperTap::ALL.map(SuperTap::label), &SuperTap::ALL, field!(s, tweaks.super_tap), 0, true);
         }
     })
+}
+
+fn windows(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
+    section(ui, "macwindow", "Windows", x, y, w, |r| {
+        let (menu, keys) = (s.tweaks.has(Tweak::WindowMenu), s.tweaks.has(Tweak::WindowKeys));
+        if menu || keys {
+            r.choice("Hold", None, "tweaks.trigger", &WindowTrigger::ALL.map(WindowTrigger::label), &WindowTrigger::ALL, field!(s, tweaks.window_trigger), 0, true);
+        }
+        r.switch("Window menu", None, "tweaks.windowmenu", tweak!(s, WindowMenu), false);
+        r.switch("Window keys", None, "tweaks.windows", tweak!(s, WindowKeys), false);
+        if keys {
+            let hold = s.tweaks.window_trigger;
+            for (i, b) in crate::windows::BINDINGS.iter().enumerate() {
+                r.row(&format!("tweaks.windows.{i}"), b.name, None, true, None, |ui, right, mid| hold_and_key(ui, hold, b.key, right, mid));
+            }
+        }
+    })
+}
+
+/// A window key as the keys pressed, ending at `right`: the hold key's glyph, a right-hand one
+/// with a small R at its top right corner, then the key.
+fn hold_and_key(ui: &Ui, hold: WindowTrigger, key: &str, right: f64, mid: f64) {
+    let style = text::MUTED;
+    let (glyph, right_hand) = match hold {
+        WindowTrigger::Fn => ("fn", false),
+        WindowTrigger::RightOption => ("⌥", true),
+        WindowTrigger::RightCommand => ("⌘", true),
+        WindowTrigger::RightControl => ("⌃", true),
+    };
+    // Every key gets the widest key's slot, centred in it, so the hold glyphs line up down the list.
+    let key_w = crate::windows::BINDINGS.iter().map(|b| ui.p.text_width(b.key, style.typo)).fold(0.0, f64::max);
+    let glyph_w = ui.p.text_width(glyph, style.typo);
+    let gap = if right_hand { 10.0 } else { 6.0 };
+    let row = Rect::new(right - key_w, mid - CARD_ROW / 2.0, key_w, CARD_ROW);
+    ui.p.text_in(key, style.typo, style.ink, row, crate::ui::paint::Align::Center, crate::ui::paint::Truncate::Tail);
+    let at = Rect::new(right - key_w - gap - glyph_w, row.y, glyph_w, CARD_ROW);
+    ui.p.text_in(glyph, style.typo, style.ink, at, crate::ui::paint::Align::Center, crate::ui::paint::Truncate::Tail);
+    if right_hand {
+        let small = crate::ui::theme::Typo { size: 11.0, line: 11.0, weight: 600, ..style.typo };
+        // Centred on the glyph's top right corner, over it.
+        let r_w = ui.p.text_width("R", small);
+        let corner = (at.x + (glyph_w + ui.p.text_width(glyph, style.typo)) / 2.0, mid - style.typo.size * 0.35);
+        let (x, y) = (corner.0 - r_w * 0.3, corner.1 - small.line * 0.65);
+        // A cut-out in the card's colour, so the R reads clear of the glyph's loop.
+        let (cx, cy, radius) = (x + r_w / 2.0, y + small.line / 2.0, small.line * 0.55);
+        ui.p.circle(crate::ui::geom::Point::new(cx, cy), radius, palette::GRAY_2);
+        ui.p.text("R", small, style.ink, x, y);
+    }
 }
 
 fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {

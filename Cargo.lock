@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "palm-app"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "block2",
  "dispatch2",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "palm-core"
-version = "1.28.0"
+version = "1.29.0"
 dependencies = [
  "libc",
  "memmap2",

@@ -180,6 +180,10 @@ impl App {
             if let Some(view) = content {
                 save_window(&view, &window_path);
             }
+            // The window menu's ring and preview, on made-up desktops.
+            if let Some(rep) = crate::windows::sample() {
+                write_png(&rep, &window_path.replace("window.png", "window-menu.png"));
+            }
             std::process::exit(0);
         });
     }

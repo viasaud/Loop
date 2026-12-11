@@ -22,6 +22,9 @@ const MESSAGING_TIMEOUT: f32 = 0.25;
 const UTF8: u32 = 0x0800_0100;
 /// kAXValueTypeCGRect.
 const VALUE_CG_RECT: u32 = 3;
+/// kAXValueTypeCGPoint and kAXValueTypeCGSize.
+const VALUE_CG_POINT: u32 = 1;
+const VALUE_CG_SIZE: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +61,7 @@ unsafe extern "C" {
     fn AXUIElementGetTypeID() -> usize;
     fn AXValueGetTypeID() -> usize;
     fn AXValueGetValue(value: *const c_void, kind: u32, out: *mut c_void) -> bool;
+    fn AXValueCreate(kind: u32, value: *const c_void) -> *const c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -270,6 +274,34 @@ impl Element {
         // SAFETY: only an AXValue is read, into a rectangle the size it is asked for.
         let ok = unsafe { value.is(AXValueGetTypeID()) && AXValueGetValue(value.0, VALUE_CG_RECT, (&raw mut rect).cast()) };
         ok.then_some(rect)
+    }
+
+    /// Moves the window (`AXPosition`, from the desktop's top left) and says whether the app took it.
+    pub fn set_position(&self, x: f64, y: f64) -> bool {
+        let p = Point { x, y };
+        self.set_value("AXPosition", VALUE_CG_POINT, (&raw const p).cast())
+    }
+
+    /// Resizes the window (`AXSize`) and says whether the app took it.
+    pub fn set_size(&self, w: f64, h: f64) -> bool {
+        let p = Point { x: w, y: h };
+        self.set_value("AXSize", VALUE_CG_SIZE, (&raw const p).cast())
+    }
+
+    fn set_value(&self, attribute: &str, kind: u32, value: *const c_void) -> bool {
+        let Some(name) = Owned::string(attribute) else { return false };
+        // SAFETY: `value` points at two doubles, as a point and a size are; the AXValue made from
+        // it is released after the call.
+        unsafe {
+            let Some(packed) = Owned::new(AXValueCreate(kind, value)) else { return false };
+            AXUIElementSetAttributeValue(self.0, name.0, packed.0) == 0
+        }
+    }
+
+    /// Another reference to the same element.
+    pub fn duplicate(&self) -> Self {
+        // SAFETY: `self` is live; the retain is the new value's to release.
+        Self(unsafe { CFRetain(self.0) })
     }
 
     pub fn set_bool(&self, attribute: &str, on: bool) -> bool {

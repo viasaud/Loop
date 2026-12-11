@@ -352,7 +352,7 @@ pub unsafe fn vanish(layer: *mut AnyObject) {
     }
 }
 
-unsafe fn animate(layer: &AnyObject, path: &str, from: f64, to: f64, seconds: f64, key: &str) {
+pub unsafe fn animate(layer: &AnyObject, path: &str, from: f64, to: f64, seconds: f64, key: &str) {
     unsafe {
         let a: Retained<AnyObject> = msg_send![class!(CABasicAnimation), animationWithKeyPath: &*NSString::from_str(path)];
         let _: () = msg_send![&*a, setFromValue: &*NSNumber::new_f64(from)];

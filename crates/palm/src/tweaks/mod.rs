@@ -16,7 +16,7 @@ pub mod tap;
 mod url_cleaner;
 mod volume;
 
-pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweak, Tweaks, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
+pub use settings::{SuperModifiers, SuperSource, SuperTap, Tweak, Tweaks, WindowTrigger, FOCUS_DELAYS, VOLUME_MIN, VOLUME_STEP};
 
 use crate::sys::{CFRelease, kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, CFDictionaryCreate};
 use std::cell::Cell;
@@ -93,8 +93,10 @@ struct Watcher {
 }
 
 /// In the order the tap offers each event.
-const WATCHERS: [Watcher; 5] = [
+const WATCHERS: [Watcher; 7] = [
     Watcher { enabled: |t| t.has(Tweak::SuperKey), mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
+    Watcher { enabled: |t| t.has(Tweak::WindowMenu) || t.has(Tweak::WindowKeys), mask: crate::windows::menu::MASK, on_event: crate::windows::menu::on_event, interrupted: crate::windows::menu::interrupted, set: crate::windows::menu::set },
+    Watcher { enabled: |t| t.has(Tweak::WindowKeys) && crate::windows::stash::active(), mask: crate::windows::stash::MASK, on_event: crate::windows::stash::on_event, interrupted: || {}, set: crate::windows::stash::set },
     Watcher { enabled: |t| t.has(Tweak::MiddleClick), mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
     Watcher { enabled: |t| t.has(Tweak::DockMinimize), mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
     Watcher { enabled: |t| t.has(Tweak::FocusFollowsMouse), mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
