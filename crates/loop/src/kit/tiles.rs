@@ -93,7 +93,8 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], cols: usize, x: f64, y: f64
         let (col, row) = (at % cols, at / cols);
         let r = Rect::new(x + fl(col) * (key_w + GUTTER), y + ACTION_PAD + fl(row) * (ACTION_H + GUTTER), key_w, ACTION_H);
         press_plate(ui, &key.key, r, ACTION_RADIUS, Plate::Flat, key.tip, Some(key.click.clone()));
-        // Once it has run, a mint check stands in for its icon a moment.
+        // Once it has run, a check stands in for its icon a moment. A key that is off dims its
+        // name with its icon, so on and off read from the whole key.
         let (symbol, ink) = match key.mark {
             KeyMark::Plain => (key.symbol, palette::GRAY_10),
             KeyMark::Done => ("checkmark", role::ACCENT),
@@ -101,7 +102,8 @@ pub fn action_keys(ui: &mut Ui, items: &[ActionKey], cols: usize, x: f64, y: f64
         };
         ui.p.symbol(symbol, icon::SIZE, ink, Point::new(r.x + ACTION_INSET + icon::SIZE / 2.0, r.mid_y()));
         let nx = r.x + ACTION_INSET + icon::SIZE + size::UNIT * 2.0;
-        write(ui, style, key.name, Rect::new(nx, r.y, r.max_x() - ACTION_INSET - nx, r.h), Align::Left);
+        let name_ink = if matches!(key.mark, KeyMark::On(false)) { palette::GRAY_8 } else { style.ink };
+        write(ui, text::Style { ink: name_ink, ..style }, key.name, Rect::new(nx, r.y, r.max_x() - ACTION_INSET - nx, r.h), Align::Left);
     }
     action_keys_height(items.len(), cols)
 }
