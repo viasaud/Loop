@@ -79,7 +79,7 @@ pub fn kinds_from_levels(levels: &[(String, usize)], count: usize) -> Vec<CoreKi
 }
 
 /// Without the device tree's cluster numbers, one cluster per kind of core, numbered in order.
-pub fn clusters_by_kind(kinds: &[CoreKind]) -> Vec<u32> {
+pub(crate) fn clusters_by_kind(kinds: &[CoreKind]) -> Vec<u32> {
     let mut seen: Vec<CoreKind> = Vec::new();
     kinds
         .iter()

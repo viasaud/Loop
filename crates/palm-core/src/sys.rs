@@ -71,7 +71,7 @@ pub mod sysctl {
     /// A MIB-addressed read into a byte buffer, sized by a first call plus `headroom` bytes for
     /// entries that appear between the calls. If the table outgrew that (ENOMEM) it tries again
     /// with more room. None when the kernel won't say or has nothing.
-    pub fn mib_bytes(mib: &mut [c_int], mut headroom: usize) -> Option<Vec<u8>> {
+    pub(crate) fn mib_bytes(mib: &mut [c_int], mut headroom: usize) -> Option<Vec<u8>> {
         let (ptr, len) = (mib.as_mut_ptr(), mib.len() as u32);
         for _ in 0..4 {
             let mut size = 0usize;
@@ -96,36 +96,36 @@ pub mod sysctl {
 }
 
 /// `N` bytes of `buf` from `at`, for `u32::from_le_bytes(sys::rd(b, at))` and the like.
-pub fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
+pub(crate) fn rd<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
     buf.get(at..at + N).and_then(|b| b.try_into().ok()).unwrap_or([0; N])
 }
 
 // MARK: - I/O Registry
 
-pub type io_object_t = u32;
-pub type kern_return_t = c_int;
-pub const KERN_SUCCESS: kern_return_t = 0;
-pub const kIOMainPortDefault: u32 = 0;
+pub(crate) type io_object_t = u32;
+pub(crate) type kern_return_t = c_int;
+pub(crate) const KERN_SUCCESS: kern_return_t = 0;
+pub(crate) const kIOMainPortDefault: u32 = 0;
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
     pub fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
-    pub fn IOServiceGetMatchingServices(port: u32, matching: CFMutableDictionaryRef, iter: *mut io_object_t) -> kern_return_t;
+    pub(crate) fn IOServiceGetMatchingServices(port: u32, matching: CFMutableDictionaryRef, iter: *mut io_object_t) -> kern_return_t;
     pub fn IOServiceGetMatchingService(port: u32, matching: CFMutableDictionaryRef) -> io_object_t;
-    pub fn IOIteratorNext(iter: io_object_t) -> io_object_t;
+    pub(crate) fn IOIteratorNext(iter: io_object_t) -> io_object_t;
     pub fn IOObjectRelease(obj: io_object_t) -> kern_return_t;
-    pub fn IORegistryEntryCreateCFProperties(
+    pub(crate) fn IORegistryEntryCreateCFProperties(
         entry: io_object_t,
         props: *mut CFMutableDictionaryRef,
         alloc: CFAllocatorRef,
         options: u32,
     ) -> kern_return_t;
-    pub fn IORegistryEntryCreateCFProperty(entry: io_object_t, key: CFStringRef, alloc: CFAllocatorRef, options: u32) -> CFTypeRef;
-    pub fn IORegistryEntryFromPath(port: u32, path: *const c_char) -> io_object_t;
-    pub fn IORegistryEntryGetChildIterator(entry: io_object_t, plane: *const c_char, iter: *mut io_object_t) -> kern_return_t;
+    pub(crate) fn IORegistryEntryCreateCFProperty(entry: io_object_t, key: CFStringRef, alloc: CFAllocatorRef, options: u32) -> CFTypeRef;
+    pub(crate) fn IORegistryEntryFromPath(port: u32, path: *const c_char) -> io_object_t;
+    pub(crate) fn IORegistryEntryGetChildIterator(entry: io_object_t, plane: *const c_char, iter: *mut io_object_t) -> kern_return_t;
     pub fn IOServiceOpen(service: io_object_t, task: u32, kind: u32, connect: *mut io_object_t) -> kern_return_t;
     pub fn IOServiceClose(connect: io_object_t) -> kern_return_t;
-    pub fn IOConnectCallStructMethod(
+    pub(crate) fn IOConnectCallStructMethod(
         connect: io_object_t,
         selector: u32,
         input: *const c_void,
@@ -133,10 +133,10 @@ unsafe extern "C" {
         output: *mut c_void,
         output_size: *mut usize,
     ) -> kern_return_t;
-    pub fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;
-    pub fn IOPSCopyPowerSourcesList(blob: CFTypeRef) -> CFTypeRef;
-    pub fn IOPSGetPowerSourceDescription(blob: CFTypeRef, source: CFTypeRef) -> CFTypeRef;
-    pub fn IOPMCopyAssertionsByProcess(out: *mut CFTypeRef) -> kern_return_t;
+    pub(crate) fn IOPSCopyPowerSourcesInfo() -> CFTypeRef;
+    pub(crate) fn IOPSCopyPowerSourcesList(blob: CFTypeRef) -> CFTypeRef;
+    pub(crate) fn IOPSGetPowerSourceDescription(blob: CFTypeRef, source: CFTypeRef) -> CFTypeRef;
+    pub(crate) fn IOPMCopyAssertionsByProcess(out: *mut CFTypeRef) -> kern_return_t;
 }
 
 pub mod ioreg {
@@ -188,7 +188,7 @@ pub mod ioreg {
     }
 
     /// Visits each child of an entry in a plane ("`IOService`", "`IODeviceTree`").
-    pub fn for_each_child(entry: io_object_t, plane: &str, body: impl FnMut(io_object_t)) {
+    pub(crate) fn for_each_child(entry: io_object_t, plane: &str, body: impl FnMut(io_object_t)) {
         let p = cf::cstr(plane);
         unsafe {
             let mut iter: io_object_t = 0;
@@ -215,7 +215,7 @@ pub mod ioreg {
         unsafe { IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(c.as_ptr())) }
     }
 
-    pub fn from_path(path: &str) -> io_object_t {
+    pub(crate) fn from_path(path: &str) -> io_object_t {
         let c = cf::cstr(path);
         unsafe { IORegistryEntryFromPath(kIOMainPortDefault, c.as_ptr()) }
     }
@@ -231,17 +231,17 @@ pub mod ioreg {
 
 // MARK: - Mach
 
-pub type mach_port_t = u32;
-pub type natural_t = u32;
-pub type integer_t = i32;
+pub(crate) type mach_port_t = u32;
+pub(crate) type natural_t = u32;
+pub(crate) type integer_t = i32;
 
-pub const PROCESSOR_CPU_LOAD_INFO: c_int = 2;
-pub const CPU_STATE_MAX: usize = 4;
-pub const CPU_STATE_USER: usize = 0;
-pub const CPU_STATE_SYSTEM: usize = 1;
-pub const CPU_STATE_IDLE: usize = 2;
-pub const CPU_STATE_NICE: usize = 3;
-pub const HOST_VM_INFO64: c_int = 4;
+pub(crate) const PROCESSOR_CPU_LOAD_INFO: c_int = 2;
+pub(crate) const CPU_STATE_MAX: usize = 4;
+pub(crate) const CPU_STATE_USER: usize = 0;
+pub(crate) const CPU_STATE_SYSTEM: usize = 1;
+pub(crate) const CPU_STATE_IDLE: usize = 2;
+pub(crate) const CPU_STATE_NICE: usize = 3;
+pub(crate) const HOST_VM_INFO64: c_int = 4;
 
 /// The kernel's page counts, as `<mach/vm_statistics.h>` declares them in macOS 27 (revision
 /// 6). An older kernel fills only the front of it and says how much in the count it hands back:
@@ -333,7 +333,7 @@ pub fn vm_revision(words: u32) -> u8 {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
-pub struct xsw_usage {
+pub(crate) struct xsw_usage {
     pub xsu_total: u64,
     pub xsu_avail: u64,
     pub xsu_used: u64,
@@ -342,19 +342,19 @@ pub struct xsw_usage {
 }
 
 unsafe extern "C" {
-    pub fn mach_host_self() -> mach_port_t;
+    pub(crate) fn mach_host_self() -> mach_port_t;
     pub static mach_task_self_: mach_port_t;
-    pub fn host_processor_info(
+    pub(crate) fn host_processor_info(
         host: mach_port_t,
         flavor: c_int,
         count: *mut natural_t,
         info: *mut *mut integer_t,
         info_count: *mut u32,
     ) -> kern_return_t;
-    pub fn vm_deallocate(task: mach_port_t, address: usize, size: usize) -> kern_return_t;
+    pub(crate) fn vm_deallocate(task: mach_port_t, address: usize, size: usize) -> kern_return_t;
     pub fn host_statistics64(host: mach_port_t, flavor: c_int, info: *mut integer_t, count: *mut u32) -> kern_return_t;
-    pub fn host_page_size(host: mach_port_t, size: *mut usize) -> kern_return_t;
-    pub fn mach_timebase_info(info: *mut [u32; 2]) -> kern_return_t;
+    pub(crate) fn host_page_size(host: mach_port_t, size: *mut usize) -> kern_return_t;
+    pub(crate) fn mach_timebase_info(info: *mut [u32; 2]) -> kern_return_t;
 }
 
 // MARK: - Running a tool
@@ -499,17 +499,17 @@ pub fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'stat
 }
 
 /// Runs a tool with a three-second deadline and returns its output as text.
-pub fn run_text(path: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn run_text(path: &str, args: &[&str]) -> Option<String> {
     run_tool(path, args, Duration::from_secs(3)).map(|d| String::from_utf8_lossy(&d).into_owned())
 }
 
-pub fn errno() -> c_int {
+pub(crate) fn errno() -> c_int {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
 }
 
 /// An advisory lock on a file beside `path` (`path.lock`), held until dropped. It marks the one
 /// copy of Palm allowed to write that file.
-pub struct FileLock(c_int);
+pub(crate) struct FileLock(c_int);
 
 impl FileLock {
     /// None when another process holds it, or the lock file can't be made.
@@ -559,6 +559,18 @@ pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> bool {
     ok
 }
 
+/// What a JSON file holds, or None when it is missing or isn't that.
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// Writes `value` as a JSON file, whole (see `write_atomic`).
+pub fn write_json<T: serde::Serialize>(path: &std::path::Path, value: &T) {
+    if let Ok(data) = serde_json::to_vec(value) {
+        write_atomic(path, &data);
+    }
+}
+
 /// A random (version 4) UUID, in capitals as Foundation writes it.
 pub fn new_uuid() -> String {
     let mut b = [0u8; 16];
@@ -569,7 +581,7 @@ pub fn new_uuid() -> String {
 }
 
 /// Sixteen bytes as Foundation writes a UUID: hex in capitals, grouped 8-4-4-4-12.
-pub fn uuid_text(b: &[u8; 16]) -> String {
+pub(crate) fn uuid_text(b: &[u8; 16]) -> String {
     let h: Vec<String> = b.iter().map(|x| format!("{x:02X}")).collect();
     format!("{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
 }
@@ -589,7 +601,7 @@ pub fn home_dir() -> String {
 }
 
 /// The user name for a uid, cached by the caller where it matters.
-pub fn user_name(uid: u32) -> String {
+pub(crate) fn user_name(uid: u32) -> String {
     unsafe {
         let pw = libc::getpwuid(uid);
         if !pw.is_null() && !(*pw).pw_name.is_null() {

@@ -316,7 +316,7 @@ pub fn parse_size(text: &str) -> Option<f64> {
     }
 }
 
-pub fn parse_power(text: &str) -> Option<f64> {
+pub(crate) fn parse_power(text: &str) -> Option<f64> {
     let lower = text.to_lowercase();
     if let Some(n) = lower.strip_suffix("mw") {
         return n.parse::<f64>().ok().map(|v| v / 1000.0);

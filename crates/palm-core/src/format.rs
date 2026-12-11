@@ -24,25 +24,50 @@ pub fn or_dash(reading: Option<Reading>) -> Reading {
     reading.unwrap_or_else(|| bare("—"))
 }
 
+/// Each text below is its `_reading` written as one string.
+macro_rules! as_text {
+    ($($(#[$doc:meta])* $text:ident($($arg:ident: $ty:ty),+) = $reading:ident;)+) => {
+        $($(#[$doc])* pub fn $text($($arg: $ty),+) -> String {
+            joined(&$reading($($arg),+))
+        })+
+    };
+}
+
+as_text! {
+    /// Memory-style sizes (binary, 1024-based): whole kilobytes, one decimal from megabytes up. Each unit always shows the same number of
+    /// decimals, so a live figure never changes width or jumps between formats.
+    bytes_f(value: f64) = bytes_reading_f;
+    /// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
+    storage(value: u64) = storage_reading;
+    /// Transfer rate in bytes per second.
+    rate(bytes_per_second: f64) = rate_reading;
+    /// A network rate, given in bytes a second, in the unit chosen for the network.
+    net_rate(bytes_per_second: f64) = net_rate_reading;
+    temperature(celsius: f64, fahrenheit: bool) = temperature_reading;
+    /// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
+    /// steps of about 0.08 °C and the SMC's in finer ones, so a tenth is what they truly resolve.
+    temperature_tenths(celsius: f64, fahrenheit: bool) = temperature_tenths_reading;
+    /// Power in watts: two decimals below ten, one above. People compare these with the charger's
+    /// wattage, so milliwatts are never used.
+    power(watts: f64) = power_reading;
+    /// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
+    /// one above.
+    energy(joules: f64) = energy_reading;
+}
+
 fn fixed(value: f64, decimals: usize) -> String {
     format!("{value:.decimals$}")
 }
 
-/// Memory-style sizes (binary, 1024-based): whole kilobytes, one decimal from megabytes up. Each unit always shows the same number of
-/// decimals, so a live figure never changes width or jumps between formats.
 pub fn bytes(value: u64) -> String {
     bytes_f(value as f64)
-}
-
-pub fn bytes_f(value: f64) -> String {
-    joined(&bytes_reading_f(value))
 }
 
 pub fn bytes_reading(value: u64) -> Reading {
     bytes_reading_f(value as f64)
 }
 
-pub fn bytes_reading_f(value: f64) -> Reading {
+pub(crate) fn bytes_reading_f(value: f64) -> Reading {
     scaled(value, 1024.0, &SIZE_UNITS)
 }
 
@@ -63,11 +88,6 @@ fn shrink(value: u64, base: f64) -> (f64, usize, &'static str) {
 pub fn capacity(value: u64) -> String {
     let (v, _, unit) = shrink(value, 1024.0);
     format!("{} {unit}", trimmed(v))
-}
-
-/// Storage-style sizes (decimal, 1000-based) the way Finder reports them.
-pub fn storage(value: u64) -> String {
-    joined(&storage_reading(value))
 }
 
 pub fn storage_reading(value: u64) -> Reading {
@@ -121,11 +141,6 @@ impl RateUnit {
     }
 }
 
-/// Transfer rate in bytes per second.
-pub fn rate(bytes_per_second: f64) -> String {
-    joined(&rate_reading(bytes_per_second))
-}
-
 pub fn rate_reading(bytes_per_second: f64) -> Reading {
     RateUnit::Bytes.reading(bytes_per_second)
 }
@@ -167,11 +182,6 @@ pub fn network_bits() -> bool {
 
 fn network_unit() -> RateUnit {
     if network_bits() { RateUnit::Bits } else { RateUnit::Bytes }
-}
-
-/// A network rate, given in bytes a second, in the unit chosen for the network.
-pub fn net_rate(bytes_per_second: f64) -> String {
-    joined(&net_rate_reading(bytes_per_second))
 }
 
 pub fn net_rate_reading(bytes_per_second: f64) -> Reading {
@@ -284,10 +294,6 @@ pub fn cpu_time(seconds: f64) -> String {
     format!("{m}:{s:05.2}")
 }
 
-pub fn temperature(celsius: f64, fahrenheit: bool) -> String {
-    joined(&temperature_reading(celsius, fahrenheit))
-}
-
 pub fn temperature_reading(celsius: f64, fahrenheit: bool) -> Reading {
     if !celsius.is_finite() {
         return bare("—");
@@ -298,12 +304,6 @@ pub fn temperature_reading(celsius: f64, fahrenheit: bool) -> Reading {
     (whole(celsius).to_string(), "°C".into())
 }
 
-/// A temperature to a tenth of a degree, for a sensor read on its own: the HID sensors count in
-/// steps of about 0.08 °C and the SMC's in finer ones, so a tenth is what they truly resolve.
-pub fn temperature_tenths(celsius: f64, fahrenheit: bool) -> String {
-    joined(&temperature_tenths_reading(celsius, fahrenheit))
-}
-
 pub fn temperature_tenths_reading(celsius: f64, fahrenheit: bool) -> Reading {
     if !celsius.is_finite() {
         return bare("—");
@@ -312,12 +312,6 @@ pub fn temperature_tenths_reading(celsius: f64, fahrenheit: bool) -> Reading {
     // Rounded first, so a reading a hair under zero is "0.0", never "-0.0".
     let tenths = (value * 10.0).round() / 10.0 + 0.0;
     (format!("{tenths:.1}"), unit.into())
-}
-
-/// Power in watts: two decimals below ten, one above. People compare these with the charger's
-/// wattage, so milliwatts are never used.
-pub fn power(watts: f64) -> String {
-    joined(&power_reading(watts))
 }
 
 pub fn power_reading(watts: f64) -> Reading {
@@ -339,12 +333,6 @@ pub fn clock(mhz: f64) -> String {
         return "—".into();
     }
     if mhz.round() >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{} MHz", whole(mhz)) }
-}
-
-/// Energy in watt-hours, from joules, with the precision `power` uses: two decimals below ten,
-/// one above.
-pub fn energy(joules: f64) -> String {
-    joined(&energy_reading(joules))
 }
 
 pub fn energy_reading(joules: f64) -> Reading {
@@ -432,7 +420,7 @@ pub fn per_second(v: f64) -> String {
 }
 
 /// Below this, a pair of rates is noise rather than activity.
-pub const IDLE_BELOW: f64 = 1024.0;
+pub(crate) const IDLE_BELOW: f64 = 1024.0;
 
 pub fn flow_idle(a: f64, b: f64) -> bool {
     a + b < IDLE_BELOW

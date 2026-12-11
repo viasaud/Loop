@@ -135,7 +135,7 @@ pub fn read_health() -> Option<DriveHealth> {
 }
 
 /// The health log of one drive, by its device's registry entry ID; None when it keeps none.
-pub fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
+pub(crate) fn read_health_of(registry_id: u64) -> Option<DriveHealth> {
     let entry = ioreg::first_match(unsafe { IORegistryEntryIDMatching(registry_id) })?;
     let capable = matches!(ioreg::property(entry, "NVMe SMART Capable"), Some(Value::Bool(true)));
     let health = if capable { unsafe { read_log(entry) }.and_then(|log| DriveHealth::parse(&log)) } else { None };

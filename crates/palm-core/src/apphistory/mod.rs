@@ -16,7 +16,9 @@ use std::sync::Mutex;
 mod record;
 
 use record::{for_each_entry, is_ours, names_text, offset, renumbered, ts_at, HEADER_SIZE};
-pub use record::{encode, entries, header, Values, RECORD_SIZE, SLOTS};
+pub use record::{encode, entries, header, SLOTS};
+pub use record::Values;
+pub(crate) use record::RECORD_SIZE;
 
 /// One app's part of one saved minute.
 #[derive(Clone, Debug, PartialEq)]

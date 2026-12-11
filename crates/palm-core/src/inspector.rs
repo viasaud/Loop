@@ -8,7 +8,7 @@ use std::ffi::c_int;
 
 /// Who vouches for a program.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub enum Signer {
+pub(crate) enum Signer {
     Apple,
     /// A developer's certificate, by the name on it.
     Developer(String),
@@ -19,7 +19,7 @@ pub enum Signer {
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct SigningInfo {
+pub(crate) struct SigningInfo {
     pub team_id: Option<String>,
     pub signer: Signer,
 }
@@ -32,7 +32,7 @@ unsafe extern "C" {
 }
 
 /// Who signed the program or app at `path`, read from the file. None when it can't be read.
-pub fn signing_for_path(path: &str) -> Option<SigningInfo> {
+pub(crate) fn signing_for_path(path: &str) -> Option<SigningInfo> {
     if !std::path::Path::new(path).exists() {
         return None;
     }

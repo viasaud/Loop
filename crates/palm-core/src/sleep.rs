@@ -71,7 +71,7 @@ pub fn current_blockers() -> Vec<SleepBlocker> {
     sorted_blockers(result)
 }
 
-pub fn sorted_blockers(mut blockers: Vec<SleepBlocker>) -> Vec<SleepBlocker> {
+pub(crate) fn sorted_blockers(mut blockers: Vec<SleepBlocker>) -> Vec<SleepBlocker> {
     blockers.sort_by(|a, b| {
         a.is_system
             .cmp(&b.is_system)
@@ -251,7 +251,7 @@ pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
 const PMSET_CACHE: Duration = Duration::from_secs(600);
 
 /// The slow way: what `pmset -g log` prints, parsed.
-pub fn read_from_pmset(since: Date) -> Vec<PowerEvent> {
+pub(crate) fn read_from_pmset(since: Date) -> Vec<PowerEvent> {
     let Some(data) = sys::run_tool("/usr/bin/pmset", &["-g", "log"], Duration::from_secs(90)) else { return Vec::new() };
     parse_sleep_log(&data, since)
 }
@@ -265,14 +265,14 @@ pub fn parse_sleep_log(data: &[u8], since: Date) -> Vec<PowerEvent> {
 
 /// The three kinds of entry in the power log that become events, named as the log names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Transition {
+pub(crate) enum Transition {
     Sleep,
     Wake,
     DarkWake,
 }
 
 impl Transition {
-    pub fn from_name(name: &str) -> Option<Transition> {
+    pub(crate) fn from_name(name: &str) -> Option<Transition> {
         match name {
             "Sleep" => Some(Transition::Sleep),
             "Wake" => Some(Transition::Wake),
@@ -282,7 +282,7 @@ impl Transition {
     }
 }
 
-pub struct Parser {
+pub(crate) struct Parser {
     pub since: Date,
     pub events: Vec<PowerEvent>,
     /// The scheduled wake macOS marked as next, from the last "Wake Requests" line.
@@ -290,7 +290,7 @@ pub struct Parser {
 }
 
 /// Parses "2026-11-30 10:00:00 +0100".
-pub fn parse_log_date(text: &str) -> Option<Date> {
+pub(crate) fn parse_log_date(text: &str) -> Option<Date> {
     if text.len() < 25 {
         return None;
     }
@@ -381,7 +381,7 @@ impl Parser {
     }
 
     /// One entry from macOS's own power log store, its fields as stored.
-    pub fn record_fields(&mut self, domain: &str, date: Date, message: Option<&str>, fields: &HashMap<String, String>) {
+    pub(crate) fn record_fields(&mut self, domain: &str, date: Date, message: Option<&str>, fields: &HashMap<String, String>) {
         if domain == "ClientWakeRequests" {
             self.next_request = Self::chosen_request(fields);
             return;
@@ -407,7 +407,7 @@ impl Parser {
 }
 
 /// The scheduled wake macOS will act on next: the request marked with a star.
-pub fn scheduled_request(details: &str) -> Option<WakeRequest> {
+pub(crate) fn scheduled_request(details: &str) -> Option<WakeRequest> {
     let star = details.find("[*process=")?;
     let rest = &details[star + "[*process=".len()..];
     let close = rest.find(']')?;
@@ -431,7 +431,7 @@ pub fn quoted(text: &str) -> Option<String> {
     Some(after[..close].to_string())
 }
 
-pub fn due_to(text: &str) -> Option<String> {
+pub(crate) fn due_to(text: &str) -> Option<String> {
     let i = text.find("due to ")?;
     let mut reason = &text[i + 7..];
     if let Some(u) = reason.find(" Using ") {
@@ -510,7 +510,7 @@ pub fn wake_cause(raw: &str, requested_by: Option<&str>, request: Option<&str>) 
 
 /// Who asked for a scheduled wake: the process that requested it, and what it logged with the
 /// request (for dasd, the background task's identifier).
-pub fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &str) -> String {
+pub(crate) fn scheduled_text(requested_by: Option<&str>, request: Option<&str>, raw: &str) -> String {
     let info = request.unwrap_or("").trim();
     match requested_by {
         Some("dasd") => {
@@ -604,7 +604,7 @@ pub fn asleep_intervals(events: &[PowerEvent]) -> Vec<(Date, Date)> {
 /// [`asleep_intervals`]. A minute is saved whenever Palm took a reading in it, so one holding a
 /// dark wake of a few seconds is mostly sleep, and counting it as a whole minute would add time
 /// and energy that were never used. At least a second, since a reading was taken.
-pub fn awake_seconds(asleep: &[(Date, Date)], minute: Date) -> f64 {
+pub(crate) fn awake_seconds(asleep: &[(Date, Date)], minute: Date) -> f64 {
     let end = minute + 60.0;
     // The intervals are in order: start from the first that could reach into the minute.
     let first = asleep.partition_point(|&(_, e)| e <= minute);
@@ -626,7 +626,7 @@ pub fn awake_seconds(asleep: &[(Date, Date)], minute: Date) -> f64 {
 // walks the records, looks only at each one's domain, and decodes the sleeps, wakes and wake
 // requests.
 
-pub const DIRECTORY: &str = "/private/var/log/powermanagement";
+pub(crate) const DIRECTORY: &str = "/private/var/log/powermanagement";
 pub const DOMAINS: &[&str] = &["Sleep", "Wake", "DarkWake", "ClientWakeRequests"];
 
 /// What one day's file held, and how big it was when it was read.
@@ -671,11 +671,7 @@ impl PowerLogStore {
         let mut st = crate::sys::lock(&self.state);
         if !st.loaded_cache {
             st.loaded_cache = true;
-            if let Some(c) = &self.cache
-                && let Ok(data) = std::fs::read(c)
-                && let Ok(file) = serde_json::from_slice::<CacheFile>(&data)
-                && file.version == 1
-            {
+            if let Some(file) = self.cache.as_deref().and_then(sys::read_json::<CacheFile>).filter(|f| f.version == 1) {
                 st.entries = file.files;
             }
         }
@@ -731,10 +727,7 @@ impl PowerLogStore {
             changed = true;
         }
         if changed && let Some(c) = &self.cache {
-            let file = CacheFile { version: 1, files: st.entries.clone() };
-            if let Ok(data) = serde_json::to_vec(&file) {
-                crate::sys::write_atomic(c, &data);
-            }
+            sys::write_json(c, &CacheFile { version: 1, files: st.entries.clone() });
         }
         Some(result.into_iter().filter(|e| e.date >= since).collect())
     }

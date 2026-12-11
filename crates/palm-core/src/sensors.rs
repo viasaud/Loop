@@ -46,7 +46,7 @@ const FEATURE_REPORT: u32 = 2;
 /// stages, on Apple silicon) never answer with a temperature.
 const MISS_LIMIT: u32 = 3;
 /// How often the sensors outside the chip are read while the Sensors page is closed.
-pub const REST_INTERVAL: f64 = 60.0;
+pub(crate) const REST_INTERVAL: f64 = 60.0;
 
 /// A sensor's last reading and how many readings in a row it has missed.
 #[derive(Default)]
@@ -804,7 +804,7 @@ impl Smc {
     }
 
     /// Reads a text key, up to its first NUL.
-    pub fn read_text(&mut self, key: &str) -> Option<String> {
+    pub(crate) fn read_text(&mut self, key: &str) -> Option<String> {
         let (_, bytes) = self.read_raw(key)?;
         let text = String::from_utf8(bytes.into_iter().take_while(|&c| c != 0).collect()).ok()?;
         Some(text.trim().to_string())

@@ -3,16 +3,12 @@
 use std::path::{Path, PathBuf};
 use palm_core::appenergy::{AppEnergyStore, CHUNK, WINDOW};
 use palm_core::models::ProcessSample;
-use palm_core::{processes, sys};
+use palm_core::processes;
+
+mod common;
+use common::temp_dir;
 
 const T0: f64 = 1_800_000_000.0 - 1_800_000_000.0 % CHUNK;
-
-fn temp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("palm-energy-{}-{}", name, sys::new_uuid()));
-    // A directory that cannot be made fails the test at its first write.
-    let _ = std::fs::create_dir_all(&d);
-    d
-}
 
 fn file(dir: &Path) -> PathBuf {
     dir.join("apps-energy.txt")

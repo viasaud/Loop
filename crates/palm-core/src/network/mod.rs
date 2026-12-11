@@ -594,7 +594,7 @@ pub struct LinkMib {
 /// One interface's MIB entry (`net.link.generic.ifdata.<index>.general`): a `struct ifmibdata`,
 /// a 16-byte name and nine 32-bit fields, the send queue's drops the fifth, then the
 /// `if_data64` that holds the counters, 52 bytes in.
-pub fn link_mib(index: u32) -> Option<LinkMib> {
+pub(crate) fn link_mib(index: u32) -> Option<LinkMib> {
     const PF_LINK: i32 = 18;
     const NETLINK_GENERIC: i32 = 0;
     const IFMIB_IFDATA: i32 = 2;

@@ -33,7 +33,7 @@ impl ItemKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemState {
     /// Registered and allowed: it runs.
@@ -41,6 +41,7 @@ pub enum ItemState {
     /// Registered, but switched off in System Settings.
     OffInSettings,
     /// Installed but not registered to run.
+    #[default]
     NotInUse,
     /// Switched off with launchd (as Palm's switch does), or a login item Palm took out.
     Disabled,
@@ -124,7 +125,7 @@ impl BackgroundItem {
     }
 
     /// Where its running processes would come from: the program, or the app.
-    pub fn process_path(&self) -> Option<String> {
+    pub(crate) fn process_path(&self) -> Option<String> {
         self.executable_path.clone().or_else(|| if self.kind == ItemKind::LoginItem { self.url.clone() } else { None })
     }
 
@@ -206,9 +207,7 @@ fn cache_path() -> Option<PathBuf> {
 }
 
 fn load_cache() -> Option<Cache> {
-    let data = std::fs::read(cache_path()?).ok()?;
-    let c: Cache = serde_json::from_slice(&data).ok()?;
-    if c.version == CACHE_VERSION { Some(c) } else { None }
+    sys::read_json::<Cache>(&cache_path()?).filter(|c| c.version == CACHE_VERSION)
 }
 
 /// The last answer and the fingerprint it was found at. While nothing watched has changed it
@@ -266,11 +265,8 @@ fn read_uncached(print: &str, me: u32, overrides: &Overrides) -> Vec<BackgroundI
     listed.extend(scan_folders(&known).into_iter().map(resolve));
     let mut items = apply_overrides(listed, overrides);
     sort_items(&mut items);
-    if complete
-        && let Some(p) = cache_path()
-        && let Ok(data) = serde_json::to_vec(&Cache { version: CACHE_VERSION, fingerprint: print.to_string(), items: items.clone() })
-    {
-        crate::sys::write_atomic(&p, &data);
+    if complete && let Some(p) = cache_path() {
+        sys::write_json(&p, &Cache { version: CACHE_VERSION, fingerprint: print.to_string(), items: items.clone() });
     }
     items
 }
@@ -348,7 +344,7 @@ fn store_uid(identifier: &str, me: u32, my_uuid: Option<&str>) -> Option<i64> {
 /// Every record in macOS's stores that matters to this person: theirs, root's and nobody's,
 /// from the newest version of the store there is. None when there is no store, or none in a
 /// shape this knows.
-pub fn read_stores(me: u32) -> Option<Vec<Record>> {
+pub(crate) fn read_stores(me: u32) -> Option<Vec<Record>> {
     let names: Vec<String> = std::fs::read_dir(BTM_STORES).ok()?.filter_map(std::result::Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     // "BackgroundItems-v18-<UUID>.btm": the version, then whose it is.
     let parsed: Vec<(u32, &str)> = names
@@ -393,7 +389,7 @@ fn collect_records(item: &Value, uid: i64, parent: Option<&str>, out: &mut Vec<R
     let record = Record {
         uid,
         kind: RecordKind::from_bits(d.i64("type").unwrap_or(0)),
-        disposition: Disposition::from_bits(d.i64("disposition").unwrap_or(0)),
+        state: ItemState::from_disposition(d.i64("disposition").unwrap_or(0)),
         identifier: text("identifier"),
         name: text("name"),
         developer: text("developerName"),
@@ -440,7 +436,7 @@ pub struct Overrides {
 
 impl Overrides {
     /// The switches in a fixed order, for telling one set from another.
-    pub fn digest(&self) -> String {
+    pub(crate) fn digest(&self) -> String {
         let mut all: Vec<String> =
             [("s", &self.system), ("u", &self.user)].into_iter().flat_map(|(d, m)| m.iter().map(move |(k, v)| format!("{d}:{k}={v:?}"))).collect();
         all.sort();
@@ -465,7 +461,7 @@ pub fn parse_overrides(text: &str) -> HashMap<String, Switch> {
 }
 
 /// launchd's switches, asked of launchd itself: no permission needed.
-pub fn read_overrides(me: u32) -> Overrides {
+pub(crate) fn read_overrides(me: u32) -> Overrides {
     let ask = |domain: &str| {
         sys::run_tool("/bin/launchctl", &["print-disabled", domain], std::time::Duration::from_secs(5)).map(|o| parse_overrides(&String::from_utf8_lossy(&o))).unwrap_or_default()
     };
@@ -588,20 +584,10 @@ impl RecordKind {
     }
 }
 
-/// Whether a record is switched on (bit 0x1) and allowed (bit 0x2), decoded once.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Disposition {
-    pub switched_on: bool,
-    pub allowed: bool,
-}
-
-impl Disposition {
-    pub fn from_bits(bits: i64) -> Disposition {
-        Disposition { switched_on: bits & 0x1 != 0, allowed: bits & 0x2 != 0 }
-    }
-
-    fn state(self) -> ItemState {
-        match (self.switched_on, self.allowed) {
+impl ItemState {
+    /// From a record's `disposition` bits: switched on (0x1) and allowed (0x2).
+    pub fn from_disposition(bits: i64) -> ItemState {
+        match (bits & 0x1 != 0, bits & 0x2 != 0) {
             (false, _) => ItemState::NotInUse,
             (true, true) => ItemState::On,
             (true, false) => ItemState::OffInSettings,
@@ -614,7 +600,7 @@ impl Disposition {
 pub struct Record {
     pub uid: i64,
     pub kind: RecordKind,
-    pub disposition: Disposition,
+    pub state: ItemState,
     pub identifier: Option<String>,
     pub name: Option<String>,
     pub developer: Option<String>,
@@ -671,7 +657,7 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
         if !seen.insert(identifier.clone()) {
             continue;
         }
-        let state = record.disposition.state();
+        let state = record.state;
         // A login item that was never turned on is not a login item.
         if kind == ItemKind::LoginItem && state == ItemState::NotInUse {
             continue;
@@ -705,7 +691,7 @@ pub fn parse_records(all: &[Record], uid: u32) -> Vec<BackgroundItem> {
 }
 
 /// Property lists in the `LaunchAgents` and `LaunchDaemons` folders that macOS's list leaves out.
-pub fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
+pub(crate) fn scan_folders(known: &HashSet<String>) -> Vec<BackgroundItem> {
     let mut items = Vec::new();
     for (folder, kind) in launch_folders() {
         let Ok(rd) = std::fs::read_dir(&folder) else { continue };
@@ -808,9 +794,9 @@ mod tests {
 
     #[test]
     fn disposition_gives_the_state() {
-        assert_eq!(Disposition::from_bits(0).state(), ItemState::NotInUse);
-        assert_eq!(Disposition::from_bits(0x2).state(), ItemState::NotInUse);
-        assert_eq!(Disposition::from_bits(0x1).state(), ItemState::OffInSettings);
-        assert_eq!(Disposition::from_bits(0x3).state(), ItemState::On);
+        assert_eq!(ItemState::from_disposition(0), ItemState::NotInUse);
+        assert_eq!(ItemState::from_disposition(0x2), ItemState::NotInUse);
+        assert_eq!(ItemState::from_disposition(0x1), ItemState::OffInSettings);
+        assert_eq!(ItemState::from_disposition(0x3), ItemState::On);
     }
 }

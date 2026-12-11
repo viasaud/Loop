@@ -5,7 +5,7 @@ use crate::processes as proc_kit;
 use crate::sys::{self, Date, DISTANT_PAST};
 use std::collections::{HashMap, HashSet};
 
-pub const AGENTS: &[(&str, &str)] = &[
+pub(crate) const AGENTS: &[(&str, &str)] = &[
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("gemini", "Gemini CLI"),
@@ -20,7 +20,7 @@ pub const AGENTS: &[(&str, &str)] = &[
     ("crush", "Crush"),
 ];
 
-pub fn agent_label(command: &str) -> Option<&'static str> {
+pub(crate) fn agent_label(command: &str) -> Option<&'static str> {
     AGENTS.iter().find(|(k, _)| *k == command).map(|(_, v)| *v)
 }
 
@@ -31,7 +31,7 @@ pub fn app_name(path: &str) -> Option<String> {
     proc_kit::bundle_path(path).map(|b| proc_kit::deleting_extension(proc_kit::last_component(&b)).to_string())
 }
 
-pub struct DeveloperSampler {
+pub(crate) struct DeveloperSampler {
     cached: DeveloperSnapshot,
     refreshed: Date,
     argument_cache: HashMap<Pid, (Date, Vec<String>)>,
