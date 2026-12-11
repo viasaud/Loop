@@ -1,20 +1,15 @@
 //! App history, the power log and background items: the readings that answer "why".
 
 use palm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage, SLOTS};
-use palm_core::background::{self, BackgroundItem, Disposition, ItemKind, ItemState, Record, RecordKind};
+use palm_core::background::{self, BackgroundItem, ItemKind, ItemState, Record, RecordKind};
 use palm_core::models::AppGroup;
 use palm_core::sleep::PowerLogStore;
 use palm_core::sleep::{self, PowerEventKind, SleepSummary, WakeCause};
 use palm_core::sys::{self, DISTANT_PAST};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
-fn temp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("palm-{}-{}", name, sys::new_uuid()));
-    // A directory that cannot be made fails the test at its first write.
-    let _ = std::fs::create_dir_all(&d);
-    d
-}
+mod common;
+use common::temp_dir;
 
 fn app(id: &str, cpu: f64, memory: u64, power: f64, restricted: bool) -> AppGroup {
     AppGroup {
@@ -160,7 +155,7 @@ fn sleeps_and_wakes_are_read_with_their_causes_summed_and_windowed() {
 // MARK: - Background items
 
 fn record(uid: i64, kind: i64, disposition: i64, identifier: &str, name: &str) -> Record {
-    Record { uid, kind: RecordKind::from_bits(kind), disposition: Disposition::from_bits(disposition), identifier: Some(identifier.into()), name: Some(name.into()), ..Default::default() }
+    Record { uid, kind: RecordKind::from_bits(kind), state: ItemState::from_disposition(disposition), identifier: Some(identifier.into()), name: Some(name.into()), ..Default::default() }
 }
 
 /// Two stores' worth: nobody's (-2), holding Mullvad's app and its daemon, and the person's own.

@@ -3,7 +3,7 @@
 use crate::sys::{Date, DISTANT_PAST};
 
 pub type Pid = i32;
-pub type Uid = u32;
+pub(crate) type Uid = u32;
 
 // MARK: - CPU
 

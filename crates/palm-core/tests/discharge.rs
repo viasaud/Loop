@@ -1,5 +1,7 @@
 //! Where the charge went since unplugging, the battery's capacity.
 
+mod common;
+use common::dict;
 use palm_core::apphistory::AppUsage;
 use palm_core::battery;
 use palm_core::cf::{Dict, Value};
@@ -143,10 +145,6 @@ fn a_dark_wake_minute_counts_only_its_awake_seconds_and_a_sleep_at_the_start_cou
     let events = [event(0.0, Sleep, 80, true), event(600.0, DarkWake, 80, true), event(605.0, Sleep, 80, true), event(900.0, Wake, 79, true)];
     let s = SleepSummary::new(&events, T0 + 300.0);
     assert_eq!((s.sleeps, s.wakes_by_person + s.wakes_on_its_own, s.asleep, s.drained), (2, 2, 300.0 + 295.0, 1));
-}
-
-fn dict(pairs: &[(&str, Value)]) -> Dict {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
 }
 
 #[test]

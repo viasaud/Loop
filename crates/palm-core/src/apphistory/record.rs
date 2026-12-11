@@ -13,7 +13,7 @@ const OLD_MAGICS: [&[u8]; 2] = [b"LOOP_A1\n", b"VELM_A1\n"];
 pub(super) const HEADER_SIZE: usize = 16;
 /// Per slot: name index, CPU, memory, power, disk.
 const SLOT_SIZE: usize = 4 + 4 * 4;
-pub const RECORD_SIZE: usize = 8 + SLOTS * SLOT_SIZE;
+pub(crate) const RECORD_SIZE: usize = 8 + SLOTS * SLOT_SIZE;
 pub(super) const EMPTY: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]

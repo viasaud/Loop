@@ -9,21 +9,21 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CString};
 
 pub type CFTypeRef = *const c_void;
-pub type CFStringRef = *const c_void;
-pub type CFDictionaryRef = *const c_void;
-pub type CFMutableDictionaryRef = *mut c_void;
-pub type CFArrayRef = *const c_void;
-pub type CFAllocatorRef = *const c_void;
-pub type CFIndex = isize;
-pub type CFTypeID = usize;
+pub(crate) type CFStringRef = *const c_void;
+pub(crate) type CFDictionaryRef = *const c_void;
+pub(crate) type CFMutableDictionaryRef = *mut c_void;
+pub(crate) type CFArrayRef = *const c_void;
+pub(crate) type CFAllocatorRef = *const c_void;
+pub(crate) type CFIndex = isize;
+pub(crate) type CFTypeID = usize;
 
-pub const kCFStringEncodingUTF8: u32 = 0x0800_0100;
+pub(crate) const kCFStringEncodingUTF8: u32 = 0x0800_0100;
 const kCFNumberSInt64Type: CFIndex = 4;
 const kCFNumberFloat64Type: CFIndex = 6;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
-    pub static kCFAllocatorDefault: CFAllocatorRef;
+    pub(crate) static kCFAllocatorDefault: CFAllocatorRef;
     pub static kCFTypeDictionaryKeyCallBacks: c_void;
     pub static kCFTypeDictionaryValueCallBacks: c_void;
     pub fn CFRelease(cf: CFTypeRef);
@@ -48,28 +48,34 @@ unsafe extern "C" {
     fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: CFIndex, encoding: u32) -> u8;
     fn CFNumberGetValue(n: CFTypeRef, kind: CFIndex, out: *mut c_void) -> u8;
     fn CFNumberIsFloatType(n: CFTypeRef) -> u8;
-    pub fn CFNumberCreate(alloc: CFAllocatorRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
+    pub(crate) fn CFNumberCreate(alloc: CFAllocatorRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
     fn CFBooleanGetValue(b: CFTypeRef) -> u8;
     fn CFDictionaryGetCount(d: CFDictionaryRef) -> CFIndex;
     fn CFDictionaryGetKeysAndValues(d: CFDictionaryRef, keys: *mut CFTypeRef, values: *mut CFTypeRef);
-    pub fn CFDictionaryGetValue(d: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
-    pub fn CFDictionaryCreateMutable(
+    pub(crate) fn CFDictionaryGetValue(d: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
+    pub(crate) fn CFDictionaryCreateMutable(
         alloc: CFAllocatorRef,
         capacity: CFIndex,
         keys: *const c_void,
         values: *const c_void,
     ) -> CFMutableDictionaryRef;
-    pub fn CFDictionarySetValue(d: CFMutableDictionaryRef, key: CFTypeRef, value: CFTypeRef);
+    pub(crate) fn CFDictionarySetValue(d: CFMutableDictionaryRef, key: CFTypeRef, value: CFTypeRef);
     pub fn CFArrayGetCount(a: CFArrayRef) -> CFIndex;
     pub fn CFArrayGetValueAtIndex(a: CFArrayRef, i: CFIndex) -> CFTypeRef;
     fn CFURLCreateFromFileSystemRepresentation(alloc: CFAllocatorRef, buf: *const u8, len: CFIndex, is_dir: u8) -> CFTypeRef;
     fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
     fn CFDataGetBytePtr(d: CFTypeRef) -> *const u8;
     fn CFDateGetAbsoluteTime(d: CFTypeRef) -> f64;
+    // Exported by CoreFoundation since keyed archives became binary property lists: what an
+    // NSKeyedArchiver writes for one object pointing at another.
+    fn _CFKeyedArchiverUIDGetTypeID() -> CFTypeID;
+    fn _CFKeyedArchiverUIDGetValue(uid: CFTypeRef) -> u32;
+    fn CFDataCreate(alloc: CFAllocatorRef, bytes: *const u8, len: CFIndex) -> CFTypeRef;
+    fn CFPropertyListCreateWithData(alloc: CFAllocatorRef, data: CFTypeRef, options: usize, format: *mut CFIndex, error: *mut CFTypeRef) -> CFTypeRef;
 }
 
 /// Seconds between 1 January 1970 and Core Foundation's reference date, 1 January 2001.
-pub const CF_EPOCH_OFFSET: f64 = 978_307_200.0;
+pub(crate) const CF_EPOCH_OFFSET: f64 = 978_307_200.0;
 
 /// A CF object Palm owns and releases when dropped.
 pub struct Owned(pub CFTypeRef);
@@ -203,19 +209,19 @@ impl Value {
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.as_dict()?.get(key)
     }
-    pub fn as_dict(&self) -> Option<&Dict> {
+    pub(crate) fn as_dict(&self) -> Option<&Dict> {
         if let Value::Dict(d) = self { Some(d) } else { None }
     }
-    pub fn into_dict(self) -> Option<Dict> {
+    pub(crate) fn into_dict(self) -> Option<Dict> {
         if let Value::Dict(d) = self { Some(d) } else { None }
     }
-    pub fn as_array(&self) -> Option<&[Value]> {
+    pub(crate) fn as_array(&self) -> Option<&[Value]> {
         if let Value::Array(a) = self { Some(a) } else { None }
     }
     pub fn as_str(&self) -> Option<&str> {
         if let Value::Str(s) = self { Some(s) } else { None }
     }
-    pub fn as_i64(&self) -> Option<i64> {
+    pub(crate) fn as_i64(&self) -> Option<i64> {
         match *self {
             Value::Int(i) => Some(i),
             Value::Float(f) if f.is_finite() => Some(f as i64),
@@ -224,14 +230,14 @@ impl Value {
         }
     }
     /// The number as unsigned, reading the 64 bits as they are (as `NSNumber.uint64Value` does).
-    pub fn as_u64(&self) -> Option<u64> {
+    pub(crate) fn as_u64(&self) -> Option<u64> {
         match *self {
             Value::Int(i) => Some(i as u64),
             Value::Float(f) if f.is_finite() => Some(f.max(0.0) as u64),
             Value::Float(_) | Value::Str(_) | Value::Bool(_) | Value::Data(_) | Value::Date(_) | Value::Array(_) | Value::Dict(_) | Value::Uid(_) | Value::Other => None,
         }
     }
-    pub fn as_f64(&self) -> Option<f64> {
+    pub(crate) fn as_f64(&self) -> Option<f64> {
         match *self {
             Value::Int(i) => Some(i as f64),
             Value::Float(f) => Some(f),
@@ -247,7 +253,7 @@ impl Value {
         }
     }
     /// A device-tree string, which is stored as NUL-terminated data.
-    pub fn data_string(&self) -> Option<String> {
+    pub(crate) fn data_string(&self) -> Option<String> {
         match self {
             Value::Str(s) => Some(s.clone()),
             Value::Data(d) => std::str::from_utf8(d.split(|&b| b == 0).next()?).ok().map(str::to_owned),
@@ -257,7 +263,7 @@ impl Value {
 }
 
 /// Convenience lookups on an optional dictionary.
-pub trait DictExt {
+pub(crate) trait DictExt {
     fn i64(&self, key: &str) -> Option<i64>;
     fn u64(&self, key: &str) -> Option<u64>;
     fn f64(&self, key: &str) -> Option<f64>;
@@ -292,7 +298,7 @@ impl DictExt for Dict {
 }
 
 /// A C string for an FFI call. Interior NULs end the string.
-pub fn cstr(text: &str) -> CString {
+pub(crate) fn cstr(text: &str) -> CString {
     CString::new(text.split('\0').next().unwrap_or("")).unwrap_or_default()
 }
 
@@ -312,22 +318,6 @@ pub unsafe fn dict_pairs(cf: CFTypeRef) -> Vec<(Value, Value)> {
         CFDictionaryGetKeysAndValues(cf, keys.as_mut_ptr(), values.as_mut_ptr());
         (0..n).map(|i| (Value::from_cf(keys[i]), Value::from_cf(values[i]))).collect()
     }
-}
-
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    // Exported by CoreFoundation since keyed archives became binary property lists: what an
-    // NSKeyedArchiver writes for one object pointing at another.
-    fn _CFKeyedArchiverUIDGetTypeID() -> CFTypeID;
-    fn _CFKeyedArchiverUIDGetValue(uid: CFTypeRef) -> u32;
-    fn CFDataCreate(alloc: CFAllocatorRef, bytes: *const u8, len: CFIndex) -> CFTypeRef;
-    fn CFPropertyListCreateWithData(
-        alloc: CFAllocatorRef,
-        data: CFTypeRef,
-        options: usize,
-        format: *mut CFIndex,
-        error: *mut CFTypeRef,
-    ) -> CFTypeRef;
 }
 
 /// A property list (XML or binary) from bytes.

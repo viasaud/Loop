@@ -2,12 +2,10 @@
 //! reading, from dictionaries shaped as macOS hands them over.
 
 use palm_core::battery::{self, apply_power_source, attach_detail, from_properties, read_detail};
+mod common;
+use common::dict;
 use palm_core::cf::{Dict, Value};
 use palm_core::models::{Adapter, BatteryDetail, BatterySnapshot};
-
-fn dict(pairs: &[(&str, Value)]) -> Dict {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
-}
 
 fn int(n: i64) -> Value {
     Value::Int(n)

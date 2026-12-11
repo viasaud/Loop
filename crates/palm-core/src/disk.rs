@@ -358,7 +358,7 @@ fn startup_ids() -> (Option<u64>, Option<u64>) {
 }
 
 /// When the Mac started, from `kern.boottime`.
-pub fn boot_time() -> Date {
+pub(crate) fn boot_time() -> Date {
     let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of::<libc::timeval>();
     let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
@@ -444,7 +444,7 @@ fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
 
 /// The space one volume takes, by itself, within the container it shares (`ATTR_VOL_SPACEUSED`,
 /// what `df` reports per APFS volume). `path` is anywhere on the volume.
-pub fn space_used(path: &str) -> Option<u64> {
+pub(crate) fn space_used(path: &str) -> Option<u64> {
     #[repr(C, packed(4))]
     struct Reply {
         length: u32,

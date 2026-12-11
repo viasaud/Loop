@@ -60,7 +60,7 @@ fn cstr_at(b: &[u8], at: usize, max: usize) -> String {
 
 /// One row of the kernel's process table.
 #[derive(Clone)]
-pub struct KinfoProc {
+pub(crate) struct KinfoProc {
     pub pid: Pid,
     pub ppid: Pid,
     pub uid: Uid,
@@ -72,7 +72,7 @@ pub struct KinfoProc {
 /// Every process, or None if the kernel would not say. Processes that appear between the two
 /// calls can overflow the buffer (a build forking by the hundred), so it is tried again with
 /// more room rather than reported as a Mac with nothing running.
-pub fn list_all() -> Option<Vec<KinfoProc>> {
+pub(crate) fn list_all() -> Option<Vec<KinfoProc>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL];
     let buf = sysctl::mib_bytes(&mut mib, 64 * KINFO_PROC_SIZE)?;
     Some(
@@ -89,7 +89,7 @@ pub fn list_all() -> Option<Vec<KinfoProc>> {
     )
 }
 
-pub fn timebase() -> f64 {
+pub(crate) fn timebase() -> f64 {
     static T: OnceLock<f64> = OnceLock::new();
     *T.get_or_init(|| {
         let mut info = [0u32; 2];
@@ -146,7 +146,7 @@ pub fn responsible(pid: Pid) -> Pid {
     if r > 0 { r } else { pid }
 }
 
-pub fn working_directory(pid: Pid) -> Option<String> {
+pub(crate) fn working_directory(pid: Pid) -> Option<String> {
     let mut b = vec![0u8; 2352];
     let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr().cast(), c_int::try_from(b.len()).ok()?) };
     (usize::try_from(n) == Ok(b.len())).then(|| cstr_at(&b, 152, 1024)).filter(|p| !p.is_empty())
@@ -170,7 +170,7 @@ fn parse_procargs(buffer: &[u8]) -> Vec<String> {
 
 /// A TCP socket a process is listening on.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ListeningSocket {
+pub(crate) struct ListeningSocket {
     pub port: u16,
     pub local_only: bool,
     pub ipv6: bool,
@@ -180,7 +180,7 @@ pub struct ListeningSocket {
 }
 
 /// TCP sockets this process is listening on.
-pub fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
+pub(crate) fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
     const SIZE: usize = 792;
     let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
     let mut fds = vec![0u8; usize::try_from(size).unwrap_or(0) + 64];
@@ -226,7 +226,7 @@ pub fn is_loopback_v6(bytes: &[u8]) -> bool {
     <[u8; 16]>::try_from(bytes).map(std::net::Ipv6Addr::from).is_ok_and(|ip| ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()))
 }
 
-pub fn user_name(uid: Uid) -> String {
+pub(crate) fn user_name(uid: Uid) -> String {
     static NAMES: OnceLock<Mutex<HashMap<Uid, String>>> = OnceLock::new();
     let mut names = sys::lock(NAMES.get_or_init(Default::default));
     names.entry(uid).or_insert_with(|| sys::user_name(uid)).clone()
@@ -253,7 +253,7 @@ fn deleting_last_component(path: &str) -> &str {
     }
 }
 
-pub fn deleting_extension(name: &str) -> &str {
+pub(crate) fn deleting_extension(name: &str) -> &str {
     name.rsplit_once('.').filter(|(head, _)| !head.is_empty()).map_or(name, |(head, _)| head)
 }
 
@@ -852,17 +852,17 @@ mod fasthash {
     use std::hash::{BuildHasherDefault, Hasher};
 
     /// A `HashMap` keyed with `FxHasher`.
-    pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+    pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
     /// A `HashSet` keyed with `FxHasher`.
-    pub type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
+    pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
     /// An empty `FastMap` with room for `n` entries.
-    pub fn map_with_capacity<K, V>(n: usize) -> FastMap<K, V> {
+    pub(crate) fn map_with_capacity<K, V>(n: usize) -> FastMap<K, V> {
         FastMap::with_capacity_and_hasher(n, Default::default())
     }
 
     /// An empty `FastSet` with room for `n` entries.
-    pub fn set_with_capacity<K>(n: usize) -> FastSet<K> {
+    pub(crate) fn set_with_capacity<K>(n: usize) -> FastSet<K> {
         FastSet::with_capacity_and_hasher(n, Default::default())
     }
 

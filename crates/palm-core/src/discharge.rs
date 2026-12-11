@@ -201,7 +201,7 @@ pub fn update(saved: Option<DischargeSession>, battery: &BatterySnapshot, now: D
 
 /// False when the Mac was plugged in since the stretch was last seen: the charge has gone up,
 /// or the power log has a sleep or wake on power since.
-pub fn still_going(s: &DischargeSession, battery: &BatterySnapshot, events: Option<&[PowerEvent]>) -> bool {
+pub(crate) fn still_going(s: &DischargeSession, battery: &BatterySnapshot, events: Option<&[PowerEvent]>) -> bool {
     // A point either way is the gauge settling, not a charge.
     if battery.percent > s.last_percent + 1 {
         return false;

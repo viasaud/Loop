@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Where a reading sits against an alert's two limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
+pub(crate) enum Level {
     Over,
     Band,
     Under,
@@ -47,7 +47,7 @@ pub enum BandRule {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Latch {
+pub(crate) enum Latch {
     #[default]
     Idle,
     /// Over since `since`, not yet for long enough. `held` is the last reading that kept it.
@@ -93,7 +93,7 @@ impl Latch {
 
 /// One latch per thing (per app, say), kept only while it is doing something.
 #[derive(Debug, Default)]
-pub struct Latches(HashMap<String, Latch>);
+pub(crate) struct Latches(HashMap<String, Latch>);
 
 impl Latches {
     /// Steps `key`'s latch. Nothing is kept for a key that is idle and not over.
@@ -112,7 +112,7 @@ impl Latches {
 
     /// Lets go of every latch that is idle, or whose key was not stepped this reading (an app
     /// that has quit).
-    pub fn retain_stepped(&mut self, stepped: &HashSet<&str>) {
+    pub(crate) fn retain_stepped(&mut self, stepped: &HashSet<&str>) {
         self.0.retain(|k, l| !l.is_idle() && stepped.contains(k.as_str()));
     }
 }

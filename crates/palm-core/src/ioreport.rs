@@ -402,7 +402,7 @@ pub fn core_residency(states: &[(String, f64)], table: Option<&[f64]>, expected:
 }
 
 /// A state channel's states as `IOReport` lists them: each name with its counts.
-pub type States = Vec<(String, f64)>;
+pub(crate) type States = Vec<(String, f64)>;
 
 /// The most readings a core's counts are carried over while they fall short.
 pub const CARRY_READINGS: u32 = 4;
@@ -525,7 +525,7 @@ impl ChipSampler {
     /// The fastest each kind of core and the GPU can run, in megahertz: from one reading's
     /// list of performance states, matched to the power manager's tables. These never change,
     /// so the Specs page asks once.
-    pub fn top_speeds(&mut self) -> (Vec<(CoreKind, f64)>, Option<f64>) {
+    pub(crate) fn top_speeds(&mut self) -> (Vec<(CoreKind, f64)>, Option<f64>) {
         let mut cores: Vec<(CoreKind, f64)> = Vec::new();
         let mut gpu = None;
         if self.subscribe(Channels { cpu_states: true, gpu_states: true, energy: None }).is_none() {
