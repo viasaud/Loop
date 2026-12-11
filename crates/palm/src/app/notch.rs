@@ -191,7 +191,8 @@ pub struct Notch {
     geo: Option<Geo>,
     target: Option<Retained<Target>>,
     open: bool,
-    /// Bumped by everything that makes a pending timer stale.
+    /// Bumped by everything that makes a pending timer stale, among them each new look for the
+    /// pointer, so only the latest stays pending.
     stamp: u64,
     size: (f64, f64),
     /// When the panel last sprang to a size the person asked for (opening, a band button): it springs, not eases, until settled.
@@ -201,8 +202,6 @@ pub struct Notch {
     layout: Option<Layout>,
     leaving: Option<Layout>,
     away: Option<Instant>,
-    /// Bumped by each new look for the pointer, so only the latest stays pending.
-    watch: u64,
     /// The peek the panel opened for, kept while it closes; `serial` counts them so each one's
     /// motion is its own.
     peeking: Option<Peeking>,
@@ -309,7 +308,6 @@ impl App {
         self.notch.asked.clear();
         self.notch.quit_guard = None;
         self.notch.sprung = Some(Instant::now());
-        self.notch.stamp += 1;
         self.notch.away = None;
         self.notch_relayout();
         self.notch_watch_now();
@@ -317,11 +315,11 @@ impl App {
 
     /// While open: closes the panel once the pointer has been away from it and the notch for
     /// `LEAVE_DELAY` (and a peek's `PEEK_HOLD` is over), else looks again when that could be. The
-    /// pointer leaving the window starts a new look (`watch` drops the one pending); `POLL` is
+    /// pointer leaving the window starts a new look (the stamp drops the one pending); `POLL` is
     /// only the fallback while it is inside.
-    fn notch_watch(&mut self, stamp: u64, watch: u64) {
+    fn notch_watch(&mut self, stamp: u64) {
         let Some(geo) = self.notch.geo else { return };
-        if stamp != self.notch.stamp || watch != self.notch.watch || !self.notch.open {
+        if stamp != self.notch.stamp || !self.notch.open {
             return;
         }
         let at = NSEvent::mouseLocation();
@@ -339,14 +337,13 @@ impl App {
             }
             if wait <= 0.0 { POLL } else { wait + 0.01 }
         };
-        dispatch_after(delay, move || post(move |app| app.notch_watch(stamp, watch)));
+        dispatch_after(delay, move || post(move |app| app.notch_watch(stamp)));
     }
 
     /// Looks for the pointer now, dropping the look pending: when it left the window, or the panel opened.
     fn notch_watch_now(&mut self) {
-        self.notch.watch += 1;
-        let (stamp, watch) = (self.notch.stamp, self.notch.watch);
-        self.notch_watch(stamp, watch);
+        self.notch.stamp += 1;
+        self.notch_watch(self.notch.stamp);
     }
 
     pub fn notch_close(&mut self) {

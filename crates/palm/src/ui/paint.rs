@@ -285,6 +285,13 @@ impl Painter {
         Painter { dry }
     }
 
+    /// Runs `f` unless measuring.
+    fn wet(&self, f: impl FnOnce()) {
+        if !self.dry {
+            f();
+        }
+    }
+
     pub fn fill(&self, path: &Path, color: Color) {
         if self.dry || color.is_clear() {
             return;
@@ -407,9 +414,6 @@ impl Painter {
     }
 
     pub fn line(&self, a: Point, b: Point, color: Color, width: f64) {
-        if self.dry {
-            return;
-        }
         let p = Path::new();
         p.move_to(a);
         p.line_to(b);
@@ -434,20 +438,16 @@ impl Painter {
     }
 
     pub fn save(&self) {
-        if !self.dry {
-            NSGraphicsContext::saveGraphicsState_class();
-        }
+        self.wet(NSGraphicsContext::saveGraphicsState_class);
     }
 
     pub fn restore(&self) {
-        if !self.dry {
-            NSGraphicsContext::restoreGraphicsState_class();
-        }
+        self.wet(NSGraphicsContext::restoreGraphicsState_class);
     }
 
     /// Draws what follows scaled by `s` about the centre of `r`, until `restore`; call after `save`.
     pub fn scale_about(&self, r: Rect, s: f64) {
-        if !self.dry {
+        self.wet(|| {
             let t: Retained<AnyObject> = unsafe { objc2::msg_send![objc2::class!(NSAffineTransform), transform] };
             unsafe {
                 let _: () = objc2::msg_send![&*t, translateXBy: r.mid_x(), yBy: r.mid_y()];
@@ -455,12 +455,12 @@ impl Painter {
                 let _: () = objc2::msg_send![&*t, translateXBy: -r.mid_x(), yBy: -r.mid_y()];
                 let _: () = objc2::msg_send![&*t, concat];
             }
-        }
+        });
     }
 
     /// Draws what follows, until `end_fade`, as one group at `alpha`.
     pub fn begin_fade(&self, alpha: f64) {
-        if !self.dry {
+        self.wet(|| {
             self.save();
             if let Some((cg, _)) = super::shadow::current() {
                 // SAFETY: a live context of the current graphics state.
@@ -469,29 +469,25 @@ impl Painter {
                     CGContextBeginTransparencyLayer(cg, std::ptr::null());
                 }
             }
-        }
+        });
     }
 
     pub fn end_fade(&self) {
-        if !self.dry {
+        self.wet(|| {
             if let Some((cg, _)) = super::shadow::current() {
                 // SAFETY: closes the layer `begin_fade` opened on the same context.
                 unsafe { CGContextEndTransparencyLayer(cg) };
             }
             self.restore();
-        }
+        });
     }
 
     pub fn clip(&self, r: Rect) {
-        if !self.dry {
-            NSBezierPath::clipRect(r.ns());
-        }
+        self.wet(|| NSBezierPath::clipRect(r.ns()));
     }
 
     pub fn clip_path(&self, p: &Path) {
-        if !self.dry {
-            p.0.addClip();
-        }
+        self.wet(|| p.0.addClip());
     }
 
     /// The width of a single line of text.

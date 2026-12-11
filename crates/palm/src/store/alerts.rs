@@ -9,7 +9,7 @@
 
 use super::{bundled, Store};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use palm_core::history::HistoryStore;
 use palm_core::insights::{Insight, Severity};
@@ -217,10 +217,6 @@ impl Store {
         if !self.settings.notifications || !bundled() {
             return;
         }
-        let saved: BTreeMap<String, f64> = self.notified.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        if let Ok(json) = serde_json::to_vec(&saved) {
-            crate::settings::set_data("notifiedAlertsJSON", Some(&json));
-        }
         crate::notify::post(insight);
     }
 
@@ -240,12 +236,6 @@ impl Store {
     }
 
     pub(super) fn load_events(&mut self) {
-        if let Some(saved) = crate::settings::get_data("notifiedAlertsJSON")
-            && let Ok(map) = serde_json::from_slice::<BTreeMap<String, f64>>(&saved)
-        {
-            let now = sys::now();
-            self.notified = map.into_iter().filter(|(_, v)| now - v < 86400.0).collect();
-        }
         let Some(path) = Self::events_path() else { return };
         let data = match std::fs::read(&path) {
             Ok(data) => data,

@@ -19,30 +19,30 @@ impl Default for ToggleSettings {
 
 impl ToggleSettings {
     pub fn load() -> ToggleSettings {
-        Self::from_names(&get("toggleOrder", Vec::new()), &get("toggleMenu", Vec::new()))
+        Self::from_saved(get("toggleOrder", Vec::new()), get("toggleMenu", Vec::new()))
     }
 
     pub fn save(&self) {
-        self.order.iter().map(|t| t.raw().to_string()).collect::<Vec<_>>().write("toggleOrder");
-        self.in_menu.iter().map(|t| t.raw().to_string()).collect::<Vec<_>>().write("toggleMenu");
+        self.order.write("toggleOrder");
+        self.in_menu.write("toggleMenu");
     }
 
-    /// From the saved names: unknown ones and repeats are dropped, and a toggle the list
-    /// lacks (a newer Palm's) goes at the end.
-    pub fn from_names(order: &[String], menu: &[String]) -> ToggleSettings {
-        let known = |names: &[String]| {
+    /// From the saved lists: repeats are dropped, and a toggle the order lacks (a newer Palm's)
+    /// goes at the end.
+    fn from_saved(order: Vec<Toggle>, menu: Vec<Toggle>) -> ToggleSettings {
+        let once = |list: Vec<Toggle>| {
             let mut found: Vec<Toggle> = Vec::new();
-            for t in names.iter().filter_map(|n| Toggle::parse(n)) {
+            for t in list {
                 if !found.contains(&t) {
                     found.push(t);
                 }
             }
             found
         };
-        let mut order = known(order);
+        let mut order = once(order);
         let missing: Vec<Toggle> = Toggle::ALL.into_iter().filter(|t| !order.contains(t)).collect();
         order.extend(missing);
-        ToggleSettings { order, in_menu: known(menu) }
+        ToggleSettings { order, in_menu: once(menu) }
     }
 
     pub fn shows_in_menu(&self, t: Toggle) -> bool {
@@ -83,13 +83,14 @@ impl ToggleSettings {
 mod tests {
     use super::*;
 
-    fn names(v: &[&str]) -> Vec<String> {
-        v.iter().map(std::string::ToString::to_string).collect()
+    /// The toggles saved under these names; an unknown one is not read.
+    fn names(v: &[&str]) -> Vec<Toggle> {
+        v.iter().filter_map(|n| Toggle::parse(n)).collect()
     }
 
     #[test]
     fn unknown_names_and_repeats_are_dropped_and_missing_toggles_follow() {
-        let s = ToggleSettings::from_names(&names(&["lockScreen", "nonsense", "darkMode", "lockScreen"]), &names(&["bogus", "keepAwake", "keepAwake"]));
+        let s = ToggleSettings::from_saved(names(&["lockScreen", "nonsense", "darkMode", "lockScreen"]), names(&["bogus", "keepAwake", "keepAwake"]));
         assert_eq!(s.order[..2], [Toggle::LockScreen, Toggle::DarkMode]);
         assert_eq!(s.order.len(), Toggle::ALL.len());
         let rest: Vec<Toggle> = Toggle::ALL.into_iter().filter(|t| !matches!(t, Toggle::LockScreen | Toggle::DarkMode)).collect();
@@ -99,7 +100,7 @@ mod tests {
 
     #[test]
     fn nothing_saved_gives_the_default_order_and_an_empty_menu() {
-        assert_eq!(ToggleSettings::from_names(&[], &[]), ToggleSettings::default());
+        assert_eq!(ToggleSettings::from_saved(vec![], vec![]), ToggleSettings::default());
         assert_eq!(ToggleSettings::default().order, Toggle::ALL);
     }
 
@@ -116,7 +117,7 @@ mod tests {
 
     #[test]
     fn actions_come_before_switches_whatever_the_saved_order() {
-        let s = ToggleSettings::from_names(&names(&["darkMode", "lockScreen"]), &names(&["darkMode", "lockScreen"]));
+        let s = ToggleSettings::from_saved(names(&["darkMode", "lockScreen"]), names(&["darkMode", "lockScreen"]));
         assert_eq!(s.menu(), [Toggle::LockScreen, Toggle::DarkMode]);
         let g = s.grouped();
         let first_switch = g.iter().position(|t| t.is_switch()).unwrap();

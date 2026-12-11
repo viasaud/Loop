@@ -147,12 +147,7 @@ impl App {
                 let rep = page.bitmapImageRepForCachingDisplayInRect(page.bounds()).unwrap_or(rep);
                 page.cacheDisplayInRect_toBitmapImageRep(page.bounds(), &rep);
                 write_png(&rep, &path);
-                if let Some(report) = crate::ui::guides::report("page") {
-                    std::fs::write(path.replace(".png", ".guides.txt"), report).ok();
-                }
-                if let Some(tips) = crate::ui::guides::report_tips("page") {
-                    std::fs::write(path.replace(".png", ".tips.txt"), tips).ok();
-                }
+                write_reports("page", &path);
             }
             // The notch's panel, open, on a made-up notch.
             if let Some(view) = with(super::notch::snapshot_view).flatten() {
@@ -311,17 +306,8 @@ fn overlay_samples() -> Vec<(&'static str, Box<dyn Fn() -> super::overlay::Overl
 
 /// The whole window as a picture, then again under each menu and tooltip Palm draws.
 fn save_window(view: &NSView, window_path: &str) {
-    view.displayIfNeeded();
-    if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
-        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-        write_png(&rep, window_path);
-    }
-    if let Some(report) = crate::ui::guides::report("sidebar") {
-        std::fs::write(window_path.replace("window.png", "sidebar.guides.txt"), report).ok();
-    }
-    if let Some(tips) = crate::ui::guides::report_tips("sidebar") {
-        std::fs::write(window_path.replace("window.png", "sidebar.tips.txt"), tips).ok();
-    }
+    save_view(view, window_path);
+    write_reports("sidebar", &window_path.replace("window.png", "sidebar.png"));
     // The window again under a menu, and under a tooltip, as Palm draws them.
     for (name, open) in overlay_samples() {
         with(|app| {
@@ -329,11 +315,7 @@ fn save_window(view: &NSView, window_path: &str) {
             app.place_overlay();
         });
         view.setNeedsDisplay(true);
-        view.displayIfNeeded();
-        if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
-            view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
-            write_png(&rep, &window_path.replace("window.png", &format!("{name}.png")));
-        }
+        save_view(view, &window_path.replace("window.png", &format!("{name}.png")));
     }
 }
 
@@ -343,6 +325,16 @@ fn save_view(view: &NSView, path: &str) {
     if let Some(rep) = view.bitmapImageRepForCachingDisplayInRect(view.bounds()) {
         view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &rep);
         write_png(&rep, path);
+    }
+}
+
+/// What the guides noted for a surface, beside its picture at `path`.
+fn write_reports(surface: &str, path: &str) {
+    if let Some(report) = crate::ui::guides::report(surface) {
+        std::fs::write(path.replace(".png", ".guides.txt"), report).ok();
+    }
+    if let Some(tips) = crate::ui::guides::report_tips(surface) {
+        std::fs::write(path.replace(".png", ".tips.txt"), tips).ok();
     }
 }
 

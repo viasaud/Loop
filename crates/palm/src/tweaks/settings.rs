@@ -56,12 +56,9 @@ pub enum Tweak {
     DockMinimize,
     FocusFollowsMouse,
     FocusWaitForStop,
-    MiddleClick,
     SuperKey,
     PastePlain,
     UrlCleaner,
-    DmgInstaller,
-    DmgTrashDownload,
     VolumeLimit,
     FinderDeleteTrashes,
     FinderReturnOpens,
@@ -71,57 +68,58 @@ pub enum Tweak {
     WindowMenu,
 }
 
-impl Tweak {
-    pub const ALL: [Tweak; 15] = [
-        Tweak::DockMinimize,
-        Tweak::FocusFollowsMouse,
-        Tweak::FocusWaitForStop,
-        Tweak::MiddleClick,
-        Tweak::SuperKey,
-        Tweak::PastePlain,
-        Tweak::UrlCleaner,
-        Tweak::DmgInstaller,
-        Tweak::DmgTrashDownload,
-        Tweak::VolumeLimit,
-        Tweak::FinderDeleteTrashes,
-        Tweak::FinderReturnOpens,
-        Tweak::FinderColumnWidths,
-        Tweak::WindowKeys,
-        Tweak::WindowMenu,
-    ];
-
+/// What is fixed about one tweak.
+struct Spec {
+    tweak: Tweak,
     /// The name it is kept under in the defaults.
-    pub fn key(self) -> &'static str {
-        match self {
-            Tweak::DockMinimize => "tweakDockClick",
-            Tweak::FocusFollowsMouse => "tweakFocusFollowsMouse",
-            Tweak::FocusWaitForStop => "tweakFocusWaitForStop",
-            Tweak::MiddleClick => "tweakMiddleClick",
-            Tweak::SuperKey => "tweakSuperKey",
-            Tweak::PastePlain => "tweakPastePlain",
-            Tweak::UrlCleaner => "tweakURLCleaner",
-            Tweak::DmgInstaller => "tweakDiskImageInstaller",
-            Tweak::DmgTrashDownload => "tweakDiskImageTrash",
-            Tweak::VolumeLimit => "tweakVolumeLimit",
-            Tweak::FinderDeleteTrashes => "tweakFinderDelete",
-            Tweak::FinderReturnOpens => "tweakFinderReturn",
-            Tweak::FinderColumnWidths => "tweakFinderColumns",
-            Tweak::WindowKeys => "tweakWindowKeys",
-            Tweak::WindowMenu => "tweakWindowMenu",
+    key: &'static str,
+    /// Off until chosen, except the one that refines another tweak.
+    default_on: bool,
+    needs: Needs,
+}
+
+/// What a tweak needs of the Mac before it can work.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    /// It watches or changes input, which needs the Accessibility permission.
+    Accessibility,
+}
+
+const fn spec(tweak: Tweak, key: &'static str, default_on: bool, needs: Needs) -> Spec {
+    Spec { tweak, key, default_on, needs }
+}
+
+/// One row for each tweak, in the order of the enum.
+const SPECS: [Spec; 12] = [
+    spec(Tweak::DockMinimize, "tweakDockClick", false, Needs::Accessibility),
+    spec(Tweak::FocusFollowsMouse, "tweakFocusFollowsMouse", false, Needs::Accessibility),
+    spec(Tweak::FocusWaitForStop, "tweakFocusWaitForStop", true, Needs::Nothing),
+    spec(Tweak::SuperKey, "tweakSuperKey", false, Needs::Accessibility),
+    spec(Tweak::PastePlain, "tweakPastePlain", false, Needs::Accessibility),
+    spec(Tweak::UrlCleaner, "tweakURLCleaner", false, Needs::Nothing),
+    spec(Tweak::VolumeLimit, "tweakVolumeLimit", false, Needs::Nothing),
+    spec(Tweak::FinderDeleteTrashes, "tweakFinderDelete", false, Needs::Accessibility),
+    spec(Tweak::FinderReturnOpens, "tweakFinderReturn", false, Needs::Accessibility),
+    spec(Tweak::FinderColumnWidths, "tweakFinderColumns", false, Needs::Nothing),
+    spec(Tweak::WindowKeys, "tweakWindowKeys", false, Needs::Accessibility),
+    spec(Tweak::WindowMenu, "tweakWindowMenu", false, Needs::Accessibility),
+];
+
+impl Tweak {
+    pub const ALL: [Tweak; SPECS.len()] = {
+        let mut all = [Tweak::DockMinimize; SPECS.len()];
+        let mut i = 0;
+        while i < all.len() {
+            assert!(SPECS[i].tweak as usize == i, "SPECS is in the order of the enum");
+            all[i] = SPECS[i].tweak;
+            i += 1;
         }
-    }
+        all
+    };
 
-    /// Off until chosen, except the two that refine another tweak.
-    pub const fn default_on(self) -> bool {
-        matches!(self, Tweak::FocusWaitForStop | Tweak::DmgTrashDownload)
-    }
-
-    /// Whether it watches or changes input, which needs the Accessibility permission.
-    pub fn needs_accessibility(self) -> bool {
-        matches!(
-            self,
-            Tweak::DockMinimize | Tweak::FocusFollowsMouse | Tweak::MiddleClick | Tweak::SuperKey | Tweak::PastePlain | Tweak::FinderDeleteTrashes | Tweak::FinderReturnOpens | Tweak::WindowKeys | Tweak::WindowMenu
-        )
+    fn spec(self) -> &'static Spec {
+        &SPECS[self as usize]
     }
 }
 
@@ -130,6 +128,16 @@ impl Tweak {
 pub struct TweakSet(u32);
 
 impl TweakSet {
+    /// Each tweak as its row in the table says.
+    const fn defaults() -> TweakSet {
+        let (mut bits, mut i) = (0, 0);
+        while i < SPECS.len() {
+            bits |= (SPECS[i].default_on as u32) << i;
+            i += 1;
+        }
+        TweakSet(bits)
+    }
+
     pub fn has(self, t: Tweak) -> bool {
         self.0 >> t as u32 & 1 == 1
     }
@@ -155,7 +163,7 @@ pub struct Tweaks {
 impl Tweaks {
     /// Every tweak off (and the two that refine another on).
     pub const OFF: Tweaks = Tweaks {
-        on: TweakSet((1 << Tweak::FocusWaitForStop as u32) | (1 << Tweak::DmgTrashDownload as u32)),
+        on: TweakSet::defaults(),
         focus_delay_ms: 250,
         super_source: SuperSource::CapsLock,
         super_modifiers: SuperModifiers::Hyper,
@@ -173,8 +181,8 @@ impl Tweaks {
         let mut on = TweakSet(0);
         for t in Tweak::ALL {
             // The Dock one is stored as a string; only "minimize" turns it on.
-            let value = if t == Tweak::DockMinimize { get_string(t.key()).as_deref() == Some("minimize") } else { get(t.key(), t.default_on()) };
-            on.set(t, value);
+            let Spec { key, default_on, .. } = *t.spec();
+            on.set(t, if t == Tweak::DockMinimize { get_string(key).as_deref() == Some("minimize") } else { get(key, default_on) });
         }
         Tweaks {
             on,
@@ -189,10 +197,11 @@ impl Tweaks {
 
     pub fn save(&self) {
         for t in Tweak::ALL {
+            let key = t.spec().key;
             if t == Tweak::DockMinimize {
-                set_string(t.key(), if self.has(t) { "minimize" } else { "off" });
+                set_string(key, if self.has(t) { "minimize" } else { "off" });
             } else {
-                self.has(t).write(t.key());
+                self.has(t).write(key);
             }
         }
         self.focus_delay_ms.write("tweakFocusDelay");
@@ -205,6 +214,6 @@ impl Tweaks {
 
     /// Whether any tweak that is on needs the Accessibility permission.
     pub fn needs_accessibility(&self) -> bool {
-        Tweak::ALL.into_iter().any(|t| self.has(t) && t.needs_accessibility())
+        Tweak::ALL.into_iter().any(|t| self.has(t) && t.spec().needs == Needs::Accessibility)
     }
 }

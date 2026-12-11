@@ -172,24 +172,9 @@ define_class!(
             run_menu_action(sender.tag());
         }
 
-        #[unsafe(method(showMainWindow:))]
-        fn show_main_window(&self, _sender: Option<&AnyObject>) {
-            post(App::show_window);
-        }
-
-        #[unsafe(method(closeMainWindow:))]
-        fn close_main_window(&self, _sender: Option<&AnyObject>) {
-            post(App::close_window);
-        }
-
         #[unsafe(method(statusClicked:))]
         fn status_clicked(&self, _sender: Option<&AnyObject>) {
             with(App::status_clicked);
-        }
-
-        #[unsafe(method(showSettings:))]
-        fn show_settings(&self, _sender: Option<&AnyObject>) {
-            post(|app| app.show_page(Page::Settings));
         }
 
         #[unsafe(method(showPage:))]
@@ -202,31 +187,6 @@ define_class!(
         #[unsafe(method(togglePause:))]
         fn toggle_pause(&self, _sender: Option<&AnyObject>) {
             post(App::toggle_pause);
-        }
-
-        #[unsafe(method(findApp:))]
-        fn find_app(&self, _sender: Option<&AnyObject>) {
-            post(|app| {
-                app.show_page(Page::Apps);
-                app.store.apps.requests.focus_search = true;
-                crate::pages::place_native(app);
-            });
-        }
-
-        #[unsafe(method(showHelp:))]
-        fn show_help(&self, _sender: Option<&AnyObject>) {
-            post(|app| {
-                app.store.apps.show_filter_help = true;
-                app.show_page(Page::Apps);
-            });
-        }
-
-        #[unsafe(method(showAbout:))]
-        fn show_about(&self, _sender: Option<&AnyObject>) {
-            let ns_app = NSApplication::sharedApplication(self.mtm());
-            #[allow(deprecated, reason = "the replacement `activate` is only polite, and Palm must come forward")]
-            ns_app.activateIgnoringOtherApps(true);
-            ns_app.orderFrontStandardAboutPanel(None);
         }
 
         /// macOS switched between light and dark: only the menu bar item follows it.

@@ -47,7 +47,7 @@ pub enum Overlay {
         /// The least the panel is wide: a select's menu is as wide as the select.
         min_w: f64,
         /// The control it opened from, in the window's flipped space: a press there goes to the
-        /// control, whatever floats over it, and closes the menu (`App::open_menu_under`).
+        /// control, whatever floats over it, and closes the menu (`App::open_menu`).
         anchor: Option<Rect>,
     },
     Tip {
@@ -161,39 +161,36 @@ impl App {
         Some(Rect::new(c.origin.x, h - c.origin.y - c.size.height, c.size.width, c.size.height))
     }
 
-    /// Opens a menu at the pointer.
-    pub fn open_menu(&mut self, entries: Vec<MenuEntry>) {
+    /// Opens a menu, at the pointer, flipped to the other side where it would leave the window.
+    /// Given the `anchor` of a select (on the page) instead, just under it, at least as wide and
+    /// ending where it ends (a select sits at the right of its row), or above it where there is
+    /// no room below; its press again while the menu shows closes it, as a pop-up button's does.
+    pub fn open_menu(&mut self, entries: Vec<MenuEntry>, anchor: Option<Rect>) {
+        let anchor = match anchor {
+            Some(a) => {
+                let Some(a) = self.to_window(Surface::Page, a) else { return };
+                if matches!(self.overlay, Overlay::Menu { anchor: Some(open), .. } if open == a) {
+                    self.close_overlay();
+                    return;
+                }
+                Some(a)
+            }
+            None => None,
+        };
         let Some(w) = self.window.as_ref() else { return };
         let Some(h) = self.content_height() else { return };
-        let mouse = w.window.mouseLocationOutsideOfEventStream();
         let size = w.window.contentView().map_or(NSSize::new(0.0, 0.0), |c| c.bounds().size);
-        let (mw, mh) = menu_size(&menu_measure, &entries, 0.0);
-        let (px, py) = (mouse.x, h - mouse.y);
-        // At the pointer, flipped to the other side where it would leave the window.
-        let x = if px + mw > size.width - 8.0 { (px - mw).max(8.0) } else { px };
-        let y = if py + mh > size.height - 8.0 { (py - mh).max(8.0) } else { py };
-        self.overlay = Overlay::Menu { entries, at: Point::new(x, y), keyed: None, min_w: 0.0, anchor: None };
-        self.place_overlay();
-    }
-
-    /// Opens a select's menu just under it, at least as wide and ending where it ends (a select
-    /// sits at the right of its row), or above it where there is no room below. `anchor` is the
-    /// select, on the page.
-    pub fn open_menu_under(&mut self, entries: Vec<MenuEntry>, anchor: Rect) {
-        let Some(anchor) = self.to_window(Surface::Page, anchor) else { return };
-        // Pressed again while its menu shows: closes it, as a pop-up button's does.
-        if matches!(self.overlay, Overlay::Menu { anchor: Some(a), .. } if a == anchor) {
-            self.close_overlay();
-            return;
-        }
-        let Some(w) = self.window.as_ref() else { return };
-        let size = w.window.contentView().map_or(NSSize::new(0.0, 0.0), |c| c.bounds().size);
-        let min_w = anchor.w;
+        let min_w = anchor.map_or(0.0, |a| a.w);
         let (mw, mh) = menu_size(&menu_measure, &entries, min_w);
-        let x = (anchor.max_x() - mw).min(size.width - mw - 8.0).max(8.0);
-        let below = anchor.max_y() + MENU_GAP;
-        let y = if below + mh <= size.height - 8.0 { below } else { (anchor.y - MENU_GAP - mh).max(8.0) };
-        self.overlay = Overlay::Menu { entries, at: Point::new(x, y), keyed: None, min_w, anchor: Some(anchor) };
+        let at = if let Some(a) = anchor {
+            let below = a.max_y() + MENU_GAP;
+            Point::new((a.max_x() - mw).min(size.width - mw - 8.0).max(8.0), if below + mh <= size.height - 8.0 { below } else { (a.y - MENU_GAP - mh).max(8.0) })
+        } else {
+            let mouse = w.window.mouseLocationOutsideOfEventStream();
+            let (px, py) = (mouse.x, h - mouse.y);
+            Point::new(if px + mw > size.width - 8.0 { (px - mw).max(8.0) } else { px }, if py + mh > size.height - 8.0 { (py - mh).max(8.0) } else { py })
+        };
+        self.overlay = Overlay::Menu { entries, at, keyed: None, min_w, anchor };
         self.place_overlay();
     }
 
@@ -510,13 +507,13 @@ fn draw_tip(ui: &Ui, text: &str, r: Rect, stem_x: f64, above: bool) {
 /// Opens a menu of (title, action) entries at the pointer; an empty title is a divider.
 pub fn popup_menu(entries: Vec<(String, Option<Action>)>) {
     let entries = entries.into_iter().map(|(title, action)| MenuEntry { title, action, checked: false }).collect();
-    post(move |app| app.open_menu(entries));
+    post(move |app| app.open_menu(entries, None));
 }
 
 /// Opens a select's choices just under it (`anchor`, on the page), the current one ticked.
 pub fn choice_menu_under(entries: Vec<(String, bool, Action)>, anchor: Rect) {
     let entries = entries.into_iter().map(|(title, checked, action)| MenuEntry { title, action: Some(action), checked }).collect();
-    post(move |app| app.open_menu_under(entries, anchor));
+    post(move |app| app.open_menu(entries, Some(anchor)));
 }
 
 /// Whether `p`, in the window content's own (unflipped) space `content_h` tall, is on the control

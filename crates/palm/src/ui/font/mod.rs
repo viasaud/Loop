@@ -93,20 +93,16 @@ fn registered_face(name: &str, size: f64) -> Option<Retained<NSFont>> {
     NSFont::fontWithName_size(&ns_name, size)
 }
 
-/// The system font's weight nearest an `OpenMono` one, for whatever `OpenMono` lacks.
+/// The system font's weight for one of `WEIGHTS`, for whatever `OpenMono` lacks.
 fn system_weight_for(wght: u16) -> NSFontWeight {
     unsafe {
-        use objc2_app_kit::{NSFontWeightUltraLight, NSFontWeightThin, NSFontWeightLight, NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightBlack};
+        use objc2_app_kit::{NSFontWeightBold, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold};
         match wght {
-            0..=149 => NSFontWeightUltraLight,
-            150..=249 => NSFontWeightThin,
-            250..=349 => NSFontWeightLight,
-            350..=449 => NSFontWeightRegular,
-            450..=549 => NSFontWeightMedium,
-            550..=649 => NSFontWeightSemibold,
-            650..=749 => NSFontWeightBold,
-            750..=849 => NSFontWeightHeavy,
-            _ => NSFontWeightBlack,
+            300 => NSFontWeightLight,
+            400 => NSFontWeightRegular,
+            500 => NSFontWeightMedium,
+            600 => NSFontWeightSemibold,
+            _ => NSFontWeightBold,
         }
     }
 }

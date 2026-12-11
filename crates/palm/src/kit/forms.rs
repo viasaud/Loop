@@ -238,3 +238,28 @@ pub fn fader(ui: &mut Ui, set: &Fader, pick: impl Fn(i64) -> Action, x: f64, y: 
     }
     FADER_ROW
 }
+
+/// A shortcut as the keys pressed, ending at `right`: the hold key's glyph, a right-hand one with
+/// a small R at its top right corner, then `key`. Every key gets the widest of `keys` as its
+/// slot, centred in it, so the hold glyphs line up down a list.
+pub fn hold_and_key<'a>(ui: &Ui, glyph: &str, right_hand: bool, key: &str, keys: impl Iterator<Item = &'a str>, right: f64, mid: f64) {
+    use crate::ui::paint::Truncate;
+    let style = text::MUTED;
+    let key_w = keys.map(|k| ui.p.text_width(k, style.typo)).fold(0.0, f64::max);
+    let glyph_w = ui.p.text_width(glyph, style.typo);
+    let gap = if right_hand { 10.0 } else { 6.0 };
+    let row = Rect::new(right - key_w, mid - CARD_ROW / 2.0, key_w, CARD_ROW);
+    ui.p.text_in(key, style.typo, style.ink, row, Align::Center, Truncate::Tail);
+    let at = Rect::new(right - key_w - gap - glyph_w, row.y, glyph_w, CARD_ROW);
+    ui.p.text_in(glyph, style.typo, style.ink, at, Align::Center, Truncate::Tail);
+    if right_hand {
+        let small = crate::ui::theme::Typo { size: 11.0, line: 11.0, weight: 600, ..style.typo };
+        // Centred on the glyph's top right corner, over it.
+        let r_w = ui.p.text_width("R", small);
+        let corner = (at.x + glyph_w, mid - style.typo.size * 0.35);
+        let (x, y) = (corner.0 - r_w * 0.3, corner.1 - small.line * 0.65);
+        // A cut-out in the card's colour, so the R reads clear of the glyph's loop.
+        ui.p.circle(Point::new(x + r_w / 2.0, y + small.line / 2.0), small.line * 0.55, palette::GRAY_2);
+        ui.p.text("R", small, style.ink, x, y);
+    }
+}

@@ -6,6 +6,19 @@ use crate::toggles::ToggleSettings;
 use crate::tweaks::Tweaks;
 use palm_core::insights::InsightThresholds;
 
+/// A choice among a few named values (`choices!`), for the lists of them the defaults keep.
+pub trait Choice: Copy + PartialEq + 'static {
+    /// Every value, in its canonical order.
+    const EVERY: &'static [Self];
+    fn raw(self) -> &'static str;
+    fn parse(s: &str) -> Option<Self>;
+}
+
+/// Adds `c` to a list of choices, or takes it out if it is there, keeping the canonical order.
+fn flip<C: Choice>(list: &mut Vec<C>, c: C) {
+    *list = C::EVERY.iter().copied().filter(|v| list.contains(v) != (*v == c)).collect();
+}
+
 /// A choice among a few named values: its name in the defaults, and its label in Settings.
 macro_rules! choices {
     ($(#[$m:meta])* $name:ident { $($v:ident => ($raw:literal, $label:literal)),+ $(,)? }) => {
@@ -35,6 +48,12 @@ macro_rules! choices {
         impl Pref for $name {
             fn read(k: &str) -> Option<Self> { get_string(k).and_then(|v| Self::parse(&v)) }
             fn write(&self, k: &str) { set_string(k, self.raw()) }
+        }
+
+        impl $crate::settings::Choice for $name {
+            const EVERY: &'static [$name] = &Self::ALL;
+            fn raw(self) -> &'static str { self.raw() }
+            fn parse(s: &str) -> Option<$name> { Self::parse(s) }
         }
     };
 }
@@ -134,11 +153,11 @@ impl Pref for f64 {
     fn write(&self, k: &str) { defaults().setDouble_forKey(*self, &key(k)) }
 }
 
-/// A list of strings; `None` if there is none.
-impl Pref for Vec<String> {
-    fn read(k: &str) -> Option<Vec<String>> { defaults().stringArrayForKey(&key(k)).map(|a| a.iter().map(|s| s.to_string()).collect()) }
+/// A list of choices, saved as their names; `None` if there is none.
+impl<C: Choice> Pref for Vec<C> {
+    fn read(k: &str) -> Option<Vec<C>> { defaults().stringArrayForKey(&key(k)).map(|a| a.iter().filter_map(|s| C::parse(&s.to_string())).collect()) }
     fn write(&self, k: &str) {
-        let names: Vec<Retained<NSString>> = self.iter().map(|s| NSString::from_str(s)).collect();
+        let names: Vec<Retained<NSString>> = self.iter().map(|c| NSString::from_str(c.raw())).collect();
         unsafe { defaults().setObject_forKey(Some(&NSArray::from_retained_slice(&names)), &key(k)) };
     }
 }
@@ -221,75 +240,59 @@ pub struct Settings {
 /// How wide the sidebar's gray runs round the page's panel, in points.
 pub const WINDOW_FRAME: f64 = 8.0;
 
+/// `Settings::load` and `save` from one table: each saved field, its name in the defaults and what
+/// it is until chosen.
+macro_rules! saved {
+    ($($field:ident: $key:literal = $default:expr),+ $(,)?) => {
+        impl Settings {
+            pub fn load() -> Settings {
+                let s = Settings { $($field: get($key, $default),)+ tweaks: Tweaks::load(), toggles: ToggleSettings::load() };
+                palm_core::format::set_network_bits(s.network_bits);
+                s
+            }
+
+            /// Writes every preference back.
+            pub fn save(&self) {
+                $(self.$field.write($key);)+
+                palm_core::format::set_network_bits(self.network_bits);
+                self.tweaks.save();
+                self.toggles.save();
+            }
+        }
+    };
+}
+
+saved! {
+    update_interval: "updateInterval" = 2.0,
+    fahrenheit: "fahrenheit" = system_fahrenheit(),
+    menu_bar_readings: "menuBarReadings" = vec![MenuBarReading::Cpu, MenuBarReading::Memory],
+    notifications: "notifications" = false,
+    open_window_at_launch: "openWindowAtLaunch" = true,
+    notch_summary: "notchSummary" = true,
+    notch_readings: "notchReadings" = NotchReading::ALL.to_vec(),
+    notch_alert: "notchAlert" = true,
+    notch_peek: "notchPeek" = true,
+    history_days: "historyDays" = 30,
+    cpu_alert_percent: "appCpuAlertShare" = 10.0,
+    hot_alert_celsius: "hotAlertCelsius" = 95.0,
+    growth_alert_mb: "growthAlertMB" = 1024.0,
+    low_disk_percent: "lowDiskPercent" = 10.0,
+    muted_alerts: "mutedAlerts" = Vec::new(),
+    slow_on_battery: "slowOnBattery" = true,
+    network_bits: "networkBits" = false,
+    cpu_alert_seconds: "cpuAlertSeconds" = 120.0,
+    charge_alert: "chargeAlert" = 0,
+}
+
 impl Settings {
-    pub fn load() -> Settings {
-        let s = Settings {
-            update_interval: get("updateInterval", 2.0),
-            fahrenheit: get("fahrenheit", system_fahrenheit()),
-            menu_bar_readings: Vec::<String>::read("menuBarReadings").map(|v| v.iter().filter_map(|s| MenuBarReading::parse(s)).collect()).unwrap_or_else(|| vec![MenuBarReading::Cpu, MenuBarReading::Memory]),
-            notifications: get("notifications", false),
-            open_window_at_launch: get("openWindowAtLaunch", true),
-            notch_summary: get("notchSummary", true),
-            notch_readings: Vec::<String>::read("notchReadings").map(|v| v.iter().filter_map(|s| NotchReading::parse(s)).collect()).unwrap_or_else(|| NotchReading::ALL.to_vec()),
-            notch_alert: get("notchAlert", true),
-            notch_peek: get("notchPeek", true),
-            history_days: get("historyDays", 30),
-            cpu_alert_percent: get("appCpuAlertShare", 10.0),
-            hot_alert_celsius: get("hotAlertCelsius", 95.0),
-            growth_alert_mb: get("growthAlertMB", 1024.0),
-            low_disk_percent: get("lowDiskPercent", 10.0),
-            muted_alerts: Vec::<String>::read("mutedAlerts").map(|v| v.iter().filter_map(|s| AlertKind::parse(s)).collect()).unwrap_or_default(),
-            slow_on_battery: get("slowOnBattery", true),
-            network_bits: get("networkBits", false),
-            cpu_alert_seconds: get("cpuAlertSeconds", 120.0),
-            charge_alert: get("chargeAlert", 0),
-            tweaks: Tweaks::load(),
-            toggles: ToggleSettings::load(),
-        };
-        palm_core::format::set_network_bits(s.network_bits);
-        s
-    }
-
-    /// Writes every preference back.
-    pub fn save(&self) {
-        self.update_interval.write("updateInterval");
-        self.fahrenheit.write("fahrenheit");
-        self.menu_bar_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("menuBarReadings");
-        self.notifications.write("notifications");
-        self.open_window_at_launch.write("openWindowAtLaunch");
-        self.notch_summary.write("notchSummary");
-        self.notch_readings.iter().map(|r| r.raw().to_string()).collect::<Vec<_>>().write("notchReadings");
-        self.notch_alert.write("notchAlert");
-        self.notch_peek.write("notchPeek");
-        self.history_days.write("historyDays");
-        self.cpu_alert_percent.write("appCpuAlertShare");
-        self.hot_alert_celsius.write("hotAlertCelsius");
-        self.growth_alert_mb.write("growthAlertMB");
-        self.low_disk_percent.write("lowDiskPercent");
-        self.muted_alerts.iter().map(|k| k.raw().to_string()).collect::<Vec<_>>().write("mutedAlerts");
-        self.slow_on_battery.write("slowOnBattery");
-        self.network_bits.write("networkBits");
-        self.cpu_alert_seconds.write("cpuAlertSeconds");
-        self.charge_alert.write("chargeAlert");
-        palm_core::format::set_network_bits(self.network_bits);
-        self.tweaks.save();
-        self.toggles.save();
-    }
-
     /// Adds or removes a reading of the notch summary, keeping the Overview's order.
     pub fn toggle_notch(&mut self, reading: NotchReading) {
-        self.notch_readings = NotchReading::ALL.iter().copied().filter(|r| self.notch_readings.contains(r) != (*r == reading)).collect();
+        flip(&mut self.notch_readings, reading);
     }
 
+    /// Adds or removes a reading of the menu bar, keeping a stable, predictable order there.
     pub fn toggle(&mut self, reading: MenuBarReading) {
-        if let Some(i) = self.menu_bar_readings.iter().position(|r| *r == reading) {
-            self.menu_bar_readings.remove(i);
-        } else {
-            // Keep a stable, predictable order in the menu bar.
-            let mut next: Vec<MenuBarReading> =
-                MenuBarReading::ALL.iter().copied().filter(|r| self.menu_bar_readings.contains(r) || *r == reading).collect();
-            std::mem::swap(&mut self.menu_bar_readings, &mut next);
-        }
+        flip(&mut self.menu_bar_readings, reading);
     }
 
     /// Whether notifications for one kind of alert are muted.
@@ -304,11 +307,7 @@ impl Settings {
 
     /// Mutes or unmutes notifications for one kind of alert.
     pub fn toggle_muted(&mut self, kind: AlertKind) {
-        if let Some(i) = self.muted_alerts.iter().position(|m| *m == kind) {
-            self.muted_alerts.remove(i);
-        } else {
-            self.muted_alerts.push(kind);
-        }
+        flip(&mut self.muted_alerts, kind);
     }
 
     pub fn thresholds(&self) -> InsightThresholds {
@@ -357,7 +356,7 @@ mod tests {
                 on: {
                     let mut on = Tweaks::OFF.on;
                     for t in Tweak::ALL {
-                        on.set(t, !matches!(t, Tweak::FocusWaitForStop | Tweak::DmgTrashDownload));
+                        on.set(t, t != Tweak::FocusWaitForStop);
                     }
                     on
                 },

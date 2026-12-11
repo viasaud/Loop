@@ -6,7 +6,7 @@
 
 pub mod fake;
 
-use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
+use crate::kit::{action_keys, action_keys_height, card_frame, card_head, cells, change, fader, field, hold_and_key, page_header, icon_key, reorder_list, section, strings, ActionKey, Fader, KeyMark, Reorder, ReorderRow, SwitchCell as Switch, CARD_PAD, CARD_ROW, GUTTER, status_note};
 use crate::app::App;
 use crate::settings::Settings;
 use crate::toggles::Toggle;
@@ -14,7 +14,7 @@ use crate::tweaks::{self, Tweak, SuperModifiers, SuperSource, SuperTap, WindowTr
 use crate::ui::canvas::Surface;
 use crate::ui::ctx::{action, Action, Ui};
 use crate::ui::geom::Rect;
-use crate::ui::theme::{palette, role, size, text};
+use crate::ui::theme::{palette, role, size};
 use crate::ui::widgets::segments_at_right;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ pub fn render(app: &mut App, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
     }
     cy += GUTTER;
     cy += quick_actions(app, ui, &order, x, cy, w);
-    let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 8] = [dock, mouse, keyboard, windows, clipboard, disk_images, sound, finder];
+    let sections: [fn(&Settings, &mut Ui, f64, f64, f64) -> f64; 7] = [dock, mouse, keyboard, windows, clipboard, sound, finder];
     let made_up = fake::settings(&app.store.settings);
     for section in sections {
         cy += GUTTER;
@@ -176,7 +176,6 @@ fn mouse(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
             });
             r.switch("Wait for the pointer to stop", Some("Skips windows the pointer only passes over"), "tweaks.focuswait", tweak!(s, FocusWaitForStop), true);
         }
-        r.switch("Three-finger click or tap is a middle click", None, "tweaks.middle", tweak!(s, MiddleClick), false);
     })
 }
 
@@ -204,41 +203,17 @@ fn windows(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         if keys {
             let hold = s.tweaks.window_trigger;
             for (i, b) in crate::windows::BINDINGS.iter().enumerate() {
-                r.row(&format!("tweaks.windows.{i}"), b.name, None, true, None, |ui, right, mid| hold_and_key(ui, hold, b.key, right, mid));
+                let (glyph, right_hand) = match hold {
+                    WindowTrigger::Fn => ("fn", false),
+                    WindowTrigger::RightOption => ("⌥", true),
+                    WindowTrigger::RightCommand => ("⌘", true),
+                    WindowTrigger::RightControl => ("⌃", true),
+                };
+                let keys = crate::windows::BINDINGS.iter().map(|b| b.key);
+                r.row(&format!("tweaks.windows.{i}"), b.name, None, true, None, |ui, right, mid| hold_and_key(ui, glyph, right_hand, b.key, keys, right, mid));
             }
         }
     })
-}
-
-/// A window key as the keys pressed, ending at `right`: the hold key's glyph, a right-hand one
-/// with a small R at its top right corner, then the key.
-fn hold_and_key(ui: &Ui, hold: WindowTrigger, key: &str, right: f64, mid: f64) {
-    let style = text::MUTED;
-    let (glyph, right_hand) = match hold {
-        WindowTrigger::Fn => ("fn", false),
-        WindowTrigger::RightOption => ("⌥", true),
-        WindowTrigger::RightCommand => ("⌘", true),
-        WindowTrigger::RightControl => ("⌃", true),
-    };
-    // Every key gets the widest key's slot, centred in it, so the hold glyphs line up down the list.
-    let key_w = crate::windows::BINDINGS.iter().map(|b| ui.p.text_width(b.key, style.typo)).fold(0.0, f64::max);
-    let glyph_w = ui.p.text_width(glyph, style.typo);
-    let gap = if right_hand { 10.0 } else { 6.0 };
-    let row = Rect::new(right - key_w, mid - CARD_ROW / 2.0, key_w, CARD_ROW);
-    ui.p.text_in(key, style.typo, style.ink, row, crate::ui::paint::Align::Center, crate::ui::paint::Truncate::Tail);
-    let at = Rect::new(right - key_w - gap - glyph_w, row.y, glyph_w, CARD_ROW);
-    ui.p.text_in(glyph, style.typo, style.ink, at, crate::ui::paint::Align::Center, crate::ui::paint::Truncate::Tail);
-    if right_hand {
-        let small = crate::ui::theme::Typo { size: 11.0, line: 11.0, weight: 600, ..style.typo };
-        // Centred on the glyph's top right corner, over it.
-        let r_w = ui.p.text_width("R", small);
-        let corner = (at.x + (glyph_w + ui.p.text_width(glyph, style.typo)) / 2.0, mid - style.typo.size * 0.35);
-        let (x, y) = (corner.0 - r_w * 0.3, corner.1 - small.line * 0.65);
-        // A cut-out in the card's colour, so the R reads clear of the glyph's loop.
-        let (cx, cy, radius) = (x + r_w / 2.0, y + small.line / 2.0, small.line * 0.55);
-        ui.p.circle(crate::ui::geom::Point::new(cx, cy), radius, palette::GRAY_2);
-        ui.p.text("R", small, style.ink, x, y);
-    }
 }
 
 fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
@@ -247,16 +222,6 @@ fn clipboard(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
         r.switch("Paste as plain text with ⇧⌥⌘V", tip, "tweaks.plain", tweak!(s, PastePlain), false);
         let tip = Some("Strips tags like utm_source from links you copy");
         r.switch("Remove tracking from copied links", tip, "tweaks.urls", tweak!(s, UrlCleaner), false);
-    })
-}
-
-fn disk_images(s: &Settings, ui: &mut Ui, x: f64, y: f64, w: f64) -> f64 {
-    section(ui, "opticaldiscdrive", "Disk images", x, y, w, |r| {
-        let tip = Some("When you open a downloaded disk image, Palm asks whether to copy its app to Applications");
-        r.switch("Offer to install the app in a disk image", tip, "tweaks.dmg", tweak!(s, DmgInstaller), false);
-        if s.tweaks.has(Tweak::DmgInstaller) {
-            r.switch("Move the download to the Trash", None, "tweaks.dmgtrash", tweak!(s, DmgTrashDownload), true);
-        }
     })
 }
 

@@ -20,23 +20,23 @@ use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorks
 
 pub use settings::ToggleSettings;
 
-/// One thing the Toggles page runs.
+/// One thing the Toggles page runs, in the default order: the actions, then the switches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Toggle {
-    DarkMode,
-    MicMute,
     EmptyTrash,
     QuitAllApps,
     EjectDisks,
-    HiddenFiles,
-    DesktopIcons,
     LockScreen,
-    KeepAwake,
     CleaningMode,
     ClearNotifications,
     CaptureText,
     PickColor,
     ScanQrCode,
+    DarkMode,
+    MicMute,
+    HiddenFiles,
+    DesktopIcons,
+    KeepAwake,
     CatMode,
     NightShift,
     TrueTone,
@@ -59,6 +59,7 @@ enum Kind {
 
 /// Everything about one toggle.
 struct Spec {
+    toggle: Toggle,
     /// The name saved in the preferences.
     raw: &'static str,
     /// Its name, on the page and in the menu.
@@ -70,8 +71,8 @@ struct Spec {
     kind: Kind,
 }
 
-const fn spec(raw: &'static str, title: &'static str, about: Option<&'static str>, symbol: &'static str, kind: Kind) -> Spec {
-    Spec { raw, title, about, symbol, kind }
+const fn spec(toggle: Toggle, raw: &'static str, title: &'static str, about: Option<&'static str>, symbol: &'static str, kind: Kind) -> Spec {
+    Spec { toggle, raw, title, about, symbol, kind }
 }
 
 const fn switch(get: fn() -> bool, set: fn(bool)) -> Kind {
@@ -82,33 +83,52 @@ const fn slow(get: fn() -> bool, set: fn(bool), available: fn() -> bool) -> Kind
     Kind::Switch { get, set, slow: true, available }
 }
 
-impl Toggle {
-    /// Every toggle, in the default order: the actions, then the switches.
-    pub const ALL: [Toggle; 17] = [
-        Toggle::EmptyTrash, Toggle::QuitAllApps, Toggle::EjectDisks, Toggle::LockScreen, Toggle::CleaningMode, Toggle::ClearNotifications, Toggle::CaptureText, Toggle::PickColor,
-        Toggle::ScanQrCode, Toggle::DarkMode, Toggle::MicMute, Toggle::HiddenFiles, Toggle::DesktopIcons, Toggle::KeepAwake, Toggle::CatMode, Toggle::NightShift, Toggle::TrueTone,
-    ];
+/// One row for each toggle, in the order of the enum.
+const SPECS: [Spec; 17] = [
+    spec(Toggle::EmptyTrash, "emptyTrash", "Empty Trash", None, "trash", Kind::Action(empty_trash)),
+    spec(Toggle::QuitAllApps, "quitAllApps", "Quit All Apps", Some("Ask every open app to quit, except Palm and Finder"), "xmark.circle", Kind::Action(quit_all)),
+    spec(Toggle::EjectDisks, "ejectDisks", "Eject All Disks", Some("Eject every external disk and disk image"), "eject", Kind::Action(eject::eject_all)),
+    spec(Toggle::LockScreen, "lockScreen", "Lock Screen", None, "lock", Kind::Action(lock_screen)),
+    spec(Toggle::CleaningMode, "cleaningMode", "Cleaning Mode", Some("Turn the keyboard and scrolling off while you wipe them"), "keyboard", Kind::Action(cleaning::start)),
+    spec(Toggle::ClearNotifications, "clearNotifications", "Clear Notifications", None, "bell.slash", Kind::Action(notifications::clear)),
+    spec(Toggle::CaptureText, "captureText", "Capture Text", Some("Drag over any text on the screen to copy it"), "text.viewfinder", Kind::Action(capture::text)),
+    spec(Toggle::PickColor, "pickColor", "Pick Color", Some("Pick a color anywhere on the screen and copy its hex value"), "eyedropper", Kind::Action(color::pick)),
+    spec(Toggle::ScanQrCode, "scanQrCode", "Scan QR Code", Some("Drag over a QR code on the screen to copy what it holds"), "qrcode", Kind::Action(capture::qr_code)),
+    spec(Toggle::DarkMode, "darkMode", "Dark Mode", None, "moon", slow(dark::is_dark, dark::set, || true)),
+    spec(Toggle::MicMute, "micMute", "Mute Microphone", None, "mic.slash", switch(mic::is_muted, mic::set_muted)),
+    spec(Toggle::HiddenFiles, "hiddenFiles", "Show Hidden Files", None, "eye", switch(finder::hidden_files, finder::set_hidden_files)),
+    spec(Toggle::DesktopIcons, "desktopIcons", "Hide Desktop Icons", Some("Hide the Desktop's icons; the files stay put"), "eye.slash", switch(finder::desktop_icons_hidden, finder::set_desktop_icons_hidden)),
+    spec(Toggle::KeepAwake, "keepAwake", "Keep Awake", Some("Keep the Mac and its display from going to sleep"), "cup.and.saucer", switch(awake::is_on, awake::set)),
+    spec(Toggle::CatMode, "catMode", "Cat Mode", Some("Ignore the keyboard while a cat walks on it"), "pawprint", switch(cat::is_on, cat::set)),
+    spec(Toggle::NightShift, "nightShift", "Night Shift", None, "sunset", slow(display::night_shift::is_on, display::night_shift::set, display::night_shift::available)),
+    spec(Toggle::TrueTone, "trueTone", "True Tone", None, "sun.max", slow(display::true_tone::is_on, display::true_tone::set, display::true_tone::available)),
+];
 
-    const fn spec(self) -> Spec {
-        match self {
-            Toggle::DarkMode => spec("darkMode", "Dark Mode", None, "moon", slow(dark::is_dark, dark::set, || true)),
-            Toggle::MicMute => spec("micMute", "Mute Microphone", None, "mic.slash", switch(mic::is_muted, mic::set_muted)),
-            Toggle::EmptyTrash => spec("emptyTrash", "Empty Trash", None, "trash", Kind::Action(empty_trash)),
-            Toggle::QuitAllApps => spec("quitAllApps", "Quit All Apps", Some("Ask every open app to quit, except Palm and Finder"), "xmark.circle", Kind::Action(quit_all)),
-            Toggle::EjectDisks => spec("ejectDisks", "Eject All Disks", Some("Eject every external disk and disk image"), "eject", Kind::Action(eject::eject_all)),
-            Toggle::HiddenFiles => spec("hiddenFiles", "Show Hidden Files", None, "eye", switch(finder::hidden_files, finder::set_hidden_files)),
-            Toggle::DesktopIcons => spec("desktopIcons", "Hide Desktop Icons", Some("Hide the Desktop's icons; the files stay put"), "eye.slash", switch(finder::desktop_icons_hidden, finder::set_desktop_icons_hidden)),
-            Toggle::LockScreen => spec("lockScreen", "Lock Screen", None, "lock", Kind::Action(lock_screen)),
-            Toggle::KeepAwake => spec("keepAwake", "Keep Awake", Some("Keep the Mac and its display from going to sleep"), "cup.and.saucer", switch(awake::is_on, awake::set)),
-            Toggle::CleaningMode => spec("cleaningMode", "Cleaning Mode", Some("Turn the keyboard and scrolling off while you wipe them"), "keyboard", Kind::Action(cleaning::start)),
-            Toggle::ClearNotifications => spec("clearNotifications", "Clear Notifications", None, "bell.slash", Kind::Action(notifications::clear)),
-            Toggle::CaptureText => spec("captureText", "Capture Text", Some("Drag over any text on the screen to copy it"), "text.viewfinder", Kind::Action(capture::text)),
-            Toggle::PickColor => spec("pickColor", "Pick Color", Some("Pick a color anywhere on the screen and copy its hex value"), "eyedropper", Kind::Action(color::pick)),
-            Toggle::ScanQrCode => spec("scanQrCode", "Scan QR Code", Some("Drag over a QR code on the screen to copy what it holds"), "qrcode", Kind::Action(capture::qr_code)),
-            Toggle::CatMode => spec("catMode", "Cat Mode", Some("Ignore the keyboard while a cat walks on it"), "pawprint", switch(cat::is_on, cat::set)),
-            Toggle::NightShift => spec("nightShift", "Night Shift", None, "sunset", slow(display::night_shift::is_on, display::night_shift::set, display::night_shift::available)),
-            Toggle::TrueTone => spec("trueTone", "True Tone", None, "sun.max", slow(display::true_tone::is_on, display::true_tone::set, display::true_tone::available)),
+impl crate::settings::Choice for Toggle {
+    const EVERY: &'static [Toggle] = &Toggle::ALL;
+    fn raw(self) -> &'static str {
+        Toggle::raw(self)
+    }
+    fn parse(s: &str) -> Option<Toggle> {
+        Toggle::parse(s)
+    }
+}
+
+impl Toggle {
+    /// Every toggle, in the default order.
+    pub const ALL: [Toggle; SPECS.len()] = {
+        let mut all = [Toggle::EmptyTrash; SPECS.len()];
+        let mut i = 0;
+        while i < all.len() {
+            assert!(SPECS[i].toggle as usize == i, "SPECS is in the order of the enum");
+            all[i] = SPECS[i].toggle;
+            i += 1;
         }
+        all
+    };
+
+    fn spec(self) -> &'static Spec {
+        &SPECS[self as usize]
     }
 
     pub fn raw(self) -> &'static str {

@@ -24,6 +24,8 @@ use palm_core::link::PageId as Page;
 thread_local! {
     static MENU_ACTIONS: RefCell<HashMap<isize, Action>> = RefCell::new(HashMap::new());
     static NEXT_TAG: Cell<isize> = const { Cell::new(1000) };
+    /// The tags below this belong to the main menu, whose actions stay for good.
+    static KEPT_BELOW: Cell<isize> = const { Cell::new(0) };
 }
 
 /// The pause item's title, which says what choosing it would do.
@@ -81,7 +83,7 @@ impl App {
         let mtm = self.mtm;
         // Only one menu is ever open, so the actions remembered for the last one are let go, once:
         // its "more" submenu is built after the toggles, whose actions must stay.
-        MENU_ACTIONS.with(|m| m.borrow_mut().clear());
+        MENU_ACTIONS.with(|m| m.borrow_mut().retain(|tag, _| *tag < KEPT_BELOW.get()));
         let menu = new_menu(mtm);
         // The toggles first, the actions then the switches, which show a checkmark while on.
         let (switches, actions): (Vec<Toggle>, Vec<Toggle>) = self.store.settings.toggles.menu().into_iter().partition(|t| t.is_switch());
@@ -160,9 +162,9 @@ impl App {
         let separator = |menu: &NSMenu| menu.addItem(&NSMenuItem::separatorItem(mtm));
 
         let app_menu = sub("Palm");
-        targeted(&app_menu, "About Palm", sel!(showAbout:), "");
+        acting(&app_menu, "About Palm", Rc::new(show_about), "");
         separator(&app_menu);
-        targeted(&app_menu, "Settings", sel!(showSettings:), ",");
+        acting(&app_menu, "Settings", Rc::new(|app: &mut App| app.show_page(Page::Settings)), ",");
         separator(&app_menu);
         let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Services"));
         add(&app_menu, "Services", None, "").setSubmenu(Some(&services));
@@ -174,7 +176,7 @@ impl App {
         separator(&app_menu);
         // ⌘Q closes the window and takes Palm out of the Dock, leaving the menu bar item running,
         // as the item is what Palm is; quitting for good takes ⌥⌘Q or the item's menu.
-        targeted(&app_menu, "Close Palm", sel!(closeMainWindow:), "q");
+        acting(&app_menu, "Close Palm", Rc::new(|app: &mut App| app.close_window()), "q");
         add(&app_menu, "Quit Palm", Some(sel!(terminate:)), "q").setKeyEquivalentModifierMask(command_option);
 
         add(&sub("File"), "Close Window", Some(sel!(performClose:)), "w");
@@ -187,7 +189,7 @@ impl App {
             add(&edit, title, Some(action), key);
         }
         separator(&edit);
-        targeted(&edit, "Find", sel!(findApp:), "f");
+        acting(&edit, "Find", Rc::new(find_app), "f");
 
         let view = sub("View");
         // ⌘1 to ⌘9 for the monitor and hardware pages, ⌥⌘1 to ⌥⌘4 for the tools.
@@ -213,18 +215,44 @@ impl App {
         add(&window_menu, "Minimize", Some(sel!(performMiniaturize:)), "m");
         add(&window_menu, "Zoom", Some(sel!(performZoom:)), "");
         separator(&window_menu);
-        targeted(&window_menu, "Palm", sel!(showMainWindow:), "0");
+        acting(&window_menu, "Palm", Rc::new(|app: &mut App| app.show_window()), "0");
         separator(&window_menu);
         add(&window_menu, "Bring All to Front", Some(sel!(arrangeInFront:)), "");
         ns_app.setWindowsMenu(Some(&window_menu));
 
         // A Help menu gives every Mac app its menu search field.
         let help = sub("Help");
-        targeted(&help, "Filtering Apps", sel!(showHelp:), "");
+        acting(&help, "Filtering Apps", Rc::new(show_help), "");
         ns_app.setHelpMenu(Some(&help));
 
         ns_app.setMainMenu(Some(&main));
+        KEPT_BELOW.set(NEXT_TAG.get());
     }
+}
+
+/// A main menu item that runs an action, as the status menu's do.
+fn acting(menu: &NSMenu, title: &str, action: Action, key: &str) {
+    let item = menu_item(title, Some(action));
+    item.setKeyEquivalent(&NSString::from_str(key));
+    menu.addItem(&item);
+}
+
+fn show_about(app: &mut App) {
+    let ns_app = NSApplication::sharedApplication(app.mtm);
+    #[allow(deprecated, reason = "the replacement `activate` is only polite, and Palm must come forward")]
+    ns_app.activateIgnoringOtherApps(true);
+    ns_app.orderFrontStandardAboutPanel(None);
+}
+
+fn find_app(app: &mut App) {
+    app.show_page(Page::Apps);
+    app.store.apps.requests.focus_search = true;
+    crate::pages::place_native(app);
+}
+
+fn show_help(app: &mut App) {
+    app.store.apps.show_filter_help = true;
+    app.show_page(Page::Apps);
 }
 
 /// The pages of `groups` that the View menu lists, in order.

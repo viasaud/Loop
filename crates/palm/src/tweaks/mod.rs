@@ -3,12 +3,10 @@
 //! one event tap (`tap`), which needs the Accessibility permission.
 
 pub(crate) mod ax;
-mod disk_image;
 pub(crate) mod dock_click;
 mod finder_keys;
 mod focus;
 mod keymap;
-mod middle_click;
 mod paste_plain;
 mod settings;
 mod super_key;
@@ -93,11 +91,10 @@ struct Watcher {
 }
 
 /// In the order the tap offers each event.
-const WATCHERS: [Watcher; 7] = [
+const WATCHERS: [Watcher; 6] = [
     Watcher { enabled: |t| t.has(Tweak::SuperKey), mask: super_key::MASK, on_event: super_key::on_event, interrupted: super_key::interrupted, set: |_, _| {} },
     Watcher { enabled: |t| t.has(Tweak::WindowMenu) || t.has(Tweak::WindowKeys), mask: crate::windows::menu::MASK, on_event: crate::windows::menu::on_event, interrupted: crate::windows::menu::interrupted, set: crate::windows::menu::set },
     Watcher { enabled: |t| t.has(Tweak::WindowKeys) && crate::windows::stash::active(), mask: crate::windows::stash::MASK, on_event: crate::windows::stash::on_event, interrupted: || {}, set: crate::windows::stash::set },
-    Watcher { enabled: |t| t.has(Tweak::MiddleClick), mask: middle_click::MASK, on_event: middle_click::on_event, interrupted: middle_click::interrupted, set: middle_click::set },
     Watcher { enabled: |t| t.has(Tweak::DockMinimize), mask: dock_click::MASK, on_event: dock_click::on_event, interrupted: || {}, set: dock_click::set },
     Watcher { enabled: |t| t.has(Tweak::FocusFollowsMouse), mask: focus::MASK, on_event: focus::on_event, interrupted: || {}, set: focus::set },
     Watcher { enabled: |t| t.has(Tweak::FinderDeleteTrashes) || t.has(Tweak::FinderReturnOpens), mask: finder_keys::MASK, on_event: finder_keys::on_event, interrupted: finder_keys::interrupted, set: finder_keys::set },
@@ -109,7 +106,6 @@ fn sync(t: &Tweaks, trusted: bool) {
     }
     paste_plain::set(t, trusted);
     url_cleaner::set(t);
-    disk_image::set(t);
     volume::set(t);
     let mut mask = 0;
     if trusted {
