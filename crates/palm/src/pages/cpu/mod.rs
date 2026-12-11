@@ -221,15 +221,15 @@ mod tests {
         CoreLoad { kind, cluster, user: busy * 0.75, system: busy * 0.25, residency }
     }
 
-    fn counted(active: f64, down: f64, mhz: Option<f64>) -> Option<CoreResidency> {
-        Some(CoreResidency { active, down, mhz, span: 1.0 })
+    fn counted(active: f64, down: f64, mhz: Option<f64>) -> CoreResidency {
+        CoreResidency { active, down, mhz, span: 1.0 }
     }
 
     #[test]
     fn a_cores_tip_gives_its_split_and_the_clock_it_ran_at() {
-        let ran = core(CoreKind::Performance, 0, 0.2, counted(0.3, 0.0, Some(2170.0)));
-        let woke = core(CoreKind::Performance, 0, 0.0, counted(0.1, 0.0, Some(1000.0)));
-        let slept = core(CoreKind::Performance, 0, 0.0, counted(0.0, 0.9, None));
+        let ran = core(CoreKind::Performance, 0, 0.2, Some(counted(0.3, 0.0, Some(2170.0))));
+        let woke = core(CoreKind::Performance, 0, 0.0, Some(counted(0.1, 0.0, Some(1000.0))));
+        let slept = core(CoreKind::Performance, 0, 0.0, Some(counted(0.0, 0.9, None)));
         let uncounted = core(CoreKind::Performance, 0, 0.2, None);
         assert_eq!(core_tip(&ran).as_deref(), Some(format!("15% user, 5% system, running at {}", fmt::clock(2170.0)).as_str()));
         assert_eq!(core_tip(&woke).as_deref(), Some(format!("Under 1% busy, running at {}", fmt::clock(1000.0)).as_str()));
@@ -240,8 +240,8 @@ mod tests {
 
     #[test]
     fn a_cluster_says_it_slept_only_when_every_core_did() {
-        let slept = core(CoreKind::Performance, 0, 0.0, counted(0.0, 0.9, None));
-        let awake = core(CoreKind::Performance, 0, 0.0, counted(0.0, 0.1, None));
+        let slept = core(CoreKind::Performance, 0, 0.0, Some(counted(0.0, 0.9, None)));
+        let awake = core(CoreKind::Performance, 0, 0.0, Some(counted(0.0, 0.1, None)));
         assert_eq!(cluster_clock(None, &[&slept, &slept]), "Asleep");
         assert_eq!(cluster_clock(None, &[&slept, &awake]), "");
         assert_eq!(cluster_clock(None, &[]), "");
@@ -260,12 +260,12 @@ mod tests {
 
     #[test]
     fn a_clusters_clock_weighs_each_core_by_how_long_it_ran() {
-        let a = core(CoreKind::Performance, 0, 0.5, counted(0.6, 0.0, Some(3000.0)));
-        let b = core(CoreKind::Performance, 0, 0.1, counted(0.2, 0.0, Some(1000.0)));
+        let a = core(CoreKind::Performance, 0, 0.5, Some(counted(0.6, 0.0, Some(3000.0))));
+        let b = core(CoreKind::Performance, 0, 0.1, Some(counted(0.2, 0.0, Some(1000.0))));
         // (0.6 × 3000 + 0.2 × 1000) / 0.8, not the plain mean of 2000.
         assert_eq!(cluster_mhz(&[&a, &b], None, 2), Some(2500.0));
         // Nobody ran: no clock to give.
-        let asleep = core(CoreKind::Performance, 0, 0.0, counted(0.0, 0.9, None));
+        let asleep = core(CoreKind::Performance, 0, 0.0, Some(counted(0.0, 0.9, None)));
         assert_eq!(cluster_mhz(&[&asleep, &asleep], None, 2), None);
     }
 

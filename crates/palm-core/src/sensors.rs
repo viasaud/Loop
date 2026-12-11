@@ -425,7 +425,7 @@ impl SensorSampler {
         ports
     }
 
-    fn read_lid(&mut self) -> Option<f64> {
+    fn read_lid(&self) -> Option<f64> {
         let device = self.lid.as_ref()?;
         let mut report = [0u8; 8];
         let mut length = 8isize;

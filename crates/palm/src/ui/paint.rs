@@ -491,6 +491,7 @@ impl Painter {
     }
 
     /// The width of a single line of text.
+    #[expect(clippy::unused_self, reason = "measuring needs no painter state, but callers measure through the painter they draw with, which keeps `write_width(ui, ..)` and its many callers")]
     pub fn text_width(&self, text: &str, typo: Typo) -> f64 {
         text_size(text, typo).0.ceil()
     }

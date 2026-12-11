@@ -464,7 +464,7 @@ impl App {
         self.refresh();
     }
 
-    pub fn quit(&mut self) {
+    pub fn quit(&self) {
         let app = NSApplication::sharedApplication(self.mtm);
         // Stopped here, inside the app: `terminate` runs `will_terminate` while the app is borrowed,
         // where it can't reach it. `stop` does nothing the second time.
@@ -496,7 +496,7 @@ impl App {
     /// ⌘Q: looks like quitting (the window, the Dock icon and the menus go, and the app before
     /// takes over) while Palm keeps running in the menu bar. Opening the window brings the Dock
     /// icon back.
-    pub fn close_window(&mut self) {
+    pub fn close_window(&self) {
         if let Some(w) = self.window.as_ref().filter(|w| w.window.isVisible()) {
             w.window.performClose(None);
         }

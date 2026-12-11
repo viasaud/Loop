@@ -142,7 +142,7 @@ fn a_copy_that_may_not_write_never_makes_or_changes_the_file_but_follows_the_wri
 
     let dir = temp_dir("follow");
     let writer = store(&dir, T0);
-    let reader = AppEnergyStore::new_at(Some(dir.clone()), true, T0);
+    let reader = AppEnergyStore::new_at(Some(dir), true, T0);
     for s in [&writer, &reader] {
         feed(s, T0 + 1.0, &[("A", "A", 10)]);
         feed(s, T0 + CHUNK + 1.0, &[("A", "A", 20)]);

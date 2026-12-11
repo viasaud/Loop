@@ -1,6 +1,6 @@
 //! The quit list's drawing: its ears, rows and button.
 
-use super::*;
+use super::{Align, App, Color, Content, Geo, Instant, Layout, Pid, Point, Rect, Stage, Trail, Typo, Ui, action, ear_figure, ears, figure_unit, icon, id, lit, motion, palette, panel_width, press, text, write, ICON_GAP, PANE_FIGURE, PANE_INSET, PANE_PAD, PANE_UNIT, QUIT_SYMBOL, RESIZE, TILE_RADIUS, UNIT_ALPHA};
 use crate::ui::paint::Truncate;
 
 /// The most apps shown, a row's height, the gap between rows, and how far a tint reaches past content.

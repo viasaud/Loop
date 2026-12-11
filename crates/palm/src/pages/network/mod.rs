@@ -365,7 +365,7 @@ fn connection(n: &NetworkSnapshot) -> Vec<Fact> {
         (Some(v), _) => f.push(Fact::new("VPN", format!("On, through {v}"), "Internet traffic goes through a tunnel, or macOS has made a tunnel the primary interface")),
         (None, false) if detail.is_some() => f.push(Fact::new(
             "VPN",
-            format!("Off · {} up with no routes", words::and_list(&idle_tunnels.iter().map(|s| s.to_string()).collect::<Vec<_>>())),
+            format!("Off · {} up with no routes", words::and_list(&idle_tunnels.iter().map(ToString::to_string).collect::<Vec<_>>())),
             "A tunnel with an IPv4 address but no routes carries no traffic. A disconnected VPN app often leaves one behind",
         )),
         _ => {}

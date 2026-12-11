@@ -4,7 +4,7 @@ members = ["crates/palm-core", "crates/palm"]
 
 # Palm's one version number: bump it here.
 [workspace.package]
-version = "1.30.0"
+version = "1.31.0"
 rust-version = "1.88"
 
 [profile.release]
@@ -30,8 +30,8 @@ unused_must_use = "deny"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
-# These keep agent-written code small, flat and typed: no panics, no wildcard arms on our own
-# enums, no bool flags, short shallow functions.
+# These keep agent-written code small, flat and typed: no panics, no wildcard arms or imports,
+# no bool flags, short shallow functions, no needless wrappers, clones, closures or `&self`.
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -51,3 +51,13 @@ single_match_else = "deny"
 bool_to_int_with_if = "deny"
 if_not_else = "deny"
 match_same_arms = "deny"
+unnecessary_wraps = "deny"
+wildcard_imports = "deny"
+needless_pass_by_ref_mut = "deny"
+redundant_clone = "deny"
+redundant_closure_for_method_calls = "deny"
+unused_self = "deny"
+match_bool = "deny"
+trivially_copy_pass_by_ref = "deny"
+implicit_clone = "deny"
+manual_assert = "deny"

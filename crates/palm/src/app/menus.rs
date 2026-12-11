@@ -79,7 +79,7 @@ fn new_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
 
 impl App {
     /// The menu bar item's menu, shown flush under it.
-    pub(super) fn show_status_menu(&mut self) {
+    pub(super) fn show_status_menu(&self) {
         let mtm = self.mtm;
         // Only one menu is ever open, so the actions remembered for the last one are let go, once:
         // its "more" submenu is built after the toggles, whose actions must stay.

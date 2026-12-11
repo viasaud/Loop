@@ -1,26 +1,26 @@
 //! The notch's pictures for `--snapshot`: the panel open on a made-up notch, as each state, and at
 //! the worst data it can be fed.
 
-use super::*;
+use super::{App, CanvasView, Cell, Geo, Instant, Layout, Mode, NSPoint, NSRect, NSSize, Painter, Peek, Peeking, Pid, QuitRow, Retained, Severity, Surface, Tweens, active_alerts, window_size};
 
-pub(in crate::app) fn snapshot_peek_view(app: &mut App, peek: Peek) -> Option<Retained<CanvasView>> {
+pub(in crate::app) fn snapshot_peek_view(app: &mut App, peek: Peek) -> Retained<CanvasView> {
     app.notch.peeking = Some(Peeking { peek, since: Instant::now(), mostly: Cell::new(None), slot: 0, previous: None });
     snapshot_view(app)
 }
 
-pub(in crate::app) fn snapshot_quit_view(app: &mut App) -> Option<Retained<CanvasView>> {
+pub(in crate::app) fn snapshot_quit_view(app: &mut App) -> Retained<CanvasView> {
     app.notch.mode = Mode::Quit;
     snapshot_view(app)
 }
 
-pub(in crate::app) fn snapshot_calendar_view(app: &mut App, offset: i32) -> Option<Retained<CanvasView>> {
+pub(in crate::app) fn snapshot_calendar_view(app: &mut App, offset: i32) -> Retained<CanvasView> {
     app.notch.mode = Mode::Calendar;
     app.notch.month = offset;
     snapshot_view(app)
 }
 
 /// For a development snapshot: the panel open, on a made-up notch, in a view of its own.
-pub(in crate::app) fn snapshot_view(app: &mut App) -> Option<Retained<CanvasView>> {
+pub(in crate::app) fn snapshot_view(app: &mut App) -> Retained<CanvasView> {
     let geo = Geo { mid_x: 0.0, top_y: 0.0, notch_w: 190.0, notch_h: 32.0 };
     app.notch.geo = Some(geo);
     app.notch.open = true;
@@ -37,7 +37,7 @@ pub(in crate::app) fn snapshot_view(app: &mut App) -> Option<Retained<CanvasView
     let (w, h) = window_size(panel);
     let view = CanvasView::new(app.mtm, Surface::Notch);
     view.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w + 40.0, h + 20.0)));
-    Some(view)
+    view
 }
 
 /// A state of the data the notch is shown at its worst in: readings at their extremes (with lots
@@ -59,7 +59,7 @@ fn app_row(pid: Pid, name: &str, bundle: Option<&str>, cpu: f64, mb: u64) -> Qui
 }
 
 /// For a development snapshot: the panel at its worst `case`, fed made-up data.
-pub(in crate::app) fn snapshot_worst_view(app: &mut App, case: Worst) -> Option<Retained<CanvasView>> {
+pub(in crate::app) fn snapshot_worst_view(app: &mut App, case: Worst) -> Retained<CanvasView> {
     use palm_core::models::{SensorGroup, TemperatureReading};
     const GIB: f64 = 1_073_741_824.0;
     let st = &mut app.store;

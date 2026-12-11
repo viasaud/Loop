@@ -171,7 +171,7 @@ impl Store {
     }
 
     /// Hands the sampling thread its current instructions.
-    pub fn update_options(&mut self) {
+    pub fn update_options(&self) {
         let options = self.sampler_options();
         let interval = self.interval();
         let mode = if self.paused { SamplerMode::Paused } else { SamplerMode::Sampling };

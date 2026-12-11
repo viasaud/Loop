@@ -150,18 +150,18 @@ impl App {
                 write_reports("page", &path);
             }
             // The notch's panel, open, on a made-up notch.
-            if let Some(view) = with(super::notch::snapshot_view).flatten() {
+            if let Some(view) = with(super::notch::snapshot_view) {
                 save_view(&view, &window_path.replace("window.png", "notch.png"));
             }
             // The same panel as the list of apps to quit.
-            if let Some(view) = with(super::notch::snapshot_quit_view).flatten() {
+            if let Some(view) = with(super::notch::snapshot_quit_view) {
                 save_view(&view, &window_path.replace("window.png", "notch-quit.png"));
             }
             with(super::notch::snapshot_done);
             save_notch_cases(&window_path);
             // The same panel as each peek there can be, one picture each.
             for (name, peek) in peek_samples() {
-                if let Some(view) = with(|app| super::notch::snapshot_peek_view(app, peek)).flatten() {
+                if let Some(view) = with(|app| super::notch::snapshot_peek_view(app, peek)) {
                     save_view(&view, &window_path.replace("window.png", &format!("notch-peek-{name}.png")));
                 }
             }
@@ -257,15 +257,15 @@ fn save_notch_cases(window_path: &str) {
     };
     for offset in 0..=12 {
         let name = if offset == 0 { "notch-calendar".to_owned() } else { format!("notch-calendar-{offset}") };
-        save(&name, with(|app| super::notch::snapshot_calendar_view(app, offset)).flatten());
+        save(&name, with(|app| super::notch::snapshot_calendar_view(app, offset)));
     }
     with(super::notch::snapshot_done);
     for (name, case) in [("notch-worst", Worst::Readings), ("notch-worst-low", Worst::ReadingsLow), ("notch-quit-worst", Worst::Quit), ("notch-quit-empty", Worst::QuitEmpty)] {
-        save(name, with(|app| super::notch::snapshot_worst_view(app, case)).flatten());
+        save(name, with(|app| super::notch::snapshot_worst_view(app, case)));
         with(super::notch::snapshot_done);
     }
     for (name, peek) in worst_peek_samples() {
-        save(&format!("notch-peek-worst-{name}"), with(|app| super::notch::snapshot_peek_view(app, peek)).flatten());
+        save(&format!("notch-peek-worst-{name}"), with(|app| super::notch::snapshot_peek_view(app, peek)));
     }
     with(super::notch::snapshot_done);
 }

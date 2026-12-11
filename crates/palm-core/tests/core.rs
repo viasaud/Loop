@@ -84,7 +84,7 @@ fn ring_buffers_and_minute_records() {
     let values: Vec<f32> = (0..MinuteRecord::FIELD_COUNT).map(|i| i as f32 * 1.5).collect();
     let reversed: Vec<f32> = values.iter().rev().copied().collect();
     let records = vec![MinuteRecord::new(1_800_000_000.0, &values), MinuteRecord::new(1_800_000_060.0, &reversed)];
-    let mut data: Vec<u8> = records.iter().flat_map(|r| r.encoded()).collect();
+    let mut data: Vec<u8> = records.iter().flat_map(MinuteRecord::encoded).collect();
     assert_eq!(data.len(), MinuteRecord::BYTE_SIZE * 2);
     assert_eq!(MinuteRecord::decode(&data, MinuteRecord::FIELD_COUNT), records);
     data.truncate(MinuteRecord::BYTE_SIZE + 3);

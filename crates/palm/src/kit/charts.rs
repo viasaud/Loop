@@ -253,15 +253,11 @@ pub fn tick_meter(ui: &Ui, fraction: f64, color: Color, x: f64, cy: f64, alpha: 
 /// A bar `h` points tall with round ends in gray 4, filled from the left by `parts` (a share of
 /// 100 and a colour each). At x, y across w.
 pub fn stack(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)]) {
-    stack_faded(ui, x, y, w, h, parts, 1.0);
+    stack_on(ui, x, y, w, h, parts, TRACK, 1.0);
 }
 
-/// As `stack`, at `alpha`: for a meter fading in with what holds it.
-pub fn stack_faded(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], alpha: f64) {
-    stack_on(ui, x, y, w, h, parts, TRACK, alpha);
-}
-
-/// As `stack_faded`, with the unlit ticks in `track`: for a meter on a ground the line gray isn't made for.
+/// As `stack`, with the unlit ticks in `track` and the whole at `alpha`: for a meter on a ground
+/// the line gray isn't made for, or fading in with what holds it.
 #[expect(clippy::too_many_arguments, reason = "a meter's place, parts, track and fade")]
 pub fn stack_on(ui: &Ui, x: f64, y: f64, w: f64, h: f64, parts: &[(f64, Color)], track: Color, alpha: f64) {
     // Palm's meter: ticks 2 pt wide on a 4 pt pitch, as tall as a row meter's, centred where a

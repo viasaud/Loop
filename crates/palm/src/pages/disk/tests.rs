@@ -174,7 +174,7 @@ fn the_breakdown_adds_up_to_the_disk_to_the_byte() {
     assert_eq!(sum(space_kinds(&v, Some(&l))), v.total);
     assert_eq!(sum(space_kinds(&v, None)), v.total);
     // More purgeable than the Data volume holds: the rest is in snapshots, macOS's share.
-    let small = StartupLayout { data: 5_000_000_000, ..l.clone() };
+    let small = StartupLayout { data: 5_000_000_000, ..l };
     let kinds = space_kinds(&v, Some(&small));
     assert_eq!(kinds[0].bytes, 0);
     assert_eq!(sum(kinds), v.total);
@@ -190,7 +190,7 @@ fn the_breakdown_adds_up_to_the_disk_to_the_byte() {
 fn the_other_volumes_are_all_but_the_startup_disk() {
     let (boot, _) = macintosh_hd();
     let backup = VolumeInfo { name: "Backup".into(), ..Default::default() };
-    let d = DiskSnapshot { volumes: vec![backup.clone(), boot], ..Default::default() };
+    let d = DiskSnapshot { volumes: vec![backup, boot], ..Default::default() };
     assert_eq!(other_volumes(&d).iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Backup"]);
     assert!(other_volumes(&DiskSnapshot::default()).is_empty());
 }
@@ -214,7 +214,7 @@ fn another_volume_shows_its_free_space_and_how_full_it_is() {
     // Read-only, it can't fill any further: its meter stays quiet.
     assert_eq!(c.meter, Some(vec![(90.0, crate::ui::theme::palette::GRAY_8)]));
     // 90% full is past the load threshold: a writable volume's meter warns.
-    let writable = volume_cell(&VolumeInfo { read_only: false, ..v.clone() });
+    let writable = volume_cell(&VolumeInfo { read_only: false, ..v });
     assert_eq!(writable.meter, Some(vec![(90.0, load_color(role::HEALTHY, 0.9))]));
     assert_eq!(c.tip.as_deref(), Some("1.80 TB of 2.00 TB used · ExFAT · External, ejectable, read-only, encrypted\nMounted at /Volumes/Backup"));
 }

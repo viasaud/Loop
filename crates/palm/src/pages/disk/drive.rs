@@ -74,7 +74,7 @@ pub(super) fn health_card(ui: &mut Ui, d: &DiskSnapshot, fahrenheit: bool, now: 
     if gauges.is_empty() && trouble.is_empty() {
         return 0.0;
     }
-    let warning = d.health.as_ref().map(|h| h.warnings()).filter(|w| !w.is_empty()).map(|w| words::capitalized(&w.join(", ")));
+    let warning = d.health.as_ref().map(DriveHealth::warnings).filter(|w| !w.is_empty()).map(|w| words::capitalized(&w.join(", ")));
     let title = d.drive.as_ref().map_or("Drive", |dr| dr.model.as_str());
     let life_cells: Vec<SheetCell> = gauges.iter().map(|g| cell(&g.fact, g.meter, None)).collect();
     let trouble_cells: Vec<SheetCell> = trouble.iter().map(|(f, ink)| cell(f, None, Some(*ink))).collect();

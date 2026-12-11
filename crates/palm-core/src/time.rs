@@ -108,7 +108,7 @@ pub mod swift_date {
 
     /// The same, for an optional date.
     pub mod option {
-        use super::*;
+        use super::{CF_EPOCH_OFFSET, Deserialize, Deserializer, Serializer};
         pub fn serialize<S: Serializer>(date: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
             match date {
                 Some(d) => s.serialize_some(&(d - CF_EPOCH_OFFSET)),

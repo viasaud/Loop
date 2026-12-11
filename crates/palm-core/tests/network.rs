@@ -112,7 +112,7 @@ fn the_route_to_the_internet_is_picked_and_routing_messages_are_read_at_their_ed
     let probe = u32::from_be_bytes([8, 8, 8, 8]);
     let table = vec![route([0, 0, 0, 0], 0, 15), route([192, 168, 1, 0], 24, 15)];
     assert_eq!(best_route(&table, probe).unwrap().index, 15);
-    let vpn = [table.clone(), vec![route([0, 0, 0, 0], 1, 30), route([128, 0, 0, 0], 1, 30)]].concat();
+    let vpn = [table, vec![route([0, 0, 0, 0], 1, 30), route([128, 0, 0, 0], 1, 30)]].concat();
     assert_eq!((best_route(&vpn, probe).unwrap().index, best_route(&vpn, u32::from_be_bytes([192, 168, 1, 7])).unwrap().index), (30, 15));
     assert!(best_route(&[route([10, 0, 0, 0], 8, 3)], probe).is_none());
 

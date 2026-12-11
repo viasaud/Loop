@@ -1,6 +1,6 @@
 //! The calendar's drawing: its pane and ears, and the month stepping.
 
-use super::*;
+use super::{Align, App, Color, Content, Geo, Instant, Layout, Mode, Painter, Rect, Stage, Ui, action, ears, meta_typo, motion, palette, symbol_button, text, travel, write, write_width, EAR_PAD, MONTH, PANEL_RADIUS, PANE_INSET, PANE_PAD, SHOULDER, TILE_RADIUS};
 use super::super::calendar::{self, Month};
 use std::rc::Rc;
 

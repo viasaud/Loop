@@ -433,7 +433,7 @@ fn volumes(purgeable: bool) -> Vec<(String, VolumeInfo)> {
                 file_system: resource(url.0, kCFURLVolumeLocalizedFormatDescriptionKey)
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_default(),
-                mount_point: path.clone(),
+                mount_point: path,
                 encrypted: said(kCFURLVolumeIsEncryptedKey),
             }));
         }

@@ -118,7 +118,7 @@ fn charge_cells(app: &App, b: &BatterySnapshot, at: Option<&Moment>) -> Vec<Shee
     let ink = charge_ink(percent / 100.0);
     let charge = SheetCell::new(label, vec![((percent.round() as i64).to_string(), "%".into())]).ink(ink).meter(percent, ink);
 
-    let elapsed = st.discharge.as_ref().filter(|s| !s.ended()).map(|s| s.duration());
+    let elapsed = st.discharge.as_ref().filter(|s| !s.ended()).map(DischargeSession::duration);
     let second = if b.on_ac && b.fully_charged {
         SheetCell::new("Until full", vec![("Full".into(), String::new())])
     } else if b.on_ac && !b.is_charging {

@@ -1,5 +1,6 @@
 //! The network page's logic: what each card says in each state.
 
+use super::fake::link;
 use super::*;
 
 fn at(date: f64, value: f64) -> TimedValue {
@@ -47,18 +48,6 @@ fn figures_at_their_edges() {
 use palm_core::models::{LinkCounters, LinkRates, NetworkDetail, Route};
 
 const NOW: Date = 1_796_240_000.0;
-
-fn link(name: &str, label: &str) -> NetworkInterface {
-    NetworkInterface {
-        name: name.into(),
-        label: label.into(),
-        counted: palm_core::network::is_counted(name),
-        tunnel: palm_core::network::is_tunnel(name),
-        active: true,
-        counters: Some(LinkCounters::default()),
-        ..Default::default()
-    }
-}
 
 fn joined() -> WifiInfo {
     WifiInfo {

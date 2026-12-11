@@ -1,6 +1,6 @@
 //! The readings' panel: a grid of lead readings, each with its meter, and the alert's line.
 
-use super::*;
+use super::{Align, App, Color, Content, Geo, Layout, Painter, Point, Rect, Severity, Stage, Trail, Ui, active_alerts, figure_unit, icon, id, motion, palette, panel_width, severity_color, stack_on, text, unit_gap, vivid, write, write_width, ALERT_H, ALERT_MAX_W, BAR_H, CAP_AIR, ICON_GAP, METER_FILL, PANE_FIGURE, PANE_INSET, PANE_LABEL, PANE_PAD, PANE_TRACK, PANE_UNIT};
 use crate::kit::{lead_readings, Shown};
 
 /// Gaps: readings to the alert's line, between readings, between rows; at most `COLUMNS` to a row.

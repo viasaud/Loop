@@ -67,7 +67,7 @@ thread_local! {
     static SENT: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
-pub fn render(app: &mut App, ui: &mut Ui, bounds: Rect) -> f64 {
+pub fn render(app: &App, ui: &mut Ui, bounds: Rect) -> f64 {
     if !ui.dry() {
         // The window's ground: the page's panel is drawn inside it, its own border dividing them.
         ui.p.fill_rect(bounds, palette::GRAY_2);

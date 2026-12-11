@@ -25,7 +25,7 @@ pub fn no_history() -> bool {
     matches!(crate::pages::cases::get(PageId::Network).as_deref(), Some("offline" | "loading"))
 }
 
-fn link(name: &str, label: &str) -> NetworkInterface {
+pub(super) fn link(name: &str, label: &str) -> NetworkInterface {
     NetworkInterface {
         name: name.into(),
         label: label.into(),
