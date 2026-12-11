@@ -63,14 +63,8 @@ pub fn clean(text: &str) -> Option<String> {
     let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
     let scheme_len = if lower.starts_with("https://") { 8 } else if lower.starts_with("http://") { 7 } else { return None };
     let rest = &text[scheme_len..];
-    let (before_fragment, fragment) = match rest.split_once('#') {
-        Some((a, f)) => (a, Some(f)),
-        None => (rest, None),
-    };
-    let (location, query) = match before_fragment.split_once('?') {
-        Some((l, q)) => (l, Some(q)),
-        None => (before_fragment, None),
-    };
+    let (before_fragment, fragment) = rest.split_once('#').map_or((rest, None), |(a, f)| (a, Some(f)));
+    let (location, query) = before_fragment.split_once('?').map_or((before_fragment, None), |(l, q)| (l, Some(q)));
     let (authority, path) = location.split_at(location.find('/').unwrap_or(location.len()));
     let host = host_of(authority);
     if host.is_empty() {
@@ -117,7 +111,9 @@ mod tests {
     }
 
     #[test]
-    fn removes_tracking_and_keeps_the_rest_in_order() {
+    fn removes_tracking_keeps_the_rest_in_order_encoding_and_trims() {
+        assert_eq!(clean("  https://example.com/?utm_source=x\n"), Some("https://example.com/".into()));
+        assert_eq!(clean("https://example.com/s?q=a%20b%26c&utm_term=x+y&r=%E2%9C%93"), Some("https://example.com/s?q=a%20b%26c&r=%E2%9C%93".into()));
         assert_eq!(clean("https://example.com/a?id=7&utm_source=x&b=2&fbclid=abc&c=3"), Some("https://example.com/a?id=7&b=2&c=3".into()));
     }
 
@@ -131,11 +127,6 @@ mod tests {
     fn keeps_the_fragment() {
         assert_eq!(clean("https://example.com/a?utm_medium=m#section-2"), Some("https://example.com/a#section-2".into()));
         assert_eq!(clean("https://example.com/a?x=1&utm_medium=m#a?b&utm_source=1"), Some("https://example.com/a?x=1#a?b&utm_source=1".into()));
-    }
-
-    #[test]
-    fn keeps_remaining_encoding_exactly() {
-        assert_eq!(clean("https://example.com/s?q=a%20b%26c&utm_term=x+y&r=%E2%9C%93"), Some("https://example.com/s?q=a%20b%26c&r=%E2%9C%93".into()));
     }
 
     #[test]
@@ -154,11 +145,6 @@ mod tests {
         assert_eq!(clean("example.com/?utm_source=x"), None);
         assert_eq!(clean(""), None);
         assert_eq!(clean("https://"), None);
-    }
-
-    #[test]
-    fn trims_surrounding_whitespace() {
-        assert_eq!(clean("  https://example.com/?utm_source=x\n"), Some("https://example.com/".into()));
     }
 
     #[test]

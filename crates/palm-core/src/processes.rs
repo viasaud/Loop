@@ -168,7 +168,6 @@ fn parse_procargs(buffer: &[u8]) -> Vec<String> {
     fields.take(argc).map(|f| String::from_utf8_lossy(f).into_owned()).collect()
 }
 
-/// A TCP socket a process is listening on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ListeningSocket {
     pub port: u16,
@@ -179,7 +178,6 @@ pub(crate) struct ListeningSocket {
     pub address: String,
 }
 
-/// TCP sockets this process is listening on.
 pub(crate) fn listening_sockets(pid: Pid) -> Vec<ListeningSocket> {
     const SIZE: usize = 792;
     let size = unsafe { proc_pidinfo(pid, PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
@@ -856,12 +854,10 @@ mod fasthash {
     /// A `HashSet` keyed with `FxHasher`.
     pub(crate) type FastSet<K> = HashSet<K, BuildHasherDefault<FxHasher>>;
 
-    /// An empty `FastMap` with room for `n` entries.
     pub(crate) fn map_with_capacity<K, V>(n: usize) -> FastMap<K, V> {
         FastMap::with_capacity_and_hasher(n, Default::default())
     }
 
-    /// An empty `FastSet` with room for `n` entries.
     pub(crate) fn set_with_capacity<K>(n: usize) -> FastSet<K> {
         FastSet::with_capacity_and_hasher(n, Default::default())
     }

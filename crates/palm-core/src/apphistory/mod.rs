@@ -370,7 +370,6 @@ impl Inner {
         self.for_each_minute_at(from, to, &mut |_, i, v| body(i, v));
     }
 
-    /// As `for_each_minute`, with each slot's minute.
     fn for_each_minute_at(&self, from: f64, to: f64, body: &mut dyn FnMut(f64, u32, Values)) {
         let mut index = self.first_index(from);
         let saved = self.saved_count();
@@ -637,7 +636,6 @@ impl AppHistoryStore {
         }
     }
 
-    /// Deletes every saved minute, here and on disk.
     pub fn clear(&self) {
         let mut inner = crate::sys::lock(&self.inner);
         if inner.record_count() > 0 {

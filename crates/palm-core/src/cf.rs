@@ -77,7 +77,6 @@ unsafe extern "C" {
 /// Seconds between 1 January 1970 and Core Foundation's reference date, 1 January 2001.
 pub(crate) const CF_EPOCH_OFFSET: f64 = 978_307_200.0;
 
-/// A CF object Palm owns and releases when dropped.
 pub struct Owned(pub CFTypeRef);
 
 impl Owned {
@@ -99,7 +98,6 @@ impl Drop for Owned {
     }
 }
 
-/// A new CF string, owned.
 pub fn string(text: &str) -> Owned {
     unsafe {
         Owned(CFStringCreateWithBytes(
@@ -112,14 +110,12 @@ pub fn string(text: &str) -> Owned {
     }
 }
 
-/// A file URL for a path, owned.
 pub fn file_url(path: &str, is_dir: bool) -> Option<Owned> {
     Owned::new(unsafe {
         CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path.as_ptr(), path.len() as CFIndex, u8::from(is_dir))
     })
 }
 
-/// A new CF number holding a 64-bit integer, owned.
 pub fn number(value: i64) -> Owned {
     unsafe {
         Owned(CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, (&raw const value).cast::<c_void>()))
@@ -145,7 +141,6 @@ pub unsafe fn read_string(s: CFStringRef) -> String {
 
 pub type Dict = HashMap<String, Value>;
 
-/// A property-list value, copied out of Core Foundation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Str(String),
@@ -262,7 +257,6 @@ impl Value {
     }
 }
 
-/// Convenience lookups on an optional dictionary.
 pub(crate) trait DictExt {
     fn i64(&self, key: &str) -> Option<i64>;
     fn u64(&self, key: &str) -> Option<u64>;
@@ -320,7 +314,6 @@ pub unsafe fn dict_pairs(cf: CFTypeRef) -> Vec<(Value, Value)> {
     }
 }
 
-/// A property list (XML or binary) from bytes.
 pub fn plist_from_bytes(bytes: &[u8]) -> Option<Value> {
     unsafe {
         let data = Owned::new(CFDataCreate(kCFAllocatorDefault, bytes.as_ptr(), bytes.len() as CFIndex))?;

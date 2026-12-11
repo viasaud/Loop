@@ -66,7 +66,6 @@ impl PageId {
     }
 }
 
-/// What a `palm://open` link asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PalmLink {
     pub page: Option<PageId>,

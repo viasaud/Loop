@@ -139,7 +139,6 @@ pub enum PowerEventKind {
     DarkWake,
 }
 
-/// One entry from macOS's power log.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PowerEvent {
     #[serde(with = "crate::time::swift_date")]
@@ -347,7 +346,6 @@ impl Parser {
         self.record(transition, date, details, charge(details));
     }
 
-    /// One sleep or wake, however it was read.
     pub fn record(&mut self, kind: Transition, date: Date, details: &str, reading: ChargeReading) {
         if date < self.since {
             if kind != Transition::Sleep {
@@ -445,10 +443,8 @@ fn on_battery(source: &str) -> Option<bool> {
     let source = source.to_uppercase();
     if source.starts_with("BATT") {
         Some(true)
-    } else if source.starts_with("AC") {
-        Some(false)
     } else {
-        None
+        source.starts_with("AC").then_some(false)
     }
 }
 

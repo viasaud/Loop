@@ -28,7 +28,6 @@ impl CoreKind {
         }
     }
 
-    /// A tier's kind from its `hw.perflevelN.name`.
     pub fn from_level_name(name: &str) -> CoreKind {
         match name.to_ascii_lowercase().as_str() {
             "efficiency" => CoreKind::Efficiency,
@@ -237,7 +236,6 @@ impl MemorySnapshot {
     pub fn used_fraction(&self) -> f64 {
         if self.total == 0 { 0.0 } else { self.used() as f64 / self.total as f64 }
     }
-    /// `pages` pages in bytes.
     pub fn bytes(&self, pages: u64) -> u64 {
         pages * self.page_size
     }
@@ -412,7 +410,6 @@ pub struct DiskSnapshot {
     pub volumes: Vec<VolumeInfo>,
     /// How the startup disk's container is shared out, where it is APFS.
     pub startup: Option<StartupLayout>,
-    /// The drive the Mac starts from.
     pub drive: Option<DriveInfo>,
     /// Bytes a second read from and written to the drives, disk images left out.
     pub read_rate: f64,
@@ -529,7 +526,6 @@ impl IoRates {
     }
 }
 
-/// Where a block device is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum DeviceKind {
     #[default]
@@ -550,7 +546,6 @@ impl DeviceKind {
     }
 }
 
-/// One block device and what it has done.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct BlockDevice {
     /// The product name `IOKit` gives ("APPLE SSD AP1024Z", "Disk Image").
@@ -561,9 +556,7 @@ pub struct BlockDevice {
     /// "Apple Fabric", "USB", "Thunderbolt", "Virtual Interface".
     pub interconnect: String,
     pub size: u64,
-    /// The Mac starts from it.
     pub startup: bool,
-    /// Its counts since it appeared.
     pub counters: IoCounters,
     /// Over the last interval; None for its first reading.
     pub rates: Option<IoRates>,
@@ -591,7 +584,6 @@ impl StartupLayout {
     }
 }
 
-/// The startup drive as `IOKit` describes it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DriveInfo {
     pub model: String,
@@ -684,7 +676,6 @@ pub struct BatteryDetail {
     pub hottest: Option<f64>,
 }
 
-/// The power adapter, as it told the Mac about itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Adapter {
     pub description: Option<String>,
@@ -875,7 +866,6 @@ impl SensorSnapshot {
         let hottest = |chip: bool| self.temperatures.iter().filter(|t| !chip || t.group.is_chip()).max_by(|a, b| a.celsius.total_cmp(&b.celsius));
         hottest(true).or_else(|| hottest(false))
     }
-    /// How many sensors `hottest` chose from.
     pub fn chip_count(&self) -> usize {
         match self.temperatures.iter().filter(|t| t.group.is_chip()).count() {
             0 => self.temperatures.len(),
@@ -1030,7 +1020,6 @@ pub struct DeveloperSnapshot {
     pub agents: Vec<AgentSession>,
 }
 
-/// Everything Palm knows about the Mac at one instant.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Snapshot {
     pub date: Date,

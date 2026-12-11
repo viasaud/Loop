@@ -8,7 +8,6 @@ use crate::cf::{CFTypeRef, Value};
 use crate::sys::ioreg;
 use std::ffi::c_void;
 
-/// What the drive says of itself.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct DriveHealth {
     /// The share of the drive's rated endurance used, as the drive estimates it; can pass 100.

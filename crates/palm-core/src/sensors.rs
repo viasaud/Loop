@@ -144,7 +144,6 @@ pub struct SensorSampler {
     services: Vec<Service>,
     services_loaded: Date,
     smc: Option<Smc>,
-    /// The SMC's `FNum`, read once.
     fan_count: Option<f64>,
     fan_limits: HashMap<usize, (f64, f64)>,
     /// The SMC's temperature keys, found by walking its key list once. That takes most of a
@@ -161,7 +160,6 @@ pub struct SensorSampler {
     refreshed: Date,
     /// The scope last asked for: a wider one reads again at once.
     cached_scope: SensorScope,
-    /// When every sensor was last read.
     rest_refreshed: Date,
     pressure: Pressure,
 }
@@ -770,7 +768,6 @@ impl Smc {
         (r == sys::KERN_SUCCESS && output.result == 0).then_some(output)
     }
 
-    /// A key's size and data type.
     fn info(&mut self, code: u32) -> Option<(u32, u32)> {
         if let Some(&info) = self.info_cache.get(&code) {
             return Some(info);
@@ -784,7 +781,6 @@ impl Smc {
         self.info(four_cc(key)).is_some()
     }
 
-    /// Every key the SMC has, in its own order.
     pub fn keys(&mut self) -> Vec<String> {
         let count = self.read_number("#KEY").unwrap_or(0.0).min(20_000.0);
         (0..20_000u32)

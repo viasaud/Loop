@@ -94,9 +94,7 @@ pub struct LinkRates {
     pub bytes_out: f64,
     pub packets_in: f64,
     pub packets_out: f64,
-    /// Errors both ways.
     pub errors: f64,
-    /// Drops both ways.
     pub drops: f64,
 }
 
@@ -128,7 +126,6 @@ impl LinkRates {
     }
 }
 
-/// One network interface as the page lists it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct NetworkInterface {
     pub name: String,
@@ -266,36 +263,27 @@ pub fn is_tunnel(name: &str) -> bool {
 
 /// What an interface is for, when System Settings has no name for it.
 fn plain_label(name: &str) -> String {
-    let label = if is_tunnel(name) {
-        "Tunnel"
-    } else if name.starts_with("awdl") {
-        "AirDrop link"
-    } else if name.starts_with("llw") {
-        "Low-latency Wi-Fi"
-    } else if name.starts_with("pdp_ip") {
-        "Cellular"
-    } else if name.starts_with("anpi") {
-        "Peripheral link"
-    } else if name.starts_with("ap") {
-        "Wi-Fi hotspot"
-    } else if name.starts_with("bridge") {
-        "Bridge"
-    } else if name.starts_with("en") {
-        "Ethernet"
-    } else {
-        return name.to_string();
-    };
-    label.to_string()
+    const LABELS: [(&str, &str); 7] = [
+        ("awdl", "AirDrop link"),
+        ("llw", "Low-latency Wi-Fi"),
+        ("pdp_ip", "Cellular"),
+        ("anpi", "Peripheral link"),
+        ("ap", "Wi-Fi hotspot"),
+        ("bridge", "Bridge"),
+        ("en", "Ethernet"),
+    ];
+    if is_tunnel(name) {
+        return "Tunnel".into();
+    }
+    LABELS.iter().find(|(p, _)| name.starts_with(p)).map_or(name, |(_, l)| l).to_string()
 }
 
 // MARK: - Sampler
 
-/// One interface the sampler reads counters from.
 struct Link {
     index: u32,
     name: String,
     counted: bool,
-    /// Listed on the page.
     shown: bool,
     /// When its counters were last read, and what they were.
     last: Option<(Date, LinkCounters)>,

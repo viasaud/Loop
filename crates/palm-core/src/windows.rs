@@ -300,19 +300,20 @@ mod tests {
     }
 
     #[test]
-    fn halves() {
-        assert_eq!(t(Action::LeftHalf), Rect::new(7.75, 32.75, 588.375, 759.5));
-        assert_eq!(t(Action::RightHalf), Rect::new(603.875, 32.75, 588.375, 759.5));
-        assert_eq!(t(Action::TopHalf), Rect::new(7.75, 32.75, 1184.5, 375.875));
-        assert_eq!(t(Action::BottomHalf), Rect::new(7.75, 416.375, 1184.5, 375.875));
-    }
-
-    #[test]
-    fn quarters() {
-        assert_eq!(t(Action::TopLeft), Rect::new(7.75, 32.75, 588.375, 375.875));
-        assert_eq!(t(Action::TopRight), Rect::new(603.875, 32.75, 588.375, 375.875));
-        assert_eq!(t(Action::BottomLeft), Rect::new(7.75, 416.375, 588.375, 375.875));
-        assert_eq!(t(Action::BottomRight), Rect::new(603.875, 416.375, 588.375, 375.875));
+    fn halves_and_quarters() {
+        let (x2, y2, w, h) = (603.875, 416.375, 588.375, 375.875);
+        for (a, r) in [
+            (Action::LeftHalf, Rect::new(7.75, 32.75, w, 759.5)),
+            (Action::RightHalf, Rect::new(x2, 32.75, w, 759.5)),
+            (Action::TopHalf, Rect::new(7.75, 32.75, 1184.5, h)),
+            (Action::BottomHalf, Rect::new(7.75, y2, 1184.5, h)),
+            (Action::TopLeft, Rect::new(7.75, 32.75, w, h)),
+            (Action::TopRight, Rect::new(x2, 32.75, w, h)),
+            (Action::BottomLeft, Rect::new(7.75, y2, w, h)),
+            (Action::BottomRight, Rect::new(x2, y2, w, h)),
+        ] {
+            assert_eq!(t(a), r);
+        }
     }
 
     #[test]
@@ -358,22 +359,14 @@ mod tests {
     const CYCLE: [f64; 4] = [588.375, 389.666_666_666_666_63, 787.083_333_333_333_3, 588.375];
 
     #[test]
-    fn left_cycles_half_third_two_thirds() {
-        let mut w = W;
-        for width in CYCLE {
-            w = target(Action::LeftHalf, w, S);
-            assert!(near(w.w, width));
-            assert!(near(w.x, M));
-        }
-    }
-
-    #[test]
-    fn right_cycles_and_stays_at_the_right_edge() {
-        let mut w = W;
-        for width in CYCLE {
-            w = target(Action::RightHalf, w, S);
-            assert!(near(w.w, width));
-            assert!(near(w.x + w.w, S.x + S.w - M));
+    fn left_and_right_cycle_half_third_two_thirds_against_their_edge() {
+        for (action, right) in [(Action::LeftHalf, false), (Action::RightHalf, true)] {
+            let mut w = W;
+            for width in CYCLE {
+                w = target(action, w, S);
+                assert!(near(w.w, width));
+                assert!(near(if right { w.x + w.w } else { w.x }, if right { S.x + S.w - M } else { M }));
+            }
         }
     }
 
@@ -386,15 +379,11 @@ mod tests {
     }
 
     #[test]
-    fn top_and_bottom_do_not_cycle() {
-        let top = target(Action::TopHalf, W, S);
-        assert_eq!(target(Action::TopHalf, top, S), top);
-    }
-
-    #[test]
     fn other_actions_do_not_cycle() {
-        let q = t(Action::TopLeft);
-        assert_eq!(target(Action::TopLeft, q, S), q);
+        for a in [Action::TopHalf, Action::TopLeft] {
+            let once = t(a);
+            assert_eq!(target(a, once, S), once);
+        }
     }
 
     #[test]

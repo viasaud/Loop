@@ -38,7 +38,6 @@ impl Interval {
     }
 }
 
-/// Where a stretch on battery stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Stage {
     /// Still on battery. `unchecked` is a gap in the readings (Palm closed, or the Mac asleep)
@@ -294,7 +293,6 @@ pub fn from_history(records: Option<&[MinuteRecord]>, now: Date) -> Option<Disch
     None
 }
 
-/// One part of where the charge went.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrainItem {
     pub id: String,
@@ -317,7 +315,6 @@ pub struct DrainBreakdown {
     /// Joules the whole Mac drew while awake, from the saved minutes, and the time they cover.
     pub awake_energy: f64,
     pub measured: f64,
-    /// The apps, most first.
     pub apps: Vec<DrainItem>,
     /// What no app accounts for: the display, the chip, macOS itself, and apps too quiet to be
     /// among a minute's busiest.
@@ -334,7 +331,6 @@ impl DrainBreakdown {
         (self.used - self.asleep_points).max(0)
     }
 
-    /// Works out the breakdown.
     ///
     /// - `power`: the whole Mac's draw in each saved minute of the stretch, as (start, watts).
     ///   Minutes asleep have no entry, so these add up to the time awake.

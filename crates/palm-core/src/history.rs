@@ -27,7 +27,6 @@ impl<T: Clone> RingBuffer<T> {
         self.items.push_back(element);
     }
 
-    /// Elements from oldest to newest.
     pub fn elements(&self) -> Vec<T> {
         self.items.iter().cloned().collect()
     }
@@ -198,7 +197,6 @@ struct Inner {
 }
 
 impl Inner {
-    /// Keeps only the records no older than `cutoff`.
     fn retain_since(&mut self, cutoff: f64) {
         Arc::make_mut(&mut self.records).retain(|r| r.timestamp >= cutoff);
     }
@@ -255,7 +253,6 @@ impl HistoryStore {
         }
     }
 
-    /// Deletes every saved minute, here and on disk.
     pub fn clear(&self) {
         let mut inner = sys::lock(&self.inner);
         Arc::make_mut(&mut inner.records).clear();
@@ -400,7 +397,6 @@ pub fn series(records: &[MinuteRecord], key: MetricKey, since: Date, max_points:
 }
 
 impl Snapshot {
-    /// The value of each tracked metric at this instant.
     pub fn metric_values(&self) -> HashMap<MetricKey, f64> {
         let mut v = HashMap::from([
             (MetricKey::Cpu, self.cpu.total()),

@@ -41,7 +41,6 @@ const OLD_HEADERS: [&str; 2] = ["loop-energy 1", "velm-energy 1"];
 /// A chunk this much older than the window's edge is dropped from the file.
 const KEEP_EXTRA: f64 = 86400.0;
 
-/// One app's energy over the week.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppEnergy {
     pub id: String,
@@ -49,7 +48,6 @@ pub struct AppEnergy {
     pub nanojoules: u64,
 }
 
-/// Every app's energy over the last seven days.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WeekEnergy {
     /// Most energy first, then by name.
@@ -90,7 +88,6 @@ fn sorted(map: HashMap<u32, u64>) -> Vec<(u32, u64)> {
     v
 }
 
-/// The chunk being filled.
 struct Open {
     start: i64,
     covered: f64,
@@ -138,9 +135,7 @@ struct Inner {
     cache: Option<Cache>,
 }
 
-/// What one write puts in the file.
 enum Job {
-    /// The file whole.
     Whole(String),
     /// Lines added at its end.
     Append(String),
