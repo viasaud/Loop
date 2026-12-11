@@ -114,8 +114,8 @@ pub mod palette {
 /// - A breakdown's parts are told apart by the six other accents (`palette::PARTS`), in the same
 ///   order in every breakdown; only free space is gray, like a meter's empty track.
 /// - Yellow and red are states, a warning and an error, and take over where a reading passes its
-///   thresholds. Mint is the healthy state, and the interface's accent (`ACCENT`): what is on or
-///   chosen in a control.
+///   thresholds. Mint is the healthy state. The interface's accent (`ACCENT`), what is on or
+///   chosen in a control, is white, so a control never reads as a state.
 /// - A reading of the Mac's condition rather than of its work (a temperature, a fan, the charge)
 ///   has no subject: it is its state, mint while healthy.
 pub mod role {
@@ -131,8 +131,9 @@ pub mod role {
     pub const QUIET: Color = palette::GRAY_6;
     /// The interface's one accent: what is on, ticked or chosen in a control (a switch's track, a
     /// checkbox, a chosen segment, a slider's fill) and a link that leads somewhere on the page.
-    /// Mint, as the healthy state is: on and well read as one thing. Buttons stay gray.
-    pub const ACCENT: Color = palette::MINT;
+    /// The interface's strongest ink, white, so a control never reads as a state. Buttons stay
+    /// gray.
+    pub const ACCENT: Color = palette::GRAY_10;
 
     /// A colour as a state, for a surface that marks only states (the menu bar item): a warning
     /// or an error, else quiet.
