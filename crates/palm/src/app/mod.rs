@@ -192,7 +192,6 @@ impl App {
     pub fn ingest(&mut self, snapshot: Snapshot, values: HashMap<palm_core::history::MetricKey, f64>, health: Health, insights: Vec<Insight>, minute_finished: bool) {
         self.store.ingest(snapshot, values, health, insights, minute_finished);
         self.refresh();
-        crate::perf::mark("first reading on show");
     }
 
     /// Brings everything on show up to date with the store, once on the next run-loop turn
@@ -283,7 +282,6 @@ impl App {
 
     /// Renders a surface: measuring when `dry`, drawing otherwise. Returns its height.
     fn render(&mut self, surface: Surface, bounds: Rect, dry: bool) -> f64 {
-        let started = crate::perf::enabled().then(std::time::Instant::now);
         let state = self.surfaces.entry(surface).or_default();
         let (mouse, pressed) = (state.mouse, state.pressed);
         let mut views = std::mem::take(&mut self.views);
@@ -332,9 +330,6 @@ impl App {
                     app.redraw(Surface::Page);
                 });
             }
-        }
-        if let Some(started) = started {
-            crate::perf::record(surface, self.store.page, dry, started.elapsed(), h);
         }
         h
     }
@@ -818,12 +813,8 @@ pub fn pointer(surface: Surface, kind: MouseKind, p: Point) {
     });
     if let Some(a) = run {
         post(move |app| {
-            let started = std::time::Instant::now();
             a(app);
-            crate::perf::slow("click action", started.elapsed());
-            let started = std::time::Instant::now();
             app.refresh();
-            crate::perf::slow("refresh after click", started.elapsed());
         });
     }
 }

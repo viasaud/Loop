@@ -98,7 +98,6 @@ pub(super) fn spawn(mut sampler: Sampler, shared: Arc<Shared>, history: Arc<Hist
         // Prime the delta-based readings so the first visible sample already has rates.
         let options = crate::sys::locked(&shared.config).options.clone();
         sampler.sample(&options);
-        crate::perf::mark("sampler primed");
         let mut first = true;
         while let Some((options, thresholds)) = shared.next_turn(first) {
             first = false;

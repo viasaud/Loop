@@ -302,8 +302,6 @@ fn single_instance() {
 /// Builds the app once `AppKit` has finished launching: the store, the menus, the menu bar item,
 /// and the window unless asked to start quietly.
 fn launched() {
-    crate::perf::mark("AppKit finished launching");
-    crate::perf::watch_main();
     let mtm = super::mtm();
     let settings = Settings::load();
     let ns_app = NSApplication::sharedApplication(mtm);
@@ -353,7 +351,6 @@ fn launched() {
         }
         crate::notify::setup();
         super::power_source::watch();
-        crate::perf::mark("menu bar item and window set up");
         snapshot::start(app, &args);
     });
 }

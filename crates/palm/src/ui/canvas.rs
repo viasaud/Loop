@@ -267,14 +267,6 @@ impl CanvasView {
     }
 
     fn paint_layer(&self) {
-        let started = std::time::Instant::now();
-        self.paint_layer_timed();
-        if crate::perf::enabled() {
-            crate::perf::slow(&format!("{:?} layer paint", self.ivars().surface.get()), started.elapsed());
-        }
-    }
-
-    fn paint_layer_timed(&self) {
         let layer: *mut AnyObject = unsafe { msg_send![self, layer] };
         if layer.is_null() {
             return;
@@ -304,7 +296,6 @@ impl CanvasView {
             None => {
                 // Every buffer is still on its way off screen: this frame waits for the next.
                 let surface = self.ivars().surface.get();
-                crate::perf::frame_waited(surface);
                 crate::app::dispatch_after(1.0 / 120.0, move || crate::app::post(move |app| app.redraw(surface)));
                 return;
             }
@@ -337,10 +328,6 @@ impl CanvasView {
             }
         }
         self.ivars().shown.set(Some(index));
-        if crate::perf::enabled() {
-            let bytes: usize = buffers.iter().map(|b| b.width * b.height * 4).sum();
-            crate::perf::buffers(self.ivars().surface.get(), buffers.len(), bytes);
-        }
         drop(buffers);
         self.settle();
     }

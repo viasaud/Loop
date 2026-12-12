@@ -12,7 +12,6 @@ mod kit;
 mod mark;
 mod notify;
 mod pages;
-mod perf;
 mod settings;
 mod shell;
 mod status;
@@ -24,6 +23,5 @@ mod ui;
 mod windows;
 
 fn main() {
-    perf::started();
     app::run();
 }
