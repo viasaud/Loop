@@ -1,8 +1,0 @@
-2026-11-30 15:19:02 +0300 Sleep               	Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:90%) 600 secs
-2026-11-30 15:19:05 +0300 Wake Requests       	[*process=dasd request=SleepService deltaSecs=1007 wakeAt=2026-11-30 15:29:05 info="com.apple.dasd:501:com.apple.GenerativeFunctions.PeriodicTasks.SystemAppInstall.PostBuddy"] [process=mDNSResponder request=Maintenance deltaSecs=2165 wakeAt=2026-11-30 18:39:23 info="DHCP lease renewal"]
-2026-11-30 15:29:05 +0300 DarkWake            	DarkWake from Deep Idle [CDNP] : due to NUB.SPMI0Sw3IRQ nub-spmi0.0x02 rtc/SleepService Using BATT (Charge:89%) 2 secs
-2026-11-30 15:29:07 +0300 Sleep               	Entering Sleep state due to 'Sleep Service Back to Sleep':TCPKeepAlive=active Using Batt (Charge:89%) 900 secs
-2026-11-30 15:29:07 +0300 Assertions          	PID 667(nsurlsessiond) Created SystemIsActive "NSURLSessionTask" 00:00:00  id:0x0xc00009dbd
-2026-11-30 15:44:07 +0300 DarkWake            	DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt SMC.OutboxNotEmpty centauri-alpha E_TKO_TCP_DATA ARPT Using BATT (Charge:89%) 3 secs
-2026-11-30 15:44:10 +0300 Sleep               	Entering Sleep state due to 'Sleep Service Back to Sleep':TCPKeepAlive=active Using Batt (Charge:89%) 3000 secs
-2026-11-30 16:34:10 +0300 Wake                	Wake from Deep Idle [CDNVA] : due to smc.sysState.Wake(0x70070000) lid SMC.OutboxNotEmpty RTP.multi-touch/HID Activity Using BATT (Charge:88%)

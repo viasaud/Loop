@@ -1,4 +1,4 @@
-//! What is keeping the Mac awake, and when it slept and woke, and why: read from power assertions, `pmset` and the power log store.
+//! What is keeping the Mac awake, and when it slept and woke, and why: read from power assertions and the power log store.
 
 use crate::cf::{self, CFTypeRef, Dict, DictExt, Value};
 use crate::models::Pid;
@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 // MARK: - What is keeping the Mac awake
 
@@ -223,43 +222,9 @@ pub struct WakeRequest {
 
 /// Sleeps and wakes from the last `days`, read straight from macOS's power log store. Each
 /// day's file is read once: finished days never change, so they come from a small cache, and
-/// today's is read again only when it has grown. Falls back to `pmset -g log` (several seconds
-/// of processor time) only if the store can't be read.
+/// today's is read again only when it has grown.
 pub fn read_sleep_log(days: i64, now: Date) -> Vec<PowerEvent> {
-    let since = now - days as f64 * 86400.0;
-    if let Some(events) = shared().events(since, DIRECTORY) {
-        return events;
-    }
-    // `pmset -g log` takes seconds of processor time, so its answer is kept for a while.
-    static CACHE: std::sync::Mutex<Option<(i64, std::time::Instant, Vec<PowerEvent>)>> = std::sync::Mutex::new(None);
-    // The lock is let go while pmset runs, which can take most of its 90 s.
-    {
-        let cache = sys::lock(&CACHE);
-        if let Some((d, at, events)) = &*cache
-            && *d == days
-            && at.elapsed() < PMSET_CACHE
-        {
-            return events.iter().filter(|e| e.date >= since).cloned().collect();
-        }
-    }
-    let events = read_from_pmset(since);
-    *sys::lock(&CACHE) = Some((days, std::time::Instant::now(), events.clone()));
-    events
-}
-
-const PMSET_CACHE: Duration = Duration::from_secs(600);
-
-/// The slow way: what `pmset -g log` prints, parsed.
-pub(crate) fn read_from_pmset(since: Date) -> Vec<PowerEvent> {
-    let Some(data) = sys::run_tool("/usr/bin/pmset", &["-g", "log"], Duration::from_secs(90)) else { return Vec::new() };
-    parse_sleep_log(&data, since)
-}
-
-/// Parses what `pmset -g log` printed.
-pub fn parse_sleep_log(data: &[u8], since: Date) -> Vec<PowerEvent> {
-    let mut parser = Parser::new(since);
-    parser.feed(data);
-    parser.events
+    shared().events(now - days as f64 * 86400.0, DIRECTORY).unwrap_or_default()
 }
 
 /// The three kinds of entry in the power log that become events, named as the log names them.
@@ -284,66 +249,13 @@ impl Transition {
 pub(crate) struct Parser {
     pub since: Date,
     pub events: Vec<PowerEvent>,
-    /// The scheduled wake macOS marked as next, from the last "Wake Requests" line.
+    /// The scheduled wake macOS marked as next, from the last ClientWakeRequests entry.
     pub next_request: Option<WakeRequest>,
-}
-
-/// Parses "2026-11-30 10:00:00 +0100".
-pub(crate) fn parse_log_date(text: &str) -> Option<Date> {
-    if text.len() < 25 {
-        return None;
-    }
-    let n = |r: std::ops::Range<usize>| text.get(r).and_then(|s| s.parse::<i32>().ok());
-    let base = crate::time::make_utc(crate::time::Civil {
-        year: n(0..4)?,
-        month: n(5..7)?,
-        day: n(8..10)?,
-        hour: n(11..13)?,
-        minute: n(14..16)?,
-        second: n(17..19)?,
-    });
-    let sign = match text.as_bytes()[20] {
-        b'+' => 1.0,
-        b'-' => -1.0,
-        _ => return None,
-    };
-    let oh = f64::from(n(21..23)?);
-    let om = f64::from(n(23..25)?);
-    Some(base - sign * (oh * 3600.0 + om * 60.0))
 }
 
 impl Parser {
     pub fn new(since: Date) -> Parser {
         Parser { since, events: Vec::new(), next_request: None }
-    }
-
-    /// The log's lines start with a date, a time and an offset (26 characters), then the kind of
-    /// entry padded to 20, then a tab and the details.
-    pub fn feed(&mut self, data: &[u8]) {
-        for raw in data.split(|&b| b == b'\n') {
-            // Only the few kinds that matter are turned into text: the log is mostly assertions,
-            // hundreds of thousands of lines of them.
-            if raw.len() > 48 && raw[0] == b'2' && matches!(raw[26], b'S' | b'W' | b'D') {
-                self.handle(&String::from_utf8_lossy(raw));
-            }
-        }
-    }
-
-    pub fn handle(&mut self, line: &str) {
-        if line.chars().count() <= 47 {
-            return;
-        }
-        let Some(tab) = line.find('\t') else { return };
-        let head = &line[..tab];
-        let kind = head.get(26..).unwrap_or("").trim();
-        let details = line[tab + 1..].trim();
-        if kind == "Wake Requests" {
-            self.next_request = scheduled_request(details);
-            return;
-        }
-        let Some(transition) = Transition::from_name(kind) else { return };
-        let Some(date) = line.get(..25).and_then(parse_log_date) else { return };
-        self.record(transition, date, details, charge(details));
     }
 
     pub fn record(&mut self, kind: Transition, date: Date, details: &str, reading: ChargeReading) {
@@ -404,24 +316,6 @@ impl Parser {
     }
 }
 
-/// The scheduled wake macOS will act on next: the request marked with a star.
-pub(crate) fn scheduled_request(details: &str) -> Option<WakeRequest> {
-    let star = details.find("[*process=")?;
-    let rest = &details[star + "[*process=".len()..];
-    let close = rest.find(']')?;
-    let body = &rest[..close];
-    let process: String = body.chars().take_while(|&c| c != ' ').collect();
-    let request = field("request", body).unwrap_or_default();
-    let info = body.find("info=\"").map(|i| body[i + 6..].chars().take_while(|&c| c != '"').collect());
-    Some(WakeRequest { process, request, info })
-}
-
-fn field(name: &str, text: &str) -> Option<String> {
-    let key = format!("{name}=");
-    let i = text.find(&key)?;
-    Some(text[i + key.len()..].chars().take_while(|&c| c != ' ').collect())
-}
-
 pub fn quoted(text: &str) -> Option<String> {
     let open = text.find('\'')?;
     let after = &text[open + 1..];
@@ -453,13 +347,6 @@ fn on_battery(source: &str) -> Option<bool> {
 pub struct ChargeReading {
     pub percent: Option<i64>,
     pub on_battery: Option<bool>,
-}
-
-pub fn charge(text: &str) -> ChargeReading {
-    let on_battery = text.find("Using ").and_then(|i| on_battery(text[i + 6..].split(' ').next().unwrap_or("")));
-    let Some(i) = text.find("Charge:") else { return ChargeReading { percent: None, on_battery } };
-    let digits: String = text[i + 7..].chars().skip_while(|&c| c == ' ').take_while(|c| c.is_numeric()).collect();
-    ChargeReading { percent: digits.parse().ok(), on_battery }
 }
 
 // MARK: Reasons

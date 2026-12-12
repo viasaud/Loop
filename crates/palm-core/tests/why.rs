@@ -4,7 +4,7 @@ use palm_core::apphistory::{self, AppHistoryStore, AppMinute, AppUsage, SLOTS};
 use palm_core::background::{self, BackgroundItem, ItemKind, ItemState, Record, RecordKind};
 use palm_core::models::AppGroup;
 use palm_core::sleep::PowerLogStore;
-use palm_core::sleep::{self, PowerEventKind, SleepSummary, WakeCause};
+use palm_core::sleep::{self, PowerEventKind, WakeCause};
 use palm_core::sys::{self, DISTANT_PAST};
 use std::collections::{HashMap, HashSet};
 
@@ -127,22 +127,8 @@ fn long_ranges_add_up_the_same_by_the_hour() {
 
 // MARK: - The sleep log
 
-const SAMPLE: &str = include_str!("fixtures/sleep.log");
-
 #[test]
-fn sleeps_and_wakes_are_read_with_their_causes_summed_and_windowed() {
-    use PowerEventKind::*;
-    let kinds = |since: f64| sleep::parse_sleep_log(SAMPLE.as_bytes(), since).iter().map(|e| e.kind).collect::<Vec<_>>();
-    let events = sleep::parse_sleep_log(SAMPLE.as_bytes(), DISTANT_PAST);
-    assert_eq!((kinds(DISTANT_PAST), events[0].cause()), (vec![Sleep, DarkWake, Sleep, DarkWake, Sleep, Wake], WakeCause::Sleep("Clamshell Sleep".into())));
-    assert_eq!(((events[0].charge, events[0].on_battery), events[1].requested_by.as_deref()), ((Some(90), Some(true)), Some("dasd")));
-    assert_eq!(events[1].cause(), WakeCause::Scheduled("Background task: com.apple.GenerativeFunctions.PeriodicTasks.SystemAppInstall.PostBuddy".into()));
-    assert_eq!((events[3].cause(), events[5].cause()), (WakeCause::Network, WakeCause::Lid));
-    assert!(events[5].cause().is_person());
-    let s = SleepSummary::new(&events, DISTANT_PAST);
-    assert_eq!(((s.sleeps, s.wakes_by_person, s.wakes_on_its_own, s.drained, s.causes.len()), s.asleep), ((3, 1, 2, 2, 2), 603.0 + 900.0 + 3000.0));
-    // 12:40 UTC is 15:40 in the log's +0300: the last dark wake, sleep and wake remain.
-    assert_eq!(kinds(palm_core::time::make_utc(palm_core::time::Civil { year: 2026, month: 11, day: 30, hour: 12, minute: 40, second: 0 })), vec![DarkWake, Sleep, Wake]);
+fn wake_causes_are_named() {
     let cause = sleep::wake_cause;
     assert_eq!(cause("EC.PwrBtn (User)", None, None), WakeCause::PowerButton);
     assert_eq!(cause("MTP.DOCK.CHANNELS.AP0.IRQ RTP.multi-touch/HID Activity", None, None), WakeCause::You);
