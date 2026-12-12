@@ -160,8 +160,6 @@ impl PartialEq for MinuteRecord {
 }
 
 pub const MAGIC: &[u8] = b"PALM_H2\n";
-/// The magics Loop and Velm, this app's earlier names, wrote: files carried over from them still load.
-const OLD_MAGICS: [&[u8]; 2] = [b"LOOP_H2\n", b"VELM_H2\n"];
 pub const HEADER_SIZE: usize = 16;
 
 pub fn header(field_count: usize) -> Vec<u8> {
@@ -174,7 +172,7 @@ pub fn header(field_count: usize) -> Vec<u8> {
 /// Reads a history file: the records, and whether the file is current (whole, and with as many
 /// readings a record as this build keeps). None when it is not one.
 pub fn parse(data: &[u8]) -> Option<(Vec<MinuteRecord>, bool)> {
-    let body = data.strip_prefix(MAGIC).or_else(|| OLD_MAGICS.iter().find_map(|m| data.strip_prefix(*m)))?;
+    let body = data.strip_prefix(MAGIC)?;
     let stored = usize::try_from(u32::from_le_bytes(body.get(..4)?.try_into().ok()?)).ok().filter(|n| (1..=4096).contains(n))?;
     let records = data.get(HEADER_SIZE..)?;
     // A file that ends part-way through a record (a full disk, a power cut) is not current:

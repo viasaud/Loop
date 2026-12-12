@@ -142,12 +142,3 @@ fn a_history_file_that_is_not_ours_is_kept_aside_and_a_fresh_one_started() {
     remove(&path);
     let _ = std::fs::remove_file(aside);
 }
-
-#[test]
-fn a_history_with_an_earlier_names_magic_still_parses() {
-    for magic in [b"LOOP_H2\n", b"VELM_H2\n"] {
-        let mut data = history::header(MinuteRecord::FIELD_COUNT);
-        data[..8].copy_from_slice(magic);
-        assert!(history::parse(&data).is_some());
-    }
-}

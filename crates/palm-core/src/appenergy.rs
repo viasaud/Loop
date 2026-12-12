@@ -36,8 +36,6 @@ pub const CHUNK: f64 = 600.0;
 /// How far back `week` counts.
 pub const WINDOW: f64 = 7.0 * 86400.0;
 const HEADER: &str = "palm-energy 1";
-/// The headers Loop and Velm, this app's earlier names, wrote: files carried over from them still load.
-const OLD_HEADERS: [&str; 2] = ["loop-energy 1", "velm-energy 1"];
 /// A chunk this much older than the window's edge is dropped from the file.
 const KEEP_EXTRA: f64 = 86400.0;
 
@@ -208,7 +206,7 @@ impl Inner {
         let text = String::from_utf8_lossy(&bytes);
         let complete = text.ends_with('\n');
         let mut lines = text.split('\n');
-        if !lines.next().is_some_and(|first| first == HEADER || OLD_HEADERS.contains(&first)) {
+        if !lines.next().is_some_and(|first| first == HEADER) {
             return false;
         }
         // Only lines that ended in a newline: the last piece of a text that doesn't is cut short.

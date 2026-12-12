@@ -9,7 +9,6 @@ mod control;
 mod fetch;
 mod hotkey;
 mod kit;
-mod migrate;
 mod mark;
 mod notify;
 mod pages;
@@ -26,6 +25,5 @@ mod windows;
 
 fn main() {
     perf::started();
-    migrate::run();
     app::run();
 }

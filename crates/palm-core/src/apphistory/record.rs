@@ -8,8 +8,6 @@ use std::collections::HashMap;
 
 pub const SLOTS: usize = 6;
 const MAGIC: &[u8] = b"PALM_A1\n";
-/// The magics Loop and Velm, this app's earlier names, wrote: files carried over from them still load.
-const OLD_MAGICS: [&[u8]; 2] = [b"LOOP_A1\n", b"VELM_A1\n"];
 pub(super) const HEADER_SIZE: usize = 16;
 /// Per slot: name index, CPU, memory, power, disk.
 const SLOT_SIZE: usize = 4 + 4 * 4;
@@ -94,7 +92,7 @@ pub(super) fn renumbered(record: &[u8], map: &HashMap<u32, u32>) -> Vec<u8> {
 /// Whether a record file was written with this layout. One from a build with a different
 /// layout is not read.
 pub(super) fn is_ours(file: &[u8]) -> bool {
-    file.len() >= HEADER_SIZE && (file.starts_with(MAGIC) || OLD_MAGICS.iter().any(|m| file.starts_with(m))) && u32_at(file, 8) as usize == SLOTS
+    file.len() >= HEADER_SIZE && file.starts_with(MAGIC) && u32_at(file, 8) as usize == SLOTS
 }
 
 /// Where the record at `index` starts in the file.
@@ -115,21 +113,4 @@ pub(super) fn clean(text: &str) -> String {
 
 pub(super) fn names_text(list: &[(String, String)]) -> String {
     list.iter().map(|(id, name)| format!("{}\t{}\n", clean(id), clean(name))).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_with_an_earlier_names_magic_is_still_ours() {
-        let mut old = header();
-        assert!(is_ours(&old));
-        for magic in OLD_MAGICS {
-            old[..8].copy_from_slice(magic);
-            assert!(is_ours(&old));
-        }
-        old[..8].copy_from_slice(b"XXXX_A1\n");
-        assert!(!is_ours(&old));
-    }
 }

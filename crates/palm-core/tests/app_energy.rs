@@ -232,13 +232,3 @@ fn a_file_that_cannot_be_read_is_never_written_over() {
     assert_eq!(energy_of(&store(&dir, T0 + 4.0 * CHUNK), T0 + 4.0 * CHUNK, "A"), 3_000);
     let _ = std::fs::remove_dir_all(dir);
 }
-
-#[test]
-fn a_file_with_an_earlier_names_header_still_loads() {
-    for header in ["loop-energy 1", "velm-energy 1"] {
-        let dir = temp_dir("old-header");
-        std::fs::write(file(&dir), format!("{header}\nn 0\tA\tA\nc 600 1\n0 5\n")).unwrap();
-        assert_eq!(energy_of(&store(&dir, 700.0), 700.0, "A"), 5);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
